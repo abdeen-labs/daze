@@ -20,7 +20,6 @@ pub struct AlertContent {
     pub event: Option<AlertedEvent>,
     /// Link to the event's call. Untrusted, like the rest of the event. `None` if the alert had
     /// no room for it, so `None` doesn't mean that the event has no call.
-    #[serde(default)]
     pub call: Option<String>,
 }
 

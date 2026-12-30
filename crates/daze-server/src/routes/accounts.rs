@@ -183,10 +183,8 @@ pub async fn remove_device(
         "WITH gone AS (
              DELETE FROM devices WHERE account_id = $1 AND device_id = $2 RETURNING *)
          INSERT INTO removed_devices
-             (account_id, device_id, signing_key, sealing_key, platform, removed_at,
-              recovery_login_key)
-         SELECT account_id, device_id, signing_key, sealing_key, platform, $3,
-             recovery_login_key
+             (account_id, device_id, signing_key, sealing_key, removed_at, recovery_login_key)
+         SELECT account_id, device_id, signing_key, sealing_key, $3, recovery_login_key
          FROM gone JOIN accounts USING (account_id)",
     )
     .bind(member.account.0)

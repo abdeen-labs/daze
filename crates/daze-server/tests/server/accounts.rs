@@ -380,29 +380,6 @@ async fn a_replaced_recovery_key_settles_who_was_removed_before() {
     assert_eq!(list.removed, []);
 }
 
-/// It isn't known under which recovery key they were removed, so they count until it is replaced.
-#[tokio::test]
-async fn devices_removed_before_that_was_recorded_are_reported_too() {
-    let server = Server::start().await;
-    let (mut account, phone) = server.account_with_phone().await;
-    let mac = account.mac.clone();
-    account.remove(&mac, &phone).await;
-    let pool = &server.db.pool;
-    sqlx::raw_sql(
-        "ALTER TABLE removed_devices DROP COLUMN recovery_login_key;
-         DELETE FROM schema_migrations WHERE version = 4;",
-    )
-    .execute(pool)
-    .await
-    .unwrap();
-    daze_server::db::migrate(pool).await.unwrap();
-    let list: DevicesResponse = mac.get("/v1/devices").await.ok();
-    assert_eq!(list.removed, [phone.id()]);
-    account.replace_recovery(&server, &mac).await.done();
-    let list: DevicesResponse = mac.get("/v1/devices").await.ok();
-    assert_eq!(list.removed, []);
-}
-
 #[tokio::test]
 async fn a_recovery_key_is_replaced_only_on_top_of_the_current_roster_and_key() {
     let server = Server::start().await;

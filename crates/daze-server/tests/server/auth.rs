@@ -519,9 +519,9 @@ async fn remove_quietly(server: &Server, device: &Client) {
     sqlx::query(
         "WITH gone AS (DELETE FROM devices WHERE device_id = $1 RETURNING *)
          INSERT INTO removed_devices
-         SELECT gone.account_id, device_id, signing_key, sealing_key, platform, 0,
-             recovery_login_key
-         FROM gone JOIN accounts ON accounts.account_id = gone.account_id",
+             (account_id, device_id, signing_key, sealing_key, removed_at, recovery_login_key)
+         SELECT account_id, device_id, signing_key, sealing_key, 0, recovery_login_key
+         FROM gone JOIN accounts USING (account_id)",
     )
     .bind(device.id().0)
     .execute(&server.db.pool)

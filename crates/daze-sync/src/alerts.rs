@@ -111,7 +111,6 @@ pub(crate) struct AlertSet {
     pub revision: u64,
     alerts: BTreeMap<String, StoredAlert>,
     /// Alert IDs present in this device's last plan (regardless of who uploaded them).
-    #[serde(default)]
     planned: BTreeSet<String>,
 }
 

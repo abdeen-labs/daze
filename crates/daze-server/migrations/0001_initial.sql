@@ -48,8 +48,10 @@ CREATE TABLE removed_devices (
     device_id bytea NOT NULL UNIQUE,
     signing_key bytea NOT NULL,
     sealing_key bytea NOT NULL,
-    platform text NOT NULL,
     removed_at bigint NOT NULL,
+    -- The recovery key in force at the time. A client that finds an unlisted device among those
+    -- removed under the present key knows that the key has to be replaced.
+    recovery_login_key bytea NOT NULL,
     PRIMARY KEY (account_id, device_id)
 );
 
@@ -161,7 +163,10 @@ CREATE TABLE deliveries (
     PRIMARY KEY (account_id, device_id, alert_id, send_at),
     FOREIGN KEY (account_id, device_id) REFERENCES devices ON DELETE CASCADE
 );
-CREATE INDEX deliveries_pending ON deliveries (next_attempt_at) WHERE state = 'pending';
+-- What a device has waiting, soonest first, so that finding the next few costs the same however
+-- many there are.
+CREATE INDEX deliveries_waiting ON deliveries (account_id, device_id, next_attempt_at, expires_at)
+    WHERE state = 'pending';
 CREATE INDEX deliveries_expires_at ON deliveries (expires_at);
 
 -- What unfinished deliveries need of alerts that a rotation replaced.

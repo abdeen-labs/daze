@@ -9,12 +9,7 @@ use std::time::Duration;
 /// Ordered schema migrations. Never edit a deployed migration; append a new one. During
 /// rolling deploys old and new versions run concurrently, so migrations must remain
 /// backward-compatible with the previous server release.
-const MIGRATIONS: &[&str] = &[
-    include_str!("../migrations/0001_initial.sql"),
-    include_str!("../migrations/0002_fair_claims.sql"),
-    include_str!("../migrations/0003_requests_counted_in_memory.sql"),
-    include_str!("../migrations/0004_removed_under_recovery_key.sql"),
-];
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_initial.sql")];
 
 /// Fixed advisory lock key ("daze" in ASCII) serializing concurrent migration runs.
 const MIGRATION_LOCK: i64 = 0x64_61_7a_65;
