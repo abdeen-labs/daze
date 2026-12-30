@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds daze-ffi as a static library, generates its Swift bindings, and assembles the
-# XCFramework that the local Swift package in apple/DazeFFI wraps.
+# XCFramework that the local Swift package in apple/DazeFFI wraps. Also builds the daze-mcp
+# helper that the Mac app embeds.
 #
 #   scripts/build-ffi.sh              Mac, iPhone and iOS Simulator, release
 #   scripts/build-ffi.sh --mac        Mac only, debug. Quick, but iOS builds then fail
@@ -9,7 +10,7 @@
 #   scripts/build-ffi.sh --release    release profile (combines with either form)
 set -euo pipefail
 
-usage() { sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 fail() { echo "build-ffi: $*" >&2; exit 1; }
 
 mac_only=false
@@ -45,6 +46,7 @@ export CARGO_TARGET_DIR="$target_dir"
 package="$repo/apple/DazeFFI"
 generated="$package/Sources/DazeFFI/Generated"
 xcframework="$package/daze_ffiFFI.xcframework"
+helpers="$package/Helpers"
 
 # Everything is assembled here, and replaces the previous outputs only on success.
 staging="$target_dir/ffi-staging"
@@ -73,6 +75,18 @@ bindgen "$metadata_library" "$headers" --headers
 bindgen "$metadata_library" "$headers" --modulemap \
   --module-name daze_ffiFFI --modulemap-filename module.modulemap
 
+# Xcode signs the helper again when it copies it into the app. It keeps what is set here: the
+# identifier, the sandbox, and the hardened runtime.
+echo "build-ffi: building the daze-mcp helper"
+helper_flags=(--locked -p daze-mcp --bin daze-mcp --target aarch64-apple-darwin)
+if [[ "$profile" == release ]]; then helper_flags+=(--release); fi
+cargo build "${helper_flags[@]}"
+mkdir -p "$staging/helpers"
+cp "$target_dir/aarch64-apple-darwin/$profile/daze-mcp" "$staging/helpers/"
+if [[ "$profile" == release ]]; then strip -S "$staging/helpers/daze-mcp"; fi
+codesign --force --sign - --identifier dev.abdeen.calendar.mcp --options runtime \
+  --entitlements "$repo/apple/Config/DazeMCP.entitlements" "$staging/helpers/daze-mcp"
+
 # bindgen can succeed without writing anything when it finds no metadata.
 for file in "$staging/swift/daze_ffi.swift" "$headers/daze_ffiFFI.h" "$headers/module.modulemap"; do
   [[ -s "$file" ]] || fail "bindgen did not write $file"
@@ -85,10 +99,11 @@ done
 xcodebuild -create-xcframework "${xcframework_flags[@]}" \
   -output "$staging/daze_ffiFFI.xcframework"
 
-rm -rf "$generated" "$xcframework"
+rm -rf "$generated" "$xcframework" "$helpers"
 # A fresh checkout has no Sources/DazeFFI yet: everything in it is generated.
 mkdir -p "$(dirname "$generated")"
 mv "$staging/swift" "$generated"
 mv "$staging/daze_ffiFFI.xcframework" "$xcframework"
+mv "$staging/helpers" "$helpers"
 rm -rf "$staging"
-echo "build-ffi: wrote $xcframework"
+echo "build-ffi: wrote $xcframework and $helpers/daze-mcp"

@@ -10,7 +10,7 @@ use jiff::{Timestamp, ToSpan};
 use super::events::item;
 use super::{Engine, OccurrenceItem};
 use crate::error::Result;
-use crate::model::{Attendee, Event, EventId, SourceKind, Window};
+use crate::model::{Attendee, Calendar, CalendarId, Event, EventId, SourceKind, Window};
 use crate::store::EventText;
 
 const YEARS_BACK: i32 = 1;
@@ -32,13 +32,34 @@ impl Engine {
         now: Timestamp,
         limit: usize,
     ) -> Result<Vec<OccurrenceItem>> {
+        let mut calendars = self.core.calendars()?;
+        calendars.retain(|calendar| calendar.visible);
+        self.search(&calendars, query, now, limit)
+    }
+
+    /// [`Engine::search_events`] in these calendars instead, whether or not they are shown.
+    pub fn search_events_in(
+        &self,
+        calendars: &[CalendarId],
+        query: &str,
+        now: Timestamp,
+        limit: usize,
+    ) -> Result<Vec<OccurrenceItem>> {
+        self.search(&self.core.chosen(calendars)?, query, now, limit)
+    }
+
+    fn search(
+        &self,
+        calendars: &[Calendar],
+        query: &str,
+        now: Timestamp,
+        limit: usize,
+    ) -> Result<Vec<OccurrenceItem>> {
         let query = Query::new(query);
         if query.words.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
         let core = &self.core;
-        let mut calendars = core.calendars()?;
-        calendars.retain(|calendar| calendar.visible);
 
         // Cache per-event match results so shared series text is evaluated once.
         let mut checked: HashMap<EventId, bool> = HashMap::new();
@@ -55,7 +76,7 @@ impl Engine {
         // Matching overrides whose parent series has not been seen to match.
         let mut changed = Vec::new();
         core.each_matching(
-            &calendars,
+            calendars,
             window_around(now, &core.device().zone),
             Some(&|text| query.matches_text(text)),
             &mut |calendar, occurrence, event, series| {

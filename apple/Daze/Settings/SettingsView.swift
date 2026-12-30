@@ -20,6 +20,10 @@ nonisolated enum SettingsDestination: Hashable, Sendable {
     case alerts
     /// Device sync settings.
     case sync
+    #if os(macOS)
+        /// Assistants that can use the calendars.
+        case assistants
+    #endif
 }
 
 /// Top-level settings sidebar tabs.
@@ -27,6 +31,7 @@ nonisolated enum SettingsTab: Hashable, Sendable {
     case general, appearance, calendars, accounts, alerts, sync
     #if os(macOS)
         case menuBar
+        case assistants
     #endif
 
     var destination: SettingsDestination {
@@ -40,6 +45,9 @@ nonisolated enum SettingsTab: Hashable, Sendable {
         case .accounts: .accounts(id: nil)
         case .alerts: .alerts
         case .sync: .sync
+        #if os(macOS)
+            case .assistants: .assistants
+        #endif
         }
     }
 }
@@ -56,6 +64,9 @@ nonisolated extension SettingsDestination {
         case .accounts, .problems: .accounts
         case .alerts: .alerts
         case .sync: .sync
+        #if os(macOS)
+            case .assistants: .assistants
+        #endif
         }
     }
 }
@@ -126,6 +137,8 @@ nonisolated extension SettingsDestination {
                 SettingsPage("Alerts") { AlertSettingsView(commands: commands) }
             case .sync:
                 SettingsPage("Sync") { SyncSettingsView(commands: commands) }
+            case .assistants:
+                SettingsPage("Assistants") { AssistantsSettingsView(commands: commands) }
             }
         }
     }
@@ -142,6 +155,7 @@ nonisolated extension SettingsDestination {
                 row("Accounts", .person, .accounts, count: model.google.problems.count)
                 row("Alerts", .bell, .alerts)
                 row("Sync", .devices, .sync, count: model.sync.state.attention.count)
+                row("Assistants", .robot, .assistants)
             }
             .padding(.horizontal, Theme.Agenda.margin)
             .padding(.top, Theme.Agenda.topSpace)

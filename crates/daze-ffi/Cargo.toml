@@ -18,5 +18,9 @@ thiserror.workspace = true
 tokio = { version = "1", features = ["sync"] }
 uniffi.workspace = true
 
+# iOS has no assistants to connect to.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+daze-mcp.workspace = true
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt"] }

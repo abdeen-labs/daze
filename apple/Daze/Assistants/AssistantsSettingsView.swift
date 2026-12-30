@@ -1,0 +1,445 @@
+#if os(macOS)
+    import DazeFFI
+    import SwiftUI
+
+    /// Which assistants can use the calendars, what they may see, and what they did.
+    struct AssistantsSettingsView: View {
+        @Environment(AppModel.self) private var model
+        @State private var assistants: AssistantsModel
+        @State private var isAdding = false
+
+        init(commands: SettingsCommands) {
+            assistants = AssistantsModel(commands: commands)
+        }
+
+        var body: some View {
+            Form {
+                AccessSection(model: assistants)
+                if let state = assistants.state, state.isEnabled || !state.assistants.isEmpty {
+                    ConnectedSection(
+                        assistants: state.assistants, model: assistants, add: { isAdding = true })
+                    VisibleCalendarsSection(
+                        calendars: model.calendars, hidden: Set(state.hiddenCalendarIds),
+                        undecided: Set(state.undecidedCalendarIds), model: assistants)
+                    if !state.activity.isEmpty {
+                        ActivitySection(calls: state.activity, model: assistants)
+                    }
+                    PortSection(port: state.port, model: assistants)
+                }
+            }
+            .formStyle(.daze)
+            .task { await assistants.keepLoading() }
+            .sheet(isPresented: $isAdding) {
+                AddAssistantSheet(model: AddAssistantModel(engine: model.engine))
+                    .dazeSheet()
+                    .onDisappear { Task { await assistants.load() } }
+            }
+        }
+    }
+
+    // MARK: - On and off
+
+    private struct AccessSection: View {
+        let model: AssistantsModel
+
+        var body: some View {
+            Section {
+                Toggle(
+                    isOn: Binding(
+                        get: { model.isEnabled.value },
+                        set: { on in Task { await model.setEnabled(on) } })
+                ) {
+                    LabelWithNote(
+                        "Let assistants use Daze",
+                        note: "For Claude and other apps that support the Model Context Protocol.")
+                }
+                .disabled(model.state == nil)
+                if model.isUnreadable {
+                    SettingsWarning(
+                        message: Text("Couldn’t load assistant settings. Try reopening Daze."))
+                }
+                if let state = model.state { ListeningProblem(state: state, model: model) }
+            } footer: {
+                Text(
+                    "An assistant you connect can read event titles, times, places, guests, and notes. What it reads goes to the service behind it, such as Anthropic for Claude. Daze doesn’t send it anywhere itself."
+                )
+            }
+        }
+    }
+
+    /// Why assistants can't connect although they are turned on.
+    private struct ListeningProblem: View {
+        let state: AssistantsView
+        let model: AssistantsModel
+
+        var body: some View {
+            switch state.status {
+            case .portTaken:
+                let other = AssistantsModel.port(after: state.port)
+                TextWithActions {
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                        SettingsWarning(
+                            message: Text(
+                                "Another program is using port \(Self.plain(state.port)), so assistants can’t connect."
+                            ))
+                        if !state.assistants.isEmpty {
+                            FormNote(
+                                "If you change the port, also change DAZE_MCP_PORT in the settings of the assistants below."
+                            )
+                        }
+                    }
+                } actions: {
+                    Button("Try again") { Task { await model.tryAgain() } }
+                        .buttonStyle(.dazeSmall)
+                    Button("Use port \(Self.plain(other))") {
+                        Task { await model.setPort(other) }
+                    }
+                    .buttonStyle(.dazeSmall)
+                }
+            case .failed:
+                TextWithActions {
+                    SettingsWarning(message: Text("Daze couldn’t start listening for assistants."))
+                } actions: {
+                    Button("Try again") { Task { await model.tryAgain() } }
+                        .buttonStyle(.dazeSmall)
+                }
+            case .unavailable, .off, .on:
+                EmptyView()
+            }
+        }
+
+        /// Port numbers have no thousands separator.
+        private static func plain(_ port: UInt16) -> String { String(port) }
+    }
+
+    // MARK: - Assistants
+
+    private struct ConnectedSection: View {
+        @State private var pendingRemoval: AssistantView?
+
+        let assistants: [AssistantView]
+        let model: AssistantsModel
+        let add: () -> Void
+
+        var body: some View {
+            Section {
+                ForEach(assistants, id: \.id) { assistant in
+                    AssistantRow(assistant: assistant, model: model) {
+                        pendingRemoval = assistant
+                    }
+                }
+                Button("Add assistant", icon: .plus, action: add)
+                    .buttonStyle(.dazeSmall)
+            } header: {
+                Text("Assistants")
+            } footer: {
+                if !assistants.isEmpty {
+                    Text(
+                        "A change applies right away, but some assistants only notice it after a restart."
+                    )
+                }
+            }
+            .question({ Text("Remove “\($0.name)”?") }, presenting: $pendingRemoval) { assistant in
+                CommandButton("Remove", role: .destructive) {
+                    Task { await model.remove(assistant.id) }
+                }
+                CommandButton("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text(
+                    "It loses access to your calendars right away. You can then delete Daze from its own settings."
+                )
+            }
+        }
+    }
+
+    private struct AssistantRow: View {
+        let assistant: AssistantView
+        let model: AssistantsModel
+        let remove: () -> Void
+
+        var body: some View {
+            WordsBetweenControls {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text(assistant.name).lineLimit(1).truncationMode(.middle)
+                    FormNote(use)
+                }
+                .accessibilityElement(children: .combine)
+            } leading: {
+            } trailing: {
+                ChoiceMenu(
+                    "Access for \(assistant.name)",
+                    selection: Binding(
+                        get: { assistant.access },
+                        set: { access in
+                            Task { await model.setAccess(access, of: assistant.id) }
+                        }),
+                    current: Text(AssistantWording.name(of: assistant.access))
+                ) {
+                    ForEach([AssistantAccess.view, .edit], id: \.self) {
+                        Text(AssistantWording.name(of: $0)).tag($0)
+                    }
+                }
+                Button("Remove \(assistant.name)", icon: .trash, action: remove)
+                    .buttonStyle(.dazeIcon)
+                    .help("Remove")
+            }
+        }
+
+        private var use: Text {
+            if assistant.isConnected { return Text("Connected") }
+            guard let last = assistant.lastUsedMs else { return Text("Never used") }
+            return Text("Last used \(Date(ms: last), format: .relative(presentation: .named))")
+        }
+    }
+
+    // MARK: - Calendars
+
+    private struct VisibleCalendarsSection: View {
+        let calendars: [CalendarView]
+        let hidden: Set<String>
+        let undecided: Set<String>
+        let model: AssistantsModel
+
+        var body: some View {
+            Section {
+                if !undecided.isEmpty {
+                    SettingsWarning(
+                        message: Text(
+                            "An iCloud calendar you hid here is gone, and one of the calendars marked below could be the same one under a new name. They stay hidden until you decide."
+                        ))
+                }
+                ForEach(calendars, id: \.id) { calendar in
+                    if undecided.contains(calendar.id) {
+                        UndecidedCalendarRow(calendar: calendar, model: model)
+                    } else {
+                        VisibleCalendarRow(
+                            calendar: calendar, isHidden: hidden.contains(calendar.id),
+                            model: model)
+                    }
+                }
+            } header: {
+                Text("Calendars assistants can see")
+            } footer: {
+                Text("Calendars you add later are visible to assistants until you turn them off here.")
+            }
+        }
+    }
+
+    private struct VisibleCalendarRow: View {
+        @State private var isVisible: OptimisticValue<Bool>
+
+        let calendar: CalendarView
+        let isHidden: Bool
+        let model: AssistantsModel
+
+        init(calendar: CalendarView, isHidden: Bool, model: AssistantsModel) {
+            isVisible = OptimisticValue(!isHidden)
+            self.calendar = calendar
+            self.isHidden = isHidden
+            self.model = model
+        }
+
+        var body: some View {
+            Toggle(
+                isOn: Binding(
+                    get: { isVisible.value },
+                    set: { visible in
+                        Task {
+                            await isVisible.change(to: visible) {
+                                await model.setHidden(!visible, calendar: calendar.id)
+                            }
+                        }
+                    })
+            ) {
+                CalendarName(calendar: calendar)
+            }
+            .onChange(of: isHidden) { isVisible.receive(!isHidden) }
+        }
+    }
+
+    private struct UndecidedCalendarRow: View {
+        let calendar: CalendarView
+        let model: AssistantsModel
+
+        var body: some View {
+            TextWithActions {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    CalendarName(calendar: calendar)
+                    FormNote("Hidden until you decide")
+                }
+            } actions: {
+                Button("Keep hidden") { decide(hidden: true) }
+                    .accessibilityLabel("Keep \(calendar.name) hidden")
+                Button("Show") { decide(hidden: false) }
+                    .accessibilityLabel("Show \(calendar.name)")
+            }
+            .buttonStyle(.dazeSmall)
+        }
+
+        private func decide(hidden: Bool) {
+            Task { await model.setHidden(hidden, calendar: calendar.id) }
+        }
+    }
+
+    private struct CalendarName: View {
+        let calendar: CalendarView
+
+        var body: some View {
+            HStack(spacing: Theme.Space.m) {
+                CalendarDot(hex: calendar.color)
+                Text(calendar.name).lineLimit(1).truncationMode(.tail)
+            }
+        }
+    }
+
+    // MARK: - Activity
+
+    private struct ActivitySection: View {
+        /// Enough to see what is going on now.
+        private static let few = 6
+
+        @State private var showsAll = false
+
+        let calls: [AssistantActivityView]
+        let model: AssistantsModel
+
+        var body: some View {
+            Section {
+                // Two calls can be alike in everything, so only the place tells them apart.
+                ForEach(
+                    Array(calls.prefix(showsAll ? calls.count : Self.few).enumerated()),
+                    id: \.offset
+                ) { _, call in
+                    ActivityRow(call: call)
+                }
+                HStack(spacing: Theme.Space.m) {
+                    if calls.count > Self.few {
+                        Button(showsAll ? "Show less" : "Show all") { showsAll.toggle() }
+                    }
+                    Button("Clear") { Task { await model.clearActivity() } }
+                }
+                .buttonStyle(.dazeSmall)
+            } header: {
+                Text("Recent activity")
+            } footer: {
+                Text("Daze keeps the last 50 requests on this Mac, without anything about the events.")
+            }
+        }
+    }
+
+    private struct ActivityRow: View {
+        let call: AssistantActivityView
+
+        var body: some View {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
+                Text(AssistantWording.title(of: call))
+                    .font(call.changed ? Theme.Typeface.strong : Theme.Typeface.body)
+                if call.failed {
+                    Text("Failed").font(Theme.Typeface.note).foregroundStyle(.dazeDanger)
+                }
+                Spacer(minLength: Theme.Space.m)
+                Text(
+                    "\(call.assistant), \(Date(ms: call.atMs), format: .dateTime.month().day().hour().minute())"
+                )
+                .font(Theme.Typeface.note)
+                .foregroundStyle(.dazeMuted)
+                .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    // MARK: - Port
+
+    private struct PortSection: View {
+        @State private var isChanging = false
+
+        let port: UInt16
+        let model: AssistantsModel
+
+        var body: some View {
+            Section("Connection") {
+                LabeledContent {
+                    Button("Change") { isChanging = true }
+                        .buttonStyle(.dazeSmall)
+                        .accessibilityLabel("Change port")
+                } label: {
+                    Text("Port \(String(port))")
+                    FormNote("Assistants connect only from this Mac.")
+                }
+            }
+            .centerCard(isPresented: $isChanging) {
+                PortCard(port: port) {
+                    isChanging = false
+                } change: { port in
+                    isChanging = false
+                    Task { await model.setPort(port) }
+                }
+            }
+        }
+    }
+
+    private struct PortCard: View {
+        @FocusState private var isTyping: Bool
+        @State private var text: String
+
+        let cancel: () -> Void
+        let change: (UInt16) -> Void
+
+        init(port: UInt16, cancel: @escaping () -> Void, change: @escaping (UInt16) -> Void) {
+            text = String(port)
+            self.cancel = cancel
+            self.change = change
+        }
+
+        var body: some View {
+            let port = AssistantsModel.port(from: text)
+            VStack(alignment: .leading, spacing: Theme.Space.l) {
+                Text("Change port")
+                    .font(Theme.Typeface.page)
+                    .accessibilityAddTraits(.isHeader)
+                TextField("", text: $text)
+                    .focused($isTyping)
+                    .fieldSurface("Port", isInvalid: port == nil)
+                    .onSubmit { if let port { change(port) } }
+                FormNote(
+                    "A number from 1024 to 65535. Assistants you already added need the new number as DAZE_MCP_PORT in their own settings."
+                )
+                HStack(spacing: Theme.Space.s) {
+                    Spacer()
+                    Button("Cancel", role: .cancel, action: cancel)
+                        .buttonStyle(.dazeQuiet)
+                    Button("Change") { if let port { change(port) } }
+                        .buttonStyle(.dazePrimary)
+                        .disabled(port == nil)
+                }
+            }
+            .padding(Theme.Editor.padding)
+            .frame(width: 340)
+            .background(.dazeCard)
+            .onAppear { isTyping = true }
+            .onKeyPress(.escape) {
+                cancel()
+                return .handled
+            }
+        }
+    }
+
+    #if DEBUG
+        #Preview("Assistants") {
+            AssistantsPreview()
+        }
+
+        private struct AssistantsPreview: View {
+            @State private var model = AppModel(engine: EngineClient { SampleEngine() })
+
+            var body: some View {
+                AssistantsSettingsView(commands: SettingsCommands(engine: model.engine))
+                    .environment(model)
+                    .floatingHost()
+                    .frame(width: 676, height: 900)
+                    .task { await model.start() }
+            }
+        }
+    #endif
+#endif

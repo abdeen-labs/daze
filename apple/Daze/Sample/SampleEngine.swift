@@ -22,6 +22,7 @@
             var snoozes: [AlertView] = []
             var google = SampleGoogle()
             var sync = SampleSync()
+            var assistants = SampleAssistants()
             var context: DateContext
             var nextID = 1
 
@@ -43,7 +44,10 @@
             alertsSoon: Bool = false, withGoogle: Bool = false, withSync: Bool = false
         ) {
             var state = State(context: context)
-            if !empty { state.fill(today: context.day(at: today)) }
+            if !empty {
+                state.fill(today: context.day(at: today))
+                state.assistants.fill(now: today)
+            }
             if withGoogle { state.fillGoogle(today: context.day(at: today)) }
             if withSync { state.fillSync(now: today) }
             if alertsSoon { state.addAlertsSoon(after: today) }

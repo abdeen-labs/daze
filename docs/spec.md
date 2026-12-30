@@ -35,6 +35,7 @@ Core and server share a Cargo workspace and the same request/response types. Swi
 | Recurrence | `rrule`, validated against Google's own expansion |
 | Encryption | `chacha20poly1305`, `hkdf`, `hpke`, `ed25519-dalek` |
 | Server | `axum`, `sqlx`, Postgres |
+| Assistants (MCP) | `rmcp` |
 | iCloud on Windows (planned) | `libdav` |
 
 Portability rules:
@@ -141,6 +142,17 @@ On the Mac, a menu bar item shows an icon, the day, both, or a short date, and o
 - From 10 minutes before an event with a call until it ends, the item shows a video icon and the panel offers Join.
 - The panel lists 1, 2, 3, or 7 days. Calendars can be left out of it; new ones are included.
 - These settings stay on the Mac.
+
+## Assistants
+
+On the Mac, Daze can offer its calendars to assistants through the Model Context Protocol. It is off by default, and nothing listens while it is off.
+
+- The server runs inside the app and listens on 127.0.0.1 only. Clients start the `daze-mcp` helper inside Daze.app, which connects to the app and starts it in the background if needed.
+- Each assistant has its own key, stored in the Keychain and revocable on its own. Both sides prove they know it, the app first, and it is never sent.
+- An assistant can view, or view and edit. The app checks this on every call.
+- The user chooses which calendars assistants see. New calendars are visible by default. While a hidden iCloud calendar is missing, unrecognized iCloud calendars stay hidden until the user decides.
+- Guests are emailed only when the call asks for it. iCloud always tells guests, so a change that would reach them is refused without that.
+- Daze keeps the last 50 requests on the device: time, assistant, tool, and outcome, never event content. Nothing about assistants syncs.
 
 ## Encryption, pairing, and recovery
 

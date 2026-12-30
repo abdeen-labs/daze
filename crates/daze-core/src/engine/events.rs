@@ -230,6 +230,17 @@ impl Engine {
         key: &OccurrenceKey,
         scope: EditScope,
     ) -> Result<()> {
+        self.delete_event_with(event_id, key, scope, true)
+    }
+
+    /// Deletes an event. `notify_guests` says whether the provider emails its guests.
+    pub fn delete_event_with(
+        &self,
+        event_id: &EventId,
+        key: &OccurrenceKey,
+        scope: EditScope,
+        notify_guests: bool,
+    ) -> Result<()> {
         let core = &self.core;
         let _editing = lock(&core.editing);
         let located = core.locate(event_id, Some(key))?;
@@ -239,7 +250,7 @@ impl Engine {
         let context = WriteContext {
             device_zone: &device.zone,
             now: (core.clock)(),
-            notify_guests: true,
+            notify_guests,
         };
         core.provider(calendar.source)?
             .delete(&calendar, &located, scope, &context)?;

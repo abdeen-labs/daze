@@ -17,6 +17,7 @@ nonisolated enum EngineActivity: Sendable {
     case createAccount, recoverAccount, joinAccount, addPhone, addMac, loadDevices, confirmDevices
     case renameDevice, removeDevice, abandonRemoval, makeRecoveryKey, replaceRecoveryKey
     case leaveAccount, deleteAccount, forgetAccount
+    case addAssistant, changeAssistants
 
     fileprivate var failureTitle: String {
         switch self {
@@ -58,6 +59,8 @@ nonisolated enum EngineActivity: Sendable {
         case .leaveAccount: String(localized: "Couldn’t leave account")
         case .deleteAccount: String(localized: "Couldn’t delete account")
         case .forgetAccount: String(localized: "Couldn’t forget account")
+        case .addAssistant: String(localized: "Couldn’t add assistant")
+        case .changeAssistants: String(localized: "Couldn’t update assistants")
         }
     }
 
@@ -94,6 +97,8 @@ nonisolated extension UserNotice {
                 String(localized: "This event no longer exists. It may have been deleted or modified elsewhere.")
             case .changeAlerts:
                 String(localized: "This alert rule or calendar no longer exists.")
+            case .changeAssistants:
+                String(localized: "This assistant or calendar no longer exists.")
             default:
                 String(localized: "This calendar no longer exists.")
             }
@@ -105,6 +110,8 @@ nonisolated extension UserNotice {
                 String(localized: "Enter a valid calendar URL and try again.")
             case .createEvent, .saveEvent:
                 String(localized: "Check the event’s dates, times, and repeat settings. Make sure it ends after it starts.")
+            case .addAssistant:
+                String(localized: "Daze can’t hold more assistants. Remove one you don’t use first.")
             default:
                 String(localized: "Check your input and try again.")
             }

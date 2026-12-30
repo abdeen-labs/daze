@@ -12,6 +12,7 @@ use daze_core::model as m;
 use daze_core::platform;
 use daze_core::provider::LinkSubscription;
 
+use crate::assistants::AssistantServer;
 use crate::convert::{clamped, clamped_window, key};
 use crate::error::{DazeError, SecretError, bad_input};
 use crate::logging;
@@ -69,6 +70,7 @@ pub struct DazeEngine {
     /// Routes alert and sync operations; other operations delegate directly to `engine`.
     pub(crate) app: App,
     pub(crate) engine: Arc<Engine>,
+    pub(crate) assistants: AssistantServer,
 }
 
 #[uniffi::export]
@@ -84,12 +86,22 @@ impl DazeEngine {
         secrets: Arc<dyn SecretStore>,
     ) -> Result<Arc<Self>, DazeError> {
         logging::install();
-        let secrets = Arc::new(Secrets(secrets));
+        let secrets: Arc<dyn platform::SecretStore> = Arc::new(Secrets(secrets));
         let server = config.sync_server.as_ref();
         let server = server.map(|server| (server.host.as_str(), server.device.into()));
-        let app = App::open(&config.database_path, &config.device_zone, secrets, server)?;
+        let app = App::open(
+            &config.database_path,
+            &config.device_zone,
+            secrets.clone(),
+            server,
+        )?;
         let engine = app.engine().clone();
-        Ok(Arc::new(Self { app, engine }))
+        let assistants = AssistantServer::open(engine.clone(), secrets);
+        Ok(Arc::new(Self {
+            app,
+            engine,
+            assistants,
+        }))
     }
 
     /// Replaces the active change listener (only one listener is retained).

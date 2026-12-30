@@ -30,6 +30,7 @@ use crate::provider::{
 use crate::store::{DEFAULT_CALENDAR, DEFAULT_CALENDAR_HERE, DEFAULT_EVENT_MINUTES, Store};
 
 mod alerts;
+mod assistants;
 mod events;
 mod google;
 mod icloud;
@@ -43,6 +44,7 @@ mod view;
 pub(crate) use view::web_url;
 
 pub use alerts::{DueAlert, DueAlerts};
+pub use assistants::ChosenOccurrences;
 pub use google::{
     AccountItem, ConflictItem, ConflictItemField, ConflictText, EventMore, ProblemItem, SyncStatus,
 };

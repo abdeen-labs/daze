@@ -54,10 +54,12 @@ use super::{
 };
 use crate::error::{Error, Result};
 use crate::model::{
-    Calendar, CalendarId, Capabilities, EventAlerts, EventId, OccurrenceKey, SourceKind, Window,
+    Calendar, CalendarId, Capabilities, Event, EventAlerts, EventId, OccurrenceKey, SourceKind,
+    Window,
 };
 use crate::platform::{
-    SystemAccess, SystemCalendar, SystemCalendarError, SystemCalendarStore, SystemEvent,
+    SystemAccess, SystemAttendee, SystemCalendar, SystemCalendarError, SystemCalendarStore,
+    SystemEvent,
 };
 use crate::recur::EditScope;
 use crate::store::{LiveAlerts, Store};
@@ -83,6 +85,9 @@ const WEEK: i64 = 7 * 86_400;
 
 /// EventKit cuts a longer span off after four years.
 const LONGEST_SPAN: i64 = 200 * WEEK;
+
+/// How far ahead an occurrence with guests of its own is looked for: about twelve years.
+const GUEST_HORIZON: i64 = 3 * LONGEST_SPAN;
 
 /// Beyond these years there is nothing to ask for, and no end to the asking.
 const EARLIEST: i64 = -2_208_988_800; // 1900
@@ -389,6 +394,56 @@ impl ICloudProvider {
     }
 
     // ----- Reading -----
+
+    /// Whether iCloud would tell anyone about an edit or a deletion. It does so by itself and
+    /// can't be asked not to. An error means that it can't be ruled out.
+    ///
+    /// A wider scope than one occurrence concerns the whole series, earlier occurrences too,
+    /// because splitting a series rewrites the part before the split. Each occurrence that was
+    /// changed on its own can have guests that the series doesn't have, and the other way
+    /// around. EventKit has no list of them, so this reads the series from a year before its
+    /// start, in case one was moved ahead of it, to [`GUEST_HORIZON`] from now or from the
+    /// occurrence.
+    pub(crate) fn tells_others(
+        &self,
+        located: &Located,
+        scope: EditScope,
+        zone: &TimeZone,
+        now: Timestamp,
+    ) -> Result<bool> {
+        let gone = || Error::NotFound(format!("event {}", located.event.id));
+        if involves_others(&located.event) {
+            return Ok(true);
+        }
+        let Some(series) = &located.series else {
+            return Ok(false);
+        };
+        if scope == EditScope::ThisEvent {
+            return Ok(false);
+        }
+        if involves_others(series) {
+            return Ok(true);
+        }
+        let name = EventName::parse(&located.event.id).ok_or_else(gone)?;
+        let system = self.system_id(&name.calendar)?;
+        let is_told =
+            |attendee: &SystemAttendee| !attendee.is_current_user && !attendee.is_resource;
+        for event in self.find(&name.uid)? {
+            if event.reference.calendar_id == system && event.attendees.iter().any(is_told) {
+                return Ok(true);
+            }
+        }
+        let found = self.find_occurrence(&name, Some(&located.occurrence.key), zone)?;
+        let first = self.first(&found.ok_or_else(gone)?)?;
+        let first = first.ok_or_else(gone)?.reference.occurrence_date;
+        let start = first.min(located.occurrence.start).as_second();
+        let end = now.max(located.occurrence.start).as_second();
+        let whole = window(start - 53 * WEEK, end + GUEST_HORIZON)?;
+        let found = self.fetch(whole, Some(&name.calendar), zone)?;
+        Ok(found
+            .iter()
+            .any(|found| found.name.uid == name.uid && involves_others(&found.placed.event)))
+    }
 
     /// The first occurrence of every event with this `uid` in the iCloud calendars.
     fn find(&self, uid: &str) -> Result<Vec<SystemEvent>> {
@@ -865,6 +920,16 @@ fn capabilities(calendar: &SystemCalendar) -> Capabilities {
         availability: calendar.supports_availability,
         ..all
     }
+}
+
+/// Whether an event has guests, or is someone else's invitation. The organizer of one isn't
+/// always among its attendees, and hears about the user's changes too.
+fn involves_others(event: &Event) -> bool {
+    let is_own = || {
+        let mut attendees = event.attendees.iter();
+        attendees.any(|attendee| attendee.is_self && attendee.is_organizer)
+    };
+    event.has_guests() || (event.organizer.is_some() && !is_own())
 }
 
 struct Matches {

@@ -5,6 +5,7 @@ members = [
     "crates/daze-core",
     "crates/daze-crypto",
     "crates/daze-ffi",
+    "crates/daze-mcp",
     "crates/daze-proto",
     "crates/daze-server",
     "crates/daze-sync",
@@ -19,6 +20,7 @@ publish = false
 [workspace.dependencies]
 daze-app = { path = "crates/daze-app" }
 daze-core = { path = "crates/daze-core" }
+daze-mcp = { path = "crates/daze-mcp" }
 daze-sync = { path = "crates/daze-sync" }
 uniffi = "0.33"
 thiserror = "2"

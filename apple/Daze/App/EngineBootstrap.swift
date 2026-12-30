@@ -121,6 +121,14 @@ nonisolated enum EngineBootstrap {
                 logger.error("iCloud calendars: \(String(reflecting: error), privacy: .private)")
             }
         }
+        #if os(macOS)
+            do {
+                try engine.startAssistants()
+            } catch {
+                // The assistants page shows the state and can try again.
+                logger.error("Assistants: \(String(reflecting: error), privacy: .private)")
+            }
+        #endif
         return engine
     }
 
