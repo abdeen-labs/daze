@@ -36,6 +36,7 @@ mod events;
 mod google;
 mod icloud;
 mod known;
+mod mirroring;
 mod notify;
 mod reminders;
 mod search;
@@ -48,6 +49,9 @@ pub use assistants::ChosenOccurrences;
 pub(crate) use events::shown_repeat;
 pub use google::{
     AccountItem, ConflictItem, ConflictItemField, ConflictText, EventMore, ProblemItem, SyncStatus,
+};
+pub use mirroring::{
+    MirroringCandidate, MirroringDraft, MirroringRuleItem, MirroringStatus, MirroringWait,
 };
 use notify::Notifier;
 pub use reminders::ReminderSettings;
@@ -111,6 +115,7 @@ struct Core {
     clock: Clock,
     notifier: Notifier,
     noted: Mutex<known::Noted>,
+    mirroring: mirroring::Mirroring,
     /// Serializes read-modify-write event edits so concurrent edits to the same series cannot
     /// overwrite each other.
     editing: Arc<Mutex<()>>,
@@ -202,6 +207,7 @@ impl Engine {
             clock: parts.clock,
             notifier: Notifier::start()?,
             noted: Mutex::default(),
+            mirroring: mirroring::Mirroring::default(),
             editing,
             refreshing: Mutex::default(),
             id_key: Mutex::default(),
@@ -479,6 +485,10 @@ impl Engine {
             let mut refreshed = 0;
             while let Some(result) = refreshes.join_next().await {
                 refreshed += u32::from(result.unwrap_or(false));
+            }
+            // Waited for, because on the iPhone the app may not run for long after this.
+            if let Err(error) = core.mirror().await {
+                log::warn!("mirroring failed: {}", kind(&error));
             }
             Ok(refreshed)
         })

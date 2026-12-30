@@ -20,6 +20,7 @@ nonisolated enum EngineActivity: Sendable {
     case loadReminders, openReminder, createReminder, saveReminder, completeReminder
     case deleteReminder, changeReminderSettings
     case addAssistant, changeAssistants
+    case changeMirroring
 
     fileprivate var failureTitle: String {
         switch self {
@@ -70,6 +71,7 @@ nonisolated enum EngineActivity: Sendable {
         case .changeReminderSettings: String(localized: "Couldn’t update reminder settings")
         case .addAssistant: String(localized: "Couldn’t add assistant")
         case .changeAssistants: String(localized: "Couldn’t update assistants")
+        case .changeMirroring: String(localized: "Couldn’t update mirroring")
         }
     }
 
@@ -120,6 +122,8 @@ nonisolated extension UserNotice {
                 String(localized: "This alert rule or calendar no longer exists.")
             case .changeAssistants:
                 String(localized: "This assistant or calendar no longer exists.")
+            case .changeMirroring:
+                String(localized: "This mirroring rule or calendar no longer exists.")
             default:
                 String(localized: "This calendar no longer exists.")
             }

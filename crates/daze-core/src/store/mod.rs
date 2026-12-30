@@ -40,6 +40,7 @@ mod events;
 mod known_alerts;
 mod live_alerts;
 mod migrations;
+mod mirroring;
 mod outbox;
 mod queue;
 mod settings;
@@ -49,9 +50,12 @@ pub use alerts::{AlertState, OneOffAlert};
 pub use events::{EventText, EventsInRange, StoredSeries, TextFilter};
 pub use known_alerts::{KnownAlerts, KnownSpan};
 pub use live_alerts::LiveAlerts;
+pub use mirroring::{EndedRule, MirrorNote};
 pub use outbox::{OutboxEntry, OutboxId};
 pub use queue::{Batch, EditState, NewEdit, QueuedEdit};
-pub use settings::{DEFAULT_CALENDAR, DEFAULT_CALENDAR_HERE, DEFAULT_EVENT_MINUTES};
+pub use settings::{
+    DEFAULT_CALENDAR, DEFAULT_CALENDAR_HERE, DEFAULT_EVENT_MINUTES, SHOW_MIRRORED_COPIES,
+};
 pub use shared::{Mark, MarkKind, StoreTransaction};
 
 /// How long to wait for another process (or a second `Store`) that holds the write lock.

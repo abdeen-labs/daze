@@ -427,6 +427,7 @@ impl Reader<'_> {
         let title = clean_text(props.value("SUMMARY"), MAX_TEXT_BYTES).unwrap_or_default();
         let mut event = Event::new(self.calendar_id.clone(), title, time);
         event.id = id;
+        event.mirror = crate::mirroring::mark_in(&uid);
         event.uid = uid;
         event.sequence = props
             .value("SEQUENCE")

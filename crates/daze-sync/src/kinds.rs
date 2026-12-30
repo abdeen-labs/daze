@@ -10,6 +10,7 @@
 //! | [`EventAlertsRecord`] | Google event with custom alerts beyond Google's schema | `(calendar, uid, occurrence)` JSON array |
 //! | [`LiveEventAlerts`] | iCloud event with custom Daze alerts | `uid` |
 //! | [`CalendarPreferences`] | calendar of any source | stable calendar key |
+//! | [`MirroringRuleRecord`] | mirroring rule | rule ID |
 //!
 //! Records are kept fine-grained so independent edits on different devices do not conflict,
 //! uploads remain small, and records stay well under the 256 KiB payload limit.
@@ -24,8 +25,8 @@
 //! serialize empty/default fields explicitly so omitted fields are unambiguously unknown.
 
 use daze_core::model::{
-    AlertDefaults, AlertRule, AlertSpec, CalendarId, Condition, Event, OccurrenceKey, RuleAction,
-    RuleId,
+    AlertDefaults, AlertRule, AlertSpec, CalendarId, Condition, Event, MirroringOptions,
+    MirroringRuleId, OccurrenceKey, RuleAction, RuleId,
 };
 use daze_crypto::RecordKind;
 use serde::de::DeserializeOwned;
@@ -38,6 +39,7 @@ use crate::{Error, Result, records};
 pub const CALENDAR_PREFERENCES: RecordKind = RecordKind(7);
 pub const LIVE_EVENT_ALERTS: RecordKind = RecordKind(8);
 pub const APP_PREFERENCES: RecordKind = RecordKind(9);
+pub const MIRRORING_RULE: RecordKind = RecordKind(10);
 
 /// Trait implemented by versioned encrypted sync records.
 pub trait SyncRecord: Serialize + DeserializeOwned {
@@ -47,13 +49,7 @@ pub trait SyncRecord: Serialize + DeserializeOwned {
     fn key(&self) -> String;
 
     fn encode(&self) -> Result<Value> {
-        match serde_json::to_value(self) {
-            Ok(Value::Object(mut fields)) => {
-                fields.insert("v".into(), Self::VERSION.into());
-                Ok(Value::Object(fields))
-            }
-            _ => Err(Error::Damaged),
-        }
+        encode(self)
     }
 
     fn decode(body: &Value) -> Result<Self> {
@@ -61,6 +57,16 @@ pub trait SyncRecord: Serialize + DeserializeOwned {
             return Err(Error::NeedsUpdate);
         }
         Self::deserialize(body).map_err(|_| Error::Damaged)
+    }
+}
+
+fn encode<T: SyncRecord>(record: &T) -> Result<Value> {
+    match serde_json::to_value(record) {
+        Ok(Value::Object(mut fields)) => {
+            fields.insert("v".into(), T::VERSION.into());
+            Ok(Value::Object(fields))
+        }
+        _ => Err(Error::Damaged),
     }
 }
 
@@ -190,6 +196,14 @@ impl SyncRecord for LocalEvent {
     fn key(&self) -> String {
         self.0.id.0.clone()
     }
+
+    fn encode(&self) -> Result<Value> {
+        let mut body = encode(self)?;
+        // `Event` leaves it out when there is none. Left out here, a copy that its rule let go of
+        // would get the mark back from the record before.
+        body["mirror"] = serde_json::to_value(&self.0.mirror).map_err(|_| Error::Damaged)?;
+        Ok(body)
+    }
 }
 
 /// Custom Daze alerts on a Google event that cannot be stored natively in Google Calendar.
@@ -256,6 +270,34 @@ impl SyncRecord for CalendarPreferences {
     }
 }
 
+/// Rule that copies events from one calendar to another. The copies are never synced as such: each
+/// device makes the same ones, and those in a [`LocalCalendar`] are [`LocalEvent`]s.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirroringRuleRecord {
+    pub id: MirroringRuleId,
+    /// `None` is derived from the calendars.
+    pub name: Option<String>,
+    pub enabled: bool,
+    /// Stable calendar key. An iCloud calendar's can be forged by whoever shares one, so a device
+    /// waits for proof before it reads events from it (see `daze_core::engine::MirroringWait`).
+    pub source: String,
+    /// Stable calendar key of a local or Google calendar.
+    pub destination: String,
+    /// To name a calendar on devices that don't have it.
+    pub source_name: String,
+    pub destination_name: String,
+    #[serde(flatten)]
+    pub options: MirroringOptions,
+}
+
+impl SyncRecord for MirroringRuleRecord {
+    const KIND: RecordKind = MIRRORING_RULE;
+
+    fn key(&self) -> String {
+        self.id.0.clone()
+    }
+}
+
 /// Returns true if `body` fails schema validation for a known `kind`. Records from newer
 /// versions (`Error::NeedsUpdate`) or unknown kinds return false.
 pub(crate) fn is_damaged(kind: RecordKind, key: &str, body: &Value) -> bool {
@@ -271,6 +313,7 @@ pub(crate) fn is_damaged(kind: RecordKind, key: &str, body: &Value) -> bool {
         EventAlertsRecord::KIND => check::<EventAlertsRecord>,
         LiveEventAlerts::KIND => check::<LiveEventAlerts>,
         CalendarPreferences::KIND => check::<CalendarPreferences>,
+        MirroringRuleRecord::KIND => check::<MirroringRuleRecord>,
         _ => return false,
     };
     check(key, body)

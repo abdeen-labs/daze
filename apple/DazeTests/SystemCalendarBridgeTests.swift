@@ -29,6 +29,7 @@ nonisolated struct SystemCalendarBridgeTests {
             .hour("a", "Mine", in: home, at: 9), .hour("b", "From Google", in: google, at: 9),
         ]
         #expect(try bridge.calendars()?.map(\.id) == ["home", "work"])
+        #expect(try bridge.calendars()?.map(\.account) == ["iCloud", "iCloud"])
         let day = store.eventList[0].start.ms
         // Even if the engine should ask for another account's.
         let shown = try bridge.occurrences(

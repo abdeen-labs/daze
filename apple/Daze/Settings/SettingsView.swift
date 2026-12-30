@@ -18,6 +18,8 @@ nonisolated enum SettingsDestination: Hashable, Sendable {
     /// Rejected Google sync changes awaiting user resolution.
     case problems
     case alerts
+    /// Rules that copy events from one calendar to another.
+    case mirroring
     /// Device sync settings.
     case sync
     case reminders
@@ -29,7 +31,7 @@ nonisolated enum SettingsDestination: Hashable, Sendable {
 
 /// Top-level settings sidebar tabs.
 nonisolated enum SettingsTab: Hashable, Sendable {
-    case general, appearance, calendars, accounts, alerts, sync, reminders
+    case general, appearance, calendars, accounts, alerts, mirroring, sync, reminders
     #if os(macOS)
         case menuBar
         case assistants
@@ -45,6 +47,7 @@ nonisolated enum SettingsTab: Hashable, Sendable {
         case .calendars: .calendars(id: nil)
         case .accounts: .accounts(id: nil)
         case .alerts: .alerts
+        case .mirroring: .mirroring
         case .sync: .sync
         case .reminders: .reminders
         #if os(macOS)
@@ -65,6 +68,7 @@ nonisolated extension SettingsDestination {
         case .calendars, .addCalendar: .calendars
         case .accounts, .problems: .accounts
         case .alerts: .alerts
+        case .mirroring: .mirroring
         case .sync: .sync
         case .reminders: .reminders
         #if os(macOS)
@@ -138,6 +142,8 @@ nonisolated extension SettingsDestination {
                 SettingsPage("Accounts") { AccountsSettingsView(commands: commands) }
             case .alerts:
                 SettingsPage("Alerts") { AlertSettingsView(commands: commands) }
+            case .mirroring:
+                SettingsPage("Mirroring") { MirroringSettingsView(commands: commands) }
             case .sync:
                 SettingsPage("Sync") { SyncSettingsView(commands: commands) }
             case .reminders:
@@ -160,6 +166,7 @@ nonisolated extension SettingsDestination {
                 row("Reminders", .done, .reminders)
                 row("Accounts", .person, .accounts, count: model.google.problems.count)
                 row("Alerts", .bell, .alerts)
+                row("Mirroring", .copy, .mirroring)
                 row("Sync", .devices, .sync, count: model.sync.state.attention.count)
                 row("Assistants", .robot, .assistants)
             }

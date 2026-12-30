@@ -54,7 +54,11 @@ fn read_event(row: &Row) -> Result<Event> {
     from_json(row, 1, "event", &id)
 }
 
-fn read_events(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<Vec<Event>> {
+pub(super) fn read_events(
+    conn: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Event>> {
     let mut statement = conn.prepare_cached(sql)?;
     let mut rows = statement.query(params)?;
     let mut events = Vec::new();

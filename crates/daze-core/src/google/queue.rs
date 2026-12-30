@@ -14,13 +14,13 @@ use super::event::{self, Palette, Reader, merge};
 use super::{GoogleProvider, SYNC_TOKEN};
 use crate::error::{DraftField, Error, Result};
 use crate::model::{
-    AccountId, Calendar, CalendarId, Changes, Event, EventId, EventStatus, OccurrenceKey,
+    AccountId, Calendar, CalendarId, Changes, Event, EventId, EventStatus, Mirror, OccurrenceKey,
     OverrideOf, RsvpStatus, SourceKind,
 };
 use crate::provider::stored::{plan_delete, plan_save};
 use crate::provider::{Located, SaveRequest, SaveTarget, WriteContext};
 use crate::recur::EditScope;
-use crate::store::{Batch, EditState, NewEdit, OutboxId, QueuedEdit};
+use crate::store::{Batch, EditState, MirrorNote, NewEdit, OutboxId, QueuedEdit};
 
 /// Marks an entry that isn't stored yet. Stored ones count from 1.
 const NEW: OutboxId = OutboxId(0);
@@ -277,6 +277,10 @@ impl Queue {
         };
         let Some(resource) = resource.filter(|resource| !gone(resource)) else {
             self.delete(calendar, id);
+            if crate::mirroring::mark_in(google_id).is_some() {
+                let spent = MirrorNote::Spent(calendar.clone(), google_id.to_string());
+                self.batch.mirrored.push(spent);
+            }
             return Ok(None);
         };
         let previous = google.store.event(&id)?;
@@ -332,8 +336,8 @@ fn occurrence_of(series: &Event, key: &OccurrenceKey, zone: &jiff::tz::TimeZone)
 }
 
 /// Turns rows that an edit changes into rows with Google's IDs, and into requests.
-struct Writer<'a> {
-    queue: Queue,
+pub(super) struct Writer<'a> {
+    pub queue: Queue,
     calendar: Calendar,
     zone: &'a jiff::tz::TimeZone,
     notify: bool,
@@ -343,10 +347,12 @@ struct Writer<'a> {
     series: HashMap<EventId, Event>,
     ids: HashMap<EventId, EventId>,
     key: Option<String>,
+    /// The mark of the copy being written, if it is one.
+    mirror: Option<Mirror>,
 }
 
 impl<'a> Writer<'a> {
-    fn new(
+    pub fn new(
         google: &GoogleProvider,
         calendar: &Calendar,
         context: &WriteContext<'a>,
@@ -373,6 +379,36 @@ impl<'a> Writer<'a> {
             before,
             ids: HashMap::new(),
             key: None,
+            mirror: None,
+        })
+    }
+
+    /// Goes on with another copy of a mirroring rule. `before` is what is stored of it.
+    pub fn next_copy(&mut self, mirror: Option<Mirror>, before: Option<Event>) {
+        self.mirror = mirror;
+        self.key = None;
+        self.series.clear();
+        self.ids.clear();
+        self.before = before.into_iter().collect();
+    }
+
+    pub fn write_copy(&mut self, copy: Event) -> Result<()> {
+        self.write(Changes {
+            upsert: vec![copy],
+            delete: Vec::new(),
+        })
+    }
+
+    /// Returns the copy's ID, which Google may not take again. `None` if Google never heard of it.
+    pub fn remove_copy(&mut self, copy: &Event) -> Option<String> {
+        let google_id = copy.remote_id.clone().unwrap_or_default();
+        let calendar = self.calendar.id.clone();
+        let is_known = self.delete_event(copy, &google_id);
+        self.queue.delete(&calendar, copy.id.clone());
+        is_known.then(|| {
+            let spent = MirrorNote::Spent(calendar, google_id.clone());
+            self.queue.batch.mirrored.push(spent);
+            google_id
         })
     }
 
@@ -410,6 +446,7 @@ impl<'a> Writer<'a> {
                 server: Some(resource.clone()),
                 notify: self.notify,
                 title: title.to_string(),
+                mirror: self.mirror.clone(),
             },
         );
     }
@@ -456,7 +493,9 @@ impl<'a> Writer<'a> {
             };
             let google_id = old.remote_id.clone().unwrap_or_default();
             match &old.override_of {
-                None => self.delete_event(&old, &google_id),
+                None => {
+                    self.delete_event(&old, &google_id);
+                }
                 Some(of) => self.reset_occurrence(&old, of, &google_id, shifted)?,
             }
             self.queue.delete(&self.calendar.id.clone(), id.clone());
@@ -492,7 +531,9 @@ impl<'a> Writer<'a> {
                 (body, old.etag.clone(), shifted)
             }
             None => {
-                let google_id = event::new_event_id();
+                // A copy's ID is worked out, so that every device gives it the same one.
+                let chosen = row.remote_id.clone().filter(|_| self.mirror.is_some());
+                let google_id = chosen.unwrap_or_else(event::new_event_id);
                 let reader = self.queue.reader(&self.calendar.id)?;
                 let body = edit::new_resource(&reader, &google_id, row, raw(row).as_ref())?;
                 let key = self.key(&google_id);
@@ -507,6 +548,7 @@ impl<'a> Writer<'a> {
                         server: None,
                         notify: self.notify,
                         title: row.title.clone(),
+                        mirror: self.mirror.clone(),
                     },
                 );
                 (body, None, false)
@@ -583,7 +625,8 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    fn delete_event(&mut self, old: &Event, google_id: &str) {
+    /// Returns whether Google can know the event.
+    fn delete_event(&mut self, old: &Event, google_id: &str) -> bool {
         let key = self.key(google_id);
         let (known, server) = self.queue.forget(&key, google_id);
         if known {
@@ -598,9 +641,11 @@ impl<'a> Writer<'a> {
                     server: server.or_else(|| raw(old)),
                     notify: self.notify,
                     title: old.title.clone(),
+                    mirror: self.mirror.clone(),
                 },
             );
         }
+        known
     }
 
     /// An occurrence that no longer differs from its series, or no longer exists.
@@ -737,6 +782,7 @@ impl<'a> Writer<'a> {
                     server: raw(&event),
                     notify: self.notify,
                     title: event.title.clone(),
+                    mirror: None,
                 },
             );
         }
@@ -912,6 +958,7 @@ fn calendar_edit(op: Op, title: String) -> Edit {
         server: None,
         notify: false,
         title,
+        mirror: None,
     }
 }
 
@@ -1181,6 +1228,7 @@ impl GoogleProvider {
                     server: None,
                     notify: true,
                     title,
+                    mirror: None,
                 },
             );
         }

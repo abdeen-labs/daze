@@ -83,6 +83,20 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 
 Offline edits queue in an outbox and are replayed in order once the device reconnects.
 
+## Mirroring
+
+A mirroring rule copies events one way from a source calendar to a destination calendar and keeps the copies up to date, so that time taken in one shows as busy in the other.
+
+- Any calendar can be a source. Local and writable Google calendars can be destinations. iCloud calendars cannot: EventKit has no reliable place for a mark and does not report when a sync has finished.
+- There is one rule per pair of calendars, and a rule's calendars cannot change. It covers the past 2 weeks and 1 to 52 weeks ahead (8 by default). Older copies stay as history.
+- Copies are titled "Busy" unless the rule says otherwise. Location and notes are optional. Guests, call links, attachments, and colors are never copied, and declined and canceled events are skipped.
+- Series are copied as series. Times are copied as wall-clock time plus a time zone.
+- Copies never alert, are never mirrored onward, cannot be edited in Daze, and are hidden while their source calendar is visible unless the user chooses to show them.
+- Every copy's ID is derived from the rule's random ID and sealed with an HMAC, so all devices make the same copy, nobody else can forge one, and it reveals nothing about the source.
+- A rule runs only if both calendars are present, permitted, and recently refreshed. Otherwise it waits and shows why, and deletes nothing.
+- Rules sync between devices as encrypted records. A rule from another device with an iCloud source waits until the user confirms the calendar on this device.
+- Turning a rule off leaves its copies. Deleting it either deletes them or keeps them as ordinary events.
+
 ## Video calls
 
 Daze finds the join link in an event's location, URL, or notes, names the service, and opens the call in the service's app when it is installed, otherwise in the browser. Google's own conference data takes precedence over links found in text. Links to boards, notes, and chat servers count only as an event's location or URL.

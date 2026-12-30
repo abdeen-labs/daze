@@ -100,6 +100,7 @@ nonisolated final class FakeAccount: StoreAccount {
         self.name = name
         self.isDelegated = isDelegated
         self.calendars = calendars
+        for calendar in calendars { calendar.accountName = name }
     }
 
     var eventCalendars: [any StoreCalendar] { calendars }
@@ -108,6 +109,7 @@ nonisolated final class FakeAccount: StoreAccount {
 nonisolated final class FakeCalendar: StoreCalendar {
     let id: String
     var name: String
+    var accountName = ""
     var hex = "#336699"
     var allowsChanges = true
     var isFixed = false

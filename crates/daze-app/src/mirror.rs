@@ -1,5 +1,8 @@
 //! Bidirectional mirroring between `daze-core` SQLite tables and `daze-sync` records.
 //!
+//! Not to be confused with `daze_core::mirroring`, which copies events between calendars. Its
+//! rules are among the rows mirrored here.
+//!
 //! # Outbound
 //!
 //! SQLite triggers record a dirty mark in the same transaction whenever a synced row changes
@@ -31,8 +34,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use daze_core::engine::{ChangeSet, Engine};
 use daze_core::google::event::{alerts_at_google, has_alerts_beyond_google};
+use daze_core::mirroring::is_certain_source;
 use daze_core::model::{
-    Calendar, CalendarId, Capabilities, Event, EventAlerts, EventId, RuleId, SourceKind,
+    Calendar, CalendarId, Capabilities, Event, EventAlerts, EventId, MirroredCalendar,
+    MirroringRule, MirroringRuleId, RuleId, SourceKind,
 };
 use daze_core::provider::ICloudProvider;
 use daze_core::store::{
@@ -40,7 +45,7 @@ use daze_core::store::{
 };
 use daze_sync::kinds::{
     AlertSettings, AppPreferences, CalendarPreferences, EventAlertsRecord, LiveEventAlerts,
-    LocalCalendar, LocalEvent, RuleRecord, SyncRecord,
+    LocalCalendar, LocalEvent, MirroringRuleRecord, RuleRecord, SyncRecord,
 };
 use daze_sync::{Error, RecordChange, Result, merge_fields, records};
 
@@ -175,6 +180,7 @@ impl<'a> Mirror<'a> {
             match mark.kind {
                 MarkKind::Calendar => self.calendar_changed(&mark.key)?,
                 MarkKind::Rule => self.rule_changed(&mark.key)?,
+                MarkKind::MirroringRule => self.mirroring_rule_changed(&mark.key)?,
                 MarkKind::AlertDefaults => self.defaults_changed()?,
                 MarkKind::Setting => self.setting_changed(&mark.key)?,
                 MarkKind::LiveAlerts => self.live_alerts_changed(&mark.key)?,
@@ -230,6 +236,7 @@ impl<'a> Mirror<'a> {
         for (old, new) in &moved {
             self.rename_key(old, new)?;
         }
+        self.rename_mirroring_sources()?;
         for key in &arrived {
             // Upload custom iCloud settings accumulated while the key was ambiguous if no
             // remote preference record exists yet.
@@ -252,6 +259,7 @@ impl<'a> Mirror<'a> {
                 self.apply_rule(rule)?;
             }
         }
+        self.apply_mirroring_rules_with(|key| arrived.contains(key))?;
         if let Some(preferences) = self.get::<AppPreferences>(AppPreferences::KEY)?
             && let Some(key) = preferences.default_calendar
             && arrived.contains(&key)
@@ -377,6 +385,82 @@ impl<'a> Mirror<'a> {
             names.dedup();
         }
         self.put(&record)
+    }
+
+    fn mirroring_rule_changed(&self, id: &str) -> Result<()> {
+        let rules = self.tx.mirroring_rules()?;
+        match rules.into_iter().find(|rule| rule.id.as_str() == id) {
+            Some(rule) => self.put_mirroring_rule(rule),
+            None => self.delete::<MirroringRuleRecord>(id),
+        }
+    }
+
+    fn put_mirroring_rule(&self, rule: MirroringRule) -> Result<()> {
+        let stored = self.get::<MirroringRuleRecord>(rule.id.as_str())?;
+        let name = |id: &Option<CalendarId>| {
+            let calendar = id.as_ref().and_then(|id| self.keys.calendar(id));
+            calendar.map(|calendar| calendar.name.clone())
+        };
+        let key = |id: &Option<CalendarId>| id.as_ref().and_then(|id| self.keys.of(id).cloned());
+        let mut rule = rule;
+        // An iCloud calendar that the user hasn't confirmed only looks like the source, and what it
+        // is called says nothing about the rule.
+        if self.is_unconfirmed(&rule)? {
+            rule.source.id = None;
+            if let Some(stored) = &stored {
+                rule.source.name.clone_from(&stored.source_name);
+            }
+        }
+        let known = stored.map(|stored| (stored.source, stored.destination));
+        let (known_source, known_destination) = known.unzip();
+        // The calendars of a rule never change, so a missing one is still what the record says.
+        let source = key(&rule.source.id).or(known_source);
+        let destination = key(&rule.destination.id).or(known_destination);
+        let (Some(source), Some(destination)) = (source, destination) else {
+            log::warn!("a mirroring rule isn't shared: one of its calendars is gone");
+            return Ok(());
+        };
+        self.put(&MirroringRuleRecord {
+            id: rule.id,
+            name: rule.name,
+            enabled: rule.enabled,
+            source,
+            destination,
+            source_name: name(&rule.source.id).unwrap_or(rule.source.name),
+            destination_name: name(&rule.destination.id).unwrap_or(rule.destination.name),
+            options: rule.options,
+        })
+    }
+
+    /// Whether a rule's source is an iCloud calendar that was only found by its key.
+    fn is_unconfirmed(&self, rule: &MirroringRule) -> Result<bool> {
+        let source = rule.source.id.as_ref();
+        let source = source.and_then(|id| self.keys.calendar(id));
+        let Some(source) = source else {
+            return Ok(false);
+        };
+        let confirmed = self.tx.confirmed_mirroring_source(&rule.id)?;
+        Ok(!is_certain_source(source, confirmed.as_ref()))
+    }
+
+    /// Passes on the new key of an iCloud calendar that events are copied from. Only a device
+    /// where the user chose or confirmed it may, since any calendar can get any name.
+    fn rename_mirroring_sources(&self) -> Result<()> {
+        for rule in self.tx.mirroring_rules()? {
+            let Some(id) = &rule.source.id else { continue };
+            let is_live = self
+                .keys
+                .calendar(id)
+                .is_some_and(|calendar| calendar.source == SourceKind::ICloud);
+            if !is_live || self.is_unconfirmed(&rule)? {
+                continue;
+            }
+            let stored = self.get::<MirroringRuleRecord>(rule.id.as_str())?;
+            if stored.is_some_and(|stored| Some(&stored.source) != self.keys.of(id)) {
+                self.put_mirroring_rule(rule)?;
+            }
+        }
+        Ok(())
     }
 
     fn defaults_changed(&self) -> Result<()> {
@@ -540,6 +624,9 @@ impl<'a> Mirror<'a> {
         for rule in self.tx.alert_rules()? {
             self.put_rule(rule)?;
         }
+        for rule in self.tx.mirroring_rules()? {
+            self.put_mirroring_rule(rule)?;
+        }
         for (uid, alerts) in self.tx.live_alerts()? {
             self.put_live_alerts(&uid, alerts)?;
         }
@@ -593,6 +680,17 @@ impl<'a> Mirror<'a> {
                 None => {
                     self.tx.delete_alert_rule(&RuleId(key.to_owned()))?;
                     self.changes = self.changes | ChangeSet::ALERTS;
+                    Ok(())
+                }
+            },
+            MirroringRuleRecord::KIND => match change.decode::<MirroringRuleRecord>()? {
+                Some(rule) if rule.id.as_str() == key => self.apply_mirroring_rule(rule),
+                Some(_) => Err(Error::Damaged),
+                // The device where it was deleted takes care of its copies.
+                None => {
+                    let id = MirroringRuleId(key.to_owned());
+                    self.tx.delete_mirroring_rule(&id)?;
+                    self.changes = self.changes | MIRRORING;
                     Ok(())
                 }
             },
@@ -653,6 +751,52 @@ impl<'a> Mirror<'a> {
         Ok(())
     }
 
+    /// An end of the rule that isn't on this device has no ID, and the record keeps its key.
+    fn apply_mirroring_rule(&mut self, record: MirroringRuleRecord) -> Result<()> {
+        let rules = self.tx.mirroring_rules()?;
+        let present = rules.into_iter().find(|rule| rule.id == record.id);
+        // What the user confirmed here stays, whichever calendar has that key by now.
+        let confirmed = self.tx.confirmed_mirroring_source(&record.id)?;
+        let source = confirmed
+            .filter(|id| self.keys.calendar(id).is_some())
+            .or_else(|| self.keys.only(&record.source).map(|one| one.id.clone()));
+        // Of several calendars with this key, the rule may already know which.
+        let source = source.or_else(|| {
+            let id = present.and_then(|rule| rule.source.id)?;
+            (self.keys.of(&id) == Some(&record.source)).then_some(id)
+        });
+        let destination = self.keys.only(&record.destination);
+        // Events are only ever written to a calendar that nobody else can pass off as another.
+        let destination = destination.filter(|one| keys::has_identity(one));
+        let rule = MirroringRule {
+            id: record.id,
+            name: record.name,
+            enabled: record.enabled,
+            destination: MirroredCalendar {
+                id: destination.map(|one| one.id.clone()),
+                name: record.destination_name,
+            },
+            source: MirroredCalendar {
+                id: source,
+                name: record.source_name,
+            },
+            options: record.options,
+        };
+        self.tx.upsert_mirroring_rule(&rule)?;
+        self.changes = self.changes | MIRRORING;
+        Ok(())
+    }
+
+    /// Applies the rules that use a calendar whose key `is_new`.
+    fn apply_mirroring_rules_with(&mut self, is_new: impl Fn(&str) -> bool) -> Result<()> {
+        for rule in records::list::<MirroringRuleRecord>(&self.state)? {
+            if is_new(&rule.source) || is_new(&rule.destination) {
+                self.apply_mirroring_rule(rule)?;
+            }
+        }
+        Ok(())
+    }
+
     fn apply_calendar(&mut self, key: &str, record: Option<LocalCalendar>) -> Result<()> {
         let id = CalendarId(key.to_owned());
         let present = self.keys.calendar(&id).cloned();
@@ -704,6 +848,7 @@ impl<'a> Mirror<'a> {
                     self.apply_rule(rule)?;
                 }
             }
+            self.apply_mirroring_rules_with(|name| name == key)?;
             let preferences = self.get::<AppPreferences>(AppPreferences::KEY)?;
             if preferences.is_some_and(|all| all.default_calendar.as_deref() == Some(key)) {
                 self.apply_default_calendar(Some(key))?;
@@ -846,4 +991,10 @@ const EVERYTHING: ChangeSet = ChangeSet {
     alerts: true,
     settings: true,
     reminders: false,
+};
+
+/// Which events are copies, which are hidden and never alert, depends on the rules.
+const MIRRORING: ChangeSet = ChangeSet {
+    settings: true,
+    ..ChangeSet::EVENTS
 };

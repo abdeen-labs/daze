@@ -170,13 +170,15 @@ impl Engine {
         let to = to.min(later(from, MAX_HORIZON));
         let calendars = core.calendars()?;
         let settings = core.planning_with(id_key.to_vec())?;
+        let copies = core.copies(&calendars)?;
         let mut alerts: Vec<DueAlert> = Vec::new();
         let window = Window::new(earlier(from, INSTANT_EVENT), later(to, ALERT_REACH));
         let unread = core.each_occurrence(
             &calendars,
             window,
             &mut |calendar, occurrence, event, series| {
-                if ends_at(occurrence) <= from {
+                // A copy never alerts, whatever the rules say: its source does that.
+                if ends_at(occurrence) <= from || copies.is_copy(event, series) {
                     return;
                 }
                 let event = with_series_alerts(event, series);

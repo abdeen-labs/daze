@@ -249,9 +249,51 @@ pub struct FieldChoice {
 same_cases! {
     m::AccessRole => AccessRoleView { FreeBusy, Reader, WriterWithoutPrivate, Writer, Owner }
     m::AutoDecline => AutoDeclineView { Nothing, AllConflicts, NewConflicts }
-    Field => FieldView {
-        Title, Time, Location, Notes, Link, Guests, Reply, Alerts, Meeting, Availability,
-        Visibility, Color, Attachments, Details, Status,
+}
+
+impl From<Field> for FieldView {
+    fn from(field: Field) -> Self {
+        match field {
+            Field::Title => Self::Title,
+            Field::Time => Self::Time,
+            Field::Location => Self::Location,
+            Field::Notes => Self::Notes,
+            Field::Link => Self::Link,
+            Field::Guests => Self::Guests,
+            Field::Reply => Self::Reply,
+            Field::Alerts => Self::Alerts,
+            Field::Meeting => Self::Meeting,
+            Field::Availability => Self::Availability,
+            Field::Visibility => Self::Visibility,
+            Field::Color => Self::Color,
+            Field::Attachments => Self::Attachments,
+            Field::Details => Self::Details,
+            // Only copies made by a mirroring rule have a mark to change, and their edits never
+            // become problems.
+            Field::Status | Field::Mirror => Self::Status,
+        }
+    }
+}
+
+impl From<FieldView> for Field {
+    fn from(field: FieldView) -> Self {
+        match field {
+            FieldView::Title => Self::Title,
+            FieldView::Time => Self::Time,
+            FieldView::Location => Self::Location,
+            FieldView::Notes => Self::Notes,
+            FieldView::Link => Self::Link,
+            FieldView::Guests => Self::Guests,
+            FieldView::Reply => Self::Reply,
+            FieldView::Alerts => Self::Alerts,
+            FieldView::Meeting => Self::Meeting,
+            FieldView::Availability => Self::Availability,
+            FieldView::Visibility => Self::Visibility,
+            FieldView::Color => Self::Color,
+            FieldView::Attachments => Self::Attachments,
+            FieldView::Details => Self::Details,
+            FieldView::Status => Self::Status,
+        }
     }
 }
 

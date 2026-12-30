@@ -16,8 +16,8 @@ use crate::calls::detect_conference;
 use crate::error::{DraftField, Error, Result};
 use crate::model::{
     AlertSpec, Attachment, Attendee, AutoDecline, Availability, Calendar, Conference, Event,
-    EventAlerts, EventId, EventStatus, EventTime, EventType, OccurrenceKey, OverrideOf, Person,
-    Recurrence, RsvpStatus, TypeDetails, Visibility, WorkPlace, Zone, to_civil, to_instant,
+    EventAlerts, EventId, EventStatus, EventTime, EventType, Mirror, OccurrenceKey, OverrideOf,
+    Person, Recurrence, RsvpStatus, TypeDetails, Visibility, WorkPlace, Zone, to_civil, to_instant,
 };
 
 /// "The maximum number of override reminders is 5", by email included.
@@ -69,6 +69,19 @@ pub fn new_event_id() -> String {
         bits >>= 5;
     }
     id
+}
+
+/// The private extended property that holds a copy's mark. "Properties that are private to the
+/// copy of the event that appears on this calendar."
+const MIRROR: &str = "dazeMirror";
+
+pub fn read_mirror(resource: &Value) -> Option<Mirror> {
+    let value = resource["extendedProperties"]["private"][MIRROR].as_str()?;
+    let (rule, source) = value.split_once('.')?;
+    Some(Mirror {
+        rule: rule.to_string(),
+        source: source.to_string(),
+    })
 }
 
 /// The occurrence that `originalStartTime` names.
@@ -784,6 +797,9 @@ impl Reader<'_> {
             event.time.is_all_day(),
             previous.zip(old_raw.as_ref()),
         );
+        // An event that the user duplicated has the mark too, but an ID of its own.
+        event.mirror = read_mirror(resource)
+            .filter(|mark| crate::mirroring::mark_in(&event.uid).as_ref() == Some(mark));
         event.created_at = timestamp(&resource["created"]);
         event.updated_at = timestamp(&resource["updated"]);
         event.raw = Some(resource.to_string());
@@ -897,6 +913,11 @@ pub mod write {
 
     pub fn details(details: Option<&TypeDetails>) -> Value {
         details.map_or_else(|| json!({}), write_details)
+    }
+
+    pub fn mirror(mirror: Option<&Mirror>) -> Value {
+        let value = mirror.map(|mirror| format!("{}.{}", mirror.rule, mirror.source));
+        json!({ "extendedProperties": { "private": { MIRROR: value } } })
     }
 
     pub fn event_type(kind: EventType) -> Value {

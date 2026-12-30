@@ -21,18 +21,25 @@ pub struct ChosenOccurrences {
 
 impl Engine {
     /// Every occurrence in these calendars that overlaps the window, also in calendars that
-    /// aren't shown. A calendar that isn't there is skipped.
+    /// aren't shown. A calendar that isn't there is skipped, and so is a mirrored copy of an
+    /// event in another of these calendars, unless the user has copies shown.
     pub fn occurrences_in(
         &self,
         calendars: &[CalendarId],
         window: Window,
     ) -> Result<ChosenOccurrences> {
         let calendars = self.core.chosen(calendars)?;
+        let copies = self.core.copies(&calendars)?;
         let mut items = Vec::new();
         let unread = self.core.each_occurrence(
             &calendars,
             window,
-            &mut |calendar, occurrence, event, _| items.push(item(calendar, occurrence, event)),
+            &mut |calendar, occurrence, event, series| {
+                if !copies.is_hidden(event, series) {
+                    let is_copy = copies.is_copy(event, series);
+                    items.push(item(calendar, occurrence, event, is_copy));
+                }
+            },
         )?;
         Ok(ChosenOccurrences { items, unread })
     }

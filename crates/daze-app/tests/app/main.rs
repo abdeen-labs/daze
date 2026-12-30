@@ -12,5 +12,6 @@ mod common;
 mod google;
 mod icloud;
 mod membership;
+mod mirroring;
 mod privacy;
 mod records;

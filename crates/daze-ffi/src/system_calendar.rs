@@ -69,6 +69,8 @@ pub struct SystemCalendar {
     /// `calendarIdentifier`.
     pub id: String,
     pub title: String,
+    /// The title of its `source`.
+    pub account: String,
     /// `#RRGGBB`.
     pub color: String,
     /// `allowsContentModifications`.
@@ -364,7 +366,7 @@ macro_rules! same_fields {
 
 same_fields! {
     SystemCalendar => core::SystemCalendar {
-        id, title, color, allows_changes, is_immutable, is_subscribed, supports_availability,
+        id, title, account, color, allows_changes, is_immutable, is_subscribed, supports_availability,
     }
     SystemPerson => core::SystemPerson { name, url }
     SystemAttendee => core::SystemAttendee {

@@ -21,7 +21,7 @@ use super::{GoogleProvider, SYNC_TOKEN, lock};
 use crate::error::{Error, Result};
 use crate::model::{AccessRole, AccountId, Calendar, CalendarId, Event, EventId};
 use crate::provider::Refreshed;
-use crate::store::{EditState, OutboxId};
+use crate::store::{EditState, MirrorNote, OutboxId};
 
 /// "The maximum number of events returned on one result page … can never be larger than 2500."
 const EVENTS_PER_PAGE: &str = "2500";
@@ -169,6 +169,10 @@ impl GoogleProvider {
             if matches!(entry.edit.op, Op::RemoveCalendar) {
                 return self.bring_back(queue, id, error);
             }
+            if let Some(mark) = entry.edit.mirror.clone() {
+                log::warn!("a mirrored event was refused: {}", error.sentence());
+                return self.give_up_copy(queue, id, mark, error);
+            }
             entry.row.state = EditState::Failed;
         } else {
             // Google didn't look at it, so it wasn't an attempt.
@@ -238,6 +242,14 @@ impl GoogleProvider {
                     .await;
                 match inserted {
                     Ok(resource) => Ok(Sent::Done(resource)),
+                    // Another device made the same copy, or an event with this ID was deleted.
+                    Err(ApiError::Duplicate) if edit.mirror.is_some() => {
+                        match self.fetch(account, at, id).await {
+                            Ok(resource) => Ok(Sent::Newer(resource)),
+                            Err(ApiError::Missing) => Ok(Sent::Newer(cancelled(id))),
+                            Err(error) => Err(error),
+                        }
+                    }
                     // The ID is random and was stored first, so this is the same event,
                     // from an attempt whose answer was lost.
                     Err(ApiError::Duplicate) => self.fetch(account, at, id).await.map(Sent::Done),
@@ -405,6 +417,12 @@ impl GoogleProvider {
             Sent::Done(server) => (server, true),
             Sent::Newer(server) => (server, false),
         };
+        if let (Op::Insert { .. }, Some(mark), false) =
+            (&entry.edit.op, &entry.edit.mirror, is_done)
+        {
+            let note = MirrorNote::Adopted(mark.clone());
+            queue.batch.mirrored.push(note);
+        }
         let mut chain = queue.take_chain(&key, &google_id);
         if is_done {
             chain.entries.retain(|one| one.row.id != id);

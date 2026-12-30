@@ -97,6 +97,10 @@ id_type!(
     RuleId
 );
 id_type!(
+    /// A mirroring rule.
+    MirroringRuleId
+);
+id_type!(
     /// A connected account, such as one Google login.
     AccountId
 );

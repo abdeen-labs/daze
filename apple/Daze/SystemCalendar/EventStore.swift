@@ -38,6 +38,7 @@ nonisolated protocol StoreAccount: AnyObject {
 nonisolated protocol StoreCalendar: AnyObject {
     var id: String { get }
     var name: String { get set }
+    var accountName: String { get }
     /// `#RRGGBB`.
     var hex: String { get set }
     var allowsChanges: Bool { get }

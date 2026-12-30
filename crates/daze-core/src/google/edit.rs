@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 
 use super::event::{self, Reader, merge, write};
 use crate::error::{Error, Result};
-use crate::model::{CalendarId, Event, EventStatus, EventTime, EventType, Visibility};
+use crate::model::{CalendarId, Event, EventStatus, EventTime, EventType, Mirror, Visibility};
 use crate::store::{EditState, QueuedEdit};
 
 /// Individually mergeable event field.
@@ -45,10 +45,12 @@ pub enum Field {
     Attachments,
     Details,
     Status,
+    /// What marks a copy that a mirroring rule made.
+    Mirror,
 }
 
 impl Field {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Title,
         Self::Time,
         Self::Location,
@@ -64,6 +66,7 @@ impl Field {
         Self::Attachments,
         Self::Details,
         Self::Status,
+        Self::Mirror,
     ];
 }
 
@@ -120,6 +123,10 @@ pub struct Edit {
     pub notify: bool,
     /// What the event is called, to tell the user which one has a problem.
     pub title: String,
+    /// Set for a copy that a mirroring rule made. The rule settles what goes wrong with it, so
+    /// the user is never asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<Mirror>,
 }
 
 impl Edit {
@@ -261,6 +268,7 @@ pub fn canonical(field: Field, resource: &Value, reader: &Reader<'_>) -> Value {
             Some("tentative") => EventStatus::Tentative,
             _ => EventStatus::Confirmed,
         }),
+        Field::Mirror => json!(event::read_mirror(resource)),
     }
 }
 
@@ -387,6 +395,9 @@ pub fn changes(
             EventStatus::Cancelled => "cancelled",
         };
         add(Field::Status, json!({ "status": status }));
+    }
+    if before.mirror != after.mirror {
+        add(Field::Mirror, write::mirror(after.mirror.as_ref()));
     }
     Ok(changes)
 }
@@ -690,7 +701,7 @@ impl Chain {
                     if gone && is_first {
                         // Only a reply, or a deletion of its own, is pointless now.
                         let matters = changes.keys().any(|field| *field != Field::Reply);
-                        finished = cancels || !matters;
+                        finished = cancels || !matters || edit.mirror.is_some();
                         *gone_now = Some(server.clone());
                     } else if is_first {
                         *gone_now = None;
@@ -698,6 +709,13 @@ impl Chain {
                             settle(*field, change, canonical(*field, &expected, reader))
                         });
                         finished = changes.is_empty();
+                        if edit.mirror.is_some() {
+                            for change in changes.values_mut() {
+                                if let Some(theirs) = change.theirs.take() {
+                                    change.base = theirs;
+                                }
+                            }
+                        }
                     }
                     let clash = gone_now.is_some()
                         || changes.values().any(|change| change.theirs.is_some());

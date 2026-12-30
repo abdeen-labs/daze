@@ -66,6 +66,9 @@ impl Core {
         if changes.calendars || changes.events || changes.alerts {
             self.try_note_alerts();
         }
+        if changes.calendars || changes.events {
+            self.mirroring.wake();
+        }
         self.notifier.notify(changes);
     }
 
@@ -94,6 +97,7 @@ impl Core {
         let zone = self.device().name;
         // Without the ID key: it can be out of reach, and will be replaced one day.
         let settings = self.planning_with(Vec::new())?;
+        let copies = self.copies(&calendars)?;
         let mut expected: HashMap<CalendarId, HashSet<(String, Timestamp)>> = calendars
             .iter()
             .map(|calendar| (calendar.id.clone(), HashSet::new()))
@@ -106,7 +110,7 @@ impl Core {
             &calendars,
             window,
             &mut |calendar, occurrence, event, series| {
-                if alerts::ends_at(occurrence) <= now {
+                if alerts::ends_at(occurrence) <= now || copies.is_copy(event, series) {
                     return;
                 }
                 let event = with_series_alerts(event, series);

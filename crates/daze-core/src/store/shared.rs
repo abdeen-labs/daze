@@ -2,7 +2,7 @@
 //! rows changed, and those rows themselves, all within one transaction.
 //!
 //! The database doesn't know what sync does. It only makes sure that a change and the note
-//! about it are stored together, with triggers (migrations 5 and 6), so that no part of the engine has
+//! about it are stored together, with triggers (migrations 5 to 7), so that no part of the engine has
 //! to think of it.
 
 use std::collections::HashMap;
@@ -13,10 +13,13 @@ use serde::de::DeserializeOwned;
 
 use super::{
     AlertState, LiveAlerts, OneOffAlert, Store, alerts, calendars, damaged, events, live_alerts,
-    settings, to_json,
+    mirroring, settings, to_json,
 };
 use crate::error::{Error, Result};
-use crate::model::{AlertDefaults, AlertRule, Calendar, CalendarId, Event, EventId, RuleId};
+use crate::model::{
+    AlertDefaults, AlertRule, Calendar, CalendarId, Event, EventId, MirroringRule, MirroringRuleId,
+    RuleId,
+};
 
 /// What a [`Mark`] is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +33,7 @@ pub enum MarkKind {
     LiveAlerts,
     /// One of the settings that sync. The key is its name, such as [`super::DEFAULT_CALENDAR`].
     Setting,
+    MirroringRule,
 }
 
 impl MarkKind {
@@ -41,6 +45,7 @@ impl MarkKind {
             "event" => Self::Event,
             "live_alerts" => Self::LiveAlerts,
             "setting" => Self::Setting,
+            "mirroring_rule" => Self::MirroringRule,
             _ => return None,
         })
     }
@@ -176,6 +181,23 @@ impl StoreTransaction<'_> {
 
     pub fn delete_alert_rule(&self, id: &RuleId) -> Result<bool> {
         alerts::delete_rule(self.conn(), id)
+    }
+
+    pub fn mirroring_rules(&self) -> Result<Vec<MirroringRule>> {
+        mirroring::rules(self.conn())
+    }
+
+    pub fn upsert_mirroring_rule(&self, rule: &MirroringRule) -> Result<()> {
+        mirroring::upsert_rule(self.conn(), rule)
+    }
+
+    pub fn delete_mirroring_rule(&self, id: &MirroringRuleId) -> Result<bool> {
+        mirroring::delete_rule(self.conn(), id)
+    }
+
+    /// The source calendar that the user chose or confirmed for a rule on this device.
+    pub fn confirmed_mirroring_source(&self, rule: &MirroringRuleId) -> Result<Option<CalendarId>> {
+        mirroring::confirmed_source(self.conn(), &crate::mirroring::rule_tag(rule))
     }
 
     pub fn alert_defaults(&self) -> Result<AlertDefaults> {

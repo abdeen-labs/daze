@@ -86,7 +86,9 @@ impl App {
             }),
             None => None,
         };
-        Self::with_parts(Arc::new(engine), sync)
+        let app = Self::with_parts(Arc::new(engine), sync)?;
+        app.engine.start_mirroring()?;
+        Ok(app)
     }
 
     pub fn with_parts(engine: Arc<Engine>, sync: Option<SyncParts>) -> Result<Self> {

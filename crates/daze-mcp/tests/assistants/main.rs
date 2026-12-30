@@ -12,6 +12,7 @@ mod editing;
 mod free_time;
 mod helper;
 mod limits;
+mod mirrored;
 mod reading;
 mod reminders;
 

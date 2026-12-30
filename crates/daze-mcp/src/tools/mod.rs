@@ -192,8 +192,8 @@ impl<'a> Reach<'a> {
             .collect()
     }
 
-    /// Whether an occurrence is worth telling an assistant about. The place to leave out copies
-    /// of events that are in another calendar too.
+    /// Whether an occurrence is in a calendar that assistants may see. The engine has already
+    /// left out mirrored copies whose original is in one of the calendars that were read.
     fn includes(&self, item: &OccurrenceItem) -> bool {
         self.calendars.iter().any(|one| one.id == item.calendar_id)
     }

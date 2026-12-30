@@ -60,6 +60,7 @@ impl Engine {
             return Ok(Vec::new());
         }
         let core = &self.core;
+        let copies = core.copies(calendars)?;
 
         // Cache per-event match results so shared series text is evaluated once.
         let mut checked: HashMap<EventId, bool> = HashMap::new();
@@ -80,9 +81,10 @@ impl Engine {
             window_around(now, &core.device().zone),
             Some(&|text| query.matches_text(text)),
             &mut |calendar, occurrence, event, series| {
-                if !matches(event) {
+                if copies.is_hidden(event, series) || !matches(event) {
                     return;
                 }
+                let is_copy = copies.is_copy(event, series);
                 let group = match &occurrence.series_id {
                     Some(series_id) if occurrence.is_override => {
                         // iCloud returns the override's own text on its parent series record, so
@@ -90,7 +92,7 @@ impl Engine {
                         let series_matches = calendar.source != SourceKind::ICloud
                             && series.is_some_and(&mut matches);
                         if !series_matches {
-                            changed.push(item(calendar, occurrence, event));
+                            changed.push(item(calendar, occurrence, event, is_copy));
                             return;
                         }
                         series_id
@@ -99,7 +101,7 @@ impl Engine {
                 };
                 let place = place(occurrence.start, occurrence.end, now);
                 if best.get(group).is_none_or(|old| place < place_of(old, now)) {
-                    best.insert(group.clone(), item(calendar, occurrence, event));
+                    best.insert(group.clone(), item(calendar, occurrence, event, is_copy));
                 }
             },
         )?;

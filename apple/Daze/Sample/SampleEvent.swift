@@ -34,6 +34,8 @@
         var attachments: [AttachmentView] = []
         var replyComment: String?
         var isMeetingPending = false
+        /// The calendar that a mirrored copy comes from.
+        var mirroredFrom: String?
 
         init(_ calendarID: String, _ title: String) {
             self.calendarID = calendarID
@@ -171,7 +173,8 @@
         }
 
         func event(_ id: String) throws -> SampleEvent {
-            guard let event = events.first(where: { $0.id == id }) else {
+            let known = events.first { $0.id == id } ?? mirroredEvents.first { $0.id == id }
+            guard let event = known else {
                 throw DazeError.NotFound(message: id)
             }
             return event
@@ -234,13 +237,13 @@
                 isOverride: event.seriesID != nil, status: event.status, isFree: event.isFree,
                 rsvp: event.rsvp, hasGuests: !event.attendees.isEmpty,
                 hasConference: event.conference != nil, hasNotes: event.notes != nil,
-                canEdit: calendar.capabilities.editEvents)
+                canEdit: calendar.capabilities.editEvents && event.mirroredFrom == nil)
         }
 
         func occurrences(in range: Range<Int64>, withHidden: Bool = false) -> [OccurrenceView] {
             let visible = Set(calendars.filter { withHidden || $0.visible }.map(\.id))
             let last = context.day(atMs: range.upperBound)
-            return events.filter { visible.contains($0.calendarID) }
+            return shownEvents.filter { visible.contains($0.calendarID) }
                 .flatMap { event in
                     event.startDays(through: last).compactMap { occurrence(event, on: $0) }
                 }
@@ -265,12 +268,12 @@
                 organizer: event.attendees.first(where: \.isOrganizer), attendees: event.attendees,
                 conference: event.conference, attachments: event.attachments, isRecurring: occurrence.isRecurring,
                 isOverride: occurrence.isOverride, canEdit: occurrence.canEdit,
-                seriesStart: seriesStart(event))
+                seriesStart: seriesStart(event), mirroredFrom: event.mirroredFrom)
         }
 
         /// When the series an event belongs to begins.
         func seriesStart(_ event: SampleEvent) -> SeriesStartView? {
-            let series = event.seriesID.flatMap { id in events.first { $0.id == id } } ?? event
+            let series = event.seriesID.flatMap { try? self.event($0) } ?? event
             guard series.repeats != .none else { return nil }
             return switch series.time(on: series.start, in: context) {
             case .allDay(let first, _): .allDay(date: first)

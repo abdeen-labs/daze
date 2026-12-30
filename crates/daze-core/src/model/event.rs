@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::alert::EventAlerts;
 use super::ids::{CalendarId, EventId};
+use super::mirroring::Mirror;
 use super::time::{EventTime, OccurrenceKey};
 
 /// One stored event. It is one of three things:
@@ -55,6 +56,11 @@ pub struct Event {
 
     pub alerts: EventAlerts,
 
+    /// Set on a copy that a mirroring rule made. This is a claim that anyone can make, except
+    /// that such an event is never copied again; see [`crate::mirroring`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<Mirror>,
+
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 
@@ -92,6 +98,7 @@ impl Event {
             conference: None,
             attachments: Vec::new(),
             alerts: EventAlerts::Inherit,
+            mirror: None,
             created_at: None,
             updated_at: None,
             raw: None,

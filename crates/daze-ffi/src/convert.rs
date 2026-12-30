@@ -433,6 +433,7 @@ impl From<core::EventDetail> for EventDetail {
             attachments: each(event.attachments),
             series_start: detail.series_start.map(Into::into),
             is_override: detail.is_override,
+            mirrored_from: detail.mirrored_from,
             can_edit: detail.can_edit,
         }
     }

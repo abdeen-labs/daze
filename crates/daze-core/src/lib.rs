@@ -7,6 +7,7 @@ pub mod error;
 pub mod google;
 pub mod ics;
 pub mod link;
+pub mod mirroring;
 pub mod model;
 pub mod platform;
 pub mod provider;

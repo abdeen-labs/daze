@@ -27,6 +27,7 @@ pub fn system_calendar(id: &str, title: &str) -> SystemCalendar {
     SystemCalendar {
         id: id.to_string(),
         title: title.to_string(),
+        account: "iCloud".to_string(),
         color: "#336699".to_string(),
         allows_changes: true,
         is_immutable: false,

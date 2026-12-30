@@ -63,6 +63,7 @@ impl SystemCalendarStore for System {
         Ok(Some(vec![SystemCalendar {
             id: "home".to_string(),
             title: "Home".to_string(),
+            account: "iCloud".to_string(),
             color: "#112233".to_string(),
             allows_changes: true,
             is_immutable: false,

@@ -17,6 +17,10 @@ pub const DEFAULT_EVENT_MINUTES: &str = "default_event_minutes";
 /// the system has for it here. It comes before [`DEFAULT_CALENDAR`] and never syncs.
 pub const DEFAULT_CALENDAR_HERE: &str = "default_calendar_here";
 
+/// Whether copies made by a mirroring rule are shown while their source calendar is. It never
+/// syncs.
+pub const SHOW_MIRRORED_COPIES: &str = "show_mirrored_copies";
+
 fn read_value<T: DeserializeOwned>(
     conn: &Connection,
     sql: &str,

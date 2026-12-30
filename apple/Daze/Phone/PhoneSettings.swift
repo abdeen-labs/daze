@@ -30,6 +30,7 @@
                                 "Accounts", .person, .accounts(id: nil),
                                 count: model.google.problems.count)
                             link("Alerts", .bell, .alerts)
+                            link("Mirroring", .copy, .mirroring)
                             link(
                                 "Sync", .devices, .sync, count: model.sync.state.attention.count)
                         }
@@ -72,8 +73,8 @@
         /// sheet instead.
         var phonePath: [SettingsDestination] {
             switch self {
-            case .general, .appearance, .alerts, .sync, .reminders, .calendars(id: nil),
-                .accounts(id: nil):
+            case .general, .appearance, .alerts, .mirroring, .sync, .reminders,
+                .calendars(id: nil), .accounts(id: nil):
                 [self]
             case .calendars: [.calendars(id: nil), self]
             case .accounts, .problems: [.accounts(id: nil), self]
@@ -201,6 +202,9 @@
             case .alerts:
                 AlertSettingsView(commands: commands)
                     .settingsTitle("Alerts")
+            case .mirroring:
+                MirroringSettingsView(commands: commands)
+                    .settingsTitle("Mirroring")
             case .sync:
                 SyncSettingsView(commands: commands)
                     .settingsTitle("Sync")

@@ -51,6 +51,9 @@ struct DetailRows: View {
             if let calendar {
                 DetailRow("Calendar", icon: .calendar) { Text(calendar.name) }
             }
+            if let source = detail.mirroredFrom {
+                DetailRow("Mirrored", icon: .copy) { Text("Mirrored from \(source)") }
+            }
             if !status.isEmpty {
                 DetailRow("Status", icon: .info) {
                     Text(status.formatted(.list(type: .and, width: .narrow)))

@@ -182,6 +182,8 @@ pub struct EventDetail {
     pub effective_alerts: Vec<AlertSpec>,
     pub is_override: bool,
     pub can_edit: bool,
+    /// The calendar it was copied from, if this device knows the rule.
+    pub mirrored_from: Option<String>,
 }
 
 /// What the event editor edits and saves.

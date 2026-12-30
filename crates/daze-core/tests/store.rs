@@ -1362,6 +1362,8 @@ fn settings_made_before_they_synced_are_noted_on_a_device_that_syncs() {
     database.sql(
         "DROP TRIGGER sync_setting_set; DROP TRIGGER sync_setting_changed;
          DROP TRIGGER sync_setting_deleted;
+         DROP TABLE mirroring_rules; DROP TABLE mirroring_copies; DROP TABLE mirroring_spent;
+         DROP TABLE mirroring_ended; DROP TABLE mirroring_confirmed;
          DELETE FROM sync_marks; INSERT INTO sync_marks VALUES ('rule', 'r1', 1);
          PRAGMA user_version = 5;",
     );

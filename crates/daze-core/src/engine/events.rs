@@ -31,11 +31,18 @@ impl Engine {
     pub fn occurrences(&self, window: Window) -> Result<Vec<OccurrenceItem>> {
         let mut calendars = self.core.calendars()?;
         calendars.retain(|calendar| calendar.visible);
+        let copies = self.core.copies(&calendars)?;
         let mut items = Vec::new();
-        self.core
-            .each_occurrence(&calendars, window, &mut |calendar, occurrence, event, _| {
-                items.push(item(calendar, occurrence, event));
-            })?;
+        self.core.each_occurrence(
+            &calendars,
+            window,
+            &mut |calendar, occurrence, event, series| {
+                if !copies.is_hidden(event, series) {
+                    let is_copy = copies.is_copy(event, series);
+                    items.push(item(calendar, occurrence, event, is_copy));
+                }
+            },
+        )?;
         // All-day events first and longer ones before shorter, then by ID so that events at
         // the same time never trade places between two queries.
         items.sort_by(|a, b| {
@@ -50,7 +57,12 @@ impl Engine {
         let located = core.locate_moved(event_id, key)?;
         let calendar = core.calendar(&located.event.calendar_id)?;
         let content = with_series_alerts(&located.event, located.series.as_ref());
-        let effective_alerts = core.effective_alerts(&calendar, &content, &located.occurrence)?;
+        let copies = core.copies(&core.calendars()?)?;
+        let mirrored_from = copies.source_of(&located.event, located.series.as_ref());
+        let effective_alerts = match mirrored_from {
+            Some(_) => Vec::new(),
+            None => core.effective_alerts(&calendar, &content, &located.occurrence)?,
+        };
         Ok(EventDetail {
             repeat: repeat_of(&located),
             series_start: series_start(&located),
@@ -62,7 +74,8 @@ impl Engine {
             start: located.occurrence.start,
             end: located.occurrence.end,
             is_override: located.occurrence.is_override,
-            can_edit: calendar.capabilities.edit_events,
+            can_edit: calendar.capabilities.edit_events && mirrored_from.is_none(),
+            mirrored_from: mirrored_from.map(str::to_string),
             event: with_safe_links(located.event),
         })
     }
@@ -137,6 +150,7 @@ impl Engine {
         let located = self.core.locate(event_id, Some(key))?;
         self.core
             .check_editable(&self.core.calendar(&located.event.calendar_id)?)?;
+        self.core.check_not_copy(&located)?;
         Ok(draft_of(&located))
     }
 
@@ -195,6 +209,7 @@ impl Engine {
         let located = core.locate(event_id, Some(key))?;
         let calendar = core.calendar(&located.event.calendar_id)?;
         core.check_editable(&calendar)?;
+        core.check_not_copy(&located)?;
         if start_delta_minutes == 0 && end_delta_minutes == 0 {
             return Ok(());
         }
@@ -246,6 +261,7 @@ impl Engine {
         let located = core.locate(event_id, Some(key))?;
         let calendar = core.calendar(&located.event.calendar_id)?;
         core.check_editable(&calendar)?;
+        core.check_not_copy(&located)?;
         let device = core.device();
         let context = WriteContext {
             device_zone: &device.zone,
@@ -380,6 +396,7 @@ impl Core {
     ) -> Result<Option<EventId>> {
         let calendar = self.calendar(&located.event.calendar_id)?;
         self.check_editable(&calendar)?;
+        self.check_not_copy(located)?;
         let destination = self.draft_calendar(draft)?;
         self.check_editable(&destination)?;
         if destination.source != calendar.source {
@@ -512,7 +529,12 @@ impl Core {
     }
 }
 
-pub(super) fn item(calendar: &Calendar, occurrence: &Occurrence, event: &Event) -> OccurrenceItem {
+pub(super) fn item(
+    calendar: &Calendar,
+    occurrence: &Occurrence,
+    event: &Event,
+    is_copy: bool,
+) -> OccurrenceItem {
     let id = match &occurrence.series_id {
         Some(series) => format!("{series}/{}", occurrence.key),
         // Without the key, which is its start: it would change on every move.
@@ -542,7 +564,7 @@ pub(super) fn item(calendar: &Calendar, occurrence: &Occurrence, event: &Event) 
         has_guests: event.has_guests(),
         has_conference: conference_url(event).is_some(),
         has_notes: event.notes.as_ref().is_some_and(|notes| !notes.is_empty()),
-        can_edit: calendar.capabilities.edit_events,
+        can_edit: calendar.capabilities.edit_events && !is_copy,
     }
 }
 

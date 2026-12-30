@@ -646,7 +646,8 @@ fn an_overdue_alert_survives_the_update_that_brought_this_rule() {
     let added: String = old
         .prepare(
             "SELECT type, name FROM sqlite_schema
-             WHERE type != 'index' AND (name GLOB 'sync_*' OR name GLOB 'known_alert*')
+             WHERE type != 'index' AND (name GLOB 'sync_*' OR name GLOB 'known_alert*'
+                 OR name GLOB 'mirroring_*')
              ORDER BY type = 'table', type = 'view'",
         )
         .unwrap()

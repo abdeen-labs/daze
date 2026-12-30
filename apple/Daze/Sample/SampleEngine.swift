@@ -24,6 +24,7 @@
             var sync = SampleSync()
             var reminders = SampleReminders()
             var assistants = SampleAssistants()
+            var mirroring = SampleMirroring()
             var context: DateContext
             /// The time tests and previews fixed, if any.
             var now: Date?
@@ -53,6 +54,7 @@
             if !empty {
                 state.fill(today: context.day(at: today))
                 state.assistants.fill(now: today)
+                state.mirroring.fill(now: today)
             }
             if withGoogle { state.fillGoogle(today: context.day(at: today)) }
             if withSync { state.fillSync(now: today) }
@@ -208,7 +210,7 @@
             return read { state in
                 let year: Int64 = 365 * 86_400_000
                 let matching = Set(
-                    state.events.filter { event in
+                    state.shownEvents.filter { event in
                         let guests = event.attendees.filter { !$0.isSelf && !$0.isResource }
                         let texts =
                             [event.title, event.location, event.notes]

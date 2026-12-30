@@ -66,6 +66,7 @@ use crate::store::{LiveAlerts, Store};
 
 mod identity;
 mod read;
+mod whole;
 mod write;
 
 use identity::{EventName, Uid, id_prefix, uid_of};
@@ -165,6 +166,11 @@ impl ICloudProvider {
         self.state().calendars.contains_key(id)
     }
 
+    /// What the system says about a calendar, if it is there right now.
+    pub(crate) fn system_calendar(&self, id: &CalendarId) -> Option<SystemCalendar> {
+        self.state().calendars.get(id).cloned()
+    }
+
     fn system(&self) -> Result<Arc<dyn SystemCalendarStore>> {
         let system = self.state().system.clone();
         system.ok_or_else(|| SystemCalendarError::NoAccess.into())
@@ -194,6 +200,12 @@ impl ICloudProvider {
     /// event its own yet.
     pub fn is_only_here(uid: &str) -> bool {
         matches!(Uid::parse(uid), Uid::Local(_))
+    }
+
+    /// Whether Daze may read the system's calendars right now.
+    pub(crate) fn has_access(&self) -> bool {
+        let system = self.state().system.clone();
+        system.is_some_and(|system| system.access() == SystemAccess::Full)
     }
 
     // ----- Calendars -----

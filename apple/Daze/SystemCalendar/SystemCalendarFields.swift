@@ -46,7 +46,7 @@ nonisolated extension SystemCalendarError {
 nonisolated extension SystemCalendar {
     init(_ calendar: any StoreCalendar) {
         self.init(
-            id: calendar.id, title: calendar.name, color: calendar.hex,
+            id: calendar.id, title: calendar.name, account: calendar.accountName, color: calendar.hex,
             allowsChanges: calendar.allowsChanges, isImmutable: calendar.isFixed,
             isSubscribed: calendar.isFeed, supportsAvailability: calendar.supportsFreeAndBusy)
     }

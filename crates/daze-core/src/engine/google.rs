@@ -332,11 +332,13 @@ impl Engine {
     pub fn event_more(&self, event_id: &EventId, key: &OccurrenceKey) -> Result<EventMore> {
         let located = self.core.locate(event_id, Some(key))?;
         let calendar = self.core.calendar(&located.event.calendar_id)?;
+        let is_copy = self.core.check_not_copy(&located).is_err();
         let event = located.event;
         let own = event.attendees.iter().find(|one| one.is_self);
         let meeting = event.conference.as_ref();
         Ok(EventMore {
             can_reply: own.is_some()
+                && !is_copy
                 && calendar.source == SourceKind::Google
                 && calendar.capabilities.edit_events,
             reply_comment: own.and_then(|own| own.comment.clone()),
@@ -366,6 +368,7 @@ impl Engine {
         let located = core.locate(event_id, Some(key))?;
         let calendar = core.calendar(&located.event.calendar_id)?;
         core.check_editable(&calendar)?;
+        core.check_not_copy(&located)?;
         if calendar.source != SourceKind::Google || located.event.self_rsvp().is_none() {
             return Err(Error::InvalidData(
                 "event has no invitation to reply to".to_string(),
@@ -390,24 +393,26 @@ impl Engine {
             return;
         };
         let core = self.core.clone();
-        runtime.spawn(async move {
-            let now = (core.clock)();
-            for account in core.google.accounts().unwrap_or_default() {
-                let has_some = core.google.has_sendable(&account.id, now);
-                if account.needs_sign_in || !has_some.unwrap_or(false) {
-                    continue;
-                }
-                let (refreshed, result) = core.google.send(&account.id).await;
-                core.announce_refresh(&refreshed);
-                if let Err(error) = result {
-                    log::warn!("edits of account {}: {}", account.id, kind(&error));
-                }
-            }
-        });
+        runtime.spawn(async move { core.send_edits().await });
     }
 }
 
 impl Core {
+    pub(super) async fn send_edits(&self) {
+        let now = (self.clock)();
+        for account in self.google.accounts().unwrap_or_default() {
+            let has_some = self.google.has_sendable(&account.id, now);
+            if account.needs_sign_in || !has_some.unwrap_or(false) {
+                continue;
+            }
+            let (refreshed, result) = self.google.send(&account.id).await;
+            self.announce_refresh(&refreshed);
+            if let Err(error) = result {
+                log::warn!("edits of account {}: {}", account.id, kind(&error));
+            }
+        }
+    }
+
     fn account_item(&self, id: &AccountId) -> Result<AccountItem> {
         let account: Account = self
             .store
@@ -600,5 +605,7 @@ fn shown(field: Field, value: &Value, colors: &event::Palette) -> ConflictText {
             }
             .to_string(),
         ),
+        // Edits of copies never ask the user anything.
+        Field::Mirror => text(String::new()),
     }
 }

@@ -355,6 +355,9 @@ pub struct EventDetail {
     /// doesn't repeat.
     #[uniffi(default = None)]
     pub series_start: Option<SeriesStartView>,
+    /// The name of the calendar it was copied from, if this device knows the rule.
+    #[uniffi(default = None)]
+    pub mirrored_from: Option<String>,
 }
 
 /// What the event editor edits and saves.
