@@ -146,6 +146,7 @@ pub fn alert_payload() -> AlertPayload {
             occurrence: "20270314T130000Z".into(),
             timing: AlertTiming::Before { minutes: 10 },
         }),
+        call: None,
     }
 }
 

@@ -12,6 +12,13 @@
 //! reference), placing nearly all alerts in the same bucket. Smaller buckets save little space
 //! while leaking short vs. long titles.
 //!
+//! A call link never moves an alert into a larger bucket: it is included only if it fits in
+//! what would otherwise be padding. The size of an alert therefore says nothing about whether
+//! its event has a call, and a server can't tell meetings from other events by it. The cost is
+//! that an alert that nearly fills its bucket loses its link. In a typical alert, about 140
+//! bytes are free for one, and up to 350 with a short title and no location. Links to Zoom and
+//! Google Meet take 30 to 90 bytes, and the longest common ones, to Teams, about 250.
+//!
 //! # Plaintext layout
 //!
 //! A big-endian `u16` content length, the content bytes, and zero padding up to the bucket
@@ -29,6 +36,7 @@
 //! | 6 | event `uid`, UTF-8 |
 //! | 7 | occurrence key, UTF-8 |
 //! | 8 | timing: `1` + minutes `u32`; `2` + days before `u32` + minute of day `u16`; or `3` + snoozed-until `i64` |
+//! | 9 | link to the event's call, UTF-8; never shortened, omitted when it doesn't fit |
 //!
 //! Exactly one of tags 3 and 4 is present. Tags 5 through 8 appear together or not at all.
 
@@ -55,6 +63,8 @@ const LOCATION_RESERVE: usize = 256;
 const MAX_CALENDAR_KEY_LEN: usize = 256;
 const MAX_UID_LEN: usize = 1024;
 const MAX_OCCURRENCE_LEN: usize = 32;
+/// Longer than any known join link, so a longer one is something else.
+const MAX_CALL_LEN: usize = 512;
 const ELLIPSIS: &str = "…";
 
 /// Payload rendered by the notification service extension. The extension formats the body text
@@ -68,6 +78,9 @@ pub struct AlertPayload {
     /// Omitted on encode if any component exceeds its length cap; the alert still displays, and
     /// a rotation drops it until its calendar next publishes.
     pub event: Option<EventRef>,
+    /// Link to the event's call, as it came from the event, so validate it before opening it.
+    /// Omitted on encode if it is too long or would need a larger bucket.
+    pub call: Option<String>,
 }
 
 /// Redacts all event details to prevent accidental logging.
@@ -140,13 +153,16 @@ impl AlertKey {
     }
 }
 
+fn bucket_for(content_len: usize) -> usize {
+    ALERT_BUCKETS
+        .into_iter()
+        .find(|bucket| *bucket >= LENGTH_PREFIX + content_len)
+        .expect("encode never exceeds the largest bucket")
+}
+
 /// `content` always fits, because [`AlertPayload::encode`] cuts it to size.
 fn pad(content: &[u8]) -> Zeroizing<Vec<u8>> {
-    let needed = LENGTH_PREFIX + content.len();
-    let bucket = ALERT_BUCKETS
-        .into_iter()
-        .find(|bucket| *bucket >= needed)
-        .expect("encode never exceeds the largest bucket");
+    let bucket = bucket_for(content.len());
     let mut padded = Zeroizing::new(Vec::with_capacity(bucket));
     padded.extend((content.len() as u16).to_be_bytes());
     padded.extend(content);
@@ -266,13 +282,19 @@ impl AlertPayload {
             put_field(&mut out, 2, location.as_bytes());
         }
         out.extend(fixed.iter());
+        if let Some(call) = self.call.as_deref() {
+            let free = bucket_for(out.len()) - LENGTH_PREFIX - out.len();
+            if call.len() <= MAX_CALL_LEN && FIELD_HEADER + call.len() <= free {
+                put_field(&mut out, 9, call.as_bytes());
+            }
+        }
         out
     }
 
     fn decode(content: &[u8]) -> Result<Self> {
         let mut reader = Reader::new(content);
         reader.version(VERSION)?;
-        let mut fields: [Option<&[u8]>; 9] = [None; 9];
+        let mut fields: [Option<&[u8]>; 10] = [None; 10];
         while !reader.is_empty() {
             let tag = usize::from(reader.u8()?);
             let len = reader.u16()?;
@@ -321,6 +343,7 @@ impl AlertPayload {
             location: text(2)?,
             time,
             event,
+            call: text(9)?,
         })
     }
 }
@@ -335,6 +358,7 @@ mod tests {
             location,
             time: EventTime::Timed { start: 1, end: 2 },
             event: None,
+            call: None,
         }
     }
 
@@ -413,6 +437,47 @@ mod tests {
                 .event
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_call_link_only_uses_what_would_be_padding() {
+        let link = "https://meet.google.com/abc-defg-hij";
+        let field = FIELD_HEADER + link.len();
+        for bucket in ALERT_BUCKETS {
+            let full = bucket - LENGTH_PREFIX - FIXED;
+            for (title, is_kept) in [
+                (full - field, true),
+                (full - field + 1, false),
+                (full, false),
+            ] {
+                let without = payload("a".repeat(title), None);
+                let with = AlertPayload {
+                    call: Some(link.into()),
+                    ..without.clone()
+                };
+                let padded = pad(&with.encode());
+                assert_eq!(padded.len(), pad(&without.encode()).len());
+                let shown = AlertPayload::decode(unpad(&padded).unwrap()).unwrap();
+                assert_eq!(shown.title, without.title);
+                assert_eq!(shown.call.as_deref(), is_kept.then_some(link));
+            }
+        }
+    }
+
+    #[test]
+    fn a_call_link_that_is_too_long_is_left_out_whole() {
+        let mut alert = payload("a".repeat(600), Some("Room 4".into()));
+        for (len, is_kept) in [(MAX_CALL_LEN, false), (300, true)] {
+            alert.call = Some("c".repeat(len));
+            let shown = AlertPayload::decode(&alert.encode()).unwrap();
+            assert_eq!(shown.call.is_some(), is_kept);
+        }
+        alert.title = "a".repeat(1100);
+        for (len, is_kept) in [(MAX_CALL_LEN, true), (MAX_CALL_LEN + 1, false)] {
+            alert.call = Some("c".repeat(len));
+            let shown = AlertPayload::decode(&alert.encode()).unwrap();
+            assert_eq!(shown.call, alert.call.clone().filter(|_| is_kept));
+        }
     }
 
     #[test]

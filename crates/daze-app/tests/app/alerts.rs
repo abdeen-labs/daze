@@ -78,6 +78,44 @@ async fn a_changed_event_replaces_its_alert_and_a_deleted_one_takes_it_away() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_alert_carries_the_call_its_event_has_now_and_so_does_its_snooze() {
+    const MEET: Option<&str> = Some("https://meet.google.com/abc-defg-hij");
+    const ZOOM: Option<&str> = Some("https://us02web.zoom.us/j/93123456789");
+    for (before, now) in [(None, MEET), (MEET, ZOOM), (ZOOM, None)] {
+        let server = Server::start().await;
+        let (mac, phone) = server.mac_and_phone().await;
+        let mut draft = mac.draft("Standup", timed("2027-01-05T10:00", "2027-01-05T11:00"));
+        draft.notes = before.map(str::to_string);
+        let id = mac.engine.save_event(&draft, EditScope::AllEvents).unwrap();
+        mac.sync().await;
+        assert_eq!(server.schedule().await, [at("2027-01-05T14:50:00Z")]);
+        let key = mac.find("2027-01-05T10:00").key;
+        let mut draft = mac.engine.draft_for_editing(&id, &key).unwrap();
+        draft.notes = now.map(str::to_string);
+        mac.engine.save_event(&draft, EditScope::AllEvents).unwrap();
+        mac.sync().await;
+
+        mac.wait_until("2027-01-05T14:50:00Z");
+        phone.wait_until("2027-01-05T14:50:00Z");
+        let pushes = server.alerts_due().await;
+        assert_eq!(pushes.len(), 1);
+        assert_eq!(phone.call_of(&pushes[0]).as_deref(), now);
+
+        let shown = mac.due("2027-01-05T14:55:00Z").remove(0);
+        let until = at("2027-01-05T15:05:00Z");
+        mac.app
+            .snooze_alert(&shown.id, &shown.event_id, &shown.key, until)
+            .unwrap();
+        mac.sync().await;
+        mac.wait_until("2027-01-05T15:05:00Z");
+        phone.wait_until("2027-01-05T15:05:00Z");
+        let pushes = server.alerts_due().await;
+        assert_eq!(pushes.len(), 1);
+        assert_eq!(phone.call_of(&pushes[0]).as_deref(), now);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_dismissal_on_one_device_silences_the_other() {
     let server = Server::start().await;
     let (mac, phone) = server.mac_and_phone().await;

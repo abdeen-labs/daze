@@ -641,6 +641,7 @@ pub fn payload(calendar: &str, event: &str, send_at: i64, expires_at: i64) -> Al
             occurrence: "20270314T130000Z".into(),
             timing: AlertTiming::Before { minutes: 10 },
         }),
+        call: None,
     }
 }
 

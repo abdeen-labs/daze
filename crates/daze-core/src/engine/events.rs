@@ -12,8 +12,8 @@ use super::{
     ChangeSet, Core, Engine, EventDetail, EventDraft, EventExtras, Guest, OccurrenceItem, Repeat,
     SeriesStart, check_color, lock,
 };
+use crate::calls::detect_conference;
 use crate::error::{DraftField, Error, Result};
-use crate::ics::detect_conference;
 use crate::model::{
     Attendee, Availability, Calendar, CalendarId, Conference, Event, EventAlerts, EventId,
     EventTime, EventType, Occurrence, OccurrenceKey, Person, Recurrence, RepeatEnd, RepeatRule,

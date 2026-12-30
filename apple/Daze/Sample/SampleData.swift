@@ -75,7 +75,8 @@
             timed("work", "Team standup", monday, 9, 30, 15) {
                 $0.repeats = Self.weekly([.monday, .wednesday, .friday])
                 $0.conference = ConferenceView(
-                    url: "https://meet.example.com/standup", label: "Example Meet")
+                    url: "https://meet.example.com/standup", label: "Example Meet", service: nil,
+                    appUrl: nil)
             }
             timed("training", "Morning run", monday + 1, 6, 45, 45) {
                 $0.repeats = Self.weekly([.tuesday, .thursday])
@@ -171,7 +172,9 @@
             add("Coffee with Jordan", startingIn: 17, alert: 15, at: "Corner Café")
             add(
                 "Call the plumber", startingIn: 3, alert: 0, at: nil,
-                call: ConferenceView(url: "https://meet.example.com/plumber", label: "Example Meet"))
+                call: ConferenceView(
+                    url: "https://meet.example.com/plumber", label: "Example Meet", service: nil,
+                    appUrl: nil))
         }
 
         private static let guests: [AttendeeView] = [

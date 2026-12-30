@@ -36,6 +36,30 @@ struct RealEngineAlertTests {
         #expect(try pending(now, now + 600, engine).isEmpty)
     }
 
+    @Test func joinOpensTheCallOfAnEventThatHasOne() async throws {
+        let database = try RealEngine()
+        let bench = AlertBench(engine: try database.open())
+        let link = "https://us02web.zoom.us/j/93123456789"
+        try bench.add("Review", at: bench.at(9, 10), location: link)
+        try bench.add("Dentist", at: bench.at(9, 10), location: "12 Main Street")
+        await bench.start()
+        var joined: [String] = []
+        var opened: [AlertTarget?] = []
+        bench.scheduler.onJoin = { joined.append($0.url) }
+        bench.scheduler.onOpen = { opened.append($0) }
+        let respond = try #require(bench.center.onResponse)
+        let review = try #require(bench.center.posted.first { $0.title == "Review" })
+        let dentist = try #require(bench.center.posted.first { $0.title == "Dentist" })
+        #expect(review.hasCall && !dentist.hasCall)
+        for notice in [review, dentist] {
+            guard case .event(let target, _) = notice.kind else { return }
+            await respond(.join, target)
+        }
+        #expect(joined == [link])
+        // The other has no call any more, so the event opens instead.
+        #expect(opened.compactMap(\.?.alertID) == [dentist.id])
+    }
+
     @Test func aFullRoundOfAlerts() async throws {
         let database = try RealEngine()
         let bench = AlertBench(engine: try database.open())

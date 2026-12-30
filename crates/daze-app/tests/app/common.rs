@@ -323,9 +323,18 @@ impl Device {
 
     /// The title that a notification shows after its extension has worked on it.
     pub fn title_of(&self, push: &OutgoingPush) -> String {
+        self.content_of(push).title
+    }
+
+    /// The call link that the extension finds in a notification.
+    pub fn call_of(&self, push: &OutgoingPush) -> Option<String> {
+        self.content_of(push).call
+    }
+
+    fn content_of(&self, push: &OutgoingPush) -> AlertContent {
         let now = self.bench.now.lock().unwrap().as_second();
         let alert = daze_app::open_alert(&*self.bench.secrets, &push.payload, now);
-        alert.unwrap().content.title
+        alert.unwrap().content
     }
 }
 

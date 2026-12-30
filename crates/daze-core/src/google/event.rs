@@ -12,8 +12,8 @@ use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
+use crate::calls::detect_conference;
 use crate::error::{DraftField, Error, Result};
-use crate::ics::detect_conference;
 use crate::model::{
     AlertSpec, Attachment, Attendee, AutoDecline, Availability, Calendar, Conference, Event,
     EventAlerts, EventId, EventStatus, EventTime, EventType, OccurrenceKey, OverrideOf, Person,

@@ -7,8 +7,8 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 
 use super::identity::{EventName, uid_of};
+use crate::calls::detect_conference;
 use crate::error::{Error, Result};
-use crate::ics::detect_conference;
 use crate::model::{
     AllDaySpan, Attendee, Availability, CalendarId, Event, EventAlerts, EventStatus, EventTime,
     Occurrence, OccurrenceKey, OverrideOf, Person, Recurrence, RsvpStatus, Zone, to_civil,

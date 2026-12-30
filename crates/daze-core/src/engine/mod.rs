@@ -40,6 +40,8 @@ pub mod shared;
 mod validate;
 mod view;
 
+pub(crate) use view::web_url;
+
 pub use alerts::{DueAlert, DueAlerts};
 pub use google::{
     AccountItem, ConflictItem, ConflictItemField, ConflictText, EventMore, ProblemItem, SyncStatus,

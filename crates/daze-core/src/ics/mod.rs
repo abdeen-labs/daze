@@ -33,6 +33,7 @@ use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
+use crate::calls::detect_conference;
 use crate::error::{Error, Result};
 use crate::model::{
     Attachment, Attendee, Availability, CalendarId, Event, EventId, EventStatus, EventTime,
@@ -40,7 +41,6 @@ use crate::model::{
     to_instant,
 };
 
-pub use conference::detect_conference;
 use lines::{Prop, Props, RawFeed};
 use values::{Duration, RawMoment, days_later, seconds_later};
 use zones::{Resolved, ZoneResolver};

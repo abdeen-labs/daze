@@ -259,7 +259,7 @@ pub struct AlertItem {
 /// The address, if it is one the app can safely open: `http` or `https`, with a host.
 /// Everything a provider sends is untrusted, and a click on a `file:` or `javascript:` link,
 /// or one that starts another app, must not get through whichever provider it came from.
-pub(super) fn web_url(address: &str) -> Option<&str> {
+pub(crate) fn web_url(address: &str) -> Option<&str> {
     let address = address.trim();
     // The parser drops line breaks and tabs, so without this check it could approve
     // something other than the text that is passed on.

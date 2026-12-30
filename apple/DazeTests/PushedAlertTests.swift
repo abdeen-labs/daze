@@ -11,10 +11,11 @@ nonisolated private let push = PushPayload(json: Data("{}".utf8))
 nonisolated extension PushedAlertView {
     fileprivate static func test(
         _ id: String = "a", title: String = "Standup", location: String? = nil,
-        time: PushedAlertTime
+        time: PushedAlertTime, call: ConferenceView? = nil
     ) -> PushedAlertView {
         PushedAlertView(
-            id: id, fireAtMs: 0, title: title, location: location, time: time, isSnooze: false)
+            id: id, fireAtMs: 0, title: title, location: location, time: time, isSnooze: false,
+            call: call)
     }
 }
 
@@ -143,6 +144,35 @@ nonisolated extension PushedAlertView {
         #expect(bench.engine.syncCalls.last == .syncNow)
     }
 
+    @Test func joiningOpensTheCallAsItIsNow() async throws {
+        let (bench, event) = try await benchWithEvent()
+        var joined: [String] = []
+        bench.model.openCall = { joined.append($0.url) }
+        // The sample event has lost its call, so the event opens instead of the old link.
+        bench.engine.updateSync { $0.pushes = [Self.withCall, Self.withCall, Self.withCall] }
+        await bench.pushes.respond(.join, to: push)
+        #expect(joined.isEmpty)
+        #expect(bench.pushes.opening?.alert.id == "a")
+
+        let call = ConferenceView.test("https://meet.google.com/abc-defg-hij")
+        bench.engine.change { sample in
+            let index = sample.events.firstIndex { $0.id == event.eventId }!
+            sample.events[index].conference = call
+        }
+        await bench.pushes.respond(.join, to: push)
+        #expect(joined == [call.url])
+        #expect(bench.engine.read { $0.finishedAlerts.contains("a") })
+        #expect(bench.engine.syncCalls.last == .syncNow)
+
+        // The link that came with the alert is for an event that hasn't synced here yet.
+        bench.engine.updateSync { $0.alertedEvents = [:] }
+        await bench.pushes.respond(.join, to: push)
+        #expect(joined == [call.url, ConferenceView.test().url])
+    }
+
+    private static let withCall = PushResultView.alert(
+        alert: .test(time: .timed(startMs: 0, endMs: 1), call: .test()), alreadyHandled: false)
+
     @Test func snoozingAnEventThatIsNotHereSaysSo() async throws {
         let (bench, _) = try await benchWithEvent(isHere: false)
         await bench.pushes.respond(.snooze(minutes: 5), to: push)
@@ -213,6 +243,20 @@ nonisolated extension PushedAlertView {
         let allDay = PushedAlertTime.allDay(
             dates: AllDayDates(start: tomorrow, end: tomorrow))
         #expect(filled(.test(time: allDay)).categoryIdentifier == AlertCategory.started)
+    }
+
+    @Test func onlyAnAlertWithACallOffersToJoin() throws {
+        let soon = PushedAlertTime.timed(startMs: now.ms + minute, endMs: now.ms + hour)
+        let past = PushedAlertTime.timed(startMs: now.ms - minute, endMs: now.ms + hour)
+        func actions(_ alert: PushedAlertView) throws -> [AlertResponse?] {
+            let id = filled(alert).categoryIdentifier
+            let category = try #require(AlertCategory.all.first { $0.identifier == id })
+            return category.actions.map { AlertResponse(actionID: $0.identifier) }
+        }
+        for time in [soon, past] {
+            #expect(try actions(.test(time: time, call: .test())).first == .join)
+            #expect(try !actions(.test(time: time)).contains(.join))
+        }
     }
 
     /// The same words as on the Mac, for the same event.

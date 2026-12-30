@@ -7,6 +7,7 @@ struct GeneralSettingsView: View {
 
     #if os(macOS)
         @State private var loginItem: LoginItemModel
+        @State private var callApps: [InstalledCallApp] = []
 
         init(commands: SettingsCommands, loginItem: LoginItemModel) {
             settings = GeneralSettingsModel(commands: commands)
@@ -34,7 +35,11 @@ struct GeneralSettingsView: View {
                 }
             }
             #if os(macOS)
+                CallSettingsSection(settings: .shared, apps: callApps)
+                    .task { callApps = InstalledCallApp.all() }
                 LoginItemSection(model: loginItem)
+            #else
+                CallSettingsSection(settings: .shared)
             #endif
         }
         .formStyle(.daze)

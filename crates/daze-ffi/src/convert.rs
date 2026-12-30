@@ -393,15 +393,6 @@ impl From<m::Attendee> for AttendeeView {
     }
 }
 
-impl From<m::Conference> for ConferenceView {
-    fn from(conference: m::Conference) -> Self {
-        Self {
-            url: conference.url,
-            label: conference.label,
-        }
-    }
-}
-
 impl From<m::Attachment> for AttachmentView {
     fn from(attachment: m::Attachment) -> Self {
         Self {

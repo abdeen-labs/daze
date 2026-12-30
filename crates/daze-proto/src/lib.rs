@@ -105,6 +105,7 @@
 //!   dismissal followed by a new alert in a dedicated alert set, making snoozes identifiable.
 //! - **Which calendars are Google calendars** (from registered channels) and when each changes.
 //! - **Which of three size buckets an alert's ciphertext falls into** ([`SEALED_ALERT_LENS`]).
+//!   Whether the alert carries a call link never changes the bucket.
 //! - **The number of records, when each changes**, and which record ID holds the roster (known
 //!   from pairing and account creation).
 //! - **Device metadata**: public keys, platform (macOS or iOS), push environment, registration

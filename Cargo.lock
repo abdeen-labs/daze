@@ -633,6 +633,7 @@ dependencies = [
  "icu_normalizer",
  "jiff",
  "log",
+ "percent-encoding",
  "reqwest",
  "rrule",
  "rusqlite",

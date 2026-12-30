@@ -160,12 +160,14 @@ struct EventActions: View {
 
     private var buttons: some View {
         VStack(spacing: Theme.Space.s) {
-            if let (name, url) = call {
+            if let (name, conference) = call {
                 Button("Join \(name)", icon: .video) {
-                    openURL(url)
+                    CallOpener.join(conference, openURL: openURL)
                 }
                 .buttonStyle(EventButtonStyle(palette: palette, isMain: true))
-                .help(url.absoluteString)
+                #if os(macOS)
+                    .help(destination(of: conference))
+                #endif
             }
             if let reply {
                 HStack(spacing: Theme.Space.s) {
@@ -187,12 +189,22 @@ struct EventActions: View {
         }
     }
 
-    private var call: (name: String, url: URL)? {
+    private var call: (name: String, conference: ConferenceView)? {
         guard let conference = detail?.conference, let url = WebLink.url(conference.url) else {
             return nil
         }
-        return (conference.label ?? WebLink.displayName(url), url)
+        return (conference.label ?? WebLink.displayName(url), conference)
     }
+
+    #if os(macOS)
+        private func destination(of conference: ConferenceView) -> String {
+            let app = InstalledCallApp.name(for: conference, settings: .shared)
+            let place =
+                app.map { String(localized: "Opens in \($0)", comment: "The name of an app.") }
+                ?? String(localized: "Opens in the browser")
+            return place + "\n" + conference.url
+        }
+    #endif
 
     /// Current user's RSVP status if the user can reply.
     private var reply: RsvpView? {
@@ -231,6 +243,9 @@ struct EventMenuItems: View {
 
     var body: some View {
         Button("Open", action: open)
+        if occurrence.hasConference {
+            Button("Join call") { Task { await model.join(occurrence) } }
+        }
         if occurrence.canEdit {
             Button("Edit…") { model.edit(occurrence) }
             Divider()

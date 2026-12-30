@@ -75,6 +75,11 @@
                 }
                 .keyboardShortcut("e")
                 .disabled(isInactive || !canEditSelection)
+                Button("Join call") {
+                    if let event = model.eventToJoin { Task { await model.join(event) } }
+                }
+                .keyboardShortcut("j")
+                .disabled(isEditing || model.eventToJoin == nil)
                 Divider()
                 Button("Delete…") {
                     if let occurrence = model.selectedOccurrence { model.delete(occurrence) }

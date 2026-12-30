@@ -1,6 +1,7 @@
 //! UniFFI facade exposed to Swift, providing view-ready data and commands
 //! without leaking SQL rows or provider JSON.
 
+mod calls;
 mod convert;
 mod engine;
 mod error;
@@ -10,6 +11,7 @@ mod sync;
 mod system_calendar;
 mod types;
 
+pub use calls::*;
 pub use engine::{DazeEngine, EngineListener, SecretStore};
 pub use error::{DazeError, DraftField, SecretError, SyncError};
 pub use google::*;

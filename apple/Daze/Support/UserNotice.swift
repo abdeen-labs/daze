@@ -12,7 +12,7 @@ nonisolated enum EngineActivity: Sendable {
     case openDatabase, loadEvents, openEvent, createEvent, saveEvent, deleteEvent
     case changeCalendar, deleteCalendar, refreshCalendar, subscribe, changeAlerts, changeSettings
     case loadSettings
-    case showAlerts, answerAlert
+    case showAlerts, answerAlert, joinCall
     case signIn, signOut, addGoogleCalendar, loadSharing, changeSharing, settleProblem, reply
     case createAccount, recoverAccount, joinAccount, addPhone, addMac, loadDevices, confirmDevices
     case renameDevice, removeDevice, abandonRemoval, makeRecoveryKey, replaceRecoveryKey
@@ -35,6 +35,7 @@ nonisolated enum EngineActivity: Sendable {
         case .loadSettings: String(localized: "Couldn’t load settings")
         case .showAlerts: String(localized: "Couldn’t show alert")
         case .answerAlert: String(localized: "Couldn’t update alert")
+        case .joinCall: String(localized: "Couldn’t join call")
         case .signIn: String(localized: "Couldn’t sign in")
         case .signOut: String(localized: "Couldn’t sign out")
         case .addGoogleCalendar: String(localized: "Couldn’t create calendar")

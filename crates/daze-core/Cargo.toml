@@ -14,6 +14,7 @@ icalendar = { version = "0.17", default-features = false, features = ["parser"] 
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 jiff = { version = "1", features = ["serde", "tzdb-bundle-always"] }
 log = "0.4"
+percent-encoding = "2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip"] }
 rrule = "0.14"
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }

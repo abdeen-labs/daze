@@ -20,6 +20,8 @@ nonisolated enum AlertResponse: Equatable, Sendable {
     case dismiss
     case snooze(minutes: Int)
     case snoozeUntilStart
+    /// Opens the event's call.
+    case join
 
     /// Default snooze duration in minutes.
     static let defaultSnoozeMinutes = 5

@@ -40,7 +40,8 @@
             // Focus, once the app is signed with a team: it needs the entitlement
             // `com.apple.developer.usernotifications.time-sensitive`.
             if case .event(let target, let isUpcoming) = notice.kind {
-                content.categoryIdentifier = isUpcoming ? AlertCategory.upcoming : AlertCategory.started
+                content.categoryIdentifier = AlertCategory.of(
+                    isUpcoming: isUpcoming, hasCall: notice.hasCall)
                 content.userInfo = target.userInfo
             }
             // Deliver immediately.

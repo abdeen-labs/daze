@@ -1,6 +1,7 @@
 //! Daze's calendar engine. Everything that isn't drawing or an Apple-only API lives here.
 
 pub mod alerts;
+pub mod calls;
 pub mod engine;
 pub mod error;
 pub mod google;

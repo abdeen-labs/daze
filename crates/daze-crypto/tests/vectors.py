@@ -146,10 +146,12 @@ content = (
     + tlv(7, b"20270314T130000Z")
     + tlv(8, b"\x01" + u32(10))
 )
-plain = (struct.pack(">H", len(content)) + content).ljust(512, b"\0")
+with_call = content + tlv(9, b"https://meet.google.com/abc-defg-hij")
 nonce = Rng(2).take(24)
 aad = fields("daze alert v1", account, calendar, snoozed, u64(9), u32(generation))
-show("sealed alert", b"\x01" + u32(generation) + nonce + xchacha(plain, aad, nonce, alert_key))
+for name, content in (("sealed alert", content), ("sealed alert with a call", with_call)):
+    plain = (struct.pack(">H", len(content)) + content).ljust(512, b"\0")
+    show(name, b"\x01" + u32(generation) + nonce + xchacha(plain, aad, nonce, alert_key))
 
 host, when, request_nonce = b"alerts.example.com", i64(1805029200), bytes(range(16))
 message = fields(

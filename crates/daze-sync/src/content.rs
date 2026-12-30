@@ -18,6 +18,10 @@ pub struct AlertContent {
     pub time: AlertTime,
     /// `None` if an event identifier exceeded the payload size limit.
     pub event: Option<AlertedEvent>,
+    /// Link to the event's call. Untrusted, like the rest of the event. `None` if the alert had
+    /// no room for it, so `None` doesn't mean that the event has no call.
+    #[serde(default)]
+    pub call: Option<String>,
 }
 
 /// Redacts event fields to prevent leaking private calendar data in logs.
@@ -179,6 +183,7 @@ impl From<&AlertContent> for AlertPayload {
                 },
             },
             event: content.event.as_ref().map(EventRef::from),
+            call: content.call.clone(),
         }
     }
 }
@@ -197,6 +202,7 @@ impl AlertContent {
                 },
             },
             event: payload.event.as_ref().map(AlertedEvent::from),
+            call: payload.call,
         })
     }
 }

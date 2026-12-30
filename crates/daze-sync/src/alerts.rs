@@ -56,6 +56,8 @@ pub struct AlertToSend {
     pub spec: AlertSpec,
     pub title: String,
     pub location: Option<String>,
+    /// Link to the event's call.
+    pub call: Option<String>,
     pub time: AlertTime,
     /// Unix seconds.
     pub send_at: i64,
@@ -338,6 +340,7 @@ impl SyncClient {
             location: alert.location,
             time: alert.time,
             event: Some(event),
+            call: alert.call,
         };
         let expires_at = alert.ends_at.max(alert.send_at + SHORTEST_USE_SECONDS);
         if expires_at <= now || alert.send_at > now + MAX_SEND_AHEAD_SECONDS {

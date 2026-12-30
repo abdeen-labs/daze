@@ -16,6 +16,8 @@ nonisolated struct AlertNotice: Equatable, Sendable {
     /// Thread identifier used by Notification Center to group notifications.
     var threadID: String
     var kind: Kind
+    /// Adds a "Join" action.
+    var hasCall = false
 }
 
 nonisolated extension AlertNotice {
@@ -26,6 +28,7 @@ nonisolated extension AlertNotice {
         threadID = alert.eventId
         kind = .event(
             AlertTarget(alert), isUpcoming: alert.allDay == nil && alert.startMs > nowMs)
+        hasCall = alert.conferenceUrl != nil
     }
 
     /// Summary notification for alerts that became due while notifications could not be shown.

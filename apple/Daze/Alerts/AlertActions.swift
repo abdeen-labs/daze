@@ -5,8 +5,10 @@ import UserNotifications
 nonisolated extension AlertCategory {
     /// The first two actions appear inline; the rest appear in the overflow menu.
     static var all: Set<UNNotificationCategory> {
-        func action(_ response: AlertResponse, _ title: String) -> UNNotificationAction {
-            UNNotificationAction(identifier: response.actionID, title: title)
+        func action(
+            _ response: AlertResponse, _ title: String, options: UNNotificationActionOptions = []
+        ) -> UNNotificationAction {
+            UNNotificationAction(identifier: response.actionID, title: title, options: options)
         }
         let standard = [
             action(
@@ -17,9 +19,19 @@ nonisolated extension AlertCategory {
             action(.snooze(minutes: 60), String(localized: "Snooze 1 hour")),
         ]
         let untilStart = action(.snoozeUntilStart, String(localized: "Snooze until start"))
+        // iOS lets an app open another only while it is in front.
+        #if os(iOS)
+            let join = action(.join, String(localized: "Join"), options: .foreground)
+        #else
+            let join = action(.join, String(localized: "Join"))
+        #endif
+        let categories = [
+            (upcoming, standard + [untilStart]), (started, standard), (pushed, standard),
+            (upcomingCall, [join] + standard + [untilStart]), (startedCall, [join] + standard),
+        ]
         // Closing a notification counts as dismissing the alert.
         return Set(
-            [(upcoming, standard + [untilStart]), (started, standard), (pushed, standard)].map {
+            categories.map {
                 UNNotificationCategory(
                     identifier: $0, actions: $1, intentIdentifiers: [],
                     options: .customDismissAction)
@@ -34,6 +46,7 @@ nonisolated extension AlertResponse {
         case .dismiss: "dismiss"
         case .snooze(let minutes): "snooze-\(minutes)"
         case .snoozeUntilStart: "snooze-start"
+        case .join: "join"
         }
     }
 
@@ -42,6 +55,7 @@ nonisolated extension AlertResponse {
         case UNNotificationDefaultActionIdentifier: self = .open
         case UNNotificationDismissActionIdentifier, "dismiss": self = .dismiss
         case "snooze-start": self = .snoozeUntilStart
+        case "join": self = .join
         default:
             guard actionID.hasPrefix("snooze-"), let minutes = Int(actionID.dropFirst(7)),
                 minutes > 0

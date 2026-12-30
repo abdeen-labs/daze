@@ -80,6 +80,8 @@ struct AgendaEventRow: View {
         let presentation = DetailPresentation(occurrenceID: occurrence.id, anchor: anchor)
         let isOpen = model.openDetail == presentation
         let isSelected = model.selectedOccurrenceID == occurrence.id
+        let nowMs = nowMs ?? model.clock.now().ms
+        let isJoinable = occurrence.isJoinable(nowMs: nowMs)
         Group {
             if isOpen {
                 OpenAgendaEvent(row: row) { model.openDetail = nil }
@@ -87,8 +89,8 @@ struct AgendaEventRow: View {
                     .transition(.opacity)
             } else {
                 AgendaEventLine(
-                    row: row, isSelected: isSelected,
-                    isPast: occurrence.isPast(nowMs: nowMs ?? model.clock.now().ms))
+                    row: row, isSelected: isSelected, isPast: occurrence.isPast(nowMs: nowMs),
+                    isJoinable: isJoinable)
                     .onTapGesture {
                         // Touch screens have no double-click, so open immediately.
                         #if os(macOS)
@@ -106,6 +108,11 @@ struct AgendaEventRow: View {
                             in: model.clock.context))
                     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                     .accessibilityAction { open() }
+                    .accessibilityActions {
+                        if isJoinable {
+                            Button("Join call") { Task { await model.join(occurrence) } }
+                        }
+                    }
                     .transition(.opacity)
             }
         }
@@ -125,6 +132,7 @@ private struct AgendaEventLine: View {
     let row: Agenda.Row
     let isSelected: Bool
     let isPast: Bool
+    let isJoinable: Bool
 
     var body: some View {
         let occurrence = row.occurrence
@@ -145,6 +153,7 @@ private struct AgendaEventLine: View {
                     .help(occurrence.displayTitle)
                 #endif
             Spacer(minLength: 0)
+            if isJoinable { JoinCallButton(occurrence: occurrence) }
         }
         .padding(.horizontal, Theme.Agenda.margin)
         .padding(.vertical, 3)

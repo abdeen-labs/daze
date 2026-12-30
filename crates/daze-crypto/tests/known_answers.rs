@@ -65,6 +65,27 @@ fn a_sealed_record_never_changes() {
 }
 
 #[test]
+fn a_sealed_alert_with_a_call_never_changes() {
+    let ids = account_key().id_key();
+    let payload = AlertPayload {
+        call: Some("https://meet.google.com/abc-defg-hij".into()),
+        ..alert_payload()
+    };
+    let sealed = account_key().alert_key().seal(
+        ids.calendar_id("google:me@example.com"),
+        ids.snoozed_alert_id("standup@example.com", "20270314T130000Z", NOW),
+        9,
+        &payload,
+        &mut TestRng::new(2),
+    );
+    assert_eq!(sealed.len(), 512 + SEAL_OVERHEAD);
+    assert_eq!(
+        hex(&Sha256::digest(&sealed)),
+        "4b0aab9809dc41c8ebd6332579ce4f7acf672cf5f399151950f18efdd94deb3f"
+    );
+}
+
+#[test]
 fn a_sealed_alert_never_changes() {
     let ids = account_key().id_key();
     let sealed = account_key().alert_key().seal(

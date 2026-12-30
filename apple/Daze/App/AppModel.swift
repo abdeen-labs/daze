@@ -97,6 +97,8 @@ final class AppModel {
     /// Current error notice presented to the user.
     var notice: UserNotice?
 
+    /// Opens a call in its app or the browser. Tests replace it.
+    @ObservationIgnored var openCall: (ConferenceView) -> Void = { CallOpener.join($0) }
     @ObservationIgnored private let relay = EngineChangeRelay()
     @ObservationIgnored private let defaults: UserDefaults
     /// Delayed single-click task awaiting potential double-click cancellation.
@@ -134,6 +136,8 @@ final class AppModel {
             pushes?.withdraw($0)
         }
         pushes?.onFailure = { [weak self] in self?.notice = $0 }
+        self.alerts.onJoin = { [weak self] in self?.openCall($0) }
+        pushes?.onJoin = { [weak self] in self?.openCall($0) }
     }
 
     isolated deinit {

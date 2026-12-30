@@ -718,6 +718,7 @@ fn a_real_alert_goes_through_a_push_and_opens() {
             end: NOW + 60,
         },
         event: None,
+        call: None,
     };
     let sealed = key.alert_key().seal(calendar, alert, 1, &payload, &mut rng);
     let json = serde_json::to_string(&Push::alert(AlertPush {

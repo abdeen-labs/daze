@@ -10,13 +10,14 @@ nonisolated let hour: Int64 = 3_600_000
 nonisolated extension AlertView {
     static func test(
         _ id: String, fireAt: Int64, start: Int64, end: Int64? = nil, event: String? = nil,
-        title: String = "Standup", location: String? = nil, allDay: AllDayDates? = nil
+        title: String = "Standup", location: String? = nil, allDay: AllDayDates? = nil,
+        conferenceUrl: String? = nil
     ) -> AlertView {
         AlertView(
             id: id, fireAtMs: fireAt, eventId: event ?? "event-\(id)", key: "key",
             calendarId: "work", calendarName: "Work", calendarColor: "#1A73E8", title: title,
             location: location, startMs: start, endMs: end ?? start + hour, allDay: allDay,
-            conferenceUrl: nil, isSnooze: false)
+            conferenceUrl: conferenceUrl, isSnooze: false)
     }
 }
 

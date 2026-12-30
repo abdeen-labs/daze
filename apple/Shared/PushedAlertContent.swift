@@ -22,8 +22,16 @@ nonisolated enum AlertCategory {
     /// Includes "Snooze Until Start".
     static let upcoming = "event-upcoming"
     static let started = "event-started"
+    /// The same with "Join", for an event that has a call.
+    static let upcomingCall = "event-upcoming-call"
+    static let startedCall = "event-started-call"
     /// Default category assigned by the server before the extension decrypts the alert.
     static let pushed = "alert"
+
+    static func of(isUpcoming: Bool, hasCall: Bool) -> String {
+        if hasCall { return isUpcoming ? upcomingCall : startedCall }
+        return isUpcoming ? upcoming : started
+    }
 }
 
 /// Decryption and formatting logic shared between the iOS notification service extension and tests.
@@ -49,11 +57,9 @@ nonisolated enum PushedAlertContent {
         content.title = AlertWording.title(alert.title)
         content.body = AlertWording.body(
             alert.time.start, location: alert.location, nowMs: nowMs, in: context)
-        if case .timed(let startMs, _) = alert.time, startMs > nowMs {
-            content.categoryIdentifier = AlertCategory.upcoming
-        } else {
-            content.categoryIdentifier = AlertCategory.started
-        }
+        let isUpcoming = if case .timed(let startMs, _) = alert.time { startMs > nowMs } else { false }
+        content.categoryIdentifier = AlertCategory.of(
+            isUpcoming: isUpcoming, hasCall: alert.call != nil)
     }
 }
 

@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use tokio::runtime::Handle;
 
 use super::alerts::{ends_at, snoozed_event};
+use super::view::conference_url;
 use super::{ChangeSet, DueAlerts, Engine, lock};
 use crate::error::{Error, Result};
 use crate::google::channels::NoticeServer;
@@ -30,6 +31,7 @@ pub struct AlertedOccurrence {
     pub start: Timestamp,
     pub end: Timestamp,
     pub all_day: Option<AllDaySpan>,
+    pub conference_url: Option<String>,
     /// When it is over as far as alerts are concerned.
     pub ends_at: Timestamp,
 }
@@ -114,6 +116,7 @@ impl Engine {
         let located = self.core.locate_for_alert(event_id, key)?;
         Ok(AlertedOccurrence {
             event_id: snoozed_event(&located),
+            conference_url: conference_url(&located.event).map(str::to_string),
             calendar_id: located.event.calendar_id,
             uid: located.event.uid,
             key: located.occurrence.key.clone(),

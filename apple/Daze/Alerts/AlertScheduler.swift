@@ -34,6 +34,8 @@ final class AlertScheduler {
 
     /// Opens the event tapped in a notification, or activates the app for a summary notification.
     @ObservationIgnored var onOpen: (AlertTarget?) -> Void = { _ in }
+    /// Opens the call of an event whose notification the user answered with "Join".
+    @ObservationIgnored var onJoin: (ConferenceView) -> Void = { _ in }
 
     @ObservationIgnored private let engine: EngineClient
     @ObservationIgnored private let environment: Environment
@@ -283,7 +285,22 @@ final class AlertScheduler {
             await snooze(target, untilMs: nowMs + Int64(minutes) * 60_000)
         case .snoozeUntilStart:
             await snooze(target, untilMs: max(target.startMs, nowMs))
+        case .join:
+            await join(target)
         }
+    }
+
+    /// The call can have changed since the notification appeared, so its link is read now.
+    private func join(_ target: AlertTarget) async {
+        let detail = try? await engine.run {
+            try $0.eventDetail(eventId: target.eventID, key: target.key)
+        }
+        guard let conference = detail?.conference else {
+            onOpen(target)
+            return
+        }
+        onJoin(conference)
+        await answer { try $0.dismissAlert(alertId: target.alertID) }
     }
 
     private func snooze(_ target: AlertTarget, untilMs: Int64) async {

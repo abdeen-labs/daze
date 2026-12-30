@@ -294,6 +294,7 @@ impl Core {
             location: occurrence.location.clone(),
             time: time_of(occurrence.start, occurrence.end, occurrence.all_day),
             event: Some(event),
+            call: occurrence.conference_url.clone(),
         };
         let ends_at = occurrence.ends_at.as_second();
         let now = self.engine.now().as_second();
@@ -373,6 +374,7 @@ impl Core {
                         spec,
                         title: item.title.clone(),
                         location: item.location.clone(),
+                        call: item.conference_url.clone(),
                         time: time_of(item.start, item.end, item.all_day),
                         send_at,
                         ends_at: alert.ends_at.as_second(),
@@ -442,6 +444,7 @@ impl Core {
                     location: occurrence.location.clone(),
                     time: time_of(occurrence.start, occurrence.end, occurrence.all_day),
                     event: Some(event),
+                    call: occurrence.conference_url.clone(),
                 };
                 let ends_at = occurrence.ends_at.as_second();
                 self.client

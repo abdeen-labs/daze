@@ -634,6 +634,7 @@ async fn alerts_planted_by_the_removed_device_dont_stop_its_removal() {
                 occurrence: planned[0].occurrence.clone(),
                 timing: daze_crypto::AlertTiming::Before { minutes: 10 },
             }),
+            call: None,
         };
         let sealed = key.alert_key().seal(set, id, 1, &payload, &mut os_random());
         plant_alert(&server, set, revision, id, sealed).await;

@@ -450,7 +450,8 @@
                     person("Studio 2", "studio-2@resource.example.com", .accepted, isResource: true),
                 ]
                 $0.conference = ConferenceView(
-                    url: "https://meet.example.com/abc-defg-hij", label: "Google Meet")
+                    url: "https://meet.example.com/abc-defg-hij", label: "Google Meet", service: nil,
+                    appUrl: nil)
                 $0.attachments = [
                     AttachmentView(url: "https://files.example.com/critique", title: "Critique notes")
                 ]

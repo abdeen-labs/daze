@@ -567,6 +567,9 @@ pub struct PushedAlertView {
     pub location: Option<String>,
     pub time: PushedAlertTime,
     pub is_snooze: bool,
+    /// The event's call when the alert was made. A link too long for the alert is left out, so
+    /// `None` doesn't mean that the event has no call.
+    pub call: Option<ConferenceView>,
 }
 
 #[derive(Clone, PartialEq, Eq, uniffi::Enum)]
@@ -590,6 +593,7 @@ impl From<s::ReceivedAlert> for PushedAlertView {
             id: alert.id.to_string(),
             fire_at_ms: millis(alert.send_at),
             title: content.title,
+            call: crate::calls::call_in_alert(content.call.as_deref(), content.location.as_deref()),
             location: content.location,
             time: match content.time {
                 s::AlertTime::Timed { start, end } => PushedAlertTime::Timed {

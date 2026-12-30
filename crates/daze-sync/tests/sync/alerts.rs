@@ -276,6 +276,7 @@ async fn a_snooze_can_be_taken_back_elsewhere() {
         location: None,
         time: planned.time,
         event: Some(event(&planned)),
+        call: None,
     };
     for until in [NOW + 300, NOW + 600] {
         phone
@@ -299,6 +300,23 @@ async fn a_snooze_can_be_taken_back_elsewhere() {
     let pushes = visible(server.send_due().await);
     assert_eq!(pushes.len(), 1);
     assert_eq!(opened(&phone, &pushes[0]).send_at, NOW + 600);
+}
+
+/// Whether the alerts are the same is decided by what was sealed, so a link that has no room
+/// must not look like a difference each time.
+#[tokio::test]
+async fn an_alert_whose_call_does_not_fit_is_uploaded_once() {
+    let server = Server::start().await;
+    let (mac, phone) = server.mac_and_phone().await;
+    let mut planned = alert("a", "Standup", NOW);
+    planned.title = "t".repeat(400);
+    planned.call = Some(format!("https://calls.example.com/{}", "c".repeat(200)));
+    let plan = TestPlan::of(&[planned]);
+    assert_eq!(mac.publish(&plan).await.added, 1);
+    assert_eq!(mac.publish(&plan).await, Published::default());
+    assert_eq!(phone.publish(&plan).await, Published::default());
+    let shown = opened(&phone, &server.send_due().await[0]);
+    assert_eq!(shown.content.call, None);
 }
 
 /// Before sync the engine made the IDs with a key of its own.

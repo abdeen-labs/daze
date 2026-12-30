@@ -538,6 +538,7 @@ pub fn alert(uid: &str, title: &str, send_at: i64) -> AlertToSend {
         spec: AlertSpec::Before { minutes: 10 },
         title: title.into(),
         location: Some("Room 4".into()),
+        call: None,
         time: AlertTime::Timed {
             start,
             end: start + 1800,

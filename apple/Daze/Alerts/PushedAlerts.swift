@@ -27,6 +27,8 @@ final class PushedAlerts {
 
     /// Surfaces delivery or response failures to the user.
     @ObservationIgnored var onFailure: (UserNotice) -> Void = { _ in }
+    /// Opens the call of an event whose notification the user answered with "Join".
+    @ObservationIgnored var onJoin: (ConferenceView) -> Void = { _ in }
 
     /// Most recent push registration state sent to the server during this launch.
     private enum Told: Equatable {
@@ -167,6 +169,13 @@ final class PushedAlerts {
             case .snoozeUntilStart:
                 guard case .timed(let startMs, _) = alert.time else { return }
                 try await snooze(alert, untilMs: max(startMs, now().ms))
+            case .join:
+                guard let conference = await call(of: alert) else {
+                    opening = Opening(alert: alert)
+                    return
+                }
+                onJoin(conference)
+                try await engine.run { try $0.dismissAlert(alertId: alert.id) }
             }
             await sync.syncNow()
         } catch {
@@ -174,6 +183,16 @@ final class PushedAlerts {
             guard response != .open else { return }
             onFailure(UserNotice(error, during: .answerAlert))
         }
+    }
+
+    /// The event's call as it is now, or the one the alert came with if the event isn't here.
+    private func call(of alert: PushedAlertView) async -> ConferenceView? {
+        guard let event = try? await sync.alertedEvent(alert.id),
+            let detail = try? await engine.run({
+                try $0.eventDetail(eventId: event.eventId, key: event.key)
+            })
+        else { return alert.call }
+        return detail.conference
     }
 
     private func snooze(_ alert: PushedAlertView, untilMs: Int64) async throws {

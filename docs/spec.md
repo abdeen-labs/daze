@@ -70,6 +70,15 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 
 Offline edits queue in an outbox and are replayed in order once the device reconnects.
 
+## Video calls
+
+Daze finds the join link in an event's location, URL, or notes, names the service, and opens the call in the service's app when it is installed, otherwise in the browser. Google's own conference data takes precedence over links found in text. Links to boards, notes, and chat servers count only as an event's location or URL.
+
+- Join is offered on the event card, in menus and the menu bar, in lists from 10 minutes before the start until the end, and on alerts.
+- Pushed alerts carry the link in their encrypted payload, but only where there would otherwise be padding, so an alert's size does not reveal which events have calls. An alert with no room for the link offers Join only if its location contains one.
+- App links are built only from a recognized link, with a fixed list of schemes, because event text can come from anyone.
+- Whether calls open in their app is set per device.
+
 ## Device database
 
 Each device maintains one SQLite file. Tokens and keys stay in the Keychain, never in SQLite.

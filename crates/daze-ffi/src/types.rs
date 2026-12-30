@@ -305,6 +305,11 @@ pub struct ConferenceView {
     pub url: String,
     /// The service's name, such as "Google Meet", when known.
     pub label: Option<String>,
+    /// The ID of a service in [`crate::call_services`], when known.
+    pub service: Option<String>,
+    /// Opens the call in the service's app instead of the browser, when such a link exists.
+    /// Never a web link.
+    pub app_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
