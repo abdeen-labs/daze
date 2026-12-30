@@ -9,7 +9,7 @@ Daze is a native calendar for macOS and iPhone, with a Rust core and an end-to-e
 | Decision | Choice |
 | --- | --- |
 | Name | Daze under the icon, "Daze Calendar" on the App Store |
-| Bundle ID | `dev.abdeen.calendar`, shared across macOS and iPhone |
+| Bundle ID | `dev.abdeen.calendar`, shared across macOS and iPhone. Debug builds use `dev.abdeen.calendar.debug` |
 | Notification extension | `dev.abdeen.calendar.notifications` |
 | Minimum OS | macOS 27 and iOS 27 |
 | License | GPL-3.0-or-later, app and server |

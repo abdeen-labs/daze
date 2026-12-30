@@ -5,7 +5,7 @@
 	<!-- Only the group with the key that opens alerts, and nothing of the app's own. -->
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)dev.abdeen.calendar.shared</string>
+		<string>$(AppIdentifierPrefix)$(DAZE_BUNDLE_ID).shared</string>
 	</array>
 </dict>
 </plist>

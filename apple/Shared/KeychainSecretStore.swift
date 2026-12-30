@@ -46,8 +46,10 @@ nonisolated final class KeychainSecretStore: SecretStore {
         #endif
     }
 
-    /// Service identifier shared by the app and its notification service extension.
-    static let appService = "dev.abdeen.calendar"
+    /// The app's bundle ID, also in its notification service extension, which has another of its
+    /// own. Debug builds have a different one (`Config/BundleID.xcconfig`).
+    static let appService =
+        Bundle.main.object(forInfoDictionaryKey: "DazeAppID") as? String ?? "dev.abdeen.calendar"
     /// Keys stored in the shared Keychain access group.
     static let sharedKeys: Set<String> = ["sync-alert-keys"]
 
@@ -55,7 +57,7 @@ nonisolated final class KeychainSecretStore: SecretStore {
     private let access: Access
 
     init(
-        service: String = Bundle.main.bundleIdentifier ?? appService,
+        service: String = appService,
         access: Access = .ofThisBuild
     ) {
         self.service = service

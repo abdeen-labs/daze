@@ -1,4 +1,5 @@
 // The iPhone's notification extension. It takes your team from Local.xcconfig, as the app does.
+#include "BundleID.xcconfig"
 #include? "Local.xcconfig"
 
 // After the include, because Local.xcconfig may name the Mac's entitlements.

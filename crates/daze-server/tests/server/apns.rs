@@ -160,6 +160,8 @@ async fn a_push_is_sent_as_apple_documents_it() {
 
     let seen = setup.development.seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
+    // Development tokens belong to debug builds, which have a bundle ID of their own.
+    assert_eq!(seen[0].headers["apns-topic"], "dev.abdeen.calendar.debug");
     assert_eq!(seen[0].headers["apns-push-type"], "background");
     assert_eq!(seen[0].headers["apns-priority"], "5");
     assert!(!seen[0].headers.contains_key("apns-collapse-id"));

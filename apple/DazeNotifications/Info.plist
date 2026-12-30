@@ -2,8 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>DazeAppID</key>
+	<string>$(DAZE_BUNDLE_ID)</string>
 	<key>DazeKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)dev.abdeen.calendar.shared</string>
+	<string>$(AppIdentifierPrefix)$(DAZE_BUNDLE_ID).shared</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

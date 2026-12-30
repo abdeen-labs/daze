@@ -76,9 +76,7 @@ nonisolated extension PushedAlertTime {
 nonisolated final class AlertKeySecrets: SecretStore {
     private let keychain: any SecretStore
 
-    init(
-        keychain: any SecretStore = KeychainSecretStore(service: KeychainSecretStore.appService)
-    ) {
+    init(keychain: any SecretStore = KeychainSecretStore()) {
         self.keychain = keychain
     }
 

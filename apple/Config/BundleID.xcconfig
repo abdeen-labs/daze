@@ -1,0 +1,9 @@
+// The app's bundle ID. The notification extension's ID, the Keychain group they share, and the
+// Keychain items all follow from it. Debug builds have their own, so they never open the database,
+// settings, permissions, or Keychain items of the Daze you use.
+DAZE_BUNDLE_ID = dev.abdeen.calendar
+DAZE_BUNDLE_ID[config=Debug] = dev.abdeen.calendar.debug
+
+// Tells the two apart in permission questions and in System Settings.
+DAZE_DISPLAY_NAME = Daze
+DAZE_DISPLAY_NAME[config=Debug] = Daze Debug

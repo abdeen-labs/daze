@@ -1,3 +1,5 @@
+#include "BundleID.xcconfig"
+
 // The OAuth client ID that lets this build sign in to Google, such as
 // 123-abc.apps.googleusercontent.com. docs/google.md says how to get one. Without it the app
 // works as usual and says that Google sign-in isn't set up.

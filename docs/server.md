@@ -11,7 +11,7 @@ All configuration is read from environment variables. See [`.env.example`](../cr
 | `DATABASE_URL` | yes | Postgres connection URL (tested with Postgres 18). Migrations run automatically on startup. |
 | `PUBLIC_HOST` | yes | Hostname devices sign requests against. If it does not match the app's configured host, requests fail with `bad_signature`. |
 | `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | unless `PUSH=off` | APNs signing key (contents of the `.p8` file), key ID, and Apple team ID. Required at startup unless `PUSH=off`. |
-| `APNS_TOPIC` | no | App bundle ID (`dev.abdeen.calendar`). |
+| `APNS_TOPIC` | no | App bundle ID (`dev.abdeen.calendar`). For development tokens the server adds `.debug`, the bundle ID of debug builds. |
 | `PUSH` | no | Set to `off` to disable push delivery. |
 | `INVITES_REQUIRED` | no | Set to `off` to allow account creation without an invite code. |
 | `CLIENT_ADDRESS_HEADER` | behind a proxy | Header containing the client IP address. See [Client IP addresses](#client-ip-addresses). |
@@ -53,9 +53,10 @@ The iOS Simulator does not require push signing. To run on a physical iPhone, th
 | --- | --- |
 | App ID `dev.abdeen.calendar` | Push Notifications capability enabled |
 | App ID `dev.abdeen.calendar.notifications` | No capabilities required |
+| App IDs `dev.abdeen.calendar.debug` and `dev.abdeen.calendar.debug.notifications` | The same, for debug builds |
 | An APNs key | Used for the server's `APNS_KEY`; topic is `dev.abdeen.calendar` |
 
-Keychain access groups do not require portal registration; they are prefixed with the team ID and declared in the entitlement files. The main app uses its own group plus `dev.abdeen.calendar.shared`; the notification extension only accesses the shared group, where the app stores alert decryption keys.
+Keychain access groups do not require portal registration; they are prefixed with the team ID and declared in the entitlement files. The main app uses its own group plus `dev.abdeen.calendar.shared` (`dev.abdeen.calendar.debug.shared` in debug builds); the notification extension only accesses the shared group, where the app stores alert decryption keys.
 
 `DAZE_PUSH_ENVIRONMENT` is `development` for debug builds and `production` for release builds. The app reports its token's environment to the server.
 

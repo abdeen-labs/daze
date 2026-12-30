@@ -6,8 +6,10 @@
 	<string>.</string>
 	<key>DazeGoogleClientID</key>
 	<string>$(DAZE_GOOGLE_CLIENT_ID)</string>
+	<key>DazeAppID</key>
+	<string>$(DAZE_BUNDLE_ID)</string>
 	<key>DazeKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)dev.abdeen.calendar.shared</string>
+	<string>$(AppIdentifierPrefix)$(DAZE_BUNDLE_ID).shared</string>
 	<key>DazeSyncHost</key>
 	<string>$(DAZE_SYNC_HOST)</string>
 </dict>
