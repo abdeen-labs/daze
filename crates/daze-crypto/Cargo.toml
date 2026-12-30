@@ -1,0 +1,24 @@
+[package]
+name = "daze-crypto"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# These share one trait generation (rand_core 0.10, digest 0.11, aead 0.6); move them together.
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+ed25519-dalek = { version = "3", features = ["zeroize"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+hkdf = "0.13"
+hmac = { version = "0.13", features = ["zeroize"] }
+hpke = { version = "0.15", default-features = false, features = ["alloc", "chacha", "x25519"] }
+rand_core = "0.10"
+sha2 = { version = "0.11", features = ["zeroize"] }
+subtle = "2"
+thiserror.workspace = true
+zeroize = "1"
+
+[dev-dependencies]
+# Only for the largest record the server takes, which the roster must fit whatever happens.
+daze-proto = { path = "../daze-proto" }

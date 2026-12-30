@@ -1,0 +1,176 @@
+import CoreGraphics
+import DazeFFI
+import EventKit
+
+/// The real store. Making one, and asking about access, never shows the system's request.
+///
+/// `EKEventStore` may be used from any thread, but not the objects it returns, so all calls
+/// that touch those go through `SystemCalendarBridge`, which makes one at a time.
+nonisolated final class EventKitStore: EventStore, @unchecked Sendable {
+    private let store = EKEventStore()
+
+    var access: SystemAccess { SystemAccess(EKEventStore.authorizationStatus(for: .event)) }
+
+    func requestAccess() async {
+        // A refusal is an answer, not a failure, and `access` says what the answer was.
+        _ = try? await store.requestFullAccessToEvents()
+    }
+
+    var changes: AsyncStream<Void> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let center = NotificationCenter.default
+            nonisolated(unsafe) let token = center.addObserver(
+                forName: .EKEventStoreChanged, object: store, queue: nil
+            ) { _ in continuation.yield() }
+            continuation.onTermination = { _ in center.removeObserver(token) }
+        }
+    }
+
+    var accounts: [any StoreAccount] { store.sources }
+
+    func events(in calendars: [any StoreCalendar], from start: Date, to end: Date) -> [any StoreEvent] {
+        let calendars = calendars.compactMap { $0 as? EKCalendar }
+        // Without any, EventKit would look in all calendars of all accounts.
+        guard !calendars.isEmpty else { return [] }
+        return store.events(
+            matching: store.predicateForEvents(withStart: start, end: end, calendars: calendars))
+    }
+
+    func events(withExternalID id: String) -> [any StoreEvent] {
+        store.calendarItems(withExternalIdentifier: id).compactMap { $0 as? EKEvent }
+    }
+
+    func event(withLocalID id: String) -> (any StoreEvent)? {
+        store.calendarItem(withIdentifier: id) as? EKEvent
+    }
+
+    func makeEvent() -> any StoreEvent { EKEvent(eventStore: store) }
+
+    func makeCalendar(in account: any StoreAccount) throws -> any StoreCalendar {
+        let calendar = EKCalendar(for: .event, eventStore: store)
+        calendar.source = try cast(account)
+        return calendar
+    }
+
+    func save(_ event: any StoreEvent, span: EKSpan) throws {
+        try Self.ignoringNothingToDo { try store.save(cast(event), span: span, commit: false) }
+    }
+
+    func remove(_ event: any StoreEvent, span: EKSpan) throws {
+        try store.remove(cast(event), span: span, commit: false)
+    }
+
+    func save(_ calendar: any StoreCalendar) throws {
+        try Self.ignoringNothingToDo { try store.saveCalendar(cast(calendar), commit: false) }
+    }
+
+    func remove(_ calendar: any StoreCalendar) throws {
+        try store.removeCalendar(cast(calendar), commit: false)
+    }
+
+    func commit() throws { try store.commit() }
+    func discard() { store.reset() }
+
+    private func cast<Object>(_ object: Any) throws -> Object {
+        guard let object = object as? Object else { throw SystemCalendarError.NotFound }
+        return object
+    }
+
+    /// EventKit answers "no" without an error when an object had no changes to save. Swift
+    /// makes an error of its own out of that.
+    private static func ignoringNothingToDo(_ save: () throws -> Void) throws {
+        do {
+            try save()
+        } catch let error as NSError where error.domain == "Foundation._GenericObjCError" {}
+    }
+}
+
+nonisolated extension EKSource: StoreAccount {
+    var kind: EKSourceType { sourceType }
+    var name: String { title }
+    var isDelegated: Bool { isDelegate }
+    var eventCalendars: [any StoreCalendar] { Array(calendars(for: .event)) }
+}
+
+nonisolated extension EKCalendar: StoreCalendar {
+    var id: String { calendarIdentifier }
+    var name: String {
+        get { title }
+        set { title = newValue }
+    }
+    var hex: String {
+        get { CalendarColor.hex(of: cgColor) }
+        set {
+            let color = RGB(hex: newValue)
+            cgColor = CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1)
+        }
+    }
+    var allowsChanges: Bool { allowsContentModifications }
+    var isFixed: Bool { isImmutable }
+    var isFeed: Bool { isSubscribed }
+    var supportsFreeAndBusy: Bool { supportedEventAvailabilities.isSuperset(of: [.busy, .free]) }
+}
+
+nonisolated extension EKEvent: StoreEvent {
+    var localID: String { calendarItemIdentifier }
+    var externalID: String? { calendarItemExternalIdentifier }
+    var scheduledStart: Date? { occurrenceDate }
+    var wasChangedAlone: Bool { isDetached }
+    var createdAt: Date? { creationDate }
+    var modifiedAt: Date? { lastModifiedDate }
+    var host: (any StorePerson)? { organizer }
+    var guests: [any StorePerson] { attendees ?? [] }
+
+    var home: (any StoreCalendar)? {
+        get { calendar }
+        set { calendar = newValue as? EKCalendar }
+    }
+    var name: String {
+        get { title ?? "" }
+        set { title = newValue }
+    }
+    var place: String? {
+        get { location }
+        set { location = newValue }
+    }
+    var text: String? {
+        get { notes }
+        set { notes = newValue }
+    }
+    var link: URL? {
+        get { url }
+        set { url = newValue }
+    }
+    var zone: TimeZone? {
+        get { timeZone }
+        set { timeZone = newValue }
+    }
+    var start: Date {
+        get { startDate }
+        set { startDate = newValue }
+    }
+    var end: Date {
+        get { endDate }
+        set { endDate = newValue }
+    }
+    var rules: [EKRecurrenceRule] {
+        get { recurrenceRules ?? [] }
+        set { recurrenceRules = newValue.isEmpty ? nil : newValue }
+    }
+}
+
+nonisolated extension EKParticipant: StorePerson {}
+
+nonisolated extension CalendarColor {
+    static func hex(of color: CGColor) -> String {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let parts = color.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+            parts.count >= 3
+        else { return RGB.gray.hex }
+        return hex(red: parts[0], green: parts[1], blue: parts[2])
+    }
+}
+
+nonisolated extension RGB {
+    fileprivate var hex: String { CalendarColor.hex(red: red, green: green, blue: blue) }
+}

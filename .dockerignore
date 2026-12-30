@@ -1,0 +1,7 @@
+# Nothing but the source gets into the build, so that no local file with a secret can.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/**/Cargo.toml
+!crates/**/*.rs
+!crates/**/*.sql

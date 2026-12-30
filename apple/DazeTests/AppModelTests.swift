@@ -1,0 +1,106 @@
+import DazeFFI
+import Foundation
+import Synchronization
+import Testing
+
+@testable import Daze
+
+@MainActor
+struct AppModelTests {
+    @Test func startsWithTheMonthLoaded() async {
+        let model = await AppModel.started()
+        #expect(model.phase == .ready)
+        #expect(model.calendars.count == 6)
+        #expect(!model.occurrences.isEmpty)
+        #expect(model.periodTitle == "January 2027")
+        #expect(CalendarGroup.groups(of: model.calendars).map(\.calendars.count) == [4, 2])
+    }
+
+    @Test func hidingACalendarReloadsThroughTheListener() async {
+        let model = await AppModel.started()
+        model.setVisible(false, calendarID: "work")
+        #expect(await model.wait { $0.calendar(id: "work")?.visible == false })
+        #expect(await model.wait { !$0.occurrences.contains { $0.calendarId == "work" } })
+    }
+
+    @Test func movingChangesWhatIsLoaded() async {
+        let model = await AppModel.started()
+        model.movePeriod(by: 1)
+        #expect(model.periodTitle == "February 2027")
+        #expect(await model.wait { $0.occurrences.contains { $0.title == "Valentine’s Day" } })
+        model.goToToday()
+        #expect(model.periodTitle == "January 2027")
+        #expect(model.selectedDay == Day(year: 2027, month: 1, day: 13))
+    }
+
+    @Test func arrowKeysTurnThePageAtTheEdge() async {
+        let model = await AppModel.started()
+        model.go(to: Day(year: 2027, month: 1, day: 29))
+        model.moveSelectedDay(by: 1)
+        #expect(model.periodTitle == "January 2027")
+        model.moveSelectedDay(by: 7)
+        #expect(model.selectedDay == Day(year: 2027, month: 2, day: 6))
+        #expect(model.periodTitle == "February 2027")
+    }
+
+    @Test func newEventsOpenTheEditor() async {
+        let model = await AppModel.started()
+        let day = Day(year: 2027, month: 1, day: 20)
+        model.createEvent(on: day, allDay: true)
+        #expect(await model.wait { $0.editorRequest != nil })
+        #expect(
+            model.editorRequest?.draft.time
+                == .allDay(start: day.localDate, end: (day + 1).localDate))
+    }
+
+    @Test func aDoubleClickEditsInsteadOfOpeningDetails() async throws {
+        let model = await AppModel.started()
+        let event = try #require(model.occurrences.first { $0.title == "Dentist" })
+        let day = Day(year: 2027, month: 1, day: 13)
+        let anchor = DetailPresentation.Anchor.chip(week: day - 3)
+        model.click(event, count: 1, on: day, anchor: anchor)
+        #expect(model.selectedOccurrenceID == event.id)
+        #expect(model.openDetail == nil)
+        model.click(event, count: 2, on: day, anchor: anchor)
+        #expect(await model.wait { $0.editorRequest?.draft.title == "Dentist" })
+        #expect(model.openDetail == nil)
+    }
+
+    @Test func aFailureBecomesANotice() async {
+        let model = await AppModel.started(engine: SampleEngine(empty: true))
+        #expect(model.calendars.isEmpty)
+        model.createEvent()
+        #expect(await model.wait { $0.notice != nil })
+        #expect(model.notice?.title == "The New Event Couldn’t Be Created")
+        #expect(model.editorRequest == nil)
+    }
+
+    @Test func aFailedStartCanBeRetried() async {
+        let attempts = Mutex(0)
+        let client = EngineClient {
+            let attempt = attempts.withLock { $0 += 1; return $0 }
+            if attempt == 1 { throw DazeError.Internal(message: "no") }
+            return SampleEngine(empty: true)
+        }
+        let model = AppModel(engine: client, defaults: UserDefaults(suiteName: "dev.abdeen.calendar.tests")!)
+        await model.start()
+        guard case .failed = model.phase else {
+            Issue.record("expected a failure")
+            return
+        }
+        await model.start()
+        #expect(model.phase == .ready)
+    }
+
+    @Test func theEngineNeverRunsOnTheMainThread() async throws {
+        let client = EngineClient { SampleEngine(empty: true) }
+        #expect(try await client.run { _ in Thread.isMainThread } == false)
+        #expect(try await client.runAsync { _ in pthread_main_np() == 1 } == false)
+    }
+
+    @Test func aScopeIsAskedForOnlyWhenNeeded() async {
+        let prompter = EditScopePrompter()
+        #expect(await prompter.scope(for: .save, title: "", isRecurring: false) == .allEvents)
+        #expect(await prompter.scope(for: .move, title: "", isRecurring: false) == .allEvents)
+    }
+}

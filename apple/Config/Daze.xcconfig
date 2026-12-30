@@ -1,0 +1,33 @@
+// The OAuth client ID that lets this build sign in to Google, such as
+// 123-abc.apps.googleusercontent.com. docs/google.md says how to get one. Without it the app
+// works as usual and says that Google sign-in isn't set up.
+//
+// Put yours in Local.xcconfig beside this file, which git ignores:
+// DAZE_GOOGLE_CLIENT_ID = 123-abc.apps.googleusercontent.com
+DAZE_GOOGLE_CLIENT_ID =
+
+// The server that keeps this build's devices in step and sends alerts to the iPhone, such as
+// alerts.example.com, with a port if it isn't the usual one. No https:// and no path.
+// docs/server.md says how to run one. Without it the app works as usual and says that this copy
+// has no sync server.
+//
+// Put yours in Local.xcconfig:
+// DAZE_SYNC_HOST = alerts.example.com
+DAZE_SYNC_HOST =
+
+// What the build may do beyond the sandbox. On iPhone that is receiving pushes, and sharing the
+// key that opens alerts with the notification extension through a Keychain group. A Mac build only
+// runs with the Keychain entitlement if a provisioning profile allows it, so it is off there until
+// you have one. Then turn it on in Local.xcconfig, and Daze keeps its secrets in the data
+// protection keychain, where they can't be restored to another Mac:
+// CODE_SIGN_ENTITLEMENTS[sdk=macosx*] = Config/Daze.entitlements
+CODE_SIGN_ENTITLEMENTS[sdk=iphone*] = Config/DazePhone.entitlements
+
+// Which of Apple's push services gives this build its token. The app tells the server.
+DAZE_PUSH_ENVIRONMENT = development
+DAZE_PUSH_ENVIRONMENT[config=Release] = production
+
+// Your Apple developer team, for signing. Also in Local.xcconfig:
+// DEVELOPMENT_TEAM = ABCDE12345
+
+#include? "Local.xcconfig"

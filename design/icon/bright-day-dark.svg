@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Bright Day, dark</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0C3038"/>
+      <stop offset="1" stop-color="#061A20"/>
+    </linearGradient>
+  </defs>
+  <g id="0-background"><rect width="1024" height="1024" fill="url(#sky)"/></g>
+  <g id="1-days" fill="#7FB3B3">
+    <circle cx="224" cy="224" r="44"/><circle cx="416" cy="224" r="60"/><circle cx="608" cy="224" r="68"/><circle cx="800" cy="224" r="60"/>
+    <circle cx="224" cy="416" r="50"/><circle cx="416" cy="416" r="68"/><circle cx="800" cy="416" r="68"/>
+    <circle cx="224" cy="608" r="44"/><circle cx="416" cy="608" r="60"/><circle cx="608" cy="608" r="68"/><circle cx="800" cy="608" r="60"/>
+    <circle cx="224" cy="800" r="34"/><circle cx="416" cy="800" r="44"/><circle cx="608" cy="800" r="50"/><circle cx="800" cy="800" r="44"/>
+  </g>
+  <g id="2-today" fill="#FFBE45"><circle cx="608" cy="416" r="108"/></g>
+</svg>

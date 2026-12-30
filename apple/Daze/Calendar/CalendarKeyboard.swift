@@ -1,0 +1,78 @@
+#if os(macOS)
+    import SwiftUI
+
+    extension View {
+        /// The keys that work while a calendar view has the keyboard focus. Arrows do what the
+        /// view says, Tab steps through events, Return opens one, Delete deletes it and Escape
+        /// deselects it.
+        ///
+        /// `onEscape` can use Escape for something better by returning true. `onMove` runs
+        /// after a key moved the selection or is about to open it, so the view can scroll.
+        func calendarKeyboard(
+            onEscape: @escaping () -> Bool = { false }, onMove: @escaping () -> Void = {},
+            onArrow: @escaping (ArrowDirection) -> Void
+        ) -> some View {
+            modifier(CalendarKeyboard(onEscape: onEscape, onMove: onMove, onArrow: onArrow))
+        }
+    }
+
+    private struct CalendarKeyboard: ViewModifier {
+        @Environment(AppModel.self) private var model
+        @FocusState private var isFocused: Bool
+
+        let onEscape: () -> Bool
+        let onMove: () -> Void
+        let onArrow: (ArrowDirection) -> Void
+
+        func body(content: Content) -> some View {
+            content
+                .focusable()
+                .focusEffectDisabled()
+                .focused($isFocused)
+                .defaultFocus($isFocused, true)
+                .onAppear { isFocused = true }
+                .onChange(of: model.selectedOccurrenceID) { isFocused = true }
+                .onChange(of: model.selectedDay) { isFocused = true }
+                .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+                    guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift])
+                    else { return .ignored }
+                    switch press.key {
+                    case .leftArrow: onArrow(.left)
+                    case .rightArrow: onArrow(.right)
+                    case .upArrow: onArrow(.up)
+                    default: onArrow(.down)
+                    }
+                    onMove()
+                    return .handled
+                }
+                .onKeyPress(keys: [.tab, .backTab]) { press in
+                    guard
+                        model.selectNextOccurrence(
+                            backward: press.key == .backTab || press.modifiers.contains(.shift))
+                    else { return .ignored }
+                    onMove()
+                    return .handled
+                }
+                .onKeyPress(.return) {
+                    guard model.selectedOccurrence != nil else { return .ignored }
+                    onMove()
+                    model.openSelectedEvent()
+                    return .handled
+                }
+                .onKeyPress(.escape) {
+                    if onEscape() { return .handled }
+                    guard model.selectedOccurrenceID != nil else { return .ignored }
+                    model.selectedOccurrenceID = nil
+                    return .handled
+                }
+                .onDeleteCommand {
+                    if let occurrence = model.selectedOccurrence { model.delete(occurrence) }
+                }
+        }
+    }
+
+    extension KeyEquivalent {
+        /// What Shift-Tab arrives as.
+        fileprivate static let backTab = KeyEquivalent("\u{19}")
+    }
+#endif

@@ -1,0 +1,445 @@
+//! The text of an alert, padded so that its length says almost nothing.
+//!
+//! # Sizes
+//!
+//! The padded plaintext is always one of [`ALERT_BUCKETS`]: 512, 1024 or 2048 bytes. Sealing
+//! adds 45 bytes and Base64 turns every 3 bytes into 4 characters, so the largest alert is
+//! `ceil((2048 + 45) / 3) * 4 = 2792` characters. APNs allows 4096 bytes for the whole JSON
+//! payload, which leaves 1304 for the envelope (`aps`, IDs, version); the envelope needs
+//! about 400. A 3072-byte bucket would come to 4156 characters and not fit.
+//!
+//! 512 bytes hold a typical alert (a 60-byte title, an 80-byte location, about 200 bytes of
+//! event reference), so nearly all alerts look the same. Smaller buckets would save little
+//! and tell short titles from long ones.
+//!
+//! # Plaintext
+//!
+//! A `u16` content length, the content, then zeros up to the bucket. The content is a version
+//! byte `1` followed by fields: a tag byte, a `u16` length, and the value. Fields with
+//! unknown tags are skipped, so later versions can add some without breaking older
+//! notification extensions.
+//!
+//! | Tag | Value |
+//! | --- | --- |
+//! | 1 | title, UTF-8 |
+//! | 2 | location, UTF-8; left out when empty |
+//! | 3 | timed event: start and end, `i64` Unix seconds each |
+//! | 4 | all-day event: first day and the day after the last, `i32` days since 1970-01-01 each |
+//! | 5 | calendar's stable key, UTF-8 |
+//! | 6 | event `uid`, UTF-8 |
+//! | 7 | occurrence key, UTF-8 |
+//! | 8 | timing: `1` and minutes `u32`; `2`, days before `u32` and minute of day `u16`; or `3` and snoozed-until `i64` |
+//!
+//! Exactly one of tags 3 and 4 is present. Tags 5 to 8 come together or not at all.
+
+use rand_core::CryptoRng;
+use zeroize::Zeroizing;
+
+use crate::encoding::{Reader, utf8};
+use crate::seal::SEAL_OVERHEAD;
+use crate::{AlertId, AlertKey, CalendarId, Error, Result};
+
+const VERSION: u8 = 1;
+const LENGTH_PREFIX: usize = 2;
+const FIELD_HEADER: usize = 3;
+
+/// The sizes a padded alert can have, before sealing.
+pub const ALERT_BUCKETS: [usize; 3] = [512, 1024, 2048];
+const LARGEST_BUCKET: usize = ALERT_BUCKETS[ALERT_BUCKETS.len() - 1];
+
+/// The size of a sealed alert in the largest bucket.
+pub const MAX_SEALED_ALERT_LEN: usize = LARGEST_BUCKET + SEAL_OVERHEAD;
+
+/// When a title and a location don't both fit, the location keeps at least this much.
+const LOCATION_RESERVE: usize = 256;
+const MAX_CALENDAR_KEY_LEN: usize = 256;
+const MAX_UID_LEN: usize = 1024;
+const MAX_OCCURRENCE_LEN: usize = 32;
+const ELLIPSIS: &str = "…";
+
+/// What the notification extension needs to show an alert. It words the body itself ("in 10
+/// minutes, 3:00 PM") because only the phone knows its locale, time zone and the time of
+/// arrival.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AlertPayload {
+    pub title: String,
+    pub location: Option<String>,
+    pub time: EventTime,
+    /// Which event this is about, to open it, snooze it, and give the alert its new ID in a
+    /// rotation. Left out when sealing if a part of it is unusually long; the alert then
+    /// still shows, and a rotation drops it until its calendar is next published.
+    pub event: Option<EventRef>,
+}
+
+/// Prints nothing of the event, so that a payload can't end up in a log.
+impl std::fmt::Debug for AlertPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AlertPayload").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EventTime {
+    /// Unix seconds.
+    Timed { start: i64, end: i64 },
+    /// Days since 1970-01-01, with `end_day` the day after the last. Kept as dates because an
+    /// all-day event has no instant until a time zone is chosen.
+    AllDay { first_day: i32, end_day: i32 },
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct EventRef {
+    /// What [`crate::IdKey::calendar_id`] is given for the event's calendar.
+    pub calendar_key: String,
+    pub uid: String,
+    /// The text form of `daze_core`'s `OccurrenceKey`.
+    pub occurrence: String,
+    pub timing: AlertTiming,
+}
+
+/// Mirrors `daze_core`'s `AlertSpec`, plus snoozing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AlertTiming {
+    Before {
+        minutes: u32,
+    },
+    OnDay {
+        days_before: u32,
+        minute_of_day: u16,
+    },
+    /// Unix seconds.
+    Snoozed {
+        until: i64,
+    },
+}
+
+impl AlertKey {
+    /// Pads and seals an alert. `version` is the revision its calendar's alert set gets from
+    /// the upload that carries it. Text that doesn't fit the largest bucket is cut at a
+    /// character boundary and ends in an ellipsis.
+    pub fn seal(
+        &self,
+        calendar: CalendarId,
+        alert: AlertId,
+        version: u64,
+        payload: &AlertPayload,
+        rng: &mut impl CryptoRng,
+    ) -> Vec<u8> {
+        self.seal_padded(calendar, alert, version, &pad(&payload.encode()), rng)
+    }
+
+    /// Opens a sealed alert. On any error show “Upcoming event”.
+    pub fn open(
+        &self,
+        calendar: CalendarId,
+        alert: AlertId,
+        version: u64,
+        blob: &[u8],
+    ) -> Result<AlertPayload> {
+        let padded = self.open_padded(calendar, alert, version, blob)?;
+        AlertPayload::decode(unpad(&padded)?)
+    }
+}
+
+/// `content` always fits, because [`AlertPayload::encode`] cuts it to size.
+fn pad(content: &[u8]) -> Zeroizing<Vec<u8>> {
+    let needed = LENGTH_PREFIX + content.len();
+    let bucket = ALERT_BUCKETS
+        .into_iter()
+        .find(|bucket| *bucket >= needed)
+        .expect("encode never exceeds the largest bucket");
+    let mut padded = Zeroizing::new(Vec::with_capacity(bucket));
+    padded.extend((content.len() as u16).to_be_bytes());
+    padded.extend(content);
+    padded.resize(bucket, 0);
+    padded
+}
+
+fn unpad(padded: &[u8]) -> Result<&[u8]> {
+    if !ALERT_BUCKETS.contains(&padded.len()) {
+        return Err(Error::Malformed);
+    }
+    let mut reader = Reader::new(padded);
+    let len = reader.u16()?;
+    let content = reader.take(usize::from(len))?;
+    if reader.rest().iter().any(|byte| *byte != 0) {
+        return Err(Error::Malformed);
+    }
+    Ok(content)
+}
+
+fn put_field(out: &mut Vec<u8>, tag: u8, value: &[u8]) {
+    out.push(tag);
+    out.extend((value.len() as u16).to_be_bytes());
+    out.extend(value);
+}
+
+/// At most `limit` bytes of `text`, ending in an ellipsis if anything was cut.
+fn shorten(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    let cut = text.floor_char_boundary(limit.saturating_sub(ELLIPSIS.len()));
+    format!("{}{ELLIPSIS}", text[..cut].trim_end())
+}
+
+impl EventRef {
+    fn fits(&self) -> bool {
+        self.calendar_key.len() <= MAX_CALENDAR_KEY_LEN
+            && self.uid.len() <= MAX_UID_LEN
+            && self.occurrence.len() <= MAX_OCCURRENCE_LEN
+    }
+
+    fn put(&self, out: &mut Vec<u8>) {
+        put_field(out, 5, self.calendar_key.as_bytes());
+        put_field(out, 6, self.uid.as_bytes());
+        put_field(out, 7, self.occurrence.as_bytes());
+        put_field(out, 8, &self.timing.encode());
+    }
+}
+
+impl AlertTiming {
+    fn encode(self) -> Vec<u8> {
+        match self {
+            Self::Before { minutes } => [&[1][..], &minutes.to_be_bytes()].concat(),
+            Self::OnDay {
+                days_before,
+                minute_of_day,
+            } => [
+                &[2][..],
+                &days_before.to_be_bytes(),
+                &minute_of_day.to_be_bytes(),
+            ]
+            .concat(),
+            Self::Snoozed { until } => [&[3][..], &until.to_be_bytes()].concat(),
+        }
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        let mut reader = Reader::new(bytes);
+        let timing = match reader.u8()? {
+            1 => Self::Before {
+                minutes: reader.u32()?,
+            },
+            2 => Self::OnDay {
+                days_before: reader.u32()?,
+                minute_of_day: reader.u16()?,
+            },
+            3 => Self::Snoozed {
+                until: reader.i64()?,
+            },
+            _ => return Err(Error::Malformed),
+        };
+        reader.finish()?;
+        Ok(timing)
+    }
+}
+
+impl AlertPayload {
+    fn encode(&self) -> Zeroizing<Vec<u8>> {
+        let mut fixed = Zeroizing::new(Vec::with_capacity(LARGEST_BUCKET));
+        match self.time {
+            EventTime::Timed { start, end } => {
+                let value = [start.to_be_bytes(), end.to_be_bytes()].concat();
+                put_field(&mut fixed, 3, &value);
+            }
+            EventTime::AllDay { first_day, end_day } => {
+                let value = [first_day.to_be_bytes(), end_day.to_be_bytes()].concat();
+                put_field(&mut fixed, 4, &value);
+            }
+        }
+        if let Some(event) = self.event.as_ref().filter(|event| event.fits()) {
+            event.put(&mut fixed);
+        }
+
+        let location = self.location.as_deref().unwrap_or_default();
+        let headers = if location.is_empty() { 1 } else { 2 } * FIELD_HEADER;
+        // The limits on an event reference leave at least 690 bytes here.
+        let room = LARGEST_BUCKET - LENGTH_PREFIX - 1 - fixed.len() - headers;
+        let location_room = room.saturating_sub(self.title.len()).max(LOCATION_RESERVE);
+        let location = Zeroizing::new(shorten(location, location_room));
+        let title = Zeroizing::new(shorten(&self.title, room - location.len()));
+
+        let mut out = Zeroizing::new(Vec::with_capacity(LARGEST_BUCKET));
+        out.push(VERSION);
+        put_field(&mut out, 1, title.as_bytes());
+        if !location.is_empty() {
+            put_field(&mut out, 2, location.as_bytes());
+        }
+        out.extend(fixed.iter());
+        out
+    }
+
+    fn decode(content: &[u8]) -> Result<Self> {
+        let mut reader = Reader::new(content);
+        reader.version(VERSION)?;
+        let mut fields: [Option<&[u8]>; 9] = [None; 9];
+        while !reader.is_empty() {
+            let tag = usize::from(reader.u8()?);
+            let len = reader.u16()?;
+            let value = reader.take(usize::from(len))?;
+            if let Some(slot) = fields.get_mut(tag)
+                && slot.replace(value).is_some()
+            {
+                return Err(Error::Malformed);
+            }
+        }
+        let text = |tag: usize| fields[tag].map(utf8).transpose();
+
+        let time = match (fields[3], fields[4]) {
+            (Some(value), None) => {
+                let mut reader = Reader::new(value);
+                let time = EventTime::Timed {
+                    start: reader.i64()?,
+                    end: reader.i64()?,
+                };
+                reader.finish()?;
+                time
+            }
+            (None, Some(value)) => {
+                let mut reader = Reader::new(value);
+                let time = EventTime::AllDay {
+                    first_day: reader.u32()? as i32,
+                    end_day: reader.u32()? as i32,
+                };
+                reader.finish()?;
+                time
+            }
+            _ => return Err(Error::Malformed),
+        };
+        let event = match (text(5)?, text(6)?, text(7)?, fields[8]) {
+            (Some(calendar_key), Some(uid), Some(occurrence), Some(timing)) => Some(EventRef {
+                calendar_key,
+                uid,
+                occurrence,
+                timing: AlertTiming::decode(timing)?,
+            }),
+            (None, None, None, None) => None,
+            _ => return Err(Error::Malformed),
+        };
+        Ok(Self {
+            title: text(1)?.ok_or(Error::Malformed)?,
+            location: text(2)?,
+            time,
+            event,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payload(title: String, location: Option<String>) -> AlertPayload {
+        AlertPayload {
+            title,
+            location,
+            time: EventTime::Timed { start: 1, end: 2 },
+            event: None,
+        }
+    }
+
+    /// Version, title header and the time field.
+    const FIXED: usize = 1 + 3 + 19;
+
+    #[test]
+    fn padding_moves_up_exactly_at_each_bucket_boundary() {
+        for (index, bucket) in ALERT_BUCKETS.into_iter().enumerate() {
+            let fits = payload("a".repeat(bucket - 2 - FIXED), None);
+            assert_eq!(pad(&fits.encode()).len(), bucket);
+            assert_eq!(
+                AlertPayload::decode(unpad(&pad(&fits.encode())).unwrap()),
+                Ok(fits)
+            );
+            if let Some(next) = ALERT_BUCKETS.get(index + 1) {
+                let over = payload("a".repeat(bucket - 2 - FIXED + 1), None);
+                assert_eq!(pad(&over.encode()).len(), *next);
+            }
+        }
+    }
+
+    #[test]
+    fn text_one_byte_too_long_is_cut_and_ends_in_an_ellipsis() {
+        let limit = LARGEST_BUCKET - 2 - FIXED;
+        let long = payload("a".repeat(limit + 1), None);
+        let shown = AlertPayload::decode(&long.encode()).unwrap();
+        assert_eq!(shown.title, format!("{}…", "a".repeat(limit - 3)));
+    }
+
+    #[test]
+    fn a_cut_never_splits_a_character() {
+        for character in ["é", "漢", "🗓"] {
+            for offset in 0..4 {
+                let long = payload("a".repeat(offset) + &character.repeat(2000), None);
+                let encoded = long.encode();
+                assert_eq!(pad(&encoded).len(), LARGEST_BUCKET);
+                let shown = AlertPayload::decode(&encoded).unwrap().title;
+                let kept = shown.strip_suffix('…').unwrap();
+                assert!(long.title.starts_with(kept));
+                assert!(shown.len() > LARGEST_BUCKET - 40);
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_title_leaves_room_for_the_location() {
+        let long = payload("t".repeat(5000), Some("l".repeat(5000)));
+        let shown = AlertPayload::decode(&long.encode()).unwrap();
+        assert_eq!(shown.location.unwrap().len(), LOCATION_RESERVE);
+        assert!(shown.title.len() > 1500);
+        let short_title = payload("t".into(), Some("l".repeat(5000)));
+        let shown = AlertPayload::decode(&short_title.encode()).unwrap();
+        assert_eq!(shown.title, "t");
+        assert!(shown.location.unwrap().len() > 1900);
+    }
+
+    #[test]
+    fn the_largest_event_reference_fits_and_a_larger_one_is_left_out() {
+        let mut alert = payload("t".repeat(5000), Some("l".repeat(5000)));
+        let mut event = EventRef {
+            calendar_key: "c".repeat(MAX_CALENDAR_KEY_LEN),
+            uid: "u".repeat(MAX_UID_LEN),
+            occurrence: "o".repeat(MAX_OCCURRENCE_LEN),
+            timing: AlertTiming::Snoozed { until: i64::MAX },
+        };
+        alert.event = Some(event.clone());
+        let shown = AlertPayload::decode(unpad(&pad(&alert.encode())).unwrap()).unwrap();
+        assert!(shown.event == Some(event.clone()));
+        assert!(shown.title.len() > 400);
+        event.uid.push('u');
+        alert.event = Some(event);
+        assert!(
+            AlertPayload::decode(&alert.encode())
+                .unwrap()
+                .event
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn unknown_fields_are_skipped() {
+        let known = payload("Standup".into(), None);
+        let mut content = known.encode().to_vec();
+        put_field(&mut content, 200, b"from a later version");
+        assert_eq!(AlertPayload::decode(&content), Ok(known));
+    }
+
+    #[test]
+    fn malformed_content_is_refused() {
+        let good = payload("Standup".into(), None).encode().to_vec();
+        let mut twice = good.clone();
+        put_field(&mut twice, 1, b"again");
+        assert_eq!(AlertPayload::decode(&twice), Err(Error::Malformed));
+        assert_eq!(
+            AlertPayload::decode(&good[..good.len() - 1]),
+            Err(Error::Malformed)
+        );
+        assert_eq!(
+            AlertPayload::decode(&[2]),
+            Err(Error::UnsupportedVersion(2))
+        );
+        let mut padded = pad(&good).to_vec();
+        *padded.last_mut().unwrap() = 1;
+        assert_eq!(unpad(&padded), Err(Error::Malformed));
+    }
+}

@@ -1,0 +1,132 @@
+import DazeFFI
+import Foundation
+import Testing
+
+@testable import Daze
+
+/// What the scheduler assumes about alerts, checked against the real engine.
+@MainActor
+struct RealEngineAlertTests {
+    @Test func alertsArePendingUntilDelivered() throws {
+        let database = try RealEngine()
+        let engine = try database.open()
+        let bench = AlertBench(engine: engine)
+        let start = bench.at(9)
+        let now = start - 120
+        try bench.add("Soon", at: start, minutes: 30, alerts: [1, 10])
+        func pending(_ from: Date, _ to: Date, _ engine: DazeEngine) throws -> [AlertView] {
+            try engine.pendingAlerts(fromMs: from.ms, toMs: to.ms, limit: 10)
+        }
+        // The 10-minute alert is overdue, and is listed.
+        let all = try pending(now, now + 600, engine)
+        #expect(all.map { (start.ms - $0.fireAtMs) / minute } == [10, 1])
+        // `to` is exclusive, and at `to = now + 1` only what is due comes back.
+        #expect(try pending(now, Date(ms: now.ms + 1), engine).map(\.id) == [all[0].id])
+        #expect(try pending(start - 60, Date(ms: start.ms - minute + 1), engine).count == 2)
+        #expect(try pending(start - 60, start - 60, engine).map(\.id) == [all[0].id])
+        // Nothing is left once the event has ended.
+        #expect(try pending(start + 1800, start + 3600, engine).isEmpty)
+
+        #expect(try engine.markAlertDelivered(alertId: all[0].id))
+        #expect(try !engine.markAlertDelivered(alertId: all[0].id))
+        #expect(try pending(now, now + 600, engine).map(\.id) == [all[1].id])
+        #expect(try pending(now, now + 600, database.open()).map(\.id) == [all[1].id])
+
+        try engine.dismissAlert(alertId: all[1].id)
+        #expect(try pending(now, now + 600, engine).isEmpty)
+    }
+
+    @Test func aFullRoundOfAlerts() async throws {
+        let database = try RealEngine()
+        let bench = AlertBench(engine: try database.open())
+        let id = try bench.add("Dentist", at: bench.at(10), minutes: 30, location: "Pine Street")
+        await bench.start()
+        await bench.run(until: bench.at(9, 50))
+        #expect(bench.titles == ["Dentist"])
+
+        // Snoozed past the end of the event, it still comes.
+        let target = try #require(await bench.center.displayed().first)
+        await bench.scheduler.respond(.snooze(minutes: 60), to: target)
+        await bench.scheduler.settle()
+        await bench.run(until: bench.at(10, 50))
+        #expect(bench.titles == ["Dentist", "Dentist"])
+
+        // A relaunch repeats nothing.
+        let relaunched = AlertBench(engine: try database.open())
+        relaunched.clock.jump(to: bench.at(10, 51))
+        await relaunched.start()
+        #expect(relaunched.center.posted.isEmpty)
+
+        // The event is deleted, so what is on screen goes, and a snooze has nothing to act on.
+        try bench.engine.deleteEvent(
+            eventId: id, key: try bench.occurrence(id).key, scope: .allEvents)
+        await bench.change()
+        #expect(await bench.center.displayed().isEmpty)
+        await bench.scheduler.respond(.snooze(minutes: 5), to: target)
+        #expect(bench.scheduler.lastError != nil)
+    }
+
+    @Test func anEventMovedAfterItsAlertAlertsAgain() async throws {
+        let database = try RealEngine()
+        let bench = AlertBench(engine: try database.open())
+        let id = try bench.add("Dentist", at: bench.at(9, 10))
+        await bench.start()
+        #expect(bench.titles == ["Dentist"])
+        try bench.engine.shiftOccurrence(
+            eventId: id, key: try bench.occurrence(id).key, startDeltaMinutes: 120,
+            endDeltaMinutes: 120, scope: .allEvents)
+        await bench.change()
+        #expect(await bench.center.displayed().isEmpty)
+        #expect(bench.clock.wakeAt == bench.at(11))
+    }
+
+    @Test func alertsAreNotPlannedUntilTheEngineHasTheNewTimeZone() async throws {
+        let database = try RealEngine()
+        let engine = try database.open()
+        let client = EngineClient { engine }
+        let bench = AlertBench(engine: engine, client: client)
+        try bench.add("Floating", at: bench.at(12), floating: true)
+        // The engine still has New York, and the system has moved on.
+        let model = AppModel(
+            engine: client,
+            clock: SystemClock(now: bench.at(9), context: .test("America/Los_Angeles")),
+            defaults: UserDefaults(suiteName: "dev.abdeen.calendar.tests")!,
+            alerts: bench.scheduler)
+        await model.start()
+        await bench.scheduler.settle()
+        #expect(bench.clock.wakeAt == bench.at(11, 50))
+
+        // Something else keeps the engine from taking the new zone for a while.
+        let (started, isBusy) = AsyncStream.makeStream(of: Void.self)
+        let release = DispatchSemaphore(value: 0)
+        let work = Task {
+            try await client.run { _ in
+                isBusy.yield()
+                release.wait()
+            }
+        }
+        for await _ in started { break }
+        let plans = bench.center.plans
+        model.clock.onChange(true)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(bench.center.plans == plans)
+
+        release.signal()
+        try await work.value
+        #expect(await model.wait { _ in bench.clock.wakeAt == bench.at(14, 50) })
+    }
+
+    @Test func aNewTimeZoneMovesFloatingAlerts() async throws {
+        let database = try RealEngine()
+        let bench = AlertBench(engine: try database.open())
+        try bench.add("Floating", at: bench.at(12), floating: true)
+        try bench.add("Fixed", at: bench.at(13))
+        await bench.start()
+        #expect(bench.clock.wakeAt == bench.at(11, 50))
+        try bench.engine.setDeviceZone(zone: "America/Los_Angeles")
+        await bench.change()
+        #expect(bench.clock.wakeAt == bench.at(12, 50))
+        await bench.run(until: bench.at(15))
+        #expect(bench.titles == ["Fixed", "Floating"])
+    }
+}

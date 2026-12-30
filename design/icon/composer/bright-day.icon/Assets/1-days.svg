@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><g id="1-days" fill="#BFE3E0">
+    <circle cx="224" cy="224" r="44" /><circle cx="416" cy="224" r="60" /><circle cx="608" cy="224" r="68" /><circle cx="800" cy="224" r="60" />
+    <circle cx="224" cy="416" r="50" /><circle cx="416" cy="416" r="68" /><circle cx="800" cy="416" r="68" />
+    <circle cx="224" cy="608" r="44" /><circle cx="416" cy="608" r="60" /><circle cx="608" cy="608" r="68" /><circle cx="800" cy="608" r="60" />
+    <circle cx="224" cy="800" r="34" /><circle cx="416" cy="800" r="44" /><circle cx="608" cy="800" r="50" /><circle cx="800" cy="800" r="44" />
+  </g>
+  </svg>

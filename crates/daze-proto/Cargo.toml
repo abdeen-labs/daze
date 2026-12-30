@@ -1,0 +1,16 @@
+[package]
+name = "daze-proto"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23"
+serde = { version = "1", features = ["derive"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+# Only to check that the sizes and formats the two crates state agree.
+daze-crypto = { path = "../daze-crypto" }
+serde_json = "1"

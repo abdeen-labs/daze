@@ -1,0 +1,328 @@
+//! What the engine hands to the interface and takes back, still in the model's own types.
+//! `daze-ffi` turns these into the shapes Swift sees.
+
+use jiff::Timestamp;
+use jiff::civil::{Date, DateTime};
+
+use crate::model::{
+    AlertDefaults, AlertRule, AlertSpec, AllDaySpan, Attachment, Availability, CalendarId, Event,
+    EventId, EventStatus, EventTime, OccurrenceKey, RepeatRule, RsvpStatus, TypeDetails,
+    Visibility, Zone,
+};
+
+/// What changed, so the app reloads only what it needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChangeSet {
+    /// The list of calendars, or a calendar's name, color, visibility or status.
+    pub calendars: bool,
+    pub events: bool,
+    /// Anything that affects which alerts are pending or what they say.
+    pub alerts: bool,
+    /// What [`AppSettings`] holds, also when it follows from something else: without the
+    /// calendar that was the default, another one is.
+    pub settings: bool,
+}
+
+impl ChangeSet {
+    pub const CALENDARS: Self = Self {
+        calendars: true,
+        events: false,
+        alerts: false,
+        settings: false,
+    };
+    pub const ALERTS: Self = Self {
+        calendars: false,
+        events: false,
+        alerts: true,
+        settings: false,
+    };
+    /// Events, and with them the alerts they have.
+    pub const EVENTS: Self = Self {
+        calendars: false,
+        events: true,
+        alerts: true,
+        settings: false,
+    };
+    /// Everything about calendars and events, for when one comes or goes.
+    pub const ALL: Self = Self {
+        calendars: true,
+        events: true,
+        alerts: true,
+        settings: false,
+    };
+
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+}
+
+impl std::ops::BitOr for ChangeSet {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        Self {
+            calendars: self.calendars | other.calendars,
+            events: self.events | other.events,
+            alerts: self.alerts | other.alerts,
+            settings: self.settings | other.settings,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppSettings {
+    /// Where new events go. `None` when no calendar accepts events, or when only such do that may
+    /// be someone else's and the user chose none.
+    pub default_calendar: Option<CalendarId>,
+    /// Whether the user chose that calendar. Otherwise it is the first that accepts events and is
+    /// surely their own, also when the one they chose can't be used at the moment.
+    pub default_calendar_is_chosen: bool,
+    /// The length of a new timed event.
+    pub default_event_minutes: u32,
+}
+
+/// `None` leaves a field as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CalendarPatch {
+    pub name: Option<String>,
+    pub color: Option<String>,
+    pub visible: Option<bool>,
+}
+
+/// One block on the calendar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OccurrenceItem {
+    /// Unique among occurrences. It stays the same when the occurrence is moved or edited.
+    pub id: String,
+    pub event_id: EventId,
+    pub series_id: Option<EventId>,
+    pub key: OccurrenceKey,
+    pub calendar_id: CalendarId,
+    pub title: String,
+    pub location: Option<String>,
+    /// The event's own color, otherwise its calendar's.
+    pub color: String,
+    pub start: Timestamp,
+    /// Exclusive.
+    pub end: Timestamp,
+    pub all_day: Option<AllDaySpan>,
+    pub is_override: bool,
+    pub status: EventStatus,
+    pub is_free: bool,
+    pub rsvp: Option<RsvpStatus>,
+    pub has_guests: bool,
+    pub has_conference: bool,
+    pub has_notes: bool,
+    pub can_edit: bool,
+}
+
+/// How an event repeats, as the editor shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Repeat {
+    None,
+    Rule(RepeatRule),
+    /// A rule the editor can't show. In a draft it means "leave the rule as it is".
+    Custom {
+        rule_text: String,
+        /// The rule in words, as [`describe_recurrence`](crate::recur::describe_recurrence)
+        /// puts it. Ignored in a draft.
+        summary: String,
+    },
+}
+
+impl Repeat {
+    /// Whether both stand for the same rule.
+    pub(super) fn is_same(&self, other: &Repeat) -> bool {
+        match (self, other) {
+            (Repeat::Custom { rule_text: a, .. }, Repeat::Custom { rule_text: b, .. }) => a == b,
+            _ => self == other,
+        }
+    }
+}
+
+/// When a series begins, on the clock and in its own zone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SeriesStart {
+    AllDay(Date),
+    /// To the minute, as in a draft.
+    Timed(DateTime, Zone),
+}
+
+/// Everything about one occurrence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventDetail {
+    /// The event whose content the occurrence shows. Its links are safe to open: any that
+    /// weren't web links are gone.
+    pub event: Event,
+    pub series_id: Option<EventId>,
+    pub key: OccurrenceKey,
+    /// This occurrence's time, in the event's own zone.
+    pub time: EventTime,
+    pub start: Timestamp,
+    pub end: Timestamp,
+    pub repeat: Repeat,
+    /// When the series begins, whichever occurrence this is. `None` for an event that
+    /// doesn't repeat.
+    pub series_start: Option<SeriesStart>,
+    /// The alerts set on the event itself. `None` means it follows the rules and defaults.
+    pub custom_alerts: Option<Vec<AlertSpec>>,
+    /// The alerts it actually gets.
+    pub effective_alerts: Vec<AlertSpec>,
+    pub is_override: bool,
+    pub can_edit: bool,
+}
+
+/// What the event editor edits and saves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventDraft {
+    /// `None` for a new event.
+    pub event_id: Option<EventId>,
+    /// The occurrence being edited, when the event repeats.
+    pub key: Option<OccurrenceKey>,
+    pub calendar_id: CalendarId,
+    pub title: String,
+    pub notes: Option<String>,
+    pub location: Option<String>,
+    pub url: Option<String>,
+    /// To the minute. An unchanged start or end keeps the stored event's seconds.
+    pub time: EventTime,
+    pub repeat: Repeat,
+    /// When the series begins, whichever occurrence is edited. `None` for an event that
+    /// doesn't repeat. For the editor to read: saving ignores it.
+    pub series_start: Option<SeriesStart>,
+    /// `None` follows the rules and defaults. An empty list means no alerts.
+    pub alerts: Option<Vec<AlertSpec>>,
+    pub availability: Availability,
+    /// `None` leaves it as it is.
+    pub visibility: Option<Visibility>,
+    pub color: Option<String>,
+}
+
+/// What an event can have beyond a draft, where its calendar supports it. `None` leaves
+/// something as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventExtras {
+    /// Everyone invited apart from the user. Whoever is missing is no longer invited.
+    pub guests: Option<Vec<Guest>>,
+    /// `true` asks for a new meeting link if there is none, `false` removes it.
+    pub meeting: Option<bool>,
+    pub attachments: Option<Vec<Attachment>>,
+    /// Makes a new event focus time, time away or a working location, or changes the settings
+    /// of one that already is.
+    pub details: Option<TypeDetails>,
+    /// Whether the guests hear about the change.
+    pub notify_guests: bool,
+}
+
+impl Default for EventExtras {
+    fn default() -> Self {
+        Self {
+            guests: None,
+            meeting: None,
+            attachments: None,
+            details: None,
+            notify_guests: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Guest {
+    pub email: String,
+    pub name: Option<String>,
+    pub is_optional: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertSettings {
+    pub app_defaults: AlertDefaults,
+    /// Highest priority first.
+    pub rules: Vec<AlertRule>,
+}
+
+/// One alert to show at `fire_at`, or now if that has passed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertItem {
+    pub id: String,
+    pub fire_at: Timestamp,
+    pub event_id: EventId,
+    pub key: OccurrenceKey,
+    pub calendar_id: CalendarId,
+    pub calendar_name: String,
+    pub calendar_color: String,
+    pub title: String,
+    pub location: Option<String>,
+    pub start: Timestamp,
+    pub end: Timestamp,
+    pub all_day: Option<AllDaySpan>,
+    pub conference_url: Option<String>,
+    pub is_snooze: bool,
+}
+
+/// The address, if it is one the app can safely open: `http` or `https`, with a host.
+/// Everything a provider sends is untrusted, and a click on a `file:` or `javascript:` link,
+/// or one that starts another app, must not get through whichever provider it came from.
+pub(super) fn web_url(address: &str) -> Option<&str> {
+    let address = address.trim();
+    // The parser drops line breaks and tabs, so without this check it could approve
+    // something other than the text that is passed on.
+    if address.contains(|c: char| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let url = url::Url::parse(address).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.has_host()).then_some(address)
+}
+
+pub(super) fn conference_url(event: &Event) -> Option<&str> {
+    event
+        .conference
+        .as_ref()
+        .and_then(|conference| web_url(&conference.url))
+}
+
+/// The event with only links that [`web_url`] accepts.
+pub(super) fn with_safe_links(mut event: Event) -> Event {
+    let safe = |address: String| web_url(&address).map(str::to_string);
+    event.url = event.url.and_then(safe);
+    event.conference = event.conference.and_then(|conference| {
+        Some(crate::model::Conference {
+            url: safe(conference.url)?,
+            label: conference.label,
+        })
+    });
+    event.attachments = event
+        .attachments
+        .into_iter()
+        .filter_map(|attachment| {
+            Some(Attachment {
+                url: safe(attachment.url)?,
+                ..attachment
+            })
+        })
+        .collect();
+    event
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_web_links_reach_the_app() {
+        for good in ["https://example.com/a?b=c#d", "HTTP://example.com"] {
+            assert_eq!(web_url(good), Some(good));
+        }
+        for bad in [
+            "",
+            "example.com",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "tel:911",
+            "java\nscript:alert(1)",
+            "ht\ntps://example.com",
+            "https://",
+        ] {
+            assert_eq!(web_url(bad), None, "{bad:?}");
+        }
+    }
+}

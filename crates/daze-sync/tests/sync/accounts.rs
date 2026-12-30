@@ -1,0 +1,316 @@
+//! Creating, recovering, leaving and deleting an account, and the recovery key.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use daze_core::platform::{SecretError, SecretStore};
+
+use crate::common::*;
+use daze_sync::*;
+
+async fn recovered(server: &Server, key: &str) -> Result<Device> {
+    let device = server.device(ThisDevice::Mac);
+    device.client.recover(key, "Recovered").await?;
+    Ok(device)
+}
+
+fn names(list: &DeviceList) -> Vec<&str> {
+    list.devices.iter().map(|it| it.name.as_str()).collect()
+}
+
+#[tokio::test]
+async fn an_account_whose_answer_was_lost_is_finished_after_a_restart() {
+    let server = Server::start().await;
+    let mut mac = server.device(ThisDevice::Mac);
+    let (key, _) = recovery_key(&mac);
+    let invite = server.invite().await;
+    mac.wire.cut_after(1, Fault::AnswerLost);
+    let error = mac
+        .client
+        .create_account(Some(&invite), "Mac", &key)
+        .await
+        .unwrap_err();
+    assert_eq!(error, Error::Offline);
+
+    mac.restart();
+    assert_eq!(mac.client.membership().unwrap(), Membership::Unfinished);
+    // A second account would strand the first, with the invite code used up.
+    let again = mac.client.create_account(Some(&invite), "Mac", &key).await;
+    assert_eq!(again.unwrap_err(), Error::AlreadySetUp);
+    mac.wire.repair();
+    mac.client.finish_setup().await.unwrap();
+    assert_eq!(mac.client.membership().unwrap(), Membership::Member);
+    assert_eq!(names(&mac.client.devices().await.unwrap()), ["Mac"]);
+    assert_eq!(server.count("SELECT count(*) FROM accounts").await, 1);
+}
+
+#[tokio::test]
+async fn a_refused_invite_code_leaves_nothing_behind() {
+    let server = Server::start().await;
+    let mac = server.device(ThisDevice::Mac);
+    let (key, _) = recovery_key(&mac);
+    let refused = mac
+        .client
+        .create_account(Some("WRONG-CODE"), "Mac", &key)
+        .await;
+    assert_eq!(refused.unwrap_err(), Error::InvalidInvite);
+    assert_eq!(mac.client.membership().unwrap(), Membership::None);
+    assert!(mac.secrets.keys().is_empty());
+    let invite = server.invite().await;
+    mac.client
+        .create_account(Some(&invite), "Mac", &key)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn only_what_was_really_written_down_confirms_a_recovery_key() {
+    let server = Server::start().await;
+    let mac = server.device(ThisDevice::Mac);
+    let draft = mac.client.draft_recovery_key();
+    let text = draft.text();
+    let groups: Vec<&str> = text.split('-').collect();
+    let [first, second] = draft.groups_to_confirm();
+    let wrong = if groups[second] == "0000" {
+        "1111"
+    } else {
+        "0000"
+    };
+    assert_eq!(
+        draft.confirm([groups[first], wrong]).unwrap_err(),
+        Error::RecoveryKeyMismatch
+    );
+    draft
+        .confirm([&groups[first].to_lowercase(), groups[second]])
+        .unwrap();
+}
+
+/// The first launch after a restart of the phone may come before it is unlocked. Taking that for
+/// "no account" would offer to set up another one.
+#[tokio::test]
+async fn a_locked_keychain_is_not_an_absent_account() {
+    struct Locked;
+    impl SecretStore for Locked {
+        fn get(&self, _: &str) -> Result<Option<Vec<u8>>, SecretError> {
+            Err(SecretError::Unavailable("locked".into()))
+        }
+        fn set(&self, _: &str, _: &[u8]) -> Result<(), SecretError> {
+            Err(SecretError::Unavailable("locked".into()))
+        }
+        fn delete(&self, _: &str) -> Result<(), SecretError> {
+            Err(SecretError::Unavailable("locked".into()))
+        }
+    }
+    let address = ServerAddress::new(HOST).unwrap();
+    let state = Arc::new(MemoryStateStore::default());
+    let client =
+        SyncClient::connect(&address, ThisDevice::Iphone, Arc::new(Locked), state).unwrap();
+    assert_eq!(client.membership().unwrap_err(), Error::SecretsUnavailable);
+    let recovery = client.recover("whatever", "Phone").await.unwrap_err();
+    assert_eq!(recovery, Error::SecretsUnavailable);
+}
+
+#[tokio::test]
+async fn the_recovery_key_alone_brings_everything_back() {
+    let server = Server::start().await;
+    let (mac, key) = server.mac_with_key().await;
+    mac.save(&crate::records::rule("r1", "Meetings"));
+    mac.sync().await;
+
+    // Typed by hand, on a device that never saw the account.
+    let typed = key.to_lowercase().replace('-', " ");
+    let new = recovered(&server, &typed).await.unwrap();
+    new.sync().await;
+    let rule: kinds::RuleRecord = new.shown("r1").unwrap();
+    assert_eq!(rule.name, "Meetings");
+
+    // The other devices are told, until the user has looked.
+    assert_eq!(mac.sync().await.new_devices, ["Recovered"]);
+    let list = mac.client.devices().await.unwrap();
+    assert!(list.devices.iter().any(|it| it.is_new
+        && it.added_by == AddedBy::RecoveryKey
+        && it.id == new.client.device_id().unwrap()));
+    mac.client.mark_reviewed(&list).await.unwrap();
+    assert!(mac.sync().await.new_devices.is_empty());
+}
+
+#[tokio::test]
+async fn an_interrupted_recovery_works_at_the_next_try() {
+    // The login and the upload of the roster are the two requests.
+    for step in 1..=2 {
+        for fault in [Fault::Dropped, Fault::AnswerLost] {
+            let server = Server::start().await;
+            let (mac, key) = server.mac_with_key().await;
+            let mut new = server.device(ThisDevice::Iphone);
+            new.wire.cut_after(step, fault);
+            let error = new.client.recover(&key, "New").await.unwrap_err();
+            assert_eq!(error, Error::Offline);
+            assert_eq!(new.client.membership().unwrap(), Membership::None);
+            new.restart();
+            new.wire.repair();
+            new.client.recover(&key, "New").await.unwrap();
+            new.sync().await;
+            mac.sync().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_mistyped_recovery_key_is_told_from_an_unknown_one() {
+    let server = Server::start().await;
+    let (mac, key) = server.mac_with_key().await;
+    let last = if key.ends_with('7') { "8" } else { "7" };
+    let typo = format!("{}{last}", &key[..key.len() - 1]);
+    let (_, unknown) = recovery_key(&mac);
+    for (text, expected) in [
+        (typo.as_str(), Error::RecoveryKeyTypo),
+        (&key[..20], Error::RecoveryKeyFormat),
+        (&unknown, Error::RecoveryKeyUnknown),
+    ] {
+        assert_eq!(recovered(&server, text).await.err(), Some(expected));
+    }
+}
+
+#[tokio::test]
+async fn a_replaced_recovery_key_stops_working() {
+    let server = Server::start().await;
+    let (mac, old) = server.mac_with_key().await;
+    let phone = server.add_phone(&mac).await;
+    let (new_key, new) = recovery_key(&mac);
+
+    // The other device changes the list at the same moment, and then the answer is lost.
+    let other = phone.clone();
+    mac.wire.before("PUT", "/v1/recovery", async move {
+        other.client.rename_this_device("My phone").await.unwrap();
+    });
+    let replaced = mac.client.replace_recovery_key(&new_key).await;
+    replaced.unwrap();
+    assert_eq!(
+        recovered(&server, &old).await.err(),
+        Some(Error::RecoveryKeyUnknown)
+    );
+    let device = recovered(&server, &new).await.unwrap();
+    let list = device.client.devices().await.unwrap();
+    assert_eq!(names(&list), ["First Mac", "My phone", "Recovered"]);
+}
+
+#[tokio::test]
+async fn replacing_the_recovery_key_survives_a_lost_answer() {
+    for others_go_on in [false, true] {
+        let server = Server::start().await;
+        let (mac, _) = server.mac_with_key().await;
+        let phone = server.add_phone(&mac).await;
+        let (key, text) = recovery_key(&mac);
+        mac.client.devices().await.unwrap();
+        let requests = mac.wire.requests();
+        // Account, roster, and then the one in question.
+        mac.wire.cut_after(3, Fault::AnswerLost);
+        mac.client.replace_recovery_key(&key).await.unwrap_err();
+        let log = mac.wire.log.lock().unwrap()[requests + 2].clone();
+        assert_eq!(log, "PUT /v1/recovery");
+        if others_go_on {
+            phone.client.rename_this_device("My phone").await.unwrap();
+        }
+        mac.wire.repair();
+        mac.client.replace_recovery_key(&key).await.unwrap();
+        recovered(&server, &text).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn deleting_the_account_leaves_nothing_even_if_the_answer_is_lost() {
+    let server = Server::start().await;
+    let (mac, phone) = server.mac_and_phone().await;
+    mac.save(&crate::records::rule("r1", "Meetings"));
+    mac.sync().await;
+    mac.wire.fault("DELETE", "/v1/account", Fault::AnswerLost);
+    mac.client.delete_account().await.unwrap();
+    assert!(mac.secrets.keys().is_empty());
+    assert_eq!(server.count("SELECT count(*) FROM accounts").await, 0);
+    assert_eq!(server.count("SELECT count(*) FROM records").await, 0);
+    // The app's own rule is the user's, and stays.
+    assert!(mac.shown::<kinds::RuleRecord>("r1").is_some());
+    // The phone isn't told why, and keeps what it has.
+    let error = phone.client.sync(&*phone.data).await.unwrap_err();
+    assert_eq!(error, Error::NotRecognized);
+    assert_eq!(phone.client.membership().unwrap(), Membership::Member);
+}
+
+#[tokio::test]
+async fn a_new_name_waits_for_the_connection() {
+    let server = Server::start().await;
+    let (mac, phone) = server.mac_and_phone().await;
+    phone.wire.offline.store(true, Ordering::SeqCst);
+    phone.client.rename_this_device("My phone").await.unwrap();
+    phone.wire.repair();
+    phone.sync().await;
+    assert_eq!(
+        names(&mac.client.devices().await.unwrap()),
+        ["First Mac", "My phone"]
+    );
+}
+
+/// Requests are signed with the time, and a computer's clock can be hours off.
+#[tokio::test]
+async fn a_wrong_clock_doesnt_keep_a_device_out() {
+    let server = Server::start().await;
+    let mac = server.mac().await;
+    mac.clock_error.store(-7200, Ordering::SeqCst);
+    mac.save(&crate::records::rule("r1", "Meetings"));
+    assert_eq!(mac.sync().await.waiting, 0);
+}
+
+/// Whoever recovers sees this account's devices for the first time on this one. What a device
+/// brought in is as suspect as the device, until the user has looked at the list.
+#[tokio::test]
+async fn after_a_recovery_no_device_is_taken_for_known() {
+    let server = Server::start().await;
+    let (mac, key) = server.mac_with_key().await;
+    let phone = server.add_phone(&mac).await;
+    phone.sync().await;
+    let new = recovered(&server, &key).await.unwrap();
+    assert_eq!(new.sync().await.new_devices, ["First Mac", "Phone"]);
+    // Something of its own in the list doesn't make the rest seen.
+    new.client.rename_this_device("New").await.unwrap();
+    assert_eq!(new.sync().await.new_devices.len(), 2);
+
+    let lost = mac.client.device_id().unwrap();
+    let removal = new.client.plan_removal(&[lost]).await.unwrap();
+    assert_eq!(removal.leaving.len(), 2);
+    assert_eq!(removal.remaining.len(), 1);
+    let list = new.client.devices().await.unwrap();
+    new.client.mark_reviewed(&list).await.unwrap();
+    assert!(new.sync().await.new_devices.is_empty());
+    let removal = new.client.plan_removal(&[lost]).await.unwrap();
+    assert_eq!(removal.leaving.len(), 1);
+    assert_eq!(removal.remaining.len(), 2);
+}
+
+/// Someone has the recovery key and logs in with it, but never signs the device into the list.
+#[tokio::test]
+async fn a_device_that_only_the_server_lists_is_reported_and_locked_out() {
+    let server = Server::start().await;
+    let (mac, key) = server.mac_with_key().await;
+    assert!(!mac.sync().await.unlisted_devices);
+    let thief = server.device(ThisDevice::Iphone);
+    thief.wire.cut_after(1, Fault::AnswerLost);
+    thief.client.recover(&key, "Thief").await.unwrap_err();
+
+    assert!(mac.sync().await.unlisted_devices);
+    let list = mac.client.devices().await.unwrap();
+    assert_eq!((list.devices.len(), list.unlisted.len()), (1, 1));
+    assert!(list.unlisted[0].is_iphone);
+    // Looking at the list doesn't make it go away.
+    mac.client.mark_reviewed(&list).await.unwrap();
+    assert!(mac.sync().await.unlisted_devices);
+    mac.client
+        .remove_unlisted(list.unlisted[0].id)
+        .await
+        .unwrap();
+    assert!(!mac.sync().await.unlisted_devices);
+    assert_eq!(server.count("SELECT count(*) FROM devices").await, 1);
+    // A device of the user's own isn't thrown out this way.
+    let own = mac.client.device_id().unwrap();
+    mac.client.remove_unlisted(own).await.unwrap();
+    mac.sync().await;
+}

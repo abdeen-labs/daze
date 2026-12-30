@@ -1,0 +1,5 @@
+# The C dependencies (bundled SQLite, the TLS crypto provider) read these when
+# cross-compiling, and rustc otherwise targets a much older OS than the app does.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "27.0"
+IPHONEOS_DEPLOYMENT_TARGET = "27.0"
