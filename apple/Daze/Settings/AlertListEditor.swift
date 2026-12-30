@@ -33,10 +33,10 @@ struct AlertListEditor: View {
             if let refused = rows.refused {
                 Text("Duplicate alert: \(wording.alert(refused)).",
                      comment: "The variable is when an alert comes, such as “10 minutes before”.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.dazeMuted)
             } else if rows.rows.isEmpty {
                 Text("No alerts")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.dazeMuted)
             }
         }
         .onChange(of: alerts) { rows.sync(with: alerts) }
@@ -62,15 +62,15 @@ private struct AddAlertButton: View {
 
     var body: some View {
         if styles.count == 1 {
-            Button("Add Alert") { add(styles[0]) }
-                .formButtonStyle()
+            Button("Add alert", icon: .plus) { add(styles[0]) }
+                .buttonStyle(.dazeSmall)
         } else {
-            Menu("Add Alert") {
-                Button("Time Before Event") { add(.relative) }
-                Button("Day and Time") { add(.dayAndTime) }
+            ActionMenu(style: .dazeSmall, edge: .leading) {
+                Label("Add alert", icon: .plus)
+            } rows: {
+                CommandButton("Time before event") { add(.relative) }
+                CommandButton("Day and time") { add(.dayAndTime) }
             }
-            .addMenuStyle()
-            .fixedSize()
         }
     }
 }
@@ -83,7 +83,7 @@ private struct AlertRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            ControlRow {
+            WrappingLine {
                 switch row.spec {
                 case .before:
                     RelativeAlertControls(row: row, apply: apply)
@@ -93,8 +93,8 @@ private struct AlertRow: View {
                 }
             }
             Spacer()
-            Button("Remove", systemImage: "minus.circle") { _ = apply { $0.remove(row.id) } }
-                .iconButtonStyle()
+            Button("Remove", icon: .close) { _ = apply { $0.remove(row.id) } }
+                .buttonStyle(.dazeSmallIcon)
                 .help("Remove this alert")
                 .accessibilityLabel(
                     Text("Remove alert \(description)",
@@ -120,7 +120,7 @@ private struct RelativeAlertControls: View {
                 _ = apply { $0.step(row.id, by: direction) }
             }
         }
-        PhrasePicker(
+        ChoiceMenu(
             "When",
             selection: Binding(
                 get: { row.form ?? .atStart },
@@ -144,7 +144,7 @@ private struct DayAlertControls: View {
 
     var body: some View {
         let context = AlertPhrases(locale: locale).context
-        PhrasePicker(
+        ChoiceMenu(
             "Day",
             selection: Binding(
                 get: { daysBefore },

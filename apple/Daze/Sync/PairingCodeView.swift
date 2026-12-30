@@ -19,21 +19,21 @@
                         QRCode(text: code)
                         VStack(alignment: .leading, spacing: Theme.Space.s) {
                             Text("Or enter this code manually:")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(Theme.Typeface.note)
+                                .foregroundStyle(.dazeMuted)
                             // Insert manual line breaks so Text does not hyphenate the code.
                             Text(Self.lines(of: code))
-                                .font(.caption.monospaced())
+                                .font(Theme.Typeface.code)
                                 .privacySensitive()
                             // Omit a Copy button so the code isn't exposed to other apps or
                             // Universal Clipboard.
                             Text("Single-use code, valid for 5 minutes. Don’t share it.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(Theme.Typeface.note)
+                                .foregroundStyle(.dazeMuted)
                             if model.isWaitingForServer {
                                 Text("Can’t reach the sync server. Retrying automatically.")
-                                    .font(.caption)
-                                    .foregroundStyle(.dazeAccentInk)
+                                    .font(Theme.Typeface.note)
+                                    .foregroundStyle(.dazeAccent)
                             }
                         }
                         .fixedSize(horizontal: false, vertical: true)
@@ -41,7 +41,7 @@
                 case .finishing:
                     PairingFinishing(model: model)
                 case .done:
-                    Label(done, systemImage: "checkmark.circle")
+                    Label(done, icon: .done)
                         .frame(maxWidth: .infinity)
                 case .failed(let failure):
                     PairingFailure(failure: failure)

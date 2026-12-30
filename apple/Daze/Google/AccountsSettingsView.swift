@@ -21,19 +21,18 @@ import SwiftUI
                 if google.accounts.isEmpty {
                     ConnectGoogleView(google: google)
                 } else {
-                    HStack(spacing: 0) {
-                        VStack(spacing: 0) {
+                    HStack(alignment: .top, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 0) {
                             AccountList(
                                 google: google,
-                                selection: Binding(get: { page }, set: { if let page = $0 { show(page) } }))
-                            Divider()
-                            AddAccountBar(google: google)
+                                selection: Binding(
+                                    get: { page }, set: { if let page = $0 { show(page) } }))
+                            AddAccountButton(google: google)
                         }
-                        .frame(width: 220)
-                        .background(.background)
-                        Divider()
+                        .frame(width: SideList<String, EmptyView>.width)
                         VStack(spacing: 0) {
                             SignInBanner(google: google)
+                                .padding(.horizontal, DazeFormStyle.margin)
                             content
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -82,49 +81,51 @@ import SwiftUI
         @Binding var selection: AccountsSettingsView.Page?
 
         var body: some View {
-            List(selection: $selection) {
-                Section {
-                    HStack {
-                        Text("Sync Issues")
-                        Spacer()
-                        if !google.problems.isEmpty { CountPill(count: google.problems.count) }
+            SideList(
+                label: "Accounts", selection: $selection,
+                values: (google.problems.isEmpty ? [] : [.problems])
+                    + google.accounts.map { .account($0.id) }
+            ) {
+                if !google.problems.isEmpty || selection == .problems {
+                    row(.problems) {
+                        HStack {
+                            Text("Sync issues")
+                            Spacer(minLength: 0)
+                            if !google.problems.isEmpty { CountPill(count: google.problems.count) }
+                        }
                     }
-                    .tag(AccountsSettingsView.Page.problems)
-                    .listRowSeparator(.hidden)
                 }
-                .listSectionSeparator(.hidden)
-                Section("Google") {
-                    ForEach(google.accounts, id: \.id) { account in
+                SideHeading(title: "Google")
+                ForEach(google.accounts, id: \.id) { account in
+                    row(.account(account.id)) {
                         AccountListRow(name: account.displayName, state: google.state(of: account))
-                            .tag(AccountsSettingsView.Page.account(account.id))
-                            .listRowSeparator(.hidden)
                     }
                 }
-                .listSectionSeparator(.hidden)
             }
-            .listStyle(.inset)
-            .accessibilityLabel("Accounts")
+        }
+
+        private func row(
+            _ page: AccountsSettingsView.Page, @ViewBuilder label: () -> some View
+        ) -> some View {
+            Button { selection = page } label: { label() }
+                .buttonStyle(SideRowStyle(isSelected: selection == page))
+                .accessibilityAddTraits(selection == page ? .isSelected : [])
         }
     }
 
-    private struct AddAccountBar: View {
+    private struct AddAccountButton: View {
         let google: GoogleAccounts
 
         var body: some View {
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Button("Add Google Account…", systemImage: "plus") { google.startSignIn() }
-                    .buttonStyle(.accessoryBar)
+            VStack(alignment: .leading, spacing: Theme.Space.m) {
+                Button("Add account", icon: .plus) { google.startSignIn() }
+                    .buttonStyle(.dazeSecondary)
                     .disabled(!google.isConfigured || google.signIn.isUnderWay)
-                if !google.isConfigured {
-                    Text(SignInWording.notConfigured)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, Theme.Space.s)
-                }
+                    .accessibilityLabel("Add Google account")
+                if !google.isConfigured { FormNote(Text(SignInWording.notConfigured)) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Theme.Space.s)
+            .padding(.horizontal, Theme.Space.xl)
+            .padding(.vertical, Theme.Space.l)
         }
     }
 #endif
@@ -140,8 +141,8 @@ struct AccountListRow: View {
             if state == .syncing {
                 ProgressView().controlSize(.mini).accessibilityLabel("Syncing")
             } else if state.needsAttention {
-                Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(.dazeAccentInk)
+                Icon(.alert, size: 15)
+                    .foregroundStyle(.dazeDanger)
                     .help(state.wording)
                     .accessibilityLabel(state.wording)
             }
@@ -161,38 +162,19 @@ struct ConnectGoogleView: View {
     let google: GoogleAccounts
 
     var body: some View {
-        VStack(spacing: Theme.Space.l) {
-            Image(systemName: "person.crop.circle.badge.plus")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(.dazeAccentInk)
-                .accessibilityHidden(true)
-            Text("Add a Google Account")
-                .font(Theme.Typeface.period)
-                .accessibilityAddTraits(.isHeader)
-            Text(
-                google.isConfigured
-                    ? Self.invitation
-                    : SignInWording.notConfigured
-            )
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
+        EmptyPage(
+            "Add a Google account", icon: .personAdd,
+            message: Text(google.isConfigured ? Self.invitation : SignInWording.notConfigured)
+        ) {
             if google.isConfigured {
                 if google.signIn == .idle {
-                    Button("Continue in Browser…") { google.startSignIn() }
-                        .mainButtonStyle()
+                    Button("Continue in browser") { google.startSignIn() }
+                        .buttonStyle(.dazePrimary)
                 } else {
-                    SignInBanner(google: google)
-                        .clipShape(.rect(cornerRadius: Theme.Radius.block))
+                    SignInBanner(google: google).frame(maxWidth: 420)
                 }
             }
         }
-        #if os(macOS)
-            .frame(width: 400)
-        #else
-            .padding(Theme.Space.xxl)
-        #endif
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private static let invitation: LocalizedStringResource =
@@ -223,13 +205,13 @@ struct SignInBanner: View {
                 }
             case .failed(let accountID, let message):
                 BannerRow {
-                    Image(systemName: "exclamationmark.circle")
-                        .foregroundStyle(.dazeAccentInk)
+                    Icon(.alert)
+                        .foregroundStyle(.dazeAccent)
                         .accessibilityHidden(true)
                     Text(message)
                 } actions: {
                     Button("Dismiss") { google.dismissSignInFailure() }
-                    Button("Try Again…") { google.startSignIn(accountID: accountID) }
+                    Button("Try again") { google.startSignIn(accountID: accountID) }
                 }
             }
         }
@@ -246,10 +228,10 @@ private struct BannerRow<Content: View, Actions: View>: View {
                 content.fixedSize(horizontal: false, vertical: true)
             }
         } actions: {
-            actions.formButtonStyle()
+            actions.buttonStyle(.dazeSmall)
         }
         .padding(Theme.Space.l)
-        .background(.dayWash(.selected))
+        .background(.dazeToday, in: .rect(cornerRadius: Theme.Radius.lane))
         .accessibilityElement(children: .contain)
     }
 }
@@ -274,11 +256,11 @@ extension AccountState {
         SettingsPreview(destination: .accounts(id: "studio"), withGoogle: true)
     }
 
-    #Preview("Sync Issues") {
+    #Preview("Sync issues") {
         SettingsPreview(destination: .problems, withGoogle: true)
     }
 
-    #Preview("No Account") {
+    #Preview("No account") {
         SettingsPreview(destination: .accounts(id: nil), withGoogle: false)
     }
 

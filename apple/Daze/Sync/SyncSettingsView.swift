@@ -21,6 +21,7 @@ struct SyncSettingsView: View {
         .sheet(item: $sheet) { sheet in
             SyncSheetContent(sheet: sheet, sync: sync, commands: commands) { self.sheet = $0 }
                 .id(sheet.id)
+                .dazeSheet()
         }
         .onChange(of: sheet?.id) { sync.isAsking = sheet != nil }
         .onDisappear { sync.isAsking = false }
@@ -90,48 +91,9 @@ private struct SyncSheetContent: View {
 
 private struct NoSyncServerView: View {
     var body: some View {
-        SyncIntroduction(
-            title: "Sync Unavailable",
-            message: "This build has no sync server configured."
-        )
-        .syncPageLayout()
-    }
-}
-
-extension View {
-    /// Centers onboarding content on macOS and makes it scrollable on iOS.
-    @ViewBuilder fileprivate func syncPageLayout() -> some View {
-        #if os(macOS)
-            frame(maxWidth: .infinity, maxHeight: .infinity)
-        #else
-            ScrollView {
-                padding(Theme.Space.xxl).frame(maxWidth: .infinity)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        #endif
-    }
-}
-
-private struct SyncIntroduction: View {
-    let title: LocalizedStringKey
-    let message: LocalizedStringKey
-
-    var body: some View {
-        VStack(spacing: Theme.Space.l) {
-            Image(systemName: "laptopcomputer.and.iphone")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(.dazeAccentInk)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(Theme.Typeface.period)
-                .multilineTextAlignment(.center)
-                .accessibilityAddTraits(.isHeader)
-            Text(message)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: 440)
+        EmptyPage(
+            "Sync unavailable", icon: .devices,
+            message: Text("This build has no sync server configured."))
     }
 }
 
@@ -148,41 +110,31 @@ private struct StartSyncView: View {
     #endif
 
     var body: some View {
-        VStack(spacing: Theme.Space.xxl) {
-            SyncIntroduction(
-                title: "Sync",
-                message:
-                    "End-to-end encrypted sync for rules, settings, local calendars, and iPhone alerts."
+        Form {
+            Text(
+                "End-to-end encrypted sync for rules, settings, local calendars, and iPhone alerts."
             )
-            VStack(spacing: Theme.Space.l) {
-                StartRow(
-                    title: "Create account",
-                    detail: "Start syncing on this device.", button: "Create…", isPrimary: true
-                ) { show(.create) }
-                Divider()
-                StartRow(
-                    title: "Join account", detail: Self.joining, button: "Join…"
-                ) { show(.join) }
-                Divider()
-                StartRow(
-                    title: "Use recovery key",
-                    detail: "Recover access without another device.",
-                    button: "Recover…"
-                ) { show(.recover) }
-            }
-            .frame(maxWidth: 440)
+            .foregroundStyle(.dazeMuted)
+            .fixedSize(horizontal: false, vertical: true)
+            StartRow(
+                title: "Create account", detail: "Start syncing on this device.",
+                button: "Create", isPrimary: true
+            ) { show(.create) }
+            StartRow(title: "Join account", detail: Self.joining, button: "Join") { show(.join) }
+            StartRow(
+                title: "Use recovery key", detail: "Recover access without another device.",
+                button: "Recover"
+            ) { show(.recover) }
             if trouble == .failed {
                 SettingsWarning(
                     message: Text(
                         "Couldn’t set up the account. Check your invite code, if used, and try again."
-                    )
-                )
-                .frame(maxWidth: 440, alignment: .leading)
+                    ))
             } else if let trouble {
                 SyncStatusLine(progress: .trouble(trouble))
             }
         }
-        .syncPageLayout()
+        .formStyle(.daze)
     }
 }
 
@@ -196,16 +148,14 @@ private struct StartRow: View {
     var body: some View {
         TextWithActions {
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                Text(title).fontWeight(.medium)
-                Text(detail)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(title).font(Theme.Typeface.strong)
+                FormNote(detail)
             }
         } actions: {
             if isPrimary {
-                Button(button, action: action).mainButtonStyle()
+                Button(button, action: action).buttonStyle(.dazePrimary)
             } else {
-                Button(button, action: action).formButtonStyle()
+                Button(button, action: action).buttonStyle(.dazeSecondary)
             }
         }
     }
@@ -240,7 +190,7 @@ private struct SyncAccountView: View {
                 LeavingSection(show: show)
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.daze)
         .task(
             id: Moment(
                 phase: state.phase, synced: state.lastSyncedMs, attention: state.attention)
@@ -258,22 +208,24 @@ private struct SyncStateSection: View {
         Section {
             TextWithActions {
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                    Text(state.phase == .settingUp ? "Setting Up Sync" : "Sync")
-                        .font(Theme.Typeface.detailTitle)
-                        .accessibilityAddTraits(.isHeader)
+                    if state.phase == .settingUp {
+                        Text("Setting up sync")
+                            .font(Theme.Typeface.section)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                     if !state.isOut { SyncStatusLine(progress: SyncProgress(state)) }
                     if state.phase == .settingUp {
                         Text(
                             "Merging local data with your account. Sync continues in the background."
                         )
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.dazeMuted)
                         .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             } actions: {
                 if !state.isOut {
-                    Button("Sync Now") { Task { await sync.syncNow() } }
-                        .formButtonStyle()
+                    Button("Sync now") { Task { await sync.syncNow() } }
+                        .buttonStyle(.dazeSecondary)
                         .disabled(state.isSyncing)
                 }
             }
@@ -304,21 +256,20 @@ private struct AttentionSections: View {
                 VStack(alignment: .leading, spacing: Theme.Space.m) {
                     AttentionText(notice: notice)
                     if !remedies.isEmpty {
-                        ControlRow(spacing: Theme.Space.m) {
+                        WrappingLine(spacing: Theme.Space.m) {
                             ForEach(remedies, id: \.self) { remedy in
-                                if remedy == remedies.first {
-                                    Button(remedy.label) { resolve(remedy) }.mainButtonStyle()
-                                } else {
-                                    Button(remedy.label) { resolve(remedy) }.formButtonStyle()
-                                }
+                                Button(remedy.label) { resolve(remedy) }
+                                    .buttonStyle(
+                                        DazeButtonStyle(
+                                            kind: remedy == remedies.first ? .primary : .secondary,
+                                            size: .small))
                             }
                         }
-                        .rowButtons()
                         // Align buttons with the notice text above.
                         .padding(
                             .leading,
                             typeSize.isAccessibilitySize
-                                ? 0 : Theme.Detail.iconColumn + Theme.Space.m)
+                                ? 0 : AttentionText.iconColumn + Theme.Space.m)
                     }
                 }
             }
@@ -350,6 +301,8 @@ private struct AttentionSections: View {
 }
 
 private struct AttentionText: View {
+    static let iconColumn: CGFloat = 20
+
     @Environment(\.dynamicTypeSize) private var typeSize
 
     let notice: SyncAttentionNotice
@@ -358,15 +311,15 @@ private struct AttentionText: View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
             // Hide the leading icon at accessibility text sizes to maximize width.
             if !typeSize.isAccessibilitySize {
-                Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(.dazeAccentInk)
-                    .frame(width: Theme.Detail.iconColumn)
+                Icon(.alert)
+                    .foregroundStyle(.dazeAccent)
+                    .frame(width: AttentionText.iconColumn)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                Text(notice.title).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                Text(notice.title).font(Theme.Typeface.strong).accessibilityAddTraits(.isHeader)
                 Text(notice.message)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.dazeMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -388,7 +341,7 @@ private struct DevicesSection: View {
                     DeviceRow {
                         UnlistedDeviceLabel(device: device)
                     } actions: {
-                        Button("Remove…", role: .destructive) { show(.unlisted(device)) }
+                        Button("Remove", role: .destructive) { show(.unlisted(device)) }
                     }
                 }
                 ForEach(list.devices, id: \.id) { device in
@@ -405,12 +358,12 @@ private struct DevicesSection: View {
                         }
                     } actions: {
                         if device.isThisDevice {
-                            Button("Rename…") {
+                            Button("Rename") {
                                 name = device.name
                                 isRenaming = true
                             }
                         } else {
-                            Button("Remove…", role: .destructive) { show(.remove([device.id])) }
+                            Button("Remove", role: .destructive) { show(.remove([device.id])) }
                         }
                     }
                 }
@@ -420,19 +373,19 @@ private struct DevicesSection: View {
             if let failure = sync.devicesFailure {
                 TextWithActions {
                     Text(failure.message)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.dazeMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 } actions: {
-                    Button("Try Again") { Task { await sync.loadDevices() } }
-                        .formButtonStyle()
+                    Button("Try again") { Task { await sync.loadDevices() } }
+                        .buttonStyle(.dazeSecondary)
                 }
             }
             #if os(macOS)
-                Button("Add iPhone…", systemImage: "plus") { show(.addDevice) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.dazeAccentInk)
+                Button("Add iPhone", icon: .plus) { show(.addDevice) }
+                    .buttonStyle(.dazeSmall)
             #else
-                Button("Add Mac…") { show(.addDevice) }
+                Button("Add Mac", icon: .plus) { show(.addDevice) }
+                    .buttonStyle(.dazeSmall)
             #endif
         } header: {
             Text("Devices")
@@ -441,25 +394,17 @@ private struct DevicesSection: View {
                 Text(
                     "To add another Mac, open Settings > Sync on that Mac, click Join, and scan the code with a synced iPhone."
                 )
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
             #else
                 Text(
                     "To add another iPhone, open Settings > Sync on a synced Mac, click Add iPhone, and scan the code on the new iPhone."
                 )
             #endif
         }
-        .alert("Rename Device", isPresented: $isRenaming) {
-            TextField("Name", text: $name)
-            Button("Rename") {
-                Task {
-                    await commands.attempt(.renameDevice) { try await sync.renameThisDevice(name) }
-                }
-            }
-            .disabled(name.allSatisfy(\.isWhitespace))
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Shown on your other synced devices. Doesn’t change the system device name.")
+        .renameCard(
+            "Rename device", isPresented: $isRenaming, name: $name,
+            note: Text("Shown on your other synced devices. Doesn’t change the system device name.")
+        ) {
+            Task { await commands.attempt(.renameDevice) { try await sync.renameThisDevice(name) } }
         }
     }
 }
@@ -469,10 +414,11 @@ private struct DeviceRow<Label: View, Actions: View>: View {
     @ViewBuilder let actions: Actions
 
     var body: some View {
-        TextWithActions {
+        WordsBetweenControls {
             label
-        } actions: {
-            actions.formButtonStyle(small: true)
+        } leading: {
+        } trailing: {
+            actions.buttonStyle(.dazeSmall)
         }
     }
 }
@@ -481,16 +427,16 @@ private struct RecoveryKeySection: View {
     let show: (SyncSheet) -> Void
 
     var body: some View {
-        Section("Recovery Key") {
+        Section("Recovery key") {
             TextWithActions {
                 Text(
                     "Required to recover your account if you lose all devices. Daze can’t show your current key, only replace it."
                 )
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.dazeMuted)
                 .fixedSize(horizontal: false, vertical: true)
             } actions: {
-                Button("Replace…") { show(.replaceKey) }
-                    .formButtonStyle()
+                Button("Replace") { show(.replaceKey) }
+                    .buttonStyle(.dazeSecondary)
             }
         }
     }
@@ -501,13 +447,12 @@ private struct LeavingSection: View {
 
     var body: some View {
         Section {
-            ControlRow(spacing: Theme.Space.m) {
-                Button("Leave Account…") { show(.leave) }
-                    .formButtonStyle()
-                Button("Delete Account…", role: .destructive) { show(.delete) }
-                    .formButtonStyle()
+            WrappingLine(spacing: Theme.Space.m) {
+                Button("Leave account") { show(.leave) }
+                    .buttonStyle(.dazeSecondary)
+                Button("Delete account", role: .destructive) { show(.delete) }
+                    .buttonStyle(.dazeSecondary)
             }
-            .rowButtons()
         }
     }
 }
@@ -515,28 +460,28 @@ private struct LeavingSection: View {
 #if os(macOS)
     // MARK: - In the main window
 
-    /// Sidebar row for an active sync attention item; clicking opens Sync settings.
+    /// What needs attention in sync, at the end of the agenda. Opens the Sync settings.
     struct SyncAttentionRow: View {
         @Environment(AppModel.self) private var model
-        @Environment(\.openSettings) private var openSettings
+        @Environment(\.openWindow) private var openWindow
 
         let attention: SyncAttention
 
         var body: some View {
             Button {
                 model.settingsDestination = .sync
-                openSettings()
+                openWindow(id: SettingsView.id)
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-                    Image(systemName: "exclamationmark.circle").foregroundStyle(.dazeAccentInk)
+                    Icon(.alert, size: 16).foregroundStyle(.dazeDanger)
                     Text(SyncAttentionNotice(attention).title)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
-                .contentShape(.rect)
+                .font(Theme.Typeface.strong)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SideRowStyle(isOnTint: true))
             .help("Open Sync settings")
         }
     }
@@ -544,7 +489,7 @@ private struct LeavingSection: View {
 
 #if DEBUG
     #Preview("Account") { SyncPreview(withSync: true) }
-    #Preview("No Server") { SyncPreview(withSync: false) }
+    #Preview("No server") { SyncPreview(withSync: false) }
 
     private struct SyncPreview: View {
         @State private var model: AppModel

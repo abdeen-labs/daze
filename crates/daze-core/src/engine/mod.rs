@@ -35,6 +35,7 @@ mod google;
 mod icloud;
 mod known;
 mod notify;
+mod search;
 pub mod shared;
 mod validate;
 mod view;

@@ -2,107 +2,66 @@
     import DazeFFI
     import SwiftUI
 
-    /// Events day by day, from the chosen day on.
+    /// Events day by day, from the chosen day on, which the screen's title names. An event opens in
+    /// its place.
     struct PhoneAgendaView: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
         @State private var position = ScrollPosition()
+        /// The first events are here, and the list is at its day.
+        @State private var isInPlace = false
 
         var body: some View {
             let context = model.clock.context
+            let first = phone.position.day
             let agenda = Agenda(
-                of: model.occurrences, on: phone.agendaDays,
-                always: [phone.position.day, model.clock.today], in: context)
+                of: model.occurrences, on: phone.agendaDays, always: [first, model.clock.today],
+                in: context)
+            let startsAtTitle = phone.agendaDays.lowerBound == first
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
-                    Button("Show Earlier Events", action: showEarlier)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    Button("Earlier events") { phone.showEarlierEvents() }
+                        .buttonStyle(.dazeSmall)
+                        .padding(.leading, Theme.Agenda.margin)
+                        .padding(.bottom, Theme.Space.m)
                     ForEach(agenda.sections) { section in
-                        Section {
-                            PhoneDayRows(rows: section.rows)
-                        } header: {
-                            AgendaHeader(day: section.day)
-                        }
-                    }
-                    Button("Show Later Events") { phone.showLaterEvents() }
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-            }
-            .gesture(SidewaysSwipe())
-            .scrollPosition($position)
-            .onChange(of: phone.revealRequests) { position.scrollTo(edge: .top) }
-        }
-
-        private func showEarlier() {
-            phone.showEarlierEvents()
-        }
-    }
-
-    /// The events of one day, or that there are none.
-    struct PhoneDayRows: View {
-        let rows: [Agenda.Row]
-
-        var body: some View {
-            if rows.isEmpty {
-                Text("No events")
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, Theme.Space.xl)
-                    .padding(.vertical, Theme.Space.l)
-            } else {
-                ForEach(rows) { row in
-                    PhoneEventRow(row: row)
-                        .padding(.horizontal, Theme.Space.xl)
-                        .overlay(alignment: .bottom) {
-                            if row.id != rows.last?.id {
-                                Divider().padding(.leading, 2 * Theme.Space.xl + Theme.Space.m)
+                        VStack(alignment: .leading, spacing: 0) {
+                            if section.day != first || !startsAtTitle {
+                                Text(context.name(of: section.day, near: first))
+                                    .font(Theme.Typeface.heading(17, relativeTo: .title3))
+                                    .accessibilityAddTraits(.isHeader)
+                                    .padding(.horizontal, Theme.Agenda.margin)
+                                    .padding(.top, 14)
+                                    .padding(.bottom, Theme.Space.s)
+                            }
+                            if section.rows.isEmpty {
+                                Text("No events")
+                                    .foregroundStyle(.dazeMuted)
+                                    .padding(.horizontal, Theme.Agenda.margin)
+                                    .frame(minHeight: Theme.Agenda.row)
+                            } else {
+                                AgendaDay(section: section, anchor: .list(day: section.day))
                             }
                         }
+                        .id(section.day)
+                    }
+                    Button("Later events") { phone.showLaterEvents() }
+                        .buttonStyle(.dazeSmall)
+                        .padding(.leading, Theme.Agenda.margin)
+                        .padding(.vertical, Theme.Space.xl)
                 }
+                .scrollTargetLayout()
+                .padding(.horizontal, 10)
             }
-        }
-    }
-
-    private struct AgendaHeader: View {
-        @Environment(AppModel.self) private var model
-
-        let day: Day
-
-        var body: some View {
-            let isToday = day == model.clock.today
-            PhoneDayTitle(day: day)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(isToday ? AnyShapeStyle(.dazeAccentInk) : AnyShapeStyle(.secondary))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Theme.Space.xl)
-                .padding(.vertical, Theme.Space.s)
-                .background(.background)
-                .overlay(alignment: .bottom) { Divider() }
-        }
-    }
-
-    /// A day in words, as a heading: "Today, Wednesday, January 13", with the year when it
-    /// isn't this one.
-    struct PhoneDayTitle: View {
-        @Environment(AppModel.self) private var model
-
-        let day: Day
-
-        var body: some View {
-            let context = model.clock.context
-            let today = model.clock.today
-            let style = context.style.weekday(.wide).month(.wide).day()
-            let isThisYear = day.components.year == today.components.year
-            let date = context.format(day, isThisYear ? style : style.year())
-            Group {
-                if day == today {
-                    Text("Today, \(date)")
-                } else if day == today + 1 {
-                    Text("Tomorrow, \(date)")
-                } else {
-                    Text(date)
-                }
+            .gesture(SidewaysSwipe())
+            .scrollPosition($position, anchor: .top)
+            // Earlier events are above, out of sight until they are looked for.
+            .task(id: model.occurrences.isEmpty) {
+                guard !isInPlace, !model.occurrences.isEmpty else { return }
+                isInPlace = true
+                position.scrollTo(id: first, anchor: .top)
             }
-            .accessibilityAddTraits(.isHeader)
+            .onChange(of: phone.revealRequests) { position.scrollTo(id: phone.position.day, anchor: .top) }
         }
     }
 #endif

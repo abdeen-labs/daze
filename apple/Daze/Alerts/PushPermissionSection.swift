@@ -15,11 +15,12 @@
                 if model.sync.state.phase == .member {
                     if !model.sync.state.isOut { permission(pushes) }
                 } else if !isOnSyncPage {
-                    Section("Alerts on This iPhone") {
+                    Section("Alerts on this iPhone") {
                         TextWithActions {
                             words("Set up Sync to receive alerts when Daze is closed.")
                         } actions: {
-                            Button("Set Up Sync") { model.settingsDestination = .sync }
+                            Button("Set up sync") { model.settingsDestination = .sync }
+                                .buttonStyle(.dazeSmall)
                         }
                     }
                 }
@@ -30,7 +31,7 @@
             switch pushes.permission {
             case .notAsked:
                 section("Allow notifications to receive alerts on this iPhone.") {
-                    Button("Turn On Alerts") { Task { await pushes.askPermission() } }
+                    Button("Turn on alerts") { Task { await pushes.askPermission() } }
                 }
             case .denied:
                 section("Notifications are turned off in Settings.") {
@@ -46,17 +47,17 @@
         private func section(
             _ text: LocalizedStringKey, @ViewBuilder button: () -> some View
         ) -> some View {
-            Section("Alerts on This iPhone") {
-                TextWithActions { words(text) } actions: { button() }
+            Section("Alerts on this iPhone") {
+                TextWithActions { words(text) } actions: { button().buttonStyle(.dazeSmall) }
             }
         }
 
         private func words(_ text: LocalizedStringKey) -> some View {
-            Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(text).foregroundStyle(.dazeMuted).fixedSize(horizontal: false, vertical: true)
         }
 
         private var settingsButton: some View {
-            Button("Open Settings") {
+            Button("Open settings") {
                 if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
                     openURL(url)
                 }

@@ -14,7 +14,7 @@ struct QRCode: View {
                 .scaledToFit()
                 .padding(Theme.Space.xl)
                 .frame(width: side, height: side)
-                .background(.white, in: .rect(cornerRadius: Theme.Radius.control))
+                .background(.white, in: .rect(cornerRadius: Theme.Radius.lane))
                 .accessibilityElement()
                 .accessibilityLabel("QR code")
                 .accessibilityAddTraits(.isImage)

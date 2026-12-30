@@ -12,6 +12,11 @@
 	<string>$(DAZE_SYNC_HOST)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Daze scans the code on your Mac’s screen to connect it with this iPhone.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Gabarito.ttf</string>
+		<string>Figtree.ttf</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>

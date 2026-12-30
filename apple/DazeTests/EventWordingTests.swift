@@ -17,17 +17,17 @@ struct EventWordingTests {
 
     @Test func presetsArePhrasedFromTheStart() {
         func labels(_ day: Day) -> [String] {
-            RepeatPreset.allCases.map { $0.label(start: day, in: context) }
+            RepeatPreset.allCases.map { $0.rule().summary(start: day, in: context) }
         }
         #expect(
             labels(Day(year: 2027, month: 6, day: 29)) == [
-                "Every Day", "Every Weekday", "Every Week on Tuesday", "Every Month on the 29th",
-                "Every Month on the Last Tuesday", "Every Year",
+                "Every day", "Every weekday", "Every week on Tuesday", "Every month on the 29th",
+                "Every month on the last Tuesday", "Every year on June 29",
             ])
-        #expect(labels(Day(year: 2027, month: 1, day: 1))[4] == "Every Month on the First Friday")
-        #expect(labels(Day(year: 2027, month: 1, day: 22))[4] == "Every Month on the Fourth Friday")
+        #expect(labels(Day(year: 2027, month: 1, day: 1))[4] == "Every month on the first Friday")
+        #expect(labels(Day(year: 2027, month: 1, day: 22))[4] == "Every month on the fourth Friday")
         // The fourth and last Tuesday of its month: the engine writes that as the last.
-        #expect(labels(Day(year: 2027, month: 1, day: 26))[4] == "Every Month on the Last Tuesday")
+        #expect(labels(Day(year: 2027, month: 1, day: 26))[4] == "Every month on the last Tuesday")
     }
 
     @Test func rulesBecomeSentences() {

@@ -2,31 +2,55 @@
     import DazeFFI
     import SwiftUI
 
-    /// The month: a small grid with the chosen day's events below it, or, where it is wide
-    /// enough, a grid with the events in it.
+    /// The month: small tiles with the chosen day's events below them, or beside them on a short
+    /// screen. Where there is room, large tiles with the events in them.
     struct PhoneMonthView: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
-        @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 46
+        @Environment(\.verticalSizeClass) private var height
+        @ScaledMetric(relativeTo: .headline) private var tile = Theme.Phone.monthTile
+        @State private var shortHeight: CGFloat = 0
 
         var body: some View {
             let position = phone.position
             let context = model.clock.context
-            VStack(spacing: 0) {
-                WeekdayNames(isWide: position.isWide)
-                if position.isWide {
-                    DayPager(position: position, context: context) { WideMonthPage(first: $0) }
+            Group {
+                if height == .compact {
+                    HStack(alignment: .top, spacing: 0) {
+                        VStack(spacing: 0) {
+                            WeekdayNames(isWide: false)
+                            tiles(height: shortHeight / 6 - Theme.Phone.monthGap)
+                                .frame(maxHeight: .infinity, alignment: .top)
+                                .onGeometryChange(for: CGFloat.self, of: \.size.height) {
+                                    shortHeight = $0
+                                }
+                        }
+                        SelectedDayEvents()
+                    }
+                } else if position.isWide {
+                    VStack(spacing: 0) {
+                        WeekdayNames(isWide: true)
+                        DayPager(position: position, context: context) { WideMonthPage(first: $0) }
+                    }
                 } else {
-                    DayPager(position: position, context: context) { CompactMonthPage(first: $0) }
-                        // Seven columns have no room for larger numbers. Set out here, so that
-                        // it holds for the measurements in the cells too.
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .frame(height: 6 * min(rowHeight, 60))
-                    Divider()
-                    SelectedDayEvents()
+                    let tile = min(tile, 72)
+                    VStack(spacing: 0) {
+                        WeekdayNames(isWide: false)
+                        tiles(height: tile).frame(height: 6 * (tile + Theme.Phone.monthGap))
+                        SelectedDayEvents()
+                    }
                 }
             }
             .id(position.isWide)
+        }
+
+        private func tiles(height: CGFloat) -> some View {
+            DayPager(position: phone.position, context: model.clock.context) {
+                CompactMonthPage(first: $0, tile: max(0, height))
+            }
+            // Seven columns have no room for larger numbers. Set out here, so that it holds for
+            // the measurements in the cells too.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
     }
 
@@ -47,21 +71,25 @@
                         .frame(maxWidth: .infinity)
                 }
             }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
+            .font(Theme.Typeface.text(10, .semibold, relativeTo: .caption))
+            .foregroundStyle(.dazeMuted)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .padding(.vertical, Theme.Space.xs)
+            .padding(.horizontal, CompactMonthPage.margin)
+            .padding(.bottom, Theme.Space.s)
             .accessibilityHidden(true)
         }
     }
 
-    // MARK: - The small grid
+    // MARK: - The small tiles
 
     private struct CompactMonthPage: View {
+        static let margin: CGFloat = 12
+
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
 
         let first: Day
+        let tile: CGFloat
 
         var body: some View {
             let context = model.clock.context
@@ -69,76 +97,63 @@
             let events = Dictionary(
                 uniqueKeysWithValues: Agenda(of: model.occurrences, on: month.days, in: context)
                     .sections.map { ($0.day, $0.rows) })
-            VStack(spacing: 0) {
+            VStack(spacing: Theme.Phone.monthGap) {
                 ForEach(month.weekStarts) { week in
-                    HStack(spacing: 0) {
+                    HStack(spacing: Theme.Phone.monthGap) {
                         ForEach(week..<week + 7) { day in
-                            CompactDayCell(
+                            DayTile(
                                 day: day, events: events[day] ?? [],
                                 isInMonth: month.month.contains(day),
                                 isToday: day == model.clock.today,
-                                isSelected: day == phone.position.day)
+                                isSelected: day == phone.position.day, isLow: tile < 52)
                         }
                     }
+                    .frame(height: tile)
                 }
             }
+            .padding(.horizontal, Self.margin)
         }
     }
 
-    private struct CompactDayCell: View {
-        private static let mostDots = 4
-
+    private struct DayTile: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
-        @Environment(\.colorScheme) private var colorScheme
-        @Environment(\.colorSchemeContrast) private var contrast
-        @ScaledMetric(relativeTo: .body) private var circle: CGFloat = 32
 
         let day: Day
         let events: [Agenda.Row]
         let isInMonth: Bool
         let isToday: Bool
         let isSelected: Bool
+        /// There is less room above and below the number.
+        let isLow: Bool
 
         var body: some View {
             let context = model.clock.context
             let number = context.format(day, context.style.day())
+            // Pages beside this one can have the same day at their edges.
+            let isSelected = isSelected && isInMonth
             Button {
                 // A day at the edge belongs to the next page.
                 isInMonth ? phone.select(day) : phone.go(to: day)
             } label: {
-                VStack(spacing: Theme.Space.xxs) {
+                VStack(spacing: isLow ? 0 : Theme.Space.xs) {
                     Text(number)
-                        .font(Theme.Typeface.monthDay)
-                        .fontWeight(isToday || isSelected ? .semibold : .regular)
-                        .foregroundStyle(numberStyle)
-                        .frame(width: circle, height: circle)
-                        .background {
-                            if isToday {
-                                Circle().fill(.dazeAccent)
-                            } else if isSelected {
-                                Circle().fill(.primary.opacity(0.12))
-                            }
-                        }
-                        .overlay {
-                            if isToday, isSelected {
-                                Circle().strokeBorder(.dazeAccentInk, lineWidth: 1.5).padding(-3)
-                            }
-                        }
-                    HStack(spacing: 3) {
-                        ForEach(events.prefix(Self.mostDots)) { row in
-                            Circle()
-                                .fill(
-                                    EventPalette(hex: row.occurrence.color, colorScheme, contrast)
-                                        .mark.color
-                                )
-                                .frame(width: 5, height: 5)
-                        }
-                    }
-                    .frame(height: 6)
-                    .opacity(isInMonth ? 1 : Theme.Month.outsideOpacity)
+                        .font(Theme.Typeface.heading(14, relativeTo: .headline))
+                        .foregroundStyle(
+                            isSelected ? .dazeOnAccent : isInMonth ? .dazeInk : .dazeFaint)
+                    if isInMonth { EventMarks(events: events, limit: isLow ? 2 : 3) }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.top, isLow ? 2 : 7)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: Theme.Radius.lane)
+                    if isSelected {
+                        shape.fill(.dazeAccent)
+                    } else if isInMonth {
+                        shape.fill(isToday ? .dazeToday : .dazeLane)
+                        if isToday { shape.strokeBorder(.dazeAccent, lineWidth: 2) }
+                    }
+                }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -148,27 +163,32 @@
             .accessibilityValue(PhoneDayWording.count(events.count))
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { phone.go(to: day) }
-            .accessibilityAction(named: "New Event") { model.createEvent(on: day) }
-        }
-
-        private var numberStyle: AnyShapeStyle {
-            if isToday { return AnyShapeStyle(.white) }
-            return isInMonth ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary)
+            .accessibilityAction(named: "New event") { model.createEvent(on: day) }
         }
     }
 
-    /// Days in VoiceOver's words.
-    enum PhoneDayWording {
-        static func name(of day: Day, isToday: Bool, in context: DateContext) -> Text {
-            let date = context.format(
-                day, context.style.weekday(.wide).month(.wide).day().year())
-            return isToday ? Text("Today, \(date)") : Text(date)
-        }
+    /// A day's first events as short lines in their colors.
+    private struct EventMarks: View {
+        /// Where each line is, in a box as wide as the first one.
+        private static let places: [(indent: CGFloat, width: CGFloat)] = [(0, 26), (5, 18), (0, 21)]
 
-        static func count(_ events: Int) -> Text {
-            Text(
-                "^[\(events) event](inflect: true)",
-                comment: "VoiceOver: how many events a day has.")
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.colorSchemeContrast) private var contrast
+
+        let events: [Agenda.Row]
+        let limit: Int
+
+        var body: some View {
+            let shown = events.filter { $0.occurrence.treatment != .declined }
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(zip(shown, Self.places.prefix(limit))), id: \.0.id) { row, place in
+                    Pill()
+                        .fill(EventPalette(hex: row.occurrence.color, colorScheme, contrast).fill.color)
+                        .frame(width: place.width, height: 5)
+                        .padding(.leading, place.indent)
+                }
+            }
+            .frame(width: Self.places[0].width, alignment: .leading)
         }
     }
 
@@ -178,18 +198,27 @@
 
         var body: some View {
             let day = phone.position.day
+            let context = model.clock.context
             let rows =
-                Agenda(of: model.occurrences, on: day..<day + 1, in: model.clock.context)
-                .sections.first?.rows ?? []
+                Agenda(of: model.occurrences, on: day..<day + 1, in: context).sections.first?.rows
+                ?? []
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    PhoneDayTitle(day: day)
-                        .font(.headline)
-                        .padding(.horizontal, Theme.Space.xl)
-                        .padding(.top, Theme.Space.l)
+                LazyVStack(alignment: .leading, spacing: Theme.Space.s) {
+                    Text(context.shortName(of: day))
+                        .font(Theme.Typeface.heading(18, relativeTo: .title3))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.leading, Theme.Space.xs)
                         .padding(.bottom, Theme.Space.xs)
-                    PhoneDayRows(rows: rows)
+                    if rows.isEmpty {
+                        Text("No events")
+                            .foregroundStyle(.dazeMuted)
+                            .padding(.leading, Theme.Space.xs)
+                    }
+                    ForEach(rows) { PhoneEventBar(row: $0) }
                 }
+                .padding(.horizontal, Theme.Space.xl)
+                .padding(.top, Theme.Space.l)
+                .padding(.bottom, Theme.Space.l)
             }
             .gesture(SidewaysSwipe())
             // Another day starts from its top.
@@ -197,11 +226,11 @@
         }
     }
 
-    // MARK: - The wide grid
+    // MARK: - The large tiles
 
     private struct WideMonthPage: View {
         @Environment(AppModel.self) private var model
-        @ScaledMetric(relativeTo: .caption) private var line = Theme.Month.line
+        @ScaledMetric(relativeTo: .subheadline) private var line = Theme.Month.line
         @State private var height: CGFloat = 0
 
         let first: Day
@@ -213,7 +242,7 @@
             let occurrences = Dictionary(
                 model.occurrences.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let metrics = WeekRowMetrics(
-                header: Theme.Month.headerHeight, line: line, spacing: Theme.Month.lineSpacing)
+                header: 26, line: line, spacing: Theme.Month.lineSpacing)
             VStack(spacing: 0) {
                 ForEach(grid.weekStarts) { start in
                     WideWeekRow(
@@ -224,13 +253,13 @@
                 }
             }
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
-            // Day view and the agenda show the same events at any size.
+            .padding(.horizontal, CompactMonthPage.margin)
+            // Day view and the list show the same events at any size.
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
     }
 
     private struct WideWeekRow: View {
-        @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
 
         let week: WeekLayout
@@ -241,9 +270,9 @@
 
         var body: some View {
             let fitted = week.fitted(lines: lines)
-            WeekRowLayout(metrics: metrics) {
+            WeekRowLayout(metrics: metrics, lineInset: Theme.Phone.monthGap / 2 + 3) {
                 ForEach(week.days) { day in
-                    WideDayCell(
+                    WideDayTile(
                         day: day, isInMonth: month.contains(day),
                         eventCount: week.occurrenceIDs(on: day).count,
                         headerHeight: metrics.header)
@@ -276,7 +305,7 @@
         }
     }
 
-    private struct WideDayCell: View {
+    private struct WideDayTile: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
 
@@ -288,25 +317,19 @@
         var body: some View {
             let context = model.clock.context
             let isToday = day == model.clock.today
-            Rectangle()
-                .fill(.dayWash(day == phone.position.day ? .selected : context.isWeekend(day) ? .weekend : .plain))
-                .overlay(alignment: .top) {
-                    Rectangle().fill(.gridRow).frame(height: Theme.Space.hairline)
+            let shape = RoundedRectangle(cornerRadius: Theme.Radius.field)
+            shape
+                .fill(isToday ? .dazeToday : .dazeLane)
+                .opacity(isInMonth || isToday ? 1 : 0.5)
+                .overlay {
+                    if day == phone.position.day { shape.strokeBorder(.dazeAccent, lineWidth: 2) }
                 }
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(.gridColumn).frame(width: Theme.Space.hairline)
-                }
+                .padding(Theme.Phone.monthGap / 2)
                 .overlay(alignment: .topLeading) {
                     Text(context.format(day, context.style.day()))
-                        .font(.subheadline.monospacedDigit())
-                        .fontWeight(isToday ? .semibold : .regular)
-                        .foregroundStyle(
-                            isToday
-                                ? AnyShapeStyle(.white)
-                                : isInMonth ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-                        .frame(minWidth: Theme.Month.numberSize, minHeight: Theme.Month.numberSize)
-                        .background { if isToday { Circle().fill(.dazeAccent) } }
-                        .padding(.leading, Theme.Space.xs)
+                        .font(Theme.Typeface.heading(13, relativeTo: .headline))
+                        .foregroundStyle(isToday ? .dazeAccent : isInMonth ? .dazeInk : .dazeFaint)
+                        .padding(.leading, 11)
                         .frame(height: headerHeight)
                 }
                 .contentShape(.rect)
@@ -316,52 +339,7 @@
                 .accessibilityValue(PhoneDayWording.count(eventCount))
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { phone.openDay(day) }
-                .accessibilityAction(named: "New Event") { model.createEvent(on: day) }
-        }
-    }
-
-    // MARK: - Shared with the all-day row
-
-    /// An event as a bar or a line, in the wide month and above the time grid.
-    struct PhoneEventChip: View {
-        @Environment(AppModel.self) private var model
-        @Environment(PhoneCalendar.self) private var phone
-        /// Only above the time grid, where a chip can be dragged.
-        @Environment(GridDragSession.self) private var session: GridDragSession?
-
-        let occurrence: OccurrenceView
-        let segment: WeekLayout.Segment
-
-        var body: some View {
-            // A narrow column has no room for a time next to the title.
-            EventChip(
-                title: occurrence.displayTitle, hex: occurrence.color,
-                treatment: occurrence.treatment, time: nil, isBar: segment.isBar,
-                isSelected: false, continuesBefore: segment.continuesBefore,
-                continuesAfter: segment.continuesAfter)
-                .onTapGesture {
-                    // The finger that let go of an event isn't tapping it.
-                    if session?.drag == nil { phone.open(occurrence) }
-                }
-                .phoneEventAccessibility(occurrence)
-        }
-    }
-
-    struct PhoneMoreButton: View {
-        let count: Int
-        let action: () -> Void
-
-        var body: some View {
-            Button(action: action) {
-                Text("+\(count) more")
-                    .font(Theme.Typeface.event)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
+                .accessibilityAction(named: "New event") { model.createEvent(on: day) }
         }
     }
 #endif

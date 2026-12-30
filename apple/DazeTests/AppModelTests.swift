@@ -71,7 +71,7 @@ struct AppModelTests {
         #expect(model.calendars.isEmpty)
         model.createEvent()
         #expect(await model.wait { $0.notice != nil })
-        #expect(model.notice?.title == "Couldn’t Create Event")
+        #expect(model.notice?.title == "Couldn’t create event")
         #expect(model.editorRequest == nil)
     }
 

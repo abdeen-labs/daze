@@ -18,12 +18,12 @@
         var body: some View {
             if let pairing {
                 PairingSheet(
-                    title: "Scan With Your iPhone",
+                    title: "Scan with your iPhone",
                     instructions:
                         "On an iPhone already synced with your account, open Daze > Settings > Sync, tap Add Mac, and scan this code.",
                     done: "Mac added to your account.", model: pairing)
             } else {
-                SyncSheetFrame(title: "Join Account") {
+                SyncSheetFrame(title: "Join account") {
                     Text(
                         "Requires an iPhone already synced with your account. If you only have another Mac, sign in with your recovery key instead."
                     )
@@ -33,7 +33,7 @@
                         TextField("", text: $name).fieldSurface("Device name")
                     }
                     SheetActions(
-                        confirm: "Show Code", canConfirm: !name.allSatisfy(\.isWhitespace),
+                        confirm: "Show code", canConfirm: !name.allSatisfy(\.isWhitespace),
                         cancel: { dismiss() }
                     ) {
                         pairing = PairingModel(.joinAccount) { [sync, name] in
@@ -87,16 +87,16 @@
                 HStack {
                     Spacer()
                     if case .failed = model.phase {
-                        Button("New Code") { attempt += 1 }
-                            .formButtonStyle()
+                        Button("New code") { attempt += 1 }
+                            .buttonStyle(.dazeSecondary)
                     }
                     if isWaiting {
                         Button("Cancel") { dismiss() }
-                            .formButtonStyle()
+                            .buttonStyle(.dazeSecondary)
                             .keyboardShortcut(.cancelAction)
                     } else {
                         Button("Done") { dismiss() }
-                            .mainButtonStyle()
+                            .buttonStyle(.dazePrimary)
                             .keyboardShortcut(.defaultAction)
                     }
                 }

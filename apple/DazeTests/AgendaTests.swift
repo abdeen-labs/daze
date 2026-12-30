@@ -75,4 +75,36 @@ struct AgendaTests {
         #expect(listed.keys.sorted() == [day, day + 2])
         #expect(listed[day] == [])
     }
+
+    @Test func theCurrentTimeGoesAfterWhatHasStarted() throws {
+        let agenda = Agenda(
+            of: [
+                allDay("Holiday", from: 0, days: 1), timed("Party", 21, on: -1, hours: 5),
+                timed("Breakfast", 8, hours: 1), timed("Lunch", 12, hours: 1),
+            ], on: day..<day + 1, in: context)
+        let section = try #require(agenda.sections.first)
+        func rows(_ hour: Int) -> Int { section.rowsBefore(nowMs: context.date(on: day, hour: hour).ms) }
+        #expect(rows(6) == 2)
+        #expect(rows(8) == 3)
+        #expect(rows(23) == 4)
+    }
+
+    @Test func theLineUnderTodayIsWhatComesNextOrWhatIsOn() {
+        let events = [
+            allDay("Holiday", from: 0, days: 1), timed("Review", 10, hours: 1),
+            timed("Lunch", 12, hours: 1),
+        ]
+        func status(_ minutes: Double, _ events: [OccurrenceView]) -> String {
+            let rows = Agenda(of: events, on: day..<day + 1, in: context).sections.first?.rows ?? []
+            return AgendaStatus(of: rows, nowMs: (context.start(of: day) + minutes * 60).ms)
+                .wording(in: context).replacing("\u{202F}", with: " ")
+        }
+        #expect(status(8 * 60, events) == "Review at 10:00 AM")
+        #expect(status(9 * 60 + 45, events) == "Review in 15 minutes")
+        #expect(status(9 * 60 + 59.5, events) == "Review in 1 minute")
+        #expect(status(10 * 60 + 5, events) == "Lunch at 12:00 PM")
+        #expect(status(12 * 60 + 5, events) == "Lunch until 1:00 PM")
+        #expect(status(14 * 60, events) == "Nothing else today")
+        #expect(status(14 * 60, []) == "Nothing today")
+    }
 }

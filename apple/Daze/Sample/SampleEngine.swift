@@ -190,6 +190,34 @@
             read { $0.occurrences(in: startMs..<endMs) }
         }
 
+        func searchEvents(query: String, nowMs: Int64, limit: UInt32) throws -> [OccurrenceView] {
+            let words = query.split(whereSeparator: \.isWhitespace)
+            guard !words.isEmpty else { return [] }
+            return read { state in
+                let year: Int64 = 365 * 86_400_000
+                let matching = Set(
+                    state.events.filter { event in
+                        let guests = event.attendees.filter { !$0.isSelf && !$0.isResource }
+                        let texts =
+                            [event.title, event.location, event.notes]
+                            + guests.flatMap { [$0.name, $0.email] }
+                        return words.allSatisfy { word in
+                            texts.contains { $0?.localizedStandardContains(word) == true }
+                        }
+                    }.map(\.id))
+                let found = state.occurrences(in: nowMs - year..<nowMs + 2 * year)
+                    .filter { matching.contains($0.eventId) }
+                let isPast = { (occurrence: OccurrenceView) in
+                    occurrence.endMs <= nowMs && occurrence.startMs < nowMs
+                }
+                // One result per event: its next occurrence, or else its latest.
+                var seen: Set<String> = []
+                let nearestFirst = found.filter { !isPast($0) } + found.filter(isPast).reversed()
+                return Array(
+                    nearestFirst.filter { seen.insert($0.eventId).inserted }.prefix(Int(limit)))
+            }
+        }
+
         func eventDetail(eventId: String, key: String) throws -> EventDetail {
             try read { try $0.detail($0.event(eventId), key: key) }
         }

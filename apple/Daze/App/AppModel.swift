@@ -25,6 +25,7 @@ final class AppModel {
     let sync: SyncModel
     /// The iPhone's alerts. Nil on the Mac, which plans its own in `alerts`.
     let pushes: PushedAlerts?
+    let appearance: AppearanceSettings
     /// Asks which occurrences a change applies to, in the main window. A sheet needs its
     /// own; see `EditScopePrompter`.
     let scopePrompter = EditScopePrompter()
@@ -37,6 +38,8 @@ final class AppModel {
     private(set) var calendars: [CalendarView] = []
     /// Everything in `visibleDays`, sorted by start.
     private(set) var occurrences: [OccurrenceView] = []
+    /// Everything today, for the agenda, whatever days the calendar shows.
+    private(set) var todaysOccurrences: [OccurrenceView] = []
     /// Incremented whenever alert rules, defaults, or pending alerts may have changed.
     private(set) var alertsRevision = 0
     /// Incremented whenever `appSettings` may have changed.
@@ -62,10 +65,32 @@ final class AppModel {
     var selectedOccurrenceID: String?
     /// The event whose detail popover is open, and where it hangs from.
     var openDetail: DetailPresentation?
+    /// The event that is open on the iPhone's card.
+    var openCard: OccurrenceView?
     /// The day whose "+N more" list is open.
     var openDayList: Day?
     /// Set to show the event editor.
-    var editorRequest: EditorRequest?
+    var editorRequest: EditorRequest? {
+        didSet {
+            // Made once, so a reload in the background doesn't disturb what is being typed.
+            editorForm = editorRequest.map {
+                EventForm(
+                    draft: $0.draft, existing: $0.existing, isRecurring: $0.isRecurring,
+                    calendars: calendars, context: clock.context)
+            }
+        }
+    }
+    /// Asks whether to throw away what was typed in the editor.
+    var asksToDiscard = false
+    /// What the editor holds, which the calendar shows in place.
+    private(set) var editorForm: EventForm?
+    /// The editor is a large panel in front of the calendar instead of a card beside the event.
+    var editorIsLarge: Bool {
+        didSet { defaults.set(editorIsLarge, forKey: Self.largeEditorKey) }
+    }
+    /// The agenda is at the side of the Mac's window.
+    var showsAgenda: Bool { didSet { defaults.set(!showsAgenda, forKey: Self.hiddenAgendaKey) } }
+    var showsSearch = false
     /// Which settings page to show the next time the settings window opens. The iPhone's
     /// settings go to it at once and set it back to `.general`.
     var settingsDestination = SettingsDestination.general
@@ -93,6 +118,9 @@ final class AppModel {
         self.google = google ?? GoogleAccounts(clientID: nil)
         self.sync = sync ?? SyncModel()
         self.pushes = pushes
+        appearance = AppearanceSettings(defaults: defaults)
+        editorIsLarge = defaults.bool(forKey: Self.largeEditorKey)
+        showsAgenda = !defaults.bool(forKey: Self.hiddenAgendaKey)
         let mode = defaults.string(forKey: Self.viewModeKey).flatMap(ViewMode.init) ?? .month
         viewMode = mode
         focusedDay = clock.today
@@ -207,13 +235,23 @@ final class AppModel {
 
     private func reloadOccurrences() async {
         let days = visibleDays
-        let instants = clock.context.instants(in: days)
-        let loaded = await perform(.loadEvents) {
-            try $0.occurrences(startMs: instants.lowerBound, endMs: instants.upperBound)
+        let today = clock.today
+        let context = clock.context
+        let instants = context.instants(in: days)
+        let ofToday = days.contains(today) ? nil : context.instants(in: today..<today + 1)
+        let loaded = await perform(.loadEvents) { engine in
+            (
+                try engine.occurrences(startMs: instants.lowerBound, endMs: instants.upperBound),
+                try ofToday.map {
+                    try engine.occurrences(startMs: $0.lowerBound, endMs: $0.upperBound)
+                }
+            )
         }
         // Ignore stale results if the visible range changed while loading.
-        guard let loaded, days == visibleDays else { return }
-        occurrences = loaded
+        guard let loaded, days == visibleDays, today == clock.today else { return }
+        occurrences = loaded.0
+        todaysOccurrences =
+            loaded.1 ?? loaded.0.filter { $0.days(in: context).contains(today) }
         if let id = selectedOccurrenceID, occurrence(id: id) == nil { selectedOccurrenceID = nil }
         if let id = openDetail?.occurrenceID, occurrence(id: id) == nil { openDetail = nil }
     }
@@ -240,8 +278,10 @@ final class AppModel {
     // MARK: Moving around
 
     var periodTitle: String {
-        viewMode.title(for: focusedDay, in: clock.context)
+        viewMode.title(for: focusedDay, today: clock.today, in: clock.context)
     }
+
+    var shortPeriodTitle: String { viewMode.shortTitle(for: focusedDay, in: clock.context) }
 
     func setViewMode(_ mode: ViewMode) {
         guard mode != viewMode else { return }
@@ -292,6 +332,7 @@ final class AppModel {
     func closePopovers() {
         pendingClick?.cancel()
         openDetail = nil
+        openCard = nil
         openDayList = nil
     }
 
@@ -305,11 +346,19 @@ final class AppModel {
     }
 
     private static let viewModeKey = "ViewMode"
+    private static let largeEditorKey = "LargeEditor"
+    private static let hiddenAgendaKey = "AgendaHidden"
 
     // MARK: Looking things up
 
     func occurrence(id: String) -> OccurrenceView? {
-        occurrences.first { $0.id == id }
+        occurrences.first { $0.id == id } ?? todaysOccurrences.first { $0.id == id }
+    }
+
+    /// The occurrence that is open in the editor, if it is loaded.
+    var editedOccurrenceID: String? {
+        guard let draft = editorRequest?.draft, let id = draft.eventId else { return nil }
+        return occurrences.first { $0.eventId == id && $0.key == draft.key }?.id
     }
 
     func calendar(id: String) -> CalendarView? {

@@ -7,7 +7,7 @@
         @Environment(AppModel.self) private var model
         @Environment(\.appearsActive) private var appearsActive
         @Environment(\.dismiss) private var dismiss
-        @Environment(\.openSettings) private var openSettings
+        @Environment(\.openWindow) private var openWindow
 
         let mainWindow: MainWindowOpener
         /// Fixed only in previews and tests.
@@ -20,17 +20,17 @@
             VStack(alignment: .leading, spacing: 0) {
                 if case .failed(let notice) = model.phase {
                     MenuBarNote(
-                        symbol: "exclamationmark.triangle", title: notice.title,
-                        message: notice.message, action: "Try Again"
+                        icon: .warning, title: notice.title,
+                        message: notice.message, action: "Try again"
                     ) {
                         Task { await model.start() }
                     }
                 } else if let occurrences {
                     if model.calendars.isEmpty {
                         MenuBarNote(
-                            symbol: "calendar.badge.plus", title: String(localized: "No Calendars"),
+                            icon: .calendar, title: String(localized: "No calendars"),
                             message: String(localized: "Add a calendar to see events here."),
-                            action: "Add Calendar…"
+                            action: "Add calendar"
                         ) {
                             showSettings(.addCalendar)
                         }
@@ -46,15 +46,15 @@
                     }
                 }
                 MenuBarAlertStatus(today: model.clock.today)
-                Divider()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                MenuLine().padding(.horizontal, 6)
                 MenuBarCommands(
                     openSettings: { showSettings(model.settingsDestination) },
                     newEvent: newEvent, openApp: openApp)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, Theme.Space.m)
             .frame(width: 320)
+            .background(.dazeCard)
+            .dazeLook(model.appearance)
             .task(id: Reload(model, openings: openings)) { await load() }
             .onChange(of: appearsActive, initial: true) { _, isOpen in
                 guard isOpen else { return }
@@ -124,7 +124,7 @@
             model.settingsDestination = destination
             dismiss()
             NSApp.activate()
-            openSettings()
+            openWindow(id: SettingsView.id)
         }
     }
 
@@ -145,15 +145,15 @@
                 MenuBarHeading(title: "Today", detail: dayName(today, context))
                 if agenda.today.isEmpty {
                     Text("No more events today")
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
+                        .foregroundStyle(.dazeMuted)
+                        .padding(.horizontal, 16)
                         .padding(.vertical, 4)
                 }
                 rows(agenda.today)
                 if agenda.moreToday > 0 {
-                    Button("\(agenda.moreToday) More…", action: openToday)
-                        .buttonStyle(MenuBarRowStyle(inset: 25))
-                        .foregroundStyle(.secondary)
+                    Button("\(agenda.moreToday) more", action: openToday)
+                        .buttonStyle(MenuBarRowStyle(inset: 28))
+                        .foregroundStyle(.dazeMuted)
                 }
                 if !agenda.tomorrow.isEmpty {
                     MenuBarHeading(title: "Tomorrow", detail: dayName(today + 1, context))
@@ -193,14 +193,11 @@
 
         var body: some View {
             HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                    .fontWeight(.semibold)
+                Text(title).font(Theme.Typeface.section)
                 Spacer()
-                Text(detail)
-                    .foregroundStyle(.secondary)
+                Text(detail).font(Theme.Typeface.note).foregroundStyle(.dazeMuted)
             }
-            .font(.subheadline)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
@@ -208,45 +205,24 @@
     }
 
     private struct MenuBarEventRow: View {
-        @Environment(\.colorScheme) private var scheme
-        @Environment(\.colorSchemeContrast) private var contrast
-
         let title: String
         let time: String
         let color: String
         let treatment: EventTreatment
 
         var body: some View {
-            let mark = EventPalette(hex: color, scheme, contrast).mark.color
-            HStack(spacing: 8) {
-                dot(mark)
-                    .frame(width: 8, height: 8)
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                CalendarDot(hex: color, size: 9, isHollow: treatment != .normal)
                 Text(title)
+                    .font(Theme.Typeface.strong)
                     .strikethrough(treatment == .declined)
-                    .foregroundStyle(treatment == .declined ? .secondary : .primary)
+                    .foregroundStyle(treatment == .declined ? .dazeMuted : .dazeInk)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Text(time)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.dazeMuted)
                     .fixedSize()
-            }
-        }
-
-        /// Same status dots as the month view: filled, half-filled, or hollow.
-        @ViewBuilder private func dot(_ mark: Color) -> some View {
-            switch treatment {
-            case .normal:
-                Circle().fill(mark)
-            case .tentative:
-                Circle().strokeBorder(mark, lineWidth: 1.5)
-                    .background(alignment: .leading) {
-                        Circle().fill(mark).mask(alignment: .leading) {
-                            Rectangle().frame(width: 4)
-                        }
-                    }
-            case .declined, .free:
-                Circle().strokeBorder(mark, lineWidth: 1.5)
             }
         }
     }
@@ -265,24 +241,24 @@
             VStack(alignment: .leading, spacing: 4) {
                 switch alerts.permission {
                 case .denied:
-                    problem("bell.slash", "Notifications are turned off.")
+                    problem(.bellOff, "Notifications are turned off.")
                 case .quiet:
-                    problem("bell.badge", "Notification banners are turned off.")
+                    problem(.bell, "Notification banners are turned off.")
                 case .allowed, .notAsked, .unavailable:
                     if let next = alerts.next {
-                        line("bell") {
+                        line(.bell) {
                             Text("Next alert \(time(of: next)): \(AlertWording.title(next))")
                         }
                     }
                 }
                 if let error = alerts.lastError {
-                    line("exclamationmark.triangle") { Text(error.title) }
+                    line(.warning) { Text(error.title) }
                         .help(error.message)
                 }
             }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 14)
+            .font(Theme.Typeface.note)
+            .foregroundStyle(.dazeMuted)
+            .padding(.horizontal, 16)
             .padding(.top, isEmpty ? 0 : 8)
         }
 
@@ -292,22 +268,21 @@
                 && alerts.permission != .quiet
         }
 
-        private func problem(_ symbol: String, _ text: LocalizedStringKey) -> some View {
+        private func problem(_ icon: DazeIcon, _ text: LocalizedStringKey) -> some View {
             HStack(alignment: .firstTextBaseline) {
-                line(symbol) { Text(text) }
+                line(icon) { Text(text) }
                 Spacer(minLength: 4)
-                Button("Change…") {
+                Button("Change") {
                     if let url = Self.settingsURL { openURL(url) }
                 }
-                .buttonStyle(DazeButtonStyle(kind: .secondary, size: .small))
+                .buttonStyle(.dazeSmall)
                 .help("Open notification settings")
             }
         }
 
-        private func line(_ symbol: String, @ViewBuilder text: () -> some View) -> some View {
+        private func line(_ icon: DazeIcon, @ViewBuilder text: () -> some View) -> some View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: symbol)
-                    .accessibilityHidden(true)
+                Icon(icon, size: 15)
                 text()
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -339,10 +314,10 @@
 
         var body: some View {
             VStack(spacing: 0) {
-                command("New Event", "⌘N", action: newEvent)
+                command("New event", "⌘N", action: newEvent)
                     .keyboardShortcut("n")
                 command("Open Daze", nil, action: openApp)
-                command("Settings…", "⌘,", action: openSettings)
+                command("Settings", "⌘,", action: openSettings)
                     .keyboardShortcut(",")
                 command("Quit Daze", "⌘Q") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
@@ -359,7 +334,7 @@
                     Spacer()
                     if let shortcut {
                         Text(verbatim: shortcut)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.dazeMuted)
                             .accessibilityHidden(true)
                     }
                 }
@@ -370,7 +345,7 @@
 
     /// Placeholder message with an action button.
     private struct MenuBarNote: View {
-        let symbol: String
+        let icon: DazeIcon
         let title: String
         let message: String
         let action: LocalizedStringKey
@@ -378,28 +353,25 @@
 
         var body: some View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: symbol)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+                Icon(icon).foregroundStyle(.dazeMuted)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .fontWeight(.semibold)
+                    Text(title).font(Theme.Typeface.strong)
                     Text(message)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.dazeMuted)
                         .fixedSize(horizontal: false, vertical: true)
                     Button(action, action: perform)
-                        .buttonStyle(DazeButtonStyle(kind: .secondary, size: .small))
+                        .buttonStyle(.dazeSmall)
                         .padding(.top, 2)
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
     }
 
     /// Menu-item-style hover highlight button style.
     private struct MenuBarRowStyle: ButtonStyle {
-        var inset = 9.0
+        var inset = 10.0
 
         func makeBody(configuration: Configuration) -> some View {
             Row(configuration: configuration, inset: inset)
@@ -414,13 +386,17 @@
                 configuration.label
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, inset)
-                    .padding(.trailing, 9)
+                    .padding(.trailing, 10)
                     .padding(.vertical, 4)
-                    .background(
-                        .primary.opacity(configuration.isPressed ? 0.16 : isHovered ? 0.09 : 0),
-                        in: .rect(cornerRadius: 6))
+                    .frame(minHeight: 30)
+                    .background {
+                        if isHovered || configuration.isPressed {
+                            RoundedRectangle(cornerRadius: Theme.Radius.menuRow)
+                                .fill(.dazeHighlight)
+                        }
+                    }
                     .contentShape(.rect)
-                    .padding(.horizontal, 5)
+                    .padding(.horizontal, 6)
                     .onHover { isHovered = $0 }
             }
         }

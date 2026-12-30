@@ -58,10 +58,6 @@ nonisolated struct DateContext: Equatable, Sendable {
         day - (day.weekday - calendar.firstWeekday + 7) % 7
     }
 
-    func isWeekend(_ day: Day) -> Bool {
-        calendar.isDateInWeekend(start(of: day))
-    }
-
     // MARK: Formatting
 
     /// A date style in this context's zone and locale. Add the fields to show:

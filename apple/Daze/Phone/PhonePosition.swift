@@ -1,30 +1,30 @@
 import Foundation
 
-/// The ways to look at the calendar on iPhone.
+/// The ways to look at the calendar on iPhone, in the order the dock has them.
 nonisolated enum PhoneViewMode: String, CaseIterable, Identifiable, Sendable {
-    case month
+    case day
     /// Three days side by side, or a whole week where there is room for one.
     case days
-    case day
+    case month
     case agenda
 
     var id: Self { self }
 
     func label(isWide: Bool) -> LocalizedStringResource {
         switch self {
-        case .month: "Month"
-        case .days: isWide ? "Week" : "3 Days"
         case .day: "Day"
-        case .agenda: "Agenda"
+        case .days: isWide ? "Week" : "3 days"
+        case .month: "Month"
+        case .agenda: LocalizedStringResource("List", comment: "The view that lists events by day.")
         }
     }
 
-    var systemImage: String {
+    var icon: DazeIcon {
         switch self {
-        case .month: "square.grid.3x3"
-        case .days: "rectangle.split.3x1"
-        case .day: "rectangle.portrait"
-        case .agenda: "list.bullet"
+        case .day: .day
+        case .days: .week
+        case .month: .month
+        case .agenda: .list
         }
     }
 }
@@ -105,27 +105,57 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         mode != .month && page(in: context).contains(today) ? today : day
     }
 
-    func title(in context: DateContext) -> String {
-        let style = context.style
+    /// The heading of the screen. The year is left out when it is this one.
+    func title(today: Day, in context: DateContext) -> String {
         switch mode {
+        case .day, .agenda:
+            return context.shortName(of: day)
         case .month:
-            return context.format(day, style.month(.wide).year())
-        case .day:
-            return context.format(day, style.month(.wide).year())
+            return Self.month(day, today, in: context)
         case .days:
             let page = page(in: context)
             let (first, last) = (page.lowerBound, page.upperBound - 1)
             if first.firstOfMonth == last.firstOfMonth {
-                return context.format(first, style.month(.wide).year())
+                return Self.month(first, today, in: context)
+            }
+            if [first, last].allSatisfy({ $0.components.year == today.components.year }) {
+                let names = [first, last].map {
+                    context.format($0, context.style.month(.abbreviated))
+                }
+                return "\(names[0]) – \(names[1])"
             }
             let interval = Date.IntervalFormatStyle(
                 locale: context.calendar.locale ?? .current, calendar: context.calendar,
                 timeZone: context.calendar.timeZone)
             return (context.date(on: first, hour: 12)..<context.date(on: last, hour: 12))
                 .formatted(interval.month(.abbreviated).year())
-        case .agenda:
-            return String(localized: "Agenda")
         }
+    }
+
+    /// The month under a title that names only a day.
+    func subtitle(today: Day, in context: DateContext) -> String {
+        Self.month(day, today, in: context)
+    }
+
+    private static func month(_ day: Day, _ today: Day, in context: DateContext) -> String {
+        let style = context.style.month(.wide)
+        return context.format(
+            day, day.components.year == today.components.year ? style : style.year())
+    }
+}
+
+nonisolated extension DateContext {
+    /// "Wednesday 13"
+    func shortName(of day: Day) -> String {
+        let (weekday, number) = (format(day, style.weekday(.wide)), format(day, style.day()))
+        return String(localized: "\(weekday) \(number)", comment: "A heading: the weekday, then the day of the month.")
+    }
+
+    /// The same, with the month for a day in another month, and the year in another year.
+    func name(of day: Day, near other: Day) -> String {
+        if day.firstOfMonth == other.firstOfMonth { return shortName(of: day) }
+        let style = style.weekday(.wide).month(.wide).day()
+        return format(day, day.components.year == other.components.year ? style : style.year())
     }
 }
 

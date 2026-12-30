@@ -2,9 +2,10 @@
     import DazeFFI
     import SwiftUI
 
-    /// "+3 more", and the full list of the day it opens.
+    /// "3 more", and the full list of the day it opens.
     struct MoreEventsButton: View {
         @Environment(AppModel.self) private var model
+        @State private var isHovered = false
 
         let day: Day
         let count: Int
@@ -14,25 +15,25 @@
 
         var body: some View {
             Button {
+                model.closePopovers()
                 model.selectedDay = day
                 model.openDayList = day
             } label: {
-                Text("+\(count) more", comment: "Below a day's events when some don't fit.")
+                Text("\(count) more", comment: "Below a day's events when some don't fit.")
                     .font(Theme.Typeface.event)
-                    .foregroundStyle(.secondary)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.dazeMuted)
                     .lineLimit(1)
-                    .padding(.horizontal, Theme.Space.xs)
+                    .padding(.horizontal, Theme.Space.s)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .background {
-                        if hidesSelection {
-                            RoundedRectangle(cornerRadius: Theme.Radius.chip)
-                                .fill(.dayWash(.selected))
-                        }
+                        if hidesSelection || isHovered { Pill().fill(.dazeInk.opacity(0.08)) }
                     }
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .popover(isPresented: isPresented, arrowEdge: .trailing) {
+            .onHover { isHovered = $0 }
+            .floating(isPresented: isPresented) {
                 DayEventsList(day: day, occurrences: occurrences)
             }
             .accessibilityLabel(

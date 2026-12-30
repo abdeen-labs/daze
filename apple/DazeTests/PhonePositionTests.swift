@@ -62,11 +62,17 @@ struct PhonePositionTests {
         #expect(month.dayForNewEvent(today: today, in: context) == day(1, 20))
     }
 
-    @Test func daysThatCrossAMonthNameBoth() {
-        let within = PhonePosition(mode: .days, day: day(1, 29)).title(in: context)
-        #expect(within == "January 2027")
-        let across = PhonePosition(mode: .days, day: day(12, 30, 2026)).title(in: context)
-        #expect(across.contains("Dec 2026") && across.contains("Jan 2027"))
+    @Test func aTitleNamesTheYearOnlyWhenItIsNotThisOne() {
+        func title(_ mode: PhoneViewMode, _ day: Day) -> String {
+            PhonePosition(mode: mode, day: day).title(today: today, in: context)
+        }
+        #expect(title(.day, today) == "Wednesday 13")
+        #expect(title(.month, day(3, 1)) == "March")
+        #expect(title(.month, day(3, 1, 2028)) == "March 2028")
+        #expect(title(.days, day(1, 28)) == "January")
+        #expect(title(.days, day(1, 30)) == "Jan – Feb")
+        let newYear = title(.days, day(12, 30, 2026))
+        #expect(newYear.contains("Dec 2026") && newYear.contains("Jan 2027"))
     }
 }
 
@@ -189,6 +195,17 @@ struct PhoneCalendarTests {
 }
 
 #if os(iOS)
+    struct PageSnapTests {
+        @Test func aSwipeRestsOnTheNextPageHoweverFastItIs() {
+            let snap = PageSnap(width: 750)
+            let start: CGFloat = 200 * 750
+            #expect(snap.rest(near: start + 300, from: start) == start)
+            #expect(snap.rest(near: start + 400, from: start) == start + 750)
+            #expect(snap.rest(near: start + 9000, from: start) == start + 750)
+            #expect(snap.rest(near: start - 9000, from: start) == start - 750)
+        }
+    }
+
     /// Whether a list gives up a touch before it can count as a tap.
     @MainActor
     struct SidewaysSwipeTests {

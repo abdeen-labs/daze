@@ -1,105 +1,67 @@
 import DazeFFI
 import SwiftUI
 
-/// The event editor, shown as a sheet on the main window.
-struct EventEditorView: View {
-    @Environment(AppModel.self) private var model
-
-    let request: EditorRequest
-
-    var body: some View {
-        // Constructed once when the sheet opens so calendar updates don't disturb in-progress edits.
-        EventEditorForm(
-            form: EventForm(
-                draft: request.draft, existing: request.existing,
-                isRecurring: request.isRecurring, calendars: model.calendars, context: model.clock.context))
-    }
-}
-
+/// The event editor, around one form. The Mac draws it over the window and iPhone in a sheet.
 struct EventEditorForm: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var form: EventForm
     @State private var prompter = EditScopePrompter()
-    @State private var asksToDiscard = false
+    @State private var others: [OccurrenceView] = []
 
-    init(form: EventForm) {
-        _form = State(initialValue: form)
-    }
+    let form: EventForm
 
     var body: some View {
-        if form.isReadOnly {
-            ReadOnlyNotice { dismiss() }
-        } else {
-            fields
-                .editScopePrompt(prompter)
-            .background {
-                // On its own view, so it doesn't compete with the scope question.
-                Color.clear.confirmationDialog(
-                    form.isNew ? "Discard this event?" : "Discard your changes?",
-                    isPresented: $asksToDiscard
-                ) {
-                    Button("Discard", role: .destructive) { dismiss() }
-                    Button("Keep Editing", role: .cancel) {}
-                } message: {
-                    Text("Your changes won’t be saved.")
-                }
-            }
-            .task {
-                let settings = try? await model.engine.run { try $0.appSettings() }
-                if let settings { form.defaultMinutes = Int(settings.defaultEventMinutes) }
-            }
-        }
-    }
-
-    #if os(macOS)
-        private var fields: some View {
-            VStack(spacing: 0) {
-                EventFields(form: form)
-                    .disabled(form.isSaving)
-                Rectangle().fill(.gridEdge).frame(height: Theme.Space.hairline)
-                EditorActions(
-                    isNew: form.isNew, isSaving: form.isSaving, cancel: cancel,
-                    save: { Task { await save() } })
-            }
-            .frame(width: Theme.Editor.width)
-            .navigationTitle(form.isNew ? "New Event" : "Edit Event")
-        }
-    #else
-        private var fields: some View {
-            NavigationStack {
-                EventFields(form: form)
-                    .disabled(form.isSaving)
-                    .navigationTitle(form.isNew ? "New Event" : "Edit Event")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .keepsBarButtons()
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel", role: .cancel, action: cancel)
-                                .disabled(form.isSaving)
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
-                            if form.isSaving {
-                                ProgressView().accessibilityLabel("Saving")
-                            } else {
-                                Button(form.isNew ? "Add" : "Save") { Task { await save() } }
-                            }
-                        }
+        @Bindable var model = model
+        Group {
+            if form.isReadOnly {
+                ReadOnlyNotice { model.editorRequest = nil }
+            } else {
+                #if os(macOS)
+                    if model.editorIsLarge {
+                        LargeEditor(form: form, others: others, save: startSaving)
+                    } else {
+                        EditorCard(form: form, others: others, save: startSaving)
                     }
+                #else
+                    PhoneEditor(form: form, others: others, save: startSaving)
+                #endif
             }
-            // A swipe would throw away what was typed without asking.
-            .interactiveDismissDisabled(form.isChanged || form.isSaving)
         }
-    #endif
-
-    private func cancel() {
-        if form.isChanged { asksToDiscard = true } else { dismiss() }
+        .environment(\.locale, form.context.calendar.locale ?? .current)
+        .editScopePrompt(prompter)
+        .question(
+            form.isNew ? "Discard this event?" : "Discard your changes?",
+            isPresented: $model.asksToDiscard
+        ) {
+            CommandButton("Discard", role: .destructive) { model.editorRequest = nil }
+            CommandButton("Keep editing", role: .cancel) {}
+        }
+        .task {
+            let settings = try? await model.engine.run { try $0.appSettings() }
+            if let settings { form.defaultMinutes = Int(settings.defaultEventMinutes) }
+        }
+        .task(id: form.startDay) { await loadDay() }
     }
+
+    /// Everything else on the day the event starts, on the clock it starts on.
+    private func loadDay() async {
+        let day = form.startDay
+        let instants = form.clock.instants(in: day..<day + 1)
+        let loaded = try? await model.engine.run {
+            try $0.occurrences(startMs: instants.lowerBound, endMs: instants.upperBound)
+        }
+        guard !Task.isCancelled, let loaded else { return }
+        let own = form.original
+        others = loaded.filter {
+            $0.treatment != .declined && !($0.eventId == own.eventId && $0.key == own.key)
+        }
+    }
+
+    private func startSaving() { Task { await save() } }
 
     private func save() async {
         guard !form.isSaving else { return }
         if !form.isNew, !form.isChanged {
-            dismiss()
+            model.editorRequest = nil
             return
         }
         if let field = form.checkForSaving() {
@@ -119,7 +81,7 @@ struct EventEditorForm: View {
                     ? try $0.saveEvent(draft: draft, scope: scope)
                     : try $0.saveEventWithExtras(draft: draft, extras: extras, scope: scope)
             }
-            dismiss()
+            model.editorRequest = nil
         } catch {
             form.saveFailed(error, scope: scope)
             [.form, .time, .repeats, .url, .alerts, .guests].forEach(announceProblem)
@@ -132,32 +94,351 @@ struct EventEditorForm: View {
     }
 }
 
+/// The title, as large as a heading.
+private struct TitleField: View {
+    @FocusState private var isFocused: Bool
+
+    @Bindable var form: EventForm
+    let font: Font
+
+    var body: some View {
+        TextField(
+            "Title", text: $form.title, prompt: Text("Event title").foregroundStyle(.dazeFaint),
+            axis: .vertical)
+            .textFieldStyle(.plain)
+            .labelsHidden()
+            .lineLimit(1...3)
+            .font(font)
+            .focused($isFocused)
+            .accessibilityLabel("Title")
+            // Return would only add a line, which a title can't have.
+            .onChange(of: form.title) {
+                if form.title.contains("\n") { form.title = form.title.replacing("\n", with: "") }
+            }
+            .onAppear {
+                #if os(macOS)
+                    isFocused = true
+                #else
+                    // The keyboard would cover half of an existing event.
+                    isFocused = form.isNew
+                #endif
+            }
+    }
+}
+
 #if os(macOS)
-    private struct EditorActions: View {
-        let isNew: Bool
-        let isSaving: Bool
-        let cancel: () -> Void
+    /// Where on the window the event being edited is, for the card beside it.
+    struct EditorAnchorKey: PreferenceKey {
+        static var defaultValue: Anchor<CGRect>? { nil }
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+            value = value ?? nextValue()
+        }
+    }
+
+    /// The open editor over the window: beside its event, or in the middle when it is large.
+    struct EditorLayer: View {
+        @Environment(AppModel.self) private var model
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        let anchor: Anchor<CGRect>?
+
+        var body: some View {
+            let form = model.editorForm
+            let isLarge = model.editorIsLarge
+            GeometryReader { proxy in
+                ZStack {
+                    if let form {
+                        // A click beside the editor means Cancel.
+                        Rectangle()
+                            .fill(.black.opacity(isLarge ? 0.3 : 0.0001))
+                            .onTapGesture { model.cancelEditing() }
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                        FloatingPlace(
+                            anchor: anchor.map { proxy[$0] } ?? .zero,
+                            placement: isLarge || anchor == nil ? .center : .side
+                        ) {
+                            EventEditorForm(form: form)
+                                .background(.dazeCard)
+                                .floatingCard(cornerRadius: Theme.Radius.window)
+                                .id(ObjectIdentifier(form))
+                        }
+                        .accessibilityAddTraits(.isModal)
+                        .transition(
+                            reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+                    }
+                }
+                .animation(Theme.Motion.appear, value: form.map(ObjectIdentifier.init))
+                .animation(reduceMotion ? nil : Theme.Motion.slide, value: isLarge)
+            }
+            .onKeyPress(.escape) {
+                model.cancelEditing()
+                return .handled
+            }
+            // Picking another date turns the calendar to it.
+            .onChange(of: form?.startDay) { _, day in
+                if let day, !model.visibleDays.contains(day) { model.go(to: day) }
+            }
+        }
+    }
+
+    private struct EditorCard: View {
+        @Environment(AppModel.self) private var model
+        @State private var contentHeight: CGFloat = 420
+
+        let form: EventForm
+        let others: [OccurrenceView]
         let save: () -> Void
 
         var body: some View {
-            HStack(spacing: Theme.Space.m) {
-                Spacer()
-                if isSaving {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel("Saving")
+            VStack(spacing: 0) {
+                HStack(alignment: .top, spacing: Theme.Space.m) {
+                    TitleField(form: form, font: Theme.Typeface.editorTitle)
+                    Button("Enlarge", icon: .grow) { model.editorIsLarge = true }
+                        .buttonStyle(.dazeIcon)
+                        .help("Open in front of the calendar")
+                        .padding(.trailing, -8)
                 }
-                Button("Cancel", role: .cancel, action: cancel)
-                    .buttonStyle(.dazeSecondary)
-                    .keyboardShortcut(.cancelAction)
-                Button(isNew ? "Add Event" : "Save", action: save)
+                .padding(.horizontal, Theme.Editor.padding)
+                .padding(.top, Theme.Editor.padding - 3)
+                .padding(.bottom, Theme.Space.l)
+                EditorScroll(form: form, others: others, contentHeight: $contentHeight)
+                    .frame(maxHeight: contentHeight)
+                EditorActions(form: form, save: save)
+                    .padding(Theme.Editor.padding)
+                    .padding(.top, -Theme.Space.s)
+            }
+            .frame(width: Theme.Editor.width)
+        }
+    }
+
+    /// The form on the left, and the day it is on beside it.
+    private struct LargeEditor: View {
+        @Environment(AppModel.self) private var model
+        @State private var contentHeight: CGFloat = 0
+
+        let form: EventForm
+        let others: [OccurrenceView]
+        let save: () -> Void
+
+        var body: some View {
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    TitleField(form: form, font: Theme.Typeface.largeEditorTitle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Theme.Editor.largePadding)
+                        .padding(.top, Theme.Editor.largePadding - 4)
+                        .padding(.bottom, Theme.Space.l)
+                    EditorScroll(
+                        form: form, others: others, padding: Theme.Editor.largePadding,
+                        contentHeight: $contentHeight)
+                    EditorActions(form: form, save: save)
+                        .padding(.horizontal, Theme.Editor.largePadding)
+                        .padding(.vertical, Theme.Editor.padding)
+                }
+                DaySchedule(form: form, others: others) { model.editorIsLarge = false }
+                    .frame(width: Theme.Editor.scheduleWidth)
+                    .background(.dazeToday)
+            }
+            .frame(
+                minWidth: 700, idealWidth: Theme.Editor.largeSize.width,
+                maxWidth: Theme.Editor.largeSize.width, minHeight: 420,
+                idealHeight: Theme.Editor.largeSize.height,
+                maxHeight: Theme.Editor.largeSize.height)
+        }
+    }
+
+    private struct EditorScroll: View {
+        let form: EventForm
+        let others: [OccurrenceView]
+        var padding = Theme.Editor.padding
+        @Binding var contentHeight: CGFloat
+
+        var body: some View {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Editor.sectionSpacing) {
+                    if let problem = form.problem(in: .form) { ProblemText(problem) }
+                    EditorFields(form: form, others: others)
+                }
+                .padding(.horizontal, padding)
+                .padding(.bottom, Theme.Space.s)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .disabled(form.isSaving)
+        }
+    }
+
+    private struct EditorActions: View {
+        @Environment(AppModel.self) private var model
+
+        let form: EventForm
+        let save: () -> Void
+
+        var body: some View {
+            HStack(spacing: Theme.Space.s) {
+                Spacer(minLength: 0)
+                if form.isSaving { ProgressView().controlSize(.small).accessibilityLabel("Saving") }
+                Button("Cancel", role: .cancel) { model.cancelEditing() }
+                    .buttonStyle(.dazeQuiet)
+                Button(form.isNew ? "Add event" : "Save", action: save)
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.dazePrimary)
                     .help("Save the event (⌘Return)")
             }
-            .disabled(isSaving)
-            .padding(.horizontal, Theme.Editor.margin)
-            .padding(.vertical, Theme.Space.l)
+            .disabled(form.isSaving)
+        }
+    }
+
+    /// The day the event starts on, with the event in its place. A click moves it there.
+    private struct DaySchedule: View {
+        @Environment(AppModel.self) private var model
+        @State private var position = ScrollPosition()
+
+        let form: EventForm
+        let others: [OccurrenceView]
+        let shrink: () -> Void
+
+        var body: some View {
+            let context = form.clock
+            let day = form.startDay
+            let days = day..<day + 1
+            let hourHeight = Theme.Editor.scheduleHour
+            let bars = others.filter { LayoutItem($0, in: context).isBar }
+            let isToday = day == model.clock.today && form.clock.calendar.timeZone == model.clock.context.calendar.timeZone
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(context.format(day, context.style.weekday(.wide).month(.wide).day()))
+                        .font(Theme.Typeface.openTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Button("Shrink", icon: .shrink, action: shrink)
+                        .buttonStyle(.dazeIcon)
+                        .help("Open beside the event")
+                }
+                .padding(.leading, Theme.Editor.padding)
+                .padding(.trailing, Theme.Space.l)
+                .padding(.vertical, 18)
+                if form.barDays(in: context) != nil || !bars.isEmpty {
+                    VStack(spacing: Theme.Space.xs) {
+                        if form.barDays(in: context) != nil {
+                            chip(form.displayTitle, form.hex, .normal)
+                        }
+                        ForEach(bars.prefix(3), id: \.id) {
+                            chip($0.displayTitle, $0.color, $0.treatment)
+                        }
+                    }
+                    .padding(.horizontal, Theme.Space.l)
+                    .padding(.bottom, Theme.Space.m)
+                }
+                ScrollView {
+                    HStack(alignment: .top, spacing: 0) {
+                        HourLabels(hourHeight: hourHeight, showsNow: isToday)
+                            .frame(width: Theme.Grid.labelWidth)
+                        TimeGridLayout(days: days, hourHeight: hourHeight) {
+                            Color.clear
+                                .contentShape(.rect)
+                                .onTapGesture { move(toMinute: $0.y / hourHeight * 60) }
+                                .timeGridSlot(.column(0))
+                            if isToday { NowLine(hourHeight: hourHeight).timeGridSlot(.column(0)) }
+                            blocks(days, hourHeight, context)
+                        }
+                    }
+                    .padding(.trailing, Theme.Space.m)
+                }
+                .scrollPosition($position)
+                .accessibilityHidden(true)
+            }
+            .onAppear {
+                let first = form.isAllDay ? 9 * 60 : form.start.minuteOfDay
+                position.scrollTo(y: CGFloat(max(0, first - 120)) / 60 * hourHeight)
+            }
+        }
+
+        private func chip(_ title: String, _ hex: String, _ treatment: EventTreatment) -> some View {
+            EventChip(
+                title: title, hex: hex, treatment: treatment, time: nil, isBar: true,
+                isSelected: false)
+                .frame(height: Theme.Grid.bar)
+        }
+
+        @ViewBuilder private func blocks(
+            _ days: Range<Day>, _ hourHeight: CGFloat, _ context: DateContext
+        ) -> some View {
+            let geometry = TimeGridGeometry(days: days, width: 0, hourHeight: hourHeight)
+            ForEach(GridBlock.blocks(of: others, on: days, hourHeight: hourHeight, in: context)) { block in
+                let piece = block.placed.piece
+                EventBlock(
+                    title: block.occurrence.displayTitle, hex: block.occurrence.color,
+                    treatment: block.occurrence.treatment, time: block.time,
+                    location: block.occurrence.location, isSelected: false,
+                    height: geometry.blockHeight(of: piece),
+                    continuesBefore: piece.continuesBefore, continuesAfter: piece.continuesAfter)
+                    .allowsHitTesting(false)
+                    .timeGridSlot(.block(block.placed))
+            }
+            EditedEventBlocks(form: form, days: days, hourHeight: hourHeight, context: context)
+                .allowsHitTesting(false)
+        }
+
+        private func move(toMinute minute: Double) {
+            guard !form.isAllDay else { return }
+            form.setStart(WallTime(day: form.start.day, minuteOfDay: min(TimeDrag.snappedDown(minute), 1425)))
+        }
+    }
+#else
+    /// The editor in a sheet. It keeps showing its form while the sheet closes.
+    struct EventEditorSheet: View {
+        @Environment(AppModel.self) private var model
+        @State private var kept: EventForm?
+
+        var body: some View {
+            if let form = model.editorForm ?? kept {
+                EventEditorForm(form: form)
+                    .onAppear { kept = form }
+                    // A swipe would throw away what was typed without asking.
+                    .interactiveDismissDisabled(form.isChanged || form.isSaving)
+            }
+        }
+    }
+
+    private struct PhoneEditor: View {
+        @Environment(AppModel.self) private var model
+
+        let form: EventForm
+        let others: [OccurrenceView]
+        let save: () -> Void
+
+        var body: some View {
+            VStack(spacing: 0) {
+                HStack {
+                    Button("Cancel", icon: .close) { model.cancelEditing() }
+                        .buttonStyle(DazeButtonStyle(kind: .secondary, isIcon: true))
+                    Spacer()
+                    if form.isSaving { ProgressView().accessibilityLabel("Saving") }
+                    Button(form.isNew ? "Add event" : "Save", action: save)
+                        .buttonStyle(.dazePrimary)
+                }
+                .disabled(form.isSaving)
+                .padding(.horizontal, Theme.Phone.margin)
+                .padding(.vertical, Theme.Space.l)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if let problem = form.problem(in: .form) { ProblemText(problem) }
+                        TitleField(form: form, font: Theme.Typeface.phoneTitle)
+                        EditorFields(form: form, others: others)
+                    }
+                    .padding(.horizontal, Theme.Phone.margin)
+                    .padding(.bottom, 32)
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .disabled(form.isSaving)
+            }
+            .background(.dazeWindow)
         }
     }
 #endif
@@ -167,41 +448,19 @@ private struct ReadOnlyNotice: View {
     let close: () -> Void
 
     var body: some View {
-        VStack(spacing: Theme.Space.l) {
-            Text("This event can’t be edited.")
-                .font(.headline)
-            Text("Its calendar is read-only.")
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            Text("This event can’t be edited").font(Theme.Typeface.page)
+            Text("Its calendar is read-only.").foregroundStyle(.dazeMuted)
             Button("Close", action: close)
-                    .buttonStyle(.dazeSecondary)
-                .keyboardShortcut(.cancelAction)
+                .buttonStyle(.dazeSecondary)
+                .padding(.top, Theme.Space.s)
         }
-        .padding(Theme.Space.xxl)
-        #if os(macOS)
-            .frame(width: Theme.Detail.width)
-        #endif
+        .padding(Theme.Editor.padding)
+        .frame(minWidth: 300, alignment: .leading)
     }
 }
 
 #if DEBUG
-    #Preview("New Event") {
-        EventEditorView(request: .preview { _ in })
-            .sampleModel()
-    }
-
-    #Preview("Custom Repeat") {
-        EventEditorView(
-            request: .preview {
-                $0.title = "Book club"
-                $0.repeat = .rule(
-                    rule: RepeatRuleView(
-                        frequency: .weekly, interval: 2, weekdays: [.tuesday, .thursday],
-                        monthly: .dayOfMonth, end: .count(occurrences: 12)))
-                $0.alerts = [.before(minutes: 60), .before(minutes: 15)]
-            })
-            .sampleModel()
-    }
-
     extension EditorRequest {
         static func preview(_ change: (inout EventDraft) -> Void) -> EditorRequest {
             let start = LocalDateTime(year: 2027, month: 1, day: 26, hour: 9, minute: 0)

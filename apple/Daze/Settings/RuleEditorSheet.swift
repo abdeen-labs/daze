@@ -30,20 +30,20 @@ struct RuleEditorSheet: View {
             RuleCalendarsSection(model: model, calendars: calendars)
             RuleConditionsSection(model: model)
             Section("Alerts") {
-                Picker("Default alerts", selection: $model.action) {
-                    Text("Add to default alerts").tag(RuleActionView.add)
-                    Text("Replace default alerts").tag(RuleActionView.replace)
-                }
-                #if os(macOS)
-                    .pickerStyle(.radioGroup)
-                #else
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                #endif
+                ChoicePills(
+                    label: "Default alerts", selection: $model.action,
+                    choices: [
+                        .init(
+                            value: RuleActionView.add,
+                            title: String(localized: "Add to default alerts")),
+                        .init(
+                            value: RuleActionView.replace,
+                            title: String(localized: "Replace default alerts")),
+                    ])
                 AlertListEditor(model.alerts, kind: .any) { model.alerts = $0 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.daze)
     }
 
     private var status: some View {
@@ -59,46 +59,36 @@ struct RuleEditorSheet: View {
 
     #if os(macOS)
         private var sheet: some View {
-            VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(Theme.Typeface.page)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, DazeFormStyle.margin)
+                    .padding(.top, Theme.Space.xxl)
+                    .padding(.bottom, Theme.Space.m)
                 fields
-                Divider()
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Theme.Space.l) {
                     status
-                    HStack {
-                        Spacer()
-                        Button("Cancel", role: .cancel) { dismiss() }
-                            .formButtonStyle()
-                            .keyboardShortcut(.cancelAction)
-                        Button(model.isNew ? "Add Rule" : "Save", action: save)
-                        .mainButtonStyle()
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(model.problem != nil || model.isSaving)
-                    }
+                    SheetActions(
+                        confirm: model.isNew ? "Add rule" : "Save", isWorking: model.isSaving,
+                        canConfirm: model.problem == nil, cancel: { dismiss() }, action: save)
                 }
-                .padding(20)
+                .padding(Theme.Space.xxl)
             }
-            .frame(width: 580, height: 640)
+            .frame(width: 600, height: 660)
         }
     #else
         private var screen: some View {
-            NavigationStack {
-                fields
-                    .scrollDismissesKeyboard(.interactively)
-                    .navigationTitle(model.isNew ? "New Rule" : "Edit Rule")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .keepsBarButtons()
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel", role: .cancel) { dismiss() }
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button(model.isNew ? "Add" : "Save", action: save)
-                                .disabled(model.problem != nil || model.isSaving)
-                        }
-                    }
+            PhoneSheet(
+                title, confirm: model.isNew ? "Add" : "Save", isWorking: model.isSaving,
+                canConfirm: model.problem == nil, cancel: { dismiss() }, action: save
+            ) {
+                fields.scrollDismissesKeyboard(.interactively)
             }
         }
     #endif
+
+    private var title: LocalizedStringKey { model.isNew ? "New rule" : "Edit rule" }
 }
 
 /// The rule in a sentence, or what is still missing from it.
@@ -111,7 +101,7 @@ private struct RuleStatus: View {
             if let problem {
                 SettingsWarning(message: problem)
             } else {
-                Text(summary).foregroundStyle(.secondary)
+                Text(summary).foregroundStyle(.dazeMuted)
             }
         }
         // Room for two lines, so the window's buttons stay put as the sentence grows.
@@ -135,12 +125,16 @@ private struct RuleCalendarsSection: View {
                 Text("Selected calendars").tag(false)
             }
             if !model.coversAllCalendars {
-                ForEach(calendars, id: \.id) { calendar in
-                    CalendarChoice(
-                        name: calendar.name, color: calendar.color,
-                        isOn: Binding(
-                            get: { model.covers(calendar.id) },
-                            set: { model.setCovers($0, calendarID: calendar.id) }))
+                WrappingLine(spacing: Theme.Control.pillSpacing) {
+                    ForEach(calendars, id: \.id) { calendar in
+                        Toggle(
+                            calendar.name,
+                            isOn: Binding(
+                                get: { model.covers(calendar.id) },
+                                set: { model.setCovers($0, calendarID: calendar.id) })
+                        )
+                        .toggleStyle(CalendarPillStyle(hex: calendar.color))
+                    }
                 }
                 let missing = model.missingCalendars(among: calendars).count
                 if missing > 0 {
@@ -151,7 +145,7 @@ private struct RuleCalendarsSection: View {
                                 : Text("\(missing) deleted calendars."))
                     } actions: {
                         Button("Remove") { model.forgetMissingCalendars(among: calendars) }
-                            .formButtonStyle(small: true)
+                            .buttonStyle(.dazeSmall)
                     }
                 }
             }
@@ -161,47 +155,26 @@ private struct RuleCalendarsSection: View {
     }
 }
 
-private struct CalendarChoice: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    let name: String
-    let color: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(EventPalette(hex: color, colorScheme, contrast).mark.color)
-                    .frame(width: 10, height: 10)
-                Text(name).shortenedOnMac()
-            }
-        }
-        .checkboxStyle()
-    }
-}
-
 private struct RuleConditionsSection: View {
     let model: RuleEditorModel
 
     var body: some View {
         Section {
             if model.conditions.isEmpty {
-                Text("Matches all events.").foregroundStyle(.secondary)
+                Text("Matches all events").foregroundStyle(.dazeMuted)
             } else if model.conditions.count > 1 {
-                Text("Matches all conditions:").foregroundStyle(.secondary)
+                Text("Matches all conditions:").foregroundStyle(.dazeMuted)
             }
             ForEach(model.conditions) { row in
                 ConditionRowView(row: row, model: model)
             }
-            Menu("Add Condition") {
+            ActionMenu(style: .dazeSmall, edge: .leading) {
+                Label("Add condition", icon: .plus)
+            } rows: {
                 ForEach(model.kindsToAdd, id: \.self) { kind in
-                    Button { model.addCondition(kind) } label: { Text(kind.name) }
+                    CommandButton { model.addCondition(kind) } label: { Text(kind.name) }
                 }
             }
-            .addMenuStyle()
-            .fixedSize()
             .disabled(model.kindsToAdd.isEmpty)
         }
     }

@@ -39,46 +39,86 @@ struct GridBlock: Identifiable {
     }
 }
 
+/// The hours beside the grid, with the current time in the accent. The hour it would run into is
+/// left out.
 struct HourLabels: View {
     @Environment(AppModel.self) private var model
+    @ScaledMetric(relativeTo: .caption) private var line: CGFloat = 16
 
     let hourHeight: CGFloat
+    /// Today is on screen.
+    let showsNow: Bool
 
     var body: some View {
-        let labels = model.clock.context.hourLabels
-        ZStack(alignment: .topTrailing) {
-            Color.clear
-            ForEach(labels.indices, id: \.self) { index in
-                Text(labels[index])
-                    .font(Theme.Typeface.hour)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(height: 16)
-                    .offset(y: CGFloat(index + 1) * hourHeight - 8)
+        TimelineView(.everyMinute) { timeline in
+            let context = model.clock.context
+            let labels = context.hourLabels
+            let now = showsNow ? model.clock.minuteOfToday(at: timeline.date) : nil
+            ZStack(alignment: .topTrailing) {
+                Color.clear
+                ForEach(labels.indices, id: \.self) { index in
+                    let minute = (index + 1) * 60
+                    if now.map({ abs(CGFloat($0 - minute)) / 60 * hourHeight < line }) != true {
+                        label(labels[index], minute: minute)
+                            .foregroundStyle(.dazeMuted)
+                    }
+                }
+                if let now {
+                    label(context.timeOfDay(minute: now), minute: now)
+                        .fontWeight(.bold)
+                        .foregroundStyle(.dazeAccent)
+                }
             }
         }
-        .padding(.trailing, Theme.Space.m)
+        .padding(.trailing, Theme.Grid.labelGap)
         .frame(height: hourHeight * 24)
         .accessibilityHidden(true)
     }
+
+    private func label(_ text: String, minute: Int) -> some View {
+        Text(text)
+            .font(Theme.Typeface.hour)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(height: line)
+            .offset(y: CGFloat(minute) / 60 * hourHeight - line / 2)
+    }
 }
 
-nonisolated struct HourLines: Shape {
-    let hourHeight: CGFloat
+/// What shows of the scrolling grid: everything, except the corners above each day.
+nonisolated struct LaneTops: Shape {
+    let columns: DayColumns
+    let leading: CGFloat
+    var trailing: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
+        let radius = Theme.Radius.laneTop
+        let margin = Theme.Grid.gap / 2
+        let width = rect.width - leading - trailing
         var path = Path()
-        for hour in 1..<24 {
-            path.addRect(
-                CGRect(x: rect.minX, y: CGFloat(hour) * hourHeight, width: rect.width,
-                    height: Theme.Space.hairline))
+        path.addRect(CGRect(x: rect.minX, y: rect.minY, width: leading, height: rect.height))
+        path.addRect(
+            CGRect(x: rect.maxX - trailing, y: rect.minY, width: trailing, height: rect.height))
+        path.addRect(rect.divided(atDistance: radius, from: .minYEdge).remainder)
+        for column in 0..<columns.count {
+            // A day that only peeks in goes on past the edge of the screen.
+            let isCut = columns.peek != nil && column == columns.count - 1
+            let left = columns.edge(column, in: width) + margin
+            let right = columns.edge(column + 1, in: width) - (isCut ? 0 : margin)
+            path.addPath(
+                UnevenRoundedRectangle(
+                    topLeadingRadius: radius, topTrailingRadius: isCut ? 0 : radius
+                )
+                .path(
+                    in: CGRect(
+                        x: rect.minX + leading + left, y: rect.minY, width: max(0, right - left),
+                        height: radius + 1)))
         }
         return path
     }
 }
 
-/// The current time across today's column.
+/// The current time across today's column, behind its events.
 struct NowLine: View {
     @Environment(AppModel.self) private var model
 
@@ -86,24 +126,22 @@ struct NowLine: View {
 
     var body: some View {
         TimelineView(.everyMinute) { timeline in
-            let clock = model.clock
-            let minute =
-                clock.context.wallMinutes(at: clock.now(timeline.date))
-                - WallSpan.minutes(at: clock.today, minute: 0)
-            Rectangle()
-                .fill(.dazeAccentInk)
+            let minute = model.clock.minuteOfToday(at: timeline.date)
+            Pill()
+                .fill(.dazeAccent)
                 .frame(height: Theme.Grid.nowLine)
-                .overlay(alignment: .leading) {
-                    Circle()
-                        .fill(.dazeAccentInk)
-                        .frame(width: Theme.Grid.nowDot, height: Theme.Grid.nowDot)
-                        .offset(x: -Theme.Grid.nowDot / 2)
-                }
-                .offset(y: (CGFloat(minute) / 60 * hourHeight) - Theme.Grid.nowLine / 2)
+                .offset(y: CGFloat(minute) / 60 * hourHeight - Theme.Grid.nowLine / 2)
                 .frame(maxHeight: .infinity, alignment: .top)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+extension SystemClock {
+    /// Minutes since midnight on the wall clock. `date` is a timeline's.
+    func minuteOfToday(at date: Date) -> Int {
+        context.wallMinutes(at: now(date)) - WallSpan.minutes(at: today, minute: 0)
     }
 }
 
@@ -136,7 +174,7 @@ struct TimeDragPreview: View {
                             }
                             .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
                     } else {
-                        NewEventBlock(time: time)
+                        NewEventBlock(title: time)
                     }
                 }
                 .timeGridSlot(.block(.init(alone: piece)))
@@ -173,7 +211,7 @@ struct AllDayDragPreview: View {
                         .modifier(Placed(lane: lane, segment: shown))
                 }
             } else {
-                NewEventBlock(time: String(localized: "New Event"))
+                NewEventBlock(title: String(localized: "New event"))
                     .modifier(
                         Placed(
                             lane: min(row.freeLane(in: shown.columns), lastLane), segment: shown))
@@ -208,26 +246,26 @@ private struct DragTimeLabel: View {
             .fixedSize()
             .padding(.horizontal, Theme.Space.s)
             .padding(.vertical, Theme.Space.xxs)
-            .background(.regularMaterial, in: .rect(cornerRadius: Theme.Radius.chip))
+            .background(.dazeCard, in: Pill())
     }
 }
 
+/// An event that is being made by dragging.
 private struct NewEventBlock: View {
-    let time: String
+    let title: String
 
     var body: some View {
         RoundedRectangle(cornerRadius: Theme.Radius.block)
-            .fill(.dazeAccentInk.opacity(0.2))
-            .strokeBorder(.dazeAccentInk)
+            .fill(.dazeAccent)
             .overlay(alignment: .topLeading) {
-                Text(time)
+                Text(title)
                     .font(Theme.Typeface.event)
-                    .fontWeight(.medium)
+                    .fontWeight(.bold)
                     .monospacedDigit()
                     .fixedSize()
-                    .padding(.horizontal, Theme.Space.s)
-                    .padding(.vertical, Theme.Space.xxs)
+                    .foregroundStyle(.dazeOnAccent)
+                    .padding(.horizontal, Theme.Event.inset.width)
+                    .padding(.vertical, 3)
             }
-            .padding(Theme.Event.blockInset)
     }
 }

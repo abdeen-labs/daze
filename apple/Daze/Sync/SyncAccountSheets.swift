@@ -10,23 +10,31 @@ struct SyncSheetFrame<Content: View>: View {
         #if os(macOS)
             VStack(alignment: .leading, spacing: Theme.Space.xl) {
                 Text(title)
-                    .font(Theme.Typeface.detailTitle)
+                    .font(Theme.Typeface.page)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 content
             }
             .padding(Theme.Space.xxl)
             .frame(width: 520)
+            .toggleStyle(.dazeCheck)
         #else
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Theme.Space.xl) { content }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(Theme.Space.xl)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Space.xl) {
+                    Text(title)
+                        .font(Theme.Typeface.phoneTitle)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    content
                 }
-                .navigationTitle(title)
-                .navigationBarTitleDisplayMode(.inline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.Phone.margin)
+                .padding(.top, 32)
+                .padding(.bottom, Theme.Space.xxl)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+            .toggleStyle(.dazeSwitch)
         #endif
     }
 }
@@ -46,18 +54,16 @@ struct SyncSheetButtons: View {
                 confirm: confirm, role: role, isWorking: isWorking, canConfirm: canConfirm,
                 cancel: cancel, action: action)
         #else
-            VStack(spacing: Theme.Space.l) {
+            VStack(spacing: Theme.Space.s) {
                 Button(role: role, action: action) {
-                    Group {
-                        if isWorking { ProgressView() } else { Text(confirm) }
-                    }
-                    .frame(maxWidth: .infinity)
+                    if isWorking { ProgressView() } else { Text(confirm) }
                 }
-                .mainButtonStyle()
+                .buttonStyle(DazeButtonStyle(kind: .primary, fillsWidth: true))
                 .disabled(!canConfirm || isWorking)
-                Button("Cancel", role: .cancel, action: cancel).disabled(isWorking)
+                Button("Cancel", role: .cancel, action: cancel)
+                    .buttonStyle(DazeButtonStyle(kind: .quiet, fillsWidth: true))
+                    .disabled(isWorking)
             }
-            .controlSize(.large)
         #endif
     }
 }
@@ -69,10 +75,10 @@ struct DeviceNameField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             Text("Device name")
-            TextField("", text: $name).sheetField("Device name")
+            TextField("", text: $name).fieldSurface("Device name")
             Text("Shown on your other devices. Encrypted before syncing.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(Theme.Typeface.note)
+                .foregroundStyle(.dazeMuted)
         }
     }
 }
@@ -102,7 +108,7 @@ struct CreateAccountSheet: View {
     }
 
     var body: some View {
-        SyncSheetFrame(title: isAtKey ? "Recovery Key" : "Create Account") {
+        SyncSheetFrame(title: isAtKey ? "Recovery key" : "Create account") {
             if isAtKey {
                 RecoveryKeyView(model: key).task { await key.load() }
             } else {
@@ -111,15 +117,15 @@ struct CreateAccountSheet: View {
                     Text("Invite code")
                     TextField("", text: $inviteCode)
                         .codeEntry()
-                        .sheetField("Invite code")
+                        .fieldSurface("Invite code")
                     Text("Optional.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(Theme.Typeface.note)
+                        .foregroundStyle(.dazeMuted)
                 }
             }
             if let failure { SettingsWarning(message: Text(failure)) }
             KeyStepActions(
-                key: isAtKey ? key : nil, first: "Continue", last: "Create Account",
+                key: isAtKey ? key : nil, first: "Continue", last: "Create account",
                 isWorking: isWorking, canBegin: !name.isBlank, cancel: { dismiss() }
             ) {
                 failure = nil
@@ -172,9 +178,9 @@ struct KeyStepActions: View {
                 confirm: first, isWorking: isWorking, canConfirm: canBegin, cancel: cancel,
                 action: begin)
         case .loading:
-            SyncSheetButtons(confirm: "I Saved It", canConfirm: false, cancel: cancel) {}
+            SyncSheetButtons(confirm: "I saved it", canConfirm: false, cancel: cancel) {}
         case .showing:
-            SyncSheetButtons(confirm: "I Saved It", cancel: cancel) { key?.hide() }
+            SyncSheetButtons(confirm: "I saved it", cancel: cancel) { key?.hide() }
         case .asking:
             SyncSheetButtons(
                 confirm: last, isWorking: isWorking, canConfirm: key?.canConfirm == true,
@@ -183,7 +189,7 @@ struct KeyStepActions: View {
                 if let written = key?.confirm() { confirmed(written) }
             }
         case .failed:
-            SyncSheetButtons(confirm: "Try Again", cancel: cancel) { Task { await key?.load() } }
+            SyncSheetButtons(confirm: "Try again", cancel: cancel) { Task { await key?.load() } }
         }
     }
 }
@@ -206,26 +212,26 @@ struct RecoverAccountSheet: View {
     }
 
     var body: some View {
-        SyncSheetFrame(title: "Recover Account") {
+        SyncSheetFrame(title: "Recover account") {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text("Recovery key")
                 TextField("", text: $key, axis: .vertical)
-                    .font(.body.monospaced())
+                    .font(Theme.Typeface.code)
                     .codeEntry()
                     .focused($isTyping)
-                    .sheetField("Recovery key")
+                    .fieldSurface("Recovery key")
                     .privacySensitive()
                 Text("Nine groups of four characters, not case-sensitive.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(Theme.Typeface.note)
+                    .foregroundStyle(.dazeMuted)
             }
             DeviceNameField(name: $name)
             Text("Remove any lost devices after signing in.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.dazeMuted)
                 .fixedSize(horizontal: false, vertical: true)
             if let failure { SettingsWarning(message: Text(failure)) }
             SyncSheetButtons(
-                confirm: "Recover Account", isWorking: isWorking,
+                confirm: "Recover account", isWorking: isWorking,
                 canConfirm: !key.isBlank && !name.isBlank, cancel: { dismiss() },
                 action: recover)
         }
@@ -268,7 +274,7 @@ struct ReplaceRecoveryKeySheet: View {
     }
 
     var body: some View {
-        SyncSheetFrame(title: "Replace Recovery Key") {
+        SyncSheetFrame(title: "Replace recovery key") {
             if isDone {
                 Text(
                     "Your new recovery key is active and the old key no longer works. Discard the old recovery key."
@@ -289,8 +295,8 @@ struct ReplaceRecoveryKeySheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 KeyStepActions(
-                    key: isAtKey ? key : nil, first: failure == nil ? "Continue" : "Try Again",
-                    last: "Replace Key", isWorking: isWorking, cancel: { dismiss() }
+                    key: isAtKey ? key : nil, first: failure == nil ? "Continue" : "Try again",
+                    last: "Replace key", isWorking: isWorking, cancel: { dismiss() }
                 ) {
                     failure = nil
                     isAtKey = true
@@ -326,7 +332,7 @@ struct DoneButton: View {
         HStack {
             Spacer()
             Button("Done", action: action)
-                .mainButtonStyle()
+                .buttonStyle(.dazePrimary)
                 .keyboardShortcut(.defaultAction)
         }
     }
@@ -380,7 +386,7 @@ struct LeaveAccountSheet: View {
 
     var body: some View {
         ConfirmationSheet(
-            title: "Leave Account", confirm: "Leave Account",
+            title: "Leave account", confirm: "Leave account",
             activity: .leaveAccount, action: sync.leaveAccount
         ) {
             Text(
@@ -395,7 +401,7 @@ struct LeaveAccountSheet: View {
                 Text(
                     "This is the last device on your account. You’ll need your recovery key to sign back in."
                 )
-                .fontWeight(.medium)
+                .fontWeight(.bold)
             case .unknown:
                 Text(
                     "Open Daze on another synced device to remove \(DeviceWording.thisDevice) and rotate keys. If this is your last device, you’ll need your recovery key to sign back in."
@@ -412,14 +418,14 @@ struct DeleteAccountSheet: View {
 
     var body: some View {
         ConfirmationSheet(
-            title: "Delete Account", confirm: "Delete Account", activity: .deleteAccount,
+            title: "Delete account", confirm: "Delete account", activity: .deleteAccount,
             canConfirm: isSure, action: sync.deleteAccount
         ) {
             Text(
                 "Deletes all synced data from the server and stops syncing on all devices. Alerts will no longer be sent to your iPhone. Local calendars, rules, and settings stay on each device."
             )
             Text("This cannot be undone, even with your recovery key.")
-                .fontWeight(.medium)
+                .fontWeight(.bold)
             Toggle("Delete account for all devices", isOn: $isSure)
         }
     }
@@ -430,7 +436,7 @@ struct ForgetAccountSheet: View {
 
     var body: some View {
         ConfirmationSheet(
-            title: "Forget Account", confirm: "Forget Account",
+            title: "Forget account", confirm: "Forget account",
             activity: .forgetAccount, action: sync.forgetAccount
         ) {
             Text(
@@ -451,7 +457,7 @@ struct RemoveUnlistedSheet: View {
     var body: some View {
         ConfirmationSheet(
             title: device.kind == .mac
-                ? "Remove Unapproved Mac" : "Remove Unapproved iPhone",
+                ? "Remove unapproved Mac" : "Remove unapproved iPhone",
             confirm: "Remove", activity: .removeDevice,
             action: { try await sync.removeUnlistedDevice(device.id) }, finished: replaceKeys
         ) {
@@ -459,7 +465,7 @@ struct RemoveUnlistedSheet: View {
                 Text(
                     "This may be a device you recently added. Verify whether it still syncs before removing it; you can pair it again afterward."
                 )
-                .fontWeight(.medium)
+                .fontWeight(.bold)
             }
             Text("Immediately revokes server access. You’ll replace your account keys next.")
         }

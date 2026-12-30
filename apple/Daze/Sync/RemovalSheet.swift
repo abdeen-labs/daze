@@ -48,7 +48,7 @@ struct RemovalSheet: View {
             case .removing:
                 RemovalProgress(text: "Updating account keys…")
             case .done:
-                Label(doneMessage, systemImage: "checkmark.circle")
+                Label(doneMessage, icon: .done)
                     .fixedSize(horizontal: false, vertical: true)
                 DoneButton { dismiss() }
             case .goesOnLater:
@@ -58,17 +58,17 @@ struct RemovalSheet: View {
                 DoneButton { dismiss() }
             case .keyNotInstalled(let message):
                 Text("Removal complete, but your new recovery key isn’t active yet.")
-                    .fontWeight(.medium)
+                    .fontWeight(.bold)
                     .fixedSize(horizontal: false, vertical: true)
                 SettingsWarning(message: Text(message))
                 UnsettledKeyNote(model: model)
-                SyncSheetButtons(confirm: "Try Again", cancel: { dismiss() }) {
+                SyncSheetButtons(confirm: "Try again", cancel: { dismiss() }) {
                     Task { await model.installWrittenKey() }
                 }
             case .failed(let message):
                 SettingsWarning(message: Text(message))
                 UnsettledKeyNote(model: model)
-                SyncSheetButtons(confirm: "Try Again", cancel: { dismiss() }) {
+                SyncSheetButtons(confirm: "Try again", cancel: { dismiss() }) {
                     Task { await model.plan() }
                 }
             }
@@ -78,19 +78,19 @@ struct RemovalSheet: View {
     }
 
     private var title: LocalizedStringKey {
-        if model.phase == .writingKey { return "New Recovery Key" }
-        if model.view?.isRepair == true { return "Repair Device List" }
+        if model.phase == .writingKey { return "New recovery key" }
+        if model.view?.isRepair == true { return "Repair device list" }
         return switch model.requested.count {
-        case 0: "Replace Account Keys"
-        case 1: "Remove Device"
-        default: "Remove Devices"
+        case 0: "Replace account keys"
+        case 1: "Remove device"
+        default: "Remove devices"
         }
     }
 
     private func confirmLabel(_ view: RemovalView) -> LocalizedStringKey {
         if model.needsNewKey, !model.hasWrittenKey { return "Continue" }
         if view.isRepair { return "Repair" }
-        return model.requested.isEmpty ? "Replace Keys" : "Remove"
+        return model.requested.isEmpty ? "Replace keys" : "Remove"
     }
 
     private var doneMessage: LocalizedStringKey {
@@ -110,7 +110,7 @@ private struct UnsettledKeyNote: View {
                     ? "Keep both your old and new recovery keys until this completes, then replace your recovery key in Sync settings."
                     : "Keep both your old and new recovery keys until this completes."
             )
-            .fontWeight(.medium)
+            .fontWeight(.bold)
             .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -122,7 +122,7 @@ private struct RemovalProgress: View {
     var body: some View {
         HStack(spacing: Theme.Space.m) {
             ProgressView().controlSize(.small)
-            Text(text).foregroundStyle(.secondary)
+            Text(text).foregroundStyle(.dazeMuted)
         }
         .frame(maxWidth: .infinity, minHeight: 80)
     }
@@ -135,7 +135,7 @@ private struct CancelButton: View {
         HStack {
             Spacer()
             Button("Cancel", role: .cancel, action: action)
-                .formButtonStyle()
+                .buttonStyle(.dazeSecondary)
                 .keyboardShortcut(.cancelAction)
         }
     }
@@ -193,8 +193,8 @@ private struct RemovalReview: View {
                         TextWithActions {
                             row(device)
                         } actions: {
-                            Button("Not Mine") { Task { await model.alsoRemove(device.id) } }
-                                .formButtonStyle(small: true)
+                            Button("Not mine") { Task { await model.alsoRemove(device.id) } }
+                                .buttonStyle(.dazeSmall)
                                 .help("Remove this device")
                         }
                     } else {
@@ -257,28 +257,28 @@ private struct RecoveryAdviceSection: View {
         case .keep:
             EmptyView()
         case .askAboutChange(let by, let atMs):
-            PlanSection(title: "Recovery Key Replaced") {
+            PlanSection(title: "Recovery key replaced") {
                 Text(
                     "\(RecoveryKeyWording.change(by, atMs, on: sync.thisDeviceID)) If you didn’t make this change, someone else may have access to your account."
                 )
                 .fixedSize(horizontal: false, vertical: true)
                 Toggle("I replaced the recovery key", isOn: $model.ownsChange)
                 if let suspect = model.suspect {
-                    Button("Not Me — Remove Device") {
+                    Button("Not me, remove device") {
                         Task { await model.alsoRemove(suspect.id) }
                     }
-                    .formButtonStyle()
+                    .buttonStyle(.dazeSecondary)
                 }
             }
         case .mustReplace(let by, let atMs):
-            PlanSection(title: "New Recovery Key Required") {
+            PlanSection(title: "New recovery key required") {
                 Text(
                     "\(RecoveryKeyWording.change(by, atMs, on: sync.thisDeviceID)) Because that device is being removed, you’ll create a new recovery key next."
                 )
                 .fixedSize(horizontal: false, vertical: true)
             }
         case .mustReplaceAnyway:
-            PlanSection(title: "New Recovery Key Required") {
+            PlanSection(title: "New recovery key required") {
                 Text(
                     model.view?.isRepair == true
                         ? "Repairing the device list requires a new recovery key. You’ll create one next."
@@ -300,11 +300,11 @@ private struct PlanSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                Text(title).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                Text(title).font(Theme.Typeface.section).accessibilityAddTraits(.isHeader)
                 if let note {
                     Text(note)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .font(Theme.Typeface.note)
+                        .foregroundStyle(.dazeMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

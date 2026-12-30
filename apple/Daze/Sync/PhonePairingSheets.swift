@@ -20,7 +20,7 @@
         }
 
         var body: some View {
-            SyncSheetFrame(title: "Join Account") {
+            SyncSheetFrame(title: "Join account") {
                 if let pairing {
                     ScannedPairing(
                         model: pairing, done: "iPhone added to your account.",
@@ -33,7 +33,8 @@
                     if pairing.phase == .done, let pushes, pushes.permission == .notAsked {
                         Text("Allow notifications to receive alerts on this iPhone.")
                             .fixedSize(horizontal: false, vertical: true)
-                        Button("Allow Notifications") { Task { await pushes.askPermission() } }
+                        Button("Allow notifications") { Task { await pushes.askPermission() } }
+                            .buttonStyle(.dazeWide)
                     }
                 } else {
                     Text(
@@ -46,8 +47,8 @@
                     Text(
                         "If you only have another iPhone, sign in with your recovery key instead."
                     )
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(Theme.Typeface.note)
+                    .foregroundStyle(.dazeMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     PairingCancelButton { dismiss() }
                 }
@@ -85,8 +86,8 @@
                     }
                 } else if let mac {
                     // The Mac's name isn't available until after approval.
-                    Text("Approve This Mac?")
-                        .font(Theme.Typeface.detailTitle)
+                    Text("Approve this Mac?")
+                        .font(Theme.Typeface.page)
                         .accessibilityAddTraits(.isHeader)
                     Text(
                         "Only continue if this code is on your own Mac. It will receive all synced account data."
@@ -124,11 +125,11 @@
                     PairingFinishing(model: model).frame(minHeight: 160)
                     PairingCancelButton { dismiss() }
                 case .done:
-                    Label(done, systemImage: "checkmark.circle")
+                    Label(done, icon: .done)
                     DoneButton { dismiss() }
                 case .failed(let failure):
                     PairingFailure(failure: failure)
-                    SyncSheetButtons(confirm: "Scan New Code", cancel: { dismiss() }, action: again)
+                    SyncSheetButtons(confirm: "Scan new code", cancel: { dismiss() }, action: again)
                 }
             }
             .task { await model.run() }
@@ -140,8 +141,7 @@
 
         var body: some View {
             Button("Cancel", role: .cancel, action: action)
-                .controlSize(.large)
-                .frame(maxWidth: .infinity)
+                .buttonStyle(DazeButtonStyle(kind: .quiet, fillsWidth: true))
         }
     }
 #endif

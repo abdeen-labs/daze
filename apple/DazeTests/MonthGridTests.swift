@@ -78,15 +78,21 @@ struct MonthGridTests {
         let day = Day(year: 2027, month: 1, day: 13)
         #expect(ViewMode.day.period(containing: day, in: context) == day..<day + 1)
         #expect(ViewMode.week.period(containing: day, in: context) == day - 2..<day + 5)
-        #expect(ViewMode.month.title(for: day, in: context) == "January 2027")
-        #expect(ViewMode.week.title(for: day, in: context).replacing("\u{2009}", with: " ") == "Jan 11 – 17, 2027")
-        #expect(ViewMode.day.title(for: day, in: context) == "Wednesday, January 13, 2027")
+    }
+
+    @Test func aPeriodNamesTheYearOnlyWhenItIsNotThisOne() {
+        let context = DateContext.test(firstWeekday: 2)
+        let day = Day(year: 2027, month: 1, day: 13)
+        func title(_ mode: ViewMode, _ day: Day, today: Day, _ context: DateContext) -> String {
+            mode.title(for: day, today: today, in: context).replacing("\u{2009}", with: " ")
+        }
+        #expect(title(.month, day, today: day, context) == "January 2027")
+        #expect(title(.week, day, today: day, context) == "January 11 – 17")
+        #expect(title(.week, day, today: day - 365, context) == "January 11 – 17, 2027")
+        #expect(title(.day, day, today: day, context) == "Wednesday, January 13")
+        #expect(title(.day, day, today: day - 365, context) == "Wednesday, January 13, 2027")
         let newYear = Day(year: 2026, month: 12, day: 29)
-        #expect(
-            ViewMode.week.title(for: newYear, in: .test()).replacing("\u{2009}", with: " ")
-                == "Dec 27, 2026 – Jan 2, 2027")
-        #expect(
-            ViewMode.day.title(for: newYear, in: .test(locale: "de_DE"))
-                == "Dienstag, 29. Dezember 2026")
+        #expect(title(.week, newYear, today: newYear, .test()) == "Dec 27, 2026 – Jan 2, 2027")
+        #expect(title(.day, newYear, today: day, .test(locale: "de_DE")) == "Dienstag, 29. Dezember 2026")
     }
 }

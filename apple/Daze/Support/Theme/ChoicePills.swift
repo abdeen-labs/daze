@@ -1,0 +1,94 @@
+import SwiftUI
+
+/// Every choice on show as a pill, on as many lines as it takes.
+struct ChoicePills<Value: Hashable>: View {
+    struct Choice {
+        let value: Value
+        let title: String
+        /// A calendar's color, which the pill takes when chosen.
+        var hex: String?
+    }
+
+    let label: LocalizedStringKey
+    @Binding var selection: Value
+    let choices: [Choice]
+
+    var body: some View {
+        WrappingLine(spacing: Theme.Control.pillSpacing) {
+            ForEach(choices, id: \.value) { choice in
+                let isSelected = choice.value == selection
+                Button {
+                    selection = choice.value
+                } label: {
+                    HStack(spacing: 7) {
+                        if let hex = choice.hex {
+                            if isSelected {
+                                Icon(.check, size: 14)
+                            } else {
+                                CalendarDot(hex: hex)
+                            }
+                        }
+                        Text(choice.title)
+                    }
+                }
+                .buttonStyle(PillStyle(isSelected: isSelected, hex: choice.hex))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// A small pill: gray at rest and in the accent, or a calendar's color, when chosen.
+struct PillStyle: ButtonStyle {
+    var isSelected = false
+    var hex: String?
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration, style: self)
+    }
+
+    private struct Face: View {
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.colorSchemeContrast) private var contrast
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var isHovered = false
+
+        let configuration: Configuration
+        let style: PillStyle
+
+        var body: some View {
+            let palette = style.hex.map { EventPalette(hex: $0, colorScheme, contrast) }
+            configuration.label
+                .font(Theme.Typeface.strong)
+                .labelStyle(PillLabelStyle())
+                .foregroundStyle(ink(palette))
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .frame(minHeight: Theme.Control.pill)
+                .background {
+                    if style.isSelected {
+                        Pill().fill(
+                            palette.map { AnyShapeStyle($0.fill.color) } ?? AnyShapeStyle(.dazeAccent))
+                    } else {
+                        Pill().fill(.dazeLane)
+                        if contrast == .increased { Pill().strokeBorder(.dazeMuted, lineWidth: 1.5) }
+                    }
+                    let shade = configuration.isPressed ? 0.12 : isHovered && isEnabled ? 0.06 : 0
+                    Pill().fill(.dazeInk.opacity(shade))
+                }
+                .opacity(isEnabled ? 1 : 0.42)
+                .focusRing(Pill())
+                .contentShape(Pill())
+                .onHover { isHovered = $0 }
+                .animation(Theme.Motion.hover, value: isHovered)
+        }
+
+        private func ink(_ palette: EventPalette?) -> AnyShapeStyle {
+            guard style.isSelected else { return AnyShapeStyle(.dazeInk) }
+            return palette.map { AnyShapeStyle($0.text.color) } ?? AnyShapeStyle(.dazeOnAccent)
+        }
+    }
+}

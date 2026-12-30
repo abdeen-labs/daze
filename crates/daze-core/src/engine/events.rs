@@ -21,6 +21,7 @@ use crate::model::{
 };
 use crate::provider::{EventAccess, Located, SaveRequest, SaveTarget, WriteContext, stored};
 use crate::recur::{self, EditScope};
+use crate::store::TextFilter;
 
 const MINUTES_PER_DAY: i64 = 24 * 60;
 
@@ -259,6 +260,19 @@ impl Core {
         window: Window,
         visit: &mut Visit<'_>,
     ) -> Result<Vec<CalendarId>> {
+        self.each_matching(calendars, window, None, visit)
+    }
+
+    /// Like [`Core::each_occurrence`], without reading stored events that `filter` turns down.
+    /// It only saves work: a live source's events aren't filtered, and a series comes with all
+    /// of its occurrences when it or one of its overrides passes.
+    pub(super) fn each_matching(
+        &self,
+        calendars: &[Calendar],
+        window: Window,
+        filter: Option<&TextFilter<'_>>,
+        visit: &mut Visit<'_>,
+    ) -> Result<Vec<CalendarId>> {
         let zone = self.device().zone;
         let by_id: HashMap<&CalendarId, &Calendar> = calendars
             .iter()
@@ -290,6 +304,7 @@ impl Core {
             &self.store,
             &in_store,
             window,
+            filter,
             &zone,
             &mut found,
             &mut |event, error| self.report_unusable(event, error),
@@ -486,7 +501,7 @@ impl Core {
     }
 }
 
-fn item(calendar: &Calendar, occurrence: &Occurrence, event: &Event) -> OccurrenceItem {
+pub(super) fn item(calendar: &Calendar, occurrence: &Occurrence, event: &Event) -> OccurrenceItem {
     let id = match &occurrence.series_id {
         Some(series) => format!("{series}/{}", occurrence.key),
         // Without the key, which is its start: it would change on every move.

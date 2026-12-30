@@ -11,14 +11,14 @@ struct RecoveryKeyView: View {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 120)
         case .failed(let message):
             Text(message)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.dazeMuted)
                 .fixedSize(horizontal: false, vertical: true)
         case .showing(let groups):
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 Text(
                     "Save this recovery key somewhere safe. It’s only shown once and is required to recover your account if you lose all devices."
                 )
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.dazeMuted)
                 .fixedSize(horizontal: false, vertical: true)
                 RecoveryKeyGrid(groups: groups)
             }
@@ -26,19 +26,19 @@ struct RecoveryKeyView: View {
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 Text("Enter these two groups to confirm:")
                     .fixedSize(horizontal: false, vertical: true)
-                ControlRow(spacing: Theme.Space.xl) {
+                WrappingLine(spacing: Theme.Space.xl) {
                     if model.positions.count == 2 {
                         GroupField(position: model.positions[0], text: $model.first)
                         GroupField(position: model.positions[1], text: $model.second)
                     }
                 }
                 if let mismatch = model.mismatch {
-                    Label(mismatch, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.dazeAccentInk)
+                    Label(mismatch, icon: .alert)
+                        .foregroundStyle(.dazeDanger)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Button("Show Key Again") { model.show() }
-                    .formButtonStyle()
+                Button("Show key again") { model.show() }
+                    .buttonStyle(.dazeSecondary)
             }
         }
     }
@@ -64,17 +64,17 @@ private struct RecoveryKeyGrid: View {
             ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
                     Text(index + 1, format: .number)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(Theme.Typeface.hour)
+                        .foregroundStyle(.dazeMuted)
                     Text(group)
-                        .font(.title2.monospaced().weight(.semibold))
+                        .font(Theme.Typeface.largeCode)
                         .speechSpellsOutCharacters()
                 }
                 .accessibilityElement(children: .combine)
             }
         }
         .padding(Theme.Space.xl)
-        .background(.dayWash(.selected), in: .rect(cornerRadius: Theme.Radius.control))
+        .background(.dazeLane, in: .rect(cornerRadius: Theme.Radius.card))
         .privacySensitive()
     }
 }
@@ -87,11 +87,11 @@ private struct GroupField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            Text("Group \(position)").font(.caption).foregroundStyle(.secondary)
+            Text("Group \(position)").font(Theme.Typeface.note).foregroundStyle(.dazeMuted)
             TextField("", text: $text)
-                .font(.body.monospaced())
+                .font(Theme.Typeface.code)
                 .codeEntry()
-                .sheetField("Group \(position)")
+                .fieldSurface("Group \(position)")
                 .frame(width: width)
         }
     }

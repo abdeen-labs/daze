@@ -3,58 +3,96 @@ import SwiftUI
 
 /// The event's own alerts, or the choice to follow the rules and defaults.
 struct AlertFields: View {
+    private enum Choice: Hashable {
+        case standard, none, custom
+        case only(AlertSpecView)
+    }
+
+    /// Set when "Custom" is chosen, though the alert may be one that has a pill.
+    @State private var isCustom = false
+
     let form: EventForm
 
     var body: some View {
-        EditorChoiceRow(
-            "Alerts", systemImage: "bell",
-            selection: Binding(get: { form.alertChoice }, set: form.setAlertChoice),
-            current: Text(Self.name(form.alertChoice)),
-            help: "Uses alert rules and calendar defaults."
-        ) {
-            ForEach([EventForm.AlertChoice.standard, .none, .custom], id: \.self) {
-                Text(Self.name($0)).tag($0)
+        EditorSection("Alert") {
+            ChoicePills(label: "Alert", selection: choice, choices: choices)
+            if choice.wrappedValue == .custom { rows }
+            if form.alertsWereConverted {
+                Text(
+                    form.isAllDay
+                        ? "Switched to all-day alerts."
+                        : "Switched to timed alerts."
+                )
+                .font(Theme.Typeface.note)
+                .foregroundStyle(.dazeMuted)
+                .fixedSize(horizontal: false, vertical: true)
             }
+            if let problem = form.problem(in: .alerts) { ProblemText(problem) }
         }
-        if form.alertChoice == .custom {
-            ForEach(form.alertRows) { row in
-                EditorNote {
-                    AlertRowFields(
-                        spec: row.spec, isAllDay: form.isAllDay, context: form.context,
-                        change: { form.setAlert(id: row.id, to: $0) },
-                        remove: { form.removeAlert(id: row.id) })
-                }
-                // Its menu lines up with the one above.
-                .menuOutdent()
-            }
-            EditorNote {
-                Button("Add Alert", systemImage: "plus") { form.addAlert() }
-                    .editorButtonStyle()
-                if form.alertsWereConverted {
-                    Text(
-                        form.isAllDay
-                            ? "Switched to all-day alerts."
-                            : "Switched to timed alerts."
-                    )
-                    .font(Theme.Typeface.note)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        if let problem = form.problem(in: .alerts) { EditorNote { ProblemText(problem) } }
     }
 
-    private static func name(_ choice: EventForm.AlertChoice) -> LocalizedStringKey {
-        switch choice {
-        case .standard: "Default"
-        case .none: "None"
-        case .custom: "Custom"
+    private var choice: Binding<Choice> {
+        Binding {
+            switch form.alertChoice {
+            case .standard: .standard
+            case .none: .none
+            case .custom:
+                if !isCustom, form.alertRows.count == 1, let spec = form.alertRows.first?.spec,
+                    common.contains(where: { $0.spec == spec })
+                {
+                    .only(spec)
+                } else {
+                    .custom
+                }
+            }
+        } set: { choice in
+            isCustom = choice == .custom
+            switch choice {
+            case .standard: form.setAlertChoice(.standard)
+            case .none: form.setAlertChoice(.none)
+            case .custom: form.setAlertChoice(.custom)
+            case .only(let spec): form.setOnlyAlert(spec)
+            }
+        }
+    }
+
+    private var choices: [ChoicePills<Choice>.Choice] {
+        [
+            .init(value: .standard, title: String(localized: "Default", comment: "Alerts as the calendar's settings say.")),
+            .init(value: .none, title: String(localized: "None", comment: "No alerts.")),
+        ] + common.map { .init(value: .only($0.spec), title: $0.title) }
+            + [.init(value: .custom, title: String(localized: "Custom"))]
+    }
+
+    private var common: [(spec: AlertSpecView, title: String)] {
+        if form.isAllDay {
+            let minute = AlertSpecView.defaultMinuteOfDay
+            return [
+                (.onDay(daysBefore: 0, minuteOfDay: minute), String(localized: "Same day")),
+                (.onDay(daysBefore: 1, minuteOfDay: minute), String(localized: "Day before")),
+            ]
+        }
+        return [10, 60, 1440].map {
+            (.before(minutes: $0), AlertSpecView.length(minutes: Int($0), in: form.context))
+        }
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            ForEach(form.alertRows) { row in
+                AlertRowFields(
+                    spec: row.spec, isAllDay: form.isAllDay, context: form.context,
+                    change: { form.setAlert(id: row.id, to: $0) },
+                    remove: { form.removeAlert(id: row.id) })
+            }
+            Button("Add alert", icon: .plus) { form.addAlert() }
+                .buttonStyle(DazeButtonStyle(kind: .quiet, size: .small))
+                .padding(.leading, -7)
         }
     }
 }
 
-private struct AlertRowFields: View {
+struct AlertRowFields: View {
     let spec: AlertSpecView
     let isAllDay: Bool
     let context: DateContext
@@ -63,7 +101,7 @@ private struct AlertRowFields: View {
 
     var body: some View {
         HStack(spacing: Theme.Space.s) {
-            ControlRow {
+            WrappingLine(spacing: Theme.Space.s) {
                 if case .before(let minutes) = spec, !isAllDay {
                     MinutesBeforeFields(minutes: Int(minutes), context: context) {
                         change(.before(minutes: UInt32($0)))
@@ -74,9 +112,9 @@ private struct AlertRowFields: View {
                     }
                 }
             }
-            Spacer()
-            Button("Remove Alert", systemImage: "minus.circle", action: remove)
-                .iconButtonStyle()
+            Spacer(minLength: 0)
+            Button("Remove alert", icon: .close, action: remove)
+                .buttonStyle(DazeButtonStyle(kind: .quiet, size: .small, isIcon: true))
                 .help("Remove this alert")
         }
     }
@@ -118,7 +156,7 @@ private struct MinutesBeforeFields: View {
     var body: some View {
         if let unit {
             NumberField(
-                "Time Before",
+                "Time before",
                 value: Binding {
                     minutes / unit.rawValue
                 } set: {
@@ -151,7 +189,7 @@ private struct MinutesBeforeFields: View {
                     Text(AlertSpecView.before(minutes: choice, in: context)).tag(choice)
                 }
                 Divider()
-                Text("Custom…").tag(Self.customTag)
+                Text("Another time…").tag(Self.customTag)
             }
         }
     }
@@ -171,7 +209,7 @@ private struct DayAndTimeFields: View {
 
     var body: some View {
         ChoiceMenu(
-            "Alert Day",
+            "Alert day",
             selection: Binding(get: { form.daysBefore }, set: { change($0, form.minuteOfDay) }),
             current: Text(AlertSpecView.daysBefore(form.daysBefore, in: context))
         ) {
@@ -180,17 +218,9 @@ private struct DayAndTimeFields: View {
             }
         }
         Text("at", comment: "Between a day and a time of day: “1 day before at 9:00 AM”.")
-        DatePicker(
-            "Alert Time",
-            selection: Binding {
-                WallTime(minutes: form.minuteOfDay).gmtDate
-            } set: {
-                var time = WallTime(minutes: 0)
-                time.gmtDate = $0
-                change(form.daysBefore, time.minuteOfDay)
-            }, displayedComponents: .hourAndMinute
-        )
-        .labelsHidden()
+        TimeButton(label: "Alert time", minute: form.minuteOfDay, context: context) {
+            change(form.daysBefore, $0)
+        }
     }
 
     private var choices: [Int] {

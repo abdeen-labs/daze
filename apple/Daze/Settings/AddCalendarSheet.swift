@@ -21,34 +21,24 @@ struct AddCalendarSheet: View {
     private var fields: some View {
         Form {
             Section {
-                FormPicker("Add", selection: $model.kind, current: currentKind) {
-                    Text("New Calendar").tag(AddCalendarModel.Kind.local)
-                    if model.offersICloud {
-                        Text("iCloud Calendar").tag(AddCalendarModel.Kind.iCloud)
+                SegmentedChoice(label: "Kind", selection: $model.kind, choices: kinds, fillsWidth: true) {
+                    switch $0 {
+                    case .local: Text("New")
+                    case .iCloud: Text(verbatim: "iCloud")
+                    case .link: Text("Link")
                     }
-                    Text("Calendar Link").tag(AddCalendarModel.Kind.link)
                 }
-                #if os(macOS)
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                #endif
             } footer: {
                 Text(explanation)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             AddCalendarFields(model: model, submit: submit)
         }
-        .formStyle(.grouped)
+        .formStyle(.daze)
         .disabled(model.isWorking)
     }
 
-    private var currentKind: Text {
-        switch model.kind {
-        case .local: Text("New Calendar")
-        case .iCloud: Text("iCloud Calendar")
-        case .link: Text("Calendar Link")
-        }
+    private var kinds: [AddCalendarModel.Kind] {
+        model.offersICloud ? [.local, .iCloud, .link] : [.local, .link]
     }
 
     private func cancel() {
@@ -59,52 +49,36 @@ struct AddCalendarSheet: View {
 
     #if os(macOS)
         private var content: some View {
-            VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Add calendar")
+                    .font(Theme.Typeface.page)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, DazeFormStyle.margin)
+                    .padding(.top, Theme.Space.xxl)
+                    .padding(.bottom, Theme.Space.xs)
                 fields
                     .scrollDisabled(true)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    if model.isWorking, model.kind == .link {
-                        ProgressView().controlSize(.small)
-                        Text("Loading calendar…").foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Cancel", role: .cancel, action: cancel)
-                        .formButtonStyle()
-                        .keyboardShortcut(.cancelAction)
-                    Button(model.kind == .link ? "Subscribe" : "Create", action: submit)
-                        .mainButtonStyle()
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!model.canSubmit)
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
+                SheetActions(
+                    confirm: confirm, isWorking: model.isWorking, canConfirm: model.canSubmit,
+                    cancel: cancel, action: submit
+                )
+                .padding(.horizontal, DazeFormStyle.margin)
+                .padding(.bottom, Theme.Space.xxl)
             }
             .frame(width: 480)
+            .dazeSheet()
         }
     #else
         private var content: some View {
-            NavigationStack {
-                fields
-                    .navigationTitle("Add Calendar")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .keepsBarButtons()
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel", role: .cancel, action: cancel)
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
-                            if model.isWorking {
-                                ProgressView().accessibilityLabel("Loading calendar")
-                            } else {
-                                Button(model.kind == .link ? "Subscribe" : "Create", action: submit)
-                                    .disabled(!model.canSubmit)
-                            }
-                        }
-                    }
-            }
+            PhoneSheet(
+                "Add calendar", confirm: confirm, isWorking: model.isWorking,
+                canConfirm: model.canSubmit, cancel: cancel, action: submit
+            ) { fields }
         }
     #endif
+
+    private var confirm: LocalizedStringKey { model.kind == .link ? "Subscribe" : "Create" }
 
     private var explanation: LocalizedStringResource {
         switch model.kind {

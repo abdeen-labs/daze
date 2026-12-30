@@ -1,0 +1,321 @@
+import SwiftUI
+
+// Menus, pickers, and questions, drawn by Daze above everything else in their window.
+//
+// A view declares what it shows with `floating` or `question`. The nearest `floatingHost()`
+// above it, one per window or sheet, does the drawing, so nothing is clipped by a scroll view.
+
+nonisolated enum FloatingPlacement: Equatable, Sendable {
+    /// Below the view it belongs to, or above when there is more room.
+    case beside(HorizontalEdge)
+    /// To the right of the view it belongs to, or to the left when there is no room. The rest of
+    /// the window stays in use.
+    case side
+    /// Over a dimmed window.
+    case center
+
+    /// Where something of this size goes, always inside `bounds`.
+    func origin(of size: CGSize, anchor: CGRect, in bounds: CGRect) -> CGPoint {
+        func inside(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            max(low, min(value, high))
+        }
+        let edge: HorizontalEdge
+        switch self {
+        case .center:
+            return CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2)
+        case .side:
+            let margin = Theme.Card.margin
+            let after = anchor.maxX + Theme.Card.gap
+            let before = anchor.minX - Theme.Card.gap - size.width
+            let last = bounds.maxX - margin - size.width
+            // Over the end of a view that leaves no room on either side.
+            let x = after <= last ? after : before >= bounds.minX + margin ? before : last
+            return CGPoint(
+                x: max(bounds.minX + margin, x),
+                y: inside(anchor.minY, bounds.minY + margin, bounds.maxY - margin - size.height))
+        case .beside(let side): edge = side
+        }
+        let margin = Theme.Space.m
+        let below = anchor.maxY + Theme.Space.s
+        let above = anchor.minY - Theme.Space.s - size.height
+        let fitsBelow = below + size.height <= bounds.maxY - margin
+        let y = fitsBelow || above < bounds.minY + margin ? below : above
+        let x = edge == .leading ? anchor.minX : anchor.maxX - size.width
+        return CGPoint(
+            x: inside(x, bounds.minX + margin, bounds.maxX - margin - size.width),
+            y: inside(y, bounds.minY + margin, bounds.maxY - margin - size.height))
+    }
+}
+
+private nonisolated struct FloatingItem: Identifiable {
+    let id: Namespace.ID
+    let anchor: Anchor<CGRect>
+    let placement: FloatingPlacement
+    let dismiss: () -> Void
+    let content: AnyView
+}
+
+private nonisolated struct FloatingKey: PreferenceKey {
+    static var defaultValue: [FloatingItem] { [] }
+    static func reduce(value: inout [FloatingItem], nextValue: () -> [FloatingItem]) {
+        value += nextValue()
+    }
+}
+
+extension View {
+    /// Shows a menu or picker beside this view.
+    func floating(
+        isPresented: Binding<Bool>, edge: HorizontalEdge = .leading,
+        @ViewBuilder content: @escaping () -> some View
+    ) -> some View {
+        modifier(FloatingModifier(isPresented: isPresented, placement: .beside(edge)) {
+            content().floatingCard(cornerRadius: Theme.Radius.panel)
+        })
+    }
+
+    /// Shows a card next to this view, and leaves the window beneath it in use.
+    func sideCard(
+        isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> some View
+    ) -> some View {
+        modifier(FloatingModifier(isPresented: isPresented, placement: .side) {
+            content().floatingCard()
+        })
+    }
+
+    /// Shows a card in the middle of the dimmed window.
+    func centerCard(
+        isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> some View
+    ) -> some View {
+        modifier(FloatingModifier(isPresented: isPresented, placement: .center) {
+            content().floatingCard()
+        })
+    }
+
+    /// Draws what the views inside float. The root of every window and sheet needs it.
+    func floatingHost() -> some View {
+        // A card can open a menu, and that can ask a question.
+        overlayPreferenceValue(FloatingKey.self) { items in
+            FloatingLayer(items: items)
+                .overlayPreferenceValue(FloatingKey.self) { items in
+                    FloatingLayer(items: items)
+                        .overlayPreferenceValue(FloatingKey.self) { FloatingLayer(items: $0) }
+                }
+        }
+    }
+
+    /// Asks something over the dimmed window. Its buttons are `CommandButton`s. `presenting` says
+    /// what it is about, and it shows while that isn't nil.
+    func question<Subject>(
+        _ title: @escaping (Subject) -> Text, presenting subject: Binding<Subject?>,
+        @ViewBuilder actions: @escaping (Subject) -> some View,
+        message: @escaping (Subject) -> Text? = { _ in nil }
+    ) -> some View {
+        modifier(
+            FloatingModifier(
+                isPresented: Binding(get: { subject.wrappedValue != nil }, set: { if !$0 { subject.wrappedValue = nil } }),
+                placement: .center
+            ) {
+                if let shown = subject.wrappedValue {
+                    QuestionCard(
+                        title: title(shown), message: message(shown),
+                        close: { subject.wrappedValue = nil }
+                    ) { actions(shown) }
+                }
+            })
+    }
+
+    func question(
+        _ title: LocalizedStringKey, isPresented: Binding<Bool>,
+        @ViewBuilder actions: @escaping () -> some View, message: @escaping () -> Text? = { nil }
+    ) -> some View {
+        question(
+            { (_: Bool) in Text(title) },
+            presenting: Binding(get: { isPresented.wrappedValue ? true : nil }, set: { isPresented.wrappedValue = $0 != nil }),
+            actions: { _ in actions() }, message: { _ in message() })
+    }
+}
+
+private struct FloatingModifier<Card: View>: ViewModifier {
+    @Namespace private var id
+
+    @Binding var isPresented: Bool
+    let placement: FloatingPlacement
+    @ViewBuilder let card: () -> Card
+
+    func body(content: Content) -> some View {
+        // Transformed, not set, so that what the content floats itself isn't lost.
+        content.transformAnchorPreference(key: FloatingKey.self, value: .bounds) { items, anchor in
+            guard isPresented else { return }
+            items.append(
+                FloatingItem(
+                    id: id, anchor: anchor, placement: placement,
+                    dismiss: { isPresented = false }, content: AnyView(card())))
+        }
+    }
+}
+
+private struct FloatingLayer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let items: [FloatingItem]
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                ForEach(items) { item in
+                    Group {
+                        if item.placement != .side {
+                            // Catches the click that closes it.
+                            Rectangle()
+                                .fill(.black.opacity(item.placement == .center ? 0.3 : 0.0001))
+                                .ignoresSafeArea()
+                                .contentShape(.rect)
+                                .onTapGesture(perform: item.dismiss)
+                                .accessibilityHidden(true)
+                                .transition(.opacity)
+                        }
+                        FloatingPlace(anchor: proxy[item.anchor], placement: item.placement) {
+                            item.content
+                        }
+                        .accessibilityAddTraits(item.placement == .side ? [] : .isModal)
+                        .accessibilityAction(.escape, item.dismiss)
+                        .transition(
+                            reduceMotion
+                                ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+                    }
+                }
+            }
+            .animation(Theme.Motion.appear, value: items.map(\.id))
+        }
+    }
+}
+
+/// Puts its content where a `FloatingPlacement` says.
+nonisolated struct FloatingPlace: Layout {
+    let anchor: CGRect
+    let placement: FloatingPlacement
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        let room = ProposedViewSize(
+            width: max(0, bounds.width - 2 * Theme.Space.m),
+            height: max(0, bounds.height - 2 * Theme.Space.m))
+        for subview in subviews {
+            let size = subview.sizeThatFits(room)
+            let origin = placement.origin(
+                of: size, anchor: anchor.offsetBy(dx: bounds.minX, dy: bounds.minY), in: bounds)
+            subview.place(at: origin, proposal: ProposedViewSize(size))
+        }
+    }
+}
+
+// MARK: - Questions
+
+private struct QuestionCard<Actions: View>: View {
+    @FocusState private var isFocused: Bool
+
+    let title: Text
+    let message: Text?
+    let close: () -> Void
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            title
+                .font(Theme.Typeface.page)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let message {
+                message
+                    .foregroundStyle(.dazeMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(spacing: Theme.Space.s) { actions }
+                .buttonStyle(QuestionButtonStyle())
+                .environment(\.closeFloating, close)
+                .padding(.top, Theme.Space.m)
+        }
+        .padding(Theme.Editor.padding)
+        .frame(maxWidth: 340, alignment: .leading)
+        .background(.dazeCard)
+        .floatingCard()
+        .focusable()
+        .focusEffectDisabled()
+        .focused($isFocused)
+        .onAppear { isFocused = true }
+        .onKeyPress(.escape) {
+            close()
+            return .handled
+        }
+    }
+}
+
+private struct QuestionButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        DazeButtonStyle(
+            kind: configuration.role == .cancel ? .quiet : .secondary, fillsWidth: true
+        )
+        .makeBody(configuration: configuration)
+    }
+}
+
+// MARK: - Commands
+
+extension EnvironmentValues {
+    /// Closes the menu or question that a view is in.
+    @Entry var closeFloating: (() -> Void)?
+}
+
+/// A button in a menu or question. It closes that first, because its action may open the next
+/// one. A style can't do this for ordinary buttons: VoiceOver runs their actions past the style.
+struct CommandButton<Label: View>: View {
+    @Environment(\.closeFloating) private var close
+
+    let role: ButtonRole?
+    let action: () -> Void
+    let label: Label
+
+    init(role: ButtonRole? = nil, action: @escaping () -> Void, @ViewBuilder label: () -> Label) {
+        self.role = role
+        self.action = action
+        self.label = label()
+    }
+
+    var body: some View {
+        Button(role: role) {
+            close?()
+            action()
+        } label: {
+            label
+        }
+    }
+}
+
+extension CommandButton where Label == Text {
+    init(
+        _ title: LocalizedStringKey, role: ButtonRole? = nil, action: @escaping () -> Void
+    ) {
+        self.init(role: role, action: action) { Text(title) }
+    }
+
+    @_disfavoredOverload
+    init(
+        _ title: LocalizedStringResource, role: ButtonRole? = nil, action: @escaping () -> Void
+    ) {
+        self.init(role: role, action: action) { Text(title) }
+    }
+}
+
+extension CommandButton where Label == SwiftUI.Label<Text, Icon> {
+    init(
+        _ title: LocalizedStringKey, icon: DazeIcon, role: ButtonRole? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.init(role: role, action: action) { SwiftUI.Label(title, icon: icon) }
+    }
+}

@@ -7,8 +7,9 @@ nonisolated enum EngineBootstrap {
     /// The client for this launch. Opening happens on the client's first call.
     static func makeClient() -> EngineClient {
         #if DEBUG
-            // Unit tests are hosted in the app. Never let them touch the real database.
-            if isHostingTests {
+            // Unit tests and previews are hosted in the app. Never let them touch the real
+            // database.
+            if isAutomated {
                 return EngineClient { SampleEngine(empty: true) }
             }
             if UserDefaults.standard.bool(forKey: "DazeSampleData") {
@@ -29,10 +30,10 @@ nonisolated enum EngineBootstrap {
     }()
 
     /// The client ID comes from the build setting `DAZE_GOOGLE_CLIENT_ID`; see docs/google.md.
-    /// Tests and sample data never reach Google.
+    /// Tests, previews, and sample data never reach Google.
     @MainActor static func makeGoogleAccounts() -> GoogleAccounts {
         #if DEBUG
-            if isHostingTests { return GoogleAccounts(clientID: nil) }
+            if isAutomated { return GoogleAccounts(clientID: nil) }
             if UserDefaults.standard.bool(forKey: "DazeSampleData") {
                 return GoogleAccounts(clientID: "sample", browser: SampleSignInBrowser())
             }
@@ -43,7 +44,7 @@ nonisolated enum EngineBootstrap {
 
     @MainActor static func makeSync() -> SyncModel {
         #if DEBUG
-            if isHostingTests { return SyncModel() }
+            if isAutomated { return SyncModel() }
             if UserDefaults.standard.bool(forKey: "DazeSampleData") {
                 return SyncModel(suggestedName: "Alex’s MacBook Pro")
             }

@@ -11,6 +11,7 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 getrandom = "0.4"
 hmac = "0.13"
 icalendar = { version = "0.17", default-features = false, features = ["parser"] }
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 jiff = { version = "1", features = ["serde", "tzdb-bundle-always"] }
 log = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip"] }

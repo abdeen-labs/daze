@@ -266,9 +266,14 @@ struct TimeGridGeometryTests {
         let piece = WallSpan.Piece(
             occurrenceID: "a", day: day + 1, start: 600, end: 660, continuesBefore: false,
             continuesAfter: false)
-        #expect(
+        let (left, right) = (
+            week.frame(of: .init(piece: piece, column: 0, width: 1, columnCount: 2)),
             week.frame(of: .init(piece: piece, column: 1, width: 1, columnCount: 2))
-                == CGRect(x: 147, y: 480.5, width: 44, height: 47))
+        )
+        // Side by side with a gap, inside their own day and hour.
+        #expect(left.maxX < right.minX)
+        #expect(week.day(atX: left.minX) == day + 1 && week.day(atX: right.maxX) == day + 1)
+        #expect(left.minY >= week.y(minute: 600) && left.maxY < week.y(minute: 660))
         let short = WallSpan.Piece(
             occurrenceID: "a", day: day, start: 600, end: 605, continuesBefore: false,
             continuesAfter: false)

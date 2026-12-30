@@ -29,36 +29,29 @@
             let occurrences = Dictionary(
                 model.occurrences.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let bars = model.occurrences.map { LayoutItem($0, in: context) }.filter(\.isBar)
+            let today = model.clock.today
+            // Today is wide only among other days.
+            let wideDay = model.viewMode == .week ? today : nil
+            let columns = TimeGridGeometry(
+                days: days, width: 0, hourHeight: hourHeight, wideDay: wideDay
+            ).columns
             VStack(spacing: 0) {
                 Group {
-                    DayHeaders(days: days)
-                        .padding(.leading, labelWidth)
-                    HStack(alignment: .top, spacing: 0) {
-                        Text("all-day", comment: "Beside the row of events that last all day.")
-                            .font(Theme.Typeface.hour)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            // Beside the first line of events.
-                            .frame(height: Theme.Month.line)
-                            .padding(.top, Theme.Space.xs)
-                            .padding(.trailing, Theme.Space.m)
-                            .frame(width: labelWidth, alignment: .trailing)
-                            .accessibilityHidden(true)
-                        AllDaySection(
-                            row: WeekLayout(
-                                start: days.lowerBound,
-                                dayCount: days.lowerBound.distance(to: days.upperBound),
-                                items: bars),
-                            occurrences: occurrences)
-                    }
+                    DayHeaders(days: days, columns: columns)
+                    AllDaySection(
+                        row: WeekLayout(
+                            start: days.lowerBound,
+                            dayCount: days.lowerBound.distance(to: days.upperBound),
+                            items: bars),
+                        columns: columns, occurrences: occurrences)
                 }
+                .padding(.leading, labelWidth)
                 .padding(.trailing, scrollBarWidth)
-                Rectangle().fill(.gridEdge).frame(height: Theme.Space.hairline)
                 ScrollView {
                     HStack(alignment: .top, spacing: 0) {
-                        HourLabels(hourHeight: hourHeight)
+                        HourLabels(hourHeight: hourHeight, showsNow: days.contains(today))
                             .frame(width: labelWidth)
-                        TimeGridDays(days: days, hourHeight: hourHeight)
+                        TimeGridDays(days: days, hourHeight: hourHeight, wideDay: wideDay)
                             .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
                                 updateGeometry(width: width)
                             }
@@ -80,6 +73,11 @@
                     hourHeight = $0
                     session.geometry.hourHeight = $0
                 }
+                // The days keep their round tops while what is on them scrolls.
+                .mask {
+                    LaneTops(columns: columns, leading: labelWidth, trailing: scrollBarWidth)
+                        .flipsForRightToLeftLayoutDirection(true)
+                }
             }
             .coordinateSpace(.named("timeGridView"))
             .environment(session)
@@ -90,11 +88,14 @@
                 session.cancel()
                 session.geometry.days = days
             }
+            .onChange(of: wideDay, initial: true) { session.geometry.wideDay = wideDay }
             .onChange(of: model.openDetail) { _, detail in
                 // Something outside the grid, such as the menu bar, can open an event that is
                 // scrolled away. A block that was clicked stays where it is.
                 if detail != nil { revealSelection(onlyIfHidden: true) }
             }
+            .onChange(of: model.editorRequest?.id) { revealEdited() }
+            .onChange(of: model.editorForm?.startDay) { revealEdited() }
             .calendarKeyboard(
                 onEscape: { session.cancel() }, onMove: { revealSelection() },
                 onArrow: { model.moveSelectionInTimeGrid($0) })
@@ -124,6 +125,17 @@
                 let piece = occurrence.wallSpan(in: context)
                     .pieces(of: occurrence.id, in: model.visibleDays).first
             else { return }
+            reveal(piece, onlyIfHidden: onlyIfHidden)
+        }
+
+        /// The editor's card is beside its event, so that has to be on screen.
+        private func revealEdited() {
+            let piece = model.editorForm?.gridSpan(in: model.clock.context)?
+                .pieces(of: "edited", in: model.visibleDays).first
+            if let piece { reveal(piece, onlyIfHidden: false) }
+        }
+
+        private func reveal(_ piece: WallSpan.Piece, onlyIfHidden: Bool) {
             let frame = session.geometry.frame(of: .init(alone: piece))
             if onlyIfHidden, visible.range.overlaps(frame.minY..<frame.maxY) { return }
             if let y = TimeGridGeometry.offset(
@@ -143,18 +155,23 @@
     /// The names of the days. A click selects a day and a double-click opens it.
     private struct DayHeaders: View {
         @Environment(AppModel.self) private var model
+        @ScaledMetric(relativeTo: .title3) private var height = Theme.Grid.headerHeight
 
         let days: Range<Day>
+        let columns: DayColumns
 
         var body: some View {
-            HStack(spacing: 0) {
+            WeekRowLayout(
+                metrics: WeekRowMetrics(header: 0, line: height), columns: columns
+            ) {
                 ForEach(days) { day in
                     DayHeader(
                         day: day, isToday: day == model.clock.today,
                         isSelected: day == model.selectedDay && model.viewMode == .week)
+                        .weekSlot(.day(days.lowerBound.distance(to: day)))
                 }
             }
-            .frame(height: Theme.Grid.headerHeight)
+            .frame(height: height)
             .accessibilityElement(children: .contain)
         }
     }
@@ -168,70 +185,63 @@
 
         var body: some View {
             let context = model.clock.context
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
-                Text(context.format(day, context.style.weekday(.abbreviated)))
-                    .font(Theme.Typeface.weekday)
-                    .foregroundStyle(.secondary)
-                Text(context.format(day, context.style.day()))
-                    .font(Theme.Typeface.gridDay)
-                    .foregroundStyle(isToday ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                    .frame(
-                        minWidth: isToday ? Theme.Grid.numberSize : nil,
-                        minHeight: Theme.Grid.numberSize)
-                    .background {
-                        if isToday { Circle().fill(.dazeAccent) }
+            let number = Text(context.format(day, context.style.day()))
+                .font(Theme.Typeface.gridDay)
+                .foregroundStyle(isToday ? .dazeAccent : .dazeInk)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                    number
+                    Group {
+                        if isToday {
+                            Text("Today").fontWeight(.bold)
+                        } else {
+                            weekday(.abbreviated)
+                        }
                     }
-            }
-            .padding(.leading, Theme.Space.m)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: Theme.Radius.block)
-                        .fill(.dayWash(.selected))
-                        .padding(Theme.Space.xxs)
+                    .font(Theme.Typeface.weekday)
                 }
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                    number
+                    weekday(.narrow).font(Theme.Typeface.weekday)
+                }
+                number
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .lineLimit(1)
+            .frame(maxHeight: .infinity)
+            .background {
+                if isSelected { Pill().fill(.dazeLane).padding(.vertical, 5) }
+            }
+            .padding(.leading, Theme.Grid.gap / 2)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .clipped()
             .contentShape(.rect)
             .onTapGesture {
                 model.click(day: day, count: 1)
                 if currentClickCount > 1 { model.setViewMode(.day) }
             }
+            .contextMenu {
+                Button("New event") { model.createEvent(on: day) }
+                Button("New all-day event") { model.createEvent(on: day, allDay: true) }
+            }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
             .accessibilityAddTraits(isSelected ? [.isHeader, .isButton, .isSelected] : [.isHeader, .isButton])
             .accessibilityAction { model.click(day: day, count: 1) }
-            .accessibilityAction(named: "New Event") { model.createEvent(on: day) }
+            .accessibilityAction(named: "New event") { model.createEvent(on: day) }
+        }
+
+        private func weekday(_ width: Date.FormatStyle.Symbol.Weekday) -> some View {
+            let context = model.clock.context
+            return Text(context.format(day, context.style.weekday(width)))
+                .foregroundStyle(.dazeMuted)
         }
 
         private var label: Text {
             let context = model.clock.context
             let date = context.format(day, context.style.weekday(.wide).month(.wide).day().year())
             return isToday ? Text("Today, \(date)") : Text(date)
-        }
-    }
-
-    /// The shading of one day, and the line in front of it. Shared with the all-day section.
-    struct GridDayBackground: View {
-        @Environment(AppModel.self) private var model
-
-        let day: Day
-        let isFirst: Bool
-
-        var body: some View {
-            let isWeek = model.viewMode == .week
-            let wash: DayWash.Kind =
-                if isWeek && day == model.clock.today {
-                    .today
-                } else if isWeek && model.clock.context.isWeekend(day) {
-                    .weekend
-                } else {
-                    .plain
-                }
-            Rectangle().fill(.dayWash(wash))
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(.gridColumn).frame(width: Theme.Space.hairline)
-                }
         }
     }
 
@@ -242,26 +252,25 @@
 
         let days: Range<Day>
         let hourHeight: CGFloat
+        let wideDay: Day?
 
         var body: some View {
-            TimeGridLayout(days: days, hourHeight: hourHeight) {
+            TimeGridLayout(days: days, hourHeight: hourHeight, wideDay: wideDay) {
                 ForEach(days) { day in
-                    TimeGridColumn(day: day, isFirst: day == days.lowerBound)
+                    TimeGridColumn(day: day, isToday: day == model.clock.today)
                         .timeGridSlot(.column(days.lowerBound.distance(to: day)))
+                }
+                if days.contains(model.clock.today) {
+                    NowLine(hourHeight: hourHeight)
+                        .timeGridSlot(.column(days.lowerBound.distance(to: model.clock.today)))
                 }
                 TimeGridBlocks(
                     blocks: GridBlock.blocks(
                         of: model.occurrences, on: days, hourHeight: hourHeight,
                         in: model.clock.context),
                     days: days, hourHeight: hourHeight)
-                if days.contains(model.clock.today) {
-                    NowLine(hourHeight: hourHeight)
-                        .timeGridSlot(.column(days.lowerBound.distance(to: model.clock.today)))
-                }
                 TimeDragPreview(days: days, hourHeight: hourHeight)
-            }
-            .background {
-                HourLines(hourHeight: hourHeight).fill(.gridRow)
+                EditedEventPreview(days: days, hourHeight: hourHeight)
             }
             .coordinateSpace(.timeGrid)
             .accessibilityElement(children: .contain)
@@ -284,7 +293,7 @@
                 TimeGridBlock(
                     block: block, height: geometry.blockHeight(of: piece),
                     isSelected: id == model.selectedOccurrenceID,
-                    isDragged: id == session.occurrence?.id,
+                    isDragged: id == session.occurrence?.id || id == model.editedOccurrenceID,
                     isDetailOpen: model.openDetail
                         == DetailPresentation(occurrenceID: id, anchor: .block(day: piece.day)))
                     .timeGridSlot(.block(block.placed))
@@ -305,18 +314,20 @@
         @Environment(GridDragSession.self) private var session
 
         let day: Day
-        let isFirst: Bool
+        let isToday: Bool
 
         var body: some View {
-            GridDayBackground(day: day, isFirst: isFirst)
+            Rectangle()
+                .fill(isToday ? .dazeToday : .dazeLane)
+                .padding(.horizontal, Theme.Grid.gap / 2)
                 .contentShape(.rect)
                 .onTapGesture(coordinateSpace: .timeGrid) { location in
                     model.click(session.geometry.point(at: location), count: currentClickCount)
                 }
                 .dragsTime(.create)
                 .contextMenu {
-                    Button("New Event") { model.createEvent(on: day) }
-                    Button("New All-Day Event") { model.createEvent(on: day, allDay: true) }
+                    Button("New event") { model.createEvent(on: day) }
+                    Button("New all-day event") { model.createEvent(on: day, allDay: true) }
                 }
                 // The day's header stands for it.
                 .accessibilityHidden(true)
@@ -324,6 +335,8 @@
     }
 
     private struct TimeGridBlock: View {
+        @Environment(AppModel.self) private var model
+
         let block: GridBlock
         let height: CGFloat
         let isSelected: Bool
@@ -333,11 +346,15 @@
         var body: some View {
             let occurrence = block.occurrence
             let piece = block.placed.piece
-            EventBlock(
-                title: occurrence.displayTitle, hex: occurrence.color,
-                treatment: occurrence.treatment, time: block.time, location: occurrence.location,
-                isSelected: isSelected && !isDragged, height: height,
-                continuesBefore: piece.continuesBefore, continuesAfter: piece.continuesAfter)
+            TimelineView(.everyMinute) { timeline in
+                EventBlock(
+                    title: occurrence.displayTitle, hex: occurrence.color,
+                    treatment: occurrence.treatment, time: block.time,
+                    location: occurrence.location, isSelected: isSelected && !isDragged,
+                    isPast: occurrence.isPast(nowMs: model.clock.now(timeline.date).ms),
+                    height: height, continuesBefore: piece.continuesBefore,
+                    continuesAfter: piece.continuesAfter)
+            }
                 .opacity(isDragged ? Theme.Event.draggedOpacity : 1)
                 .dragsTime(.move(block.span), of: occurrence, isEnabled: occurrence.canEdit)
                 .overlay(alignment: .top) {
@@ -368,6 +385,7 @@
         #Preview("Week") {
             TimeGridView()
                 .sampleModel()
+                .padding()
                 .frame(width: 900, height: 640)
         }
     #endif

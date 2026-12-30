@@ -15,7 +15,7 @@ struct SignOutSheet: View {
             VStack(alignment: .leading, spacing: Theme.Space.xl) {
                 content
                 SheetActions(
-                    confirm: "Sign Out", isWorking: isWorking, cancel: { dismiss() },
+                    confirm: "Sign out", isWorking: isWorking, cancel: { dismiss() },
                     action: signOut)
             }
             .padding(Theme.Space.xxl)
@@ -23,12 +23,12 @@ struct SignOutSheet: View {
             .interactiveDismissDisabled(isWorking)
         #else
             PhoneSheet(
-                "Sign Out", confirm: "Sign Out", isWorking: isWorking, cancel: { dismiss() },
+                "Sign out", confirm: "Sign out", isWorking: isWorking, cancel: { dismiss() },
                 action: signOut
             ) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Theme.Space.xl) { content }
-                        .padding(Theme.Space.xl)
+                        .padding(.horizontal, Theme.Phone.margin)
                 }
             }
         #endif
@@ -43,8 +43,8 @@ struct SignOutSheet: View {
     #endif
 
     @ViewBuilder private var content: some View {
-        Text("Sign Out of \(account.displayName)")
-            .font(Theme.Typeface.detailTitle)
+        Text("Sign out of \(account.displayName)")
+            .font(Theme.Typeface.page)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
         VStack(spacing: Theme.Space.m) {
@@ -94,9 +94,9 @@ private struct Choice: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-            Text(title).fontWeight(.medium)
+            Text(title).font(Theme.Typeface.strong)
             Text(detail)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.dazeMuted)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -126,7 +126,7 @@ struct NewGoogleCalendarSheet: View {
             sheet
         #else
             PhoneSheet(
-                "New Google Calendar", confirm: "Create", isWorking: isWorking,
+                "New Google calendar", confirm: "Create", isWorking: isWorking,
                 canConfirm: !trimmedName.isEmpty, cancel: { dismiss() }, action: create
             ) {
                 Form {
@@ -135,6 +135,7 @@ struct NewGoogleCalendarSheet: View {
                     ColorField(hex: color) { color = $0 }
                     if let failure { SettingsWarning(message: Text(failure)) }
                 }
+                .formStyle(.daze)
                 .onAppear { isNaming = true }
             }
         #endif
@@ -143,21 +144,14 @@ struct NewGoogleCalendarSheet: View {
     #if os(macOS)
         private var sheet: some View {
             VStack(alignment: .leading, spacing: Theme.Space.xl) {
-                Text("New Google Calendar")
-                    .font(Theme.Typeface.detailTitle)
+                Text("New Google calendar")
+                    .font(Theme.Typeface.page)
                     .accessibilityAddTraits(.isHeader)
-                Grid(alignment: .leadingFirstTextBaseline, verticalSpacing: Theme.Space.l) {
-                    GridRow {
-                        Text("Name")
-                        TextField("Name", text: $name, prompt: Text("Work, Home, Travel…"))
-                            .labelsHidden()
-                            .focused($isNaming)
-                    }
-                    GridRow {
-                        Text("Color")
-                        CalendarColorPicker(hex: color) { color = $0 }
-                    }
-                }
+                TextField("Name", text: $name, prompt: Text("Name"))
+                    .labelsHidden()
+                    .focused($isNaming)
+                    .fieldSurface("Name")
+                CalendarColorPicker(hex: color) { color = $0 }
                 if let failure { SettingsWarning(message: Text(failure)) }
                 SheetActions(
                     confirm: "Create", isWorking: isWorking, canConfirm: !trimmedName.isEmpty,

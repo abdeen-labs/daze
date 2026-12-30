@@ -5,6 +5,8 @@ import Foundation
 nonisolated struct EventTimeWording: Equatable, Sendable {
     /// "Wednesday, January 13", or both ends of an event over several days.
     let date: String
+    /// The date said the short way, when it is today or a day next to it: "Today".
+    let nearDate: String?
     /// "10:00 – 11:30 AM" or "All day". Nil when `date` says it all.
     let time: String?
     /// The same time on the event's own clock, when that differs from the device's.
@@ -16,6 +18,13 @@ nonisolated struct EventTimeWording: Equatable, Sendable {
             $0.components.year == today.components.year
         }
         let isOneDay = days.lowerBound == days.upperBound
+        nearDate =
+            switch isOneDay ? today.distance(to: days.lowerBound) : nil {
+            case 0: String(localized: "Today")
+            case 1: String(localized: "Tomorrow")
+            case -1: String(localized: "Yesterday")
+            default: nil
+            }
 
         if occurrence.allDay != nil {
             var style = isOneDay
@@ -47,6 +56,12 @@ nonisolated struct EventTimeWording: Equatable, Sendable {
             time = nil
         }
         elsewhere = Self.elsewhere(eventTime, from: start, to: end, in: context)
+    }
+
+    /// "Today, 16:00 – 17:00", all in one.
+    var oneLine: String {
+        guard let time else { return date }
+        return String(localized: "\(nearDate ?? date), \(time)", comment: "An event's date, then its time.")
     }
 
     private static func times(from start: Date, to end: Date, in context: DateContext) -> String {

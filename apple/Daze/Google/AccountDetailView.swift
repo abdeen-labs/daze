@@ -39,9 +39,8 @@ struct AccountDetailView: View {
                         calendar: $0, commands: commands, share: { sheet = .sharing($0) })
                 }
                 if account.canManageCalendars, !account.needsSignIn {
-                    Button("New Calendar…", systemImage: "plus") { sheet = .newCalendar }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.dazeAccentInk)
+                    Button("New calendar", icon: .plus) { sheet = .newCalendar }
+                        .buttonStyle(.dazeSmall)
                 }
             }
             if !hidden.isEmpty {
@@ -54,28 +53,29 @@ struct AccountDetailView: View {
                     Text("Hidden on Google")
                 } footer: {
                     Text("Hidden calendars don’t sync. Enable one to restore it in Daze and Google.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             Section {
-                Button("Sign Out…", role: .destructive) { sheet = .signOut }
-                    .formButtonStyle()
+                Button("Sign out", role: .destructive) { sheet = .signOut }
+                    .buttonStyle(.dazeSecondary)
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.daze)
         .sheet(item: $sheet) { sheet in
-            switch sheet {
-            case .signOut: SignOutSheet(account: account, commands: commands)
-            case .newCalendar:
-                NewGoogleCalendarSheet(
-                    accountID: account.id, usedColors: model.calendars.map(\.color),
-                    commands: commands)
-            case .sharing(let calendar):
-                SharingSheet(
-                    calendar: calendar, account: google.account(id: account.id),
-                    google: google, engine: model.engine)
+            Group {
+                switch sheet {
+                case .signOut: SignOutSheet(account: account, commands: commands)
+                case .newCalendar:
+                    NewGoogleCalendarSheet(
+                        accountID: account.id, usedColors: model.calendars.map(\.color),
+                        commands: commands)
+                case .sharing(let calendar):
+                    SharingSheet(
+                        calendar: calendar, account: google.account(id: account.id),
+                        google: google, engine: model.engine)
+                }
             }
+            .dazeSheet()
         }
     }
 }
@@ -91,33 +91,29 @@ private struct AccountStateSection: View {
             TextWithActions {
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     Text(account.displayName)
-                        .font(Theme.Typeface.detailTitle)
+                        .font(Theme.Typeface.page)
                         .textSelection(.enabled)
                         .accessibilityAddTraits(.isHeader)
                     HStack(spacing: Theme.Space.s) {
                         if state == .syncing {
                             ProgressView().controlSize(.mini).accessibilityHidden(true)
                         } else {
-                            Image(
-                                systemName: state.needsAttention
-                                    ? "exclamationmark.circle" : "checkmark.circle"
-                            )
-                            .foregroundStyle(state.needsAttention ? Color.dazeAccentInk : .secondary)
-                            .accessibilityHidden(true)
+                            Icon(state.needsAttention ? .alert : .done, size: 16)
+                                .foregroundStyle(state.needsAttention ? .dazeDanger : .dazeMuted)
                         }
                         state.wording
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.dazeMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             } actions: {
                 if state == .needsSignIn {
-                    Button("Sign In Again…") { google.startSignIn(accountID: account.id) }
-                        .mainButtonStyle()
+                    Button("Sign in again") { google.startSignIn(accountID: account.id) }
+                        .buttonStyle(.dazePrimary)
                         .disabled(!google.isConfigured || google.signIn.isUnderWay)
                 } else {
-                    Button("Sync Now") { Task { await google.sync(accountID: account.id) } }
-                        .formButtonStyle()
+                    Button("Sync now") { Task { await google.sync(accountID: account.id) } }
+                        .buttonStyle(.dazeSecondary)
                         .disabled(state == .syncing)
                 }
             }
@@ -133,7 +129,7 @@ private struct AccountStateSection: View {
                             ? "1 pending change"
                             : "\(count) pending changes")
                 )
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.dazeMuted)
             }
         }
     }
@@ -149,25 +145,20 @@ private struct ProblemsLink: View {
             Button {
                 model.settingsDestination = .problems
             } label: {
-                HStack {
+                LinkLine {
                     Text("Sync issues")
                     CountPill(count: count)
-                    Spacer()
-                    Image(systemName: "chevron.forward")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
                 }
-                .contentShape(.rect)
             }
             .buttonStyle(.plain)
         #else
             NavigationLink(value: SettingsDestination.problems) {
-                HStack {
+                LinkLine {
                     Text("Sync issues")
-                    Spacer()
                     CountPill(count: count)
                 }
             }
+            .buttonStyle(.plain)
         #endif
     }
 }
@@ -179,21 +170,21 @@ private struct WithheldPermissionsSection: View {
 
     var body: some View {
         if !account.canManageCalendars || !account.canShare {
-            Section("Missing Permissions") {
+            Section("Missing permissions") {
                 if !account.canManageCalendars {
                     Label(
                         "Create, rename, and delete calendars",
-                        systemImage: "calendar.badge.exclamationmark")
+                        icon: .alert)
                 }
                 if !account.canShare {
-                    Label("Manage calendar sharing", systemImage: "person.2.slash")
+                    Label("Manage calendar sharing", icon: .people)
                 }
                 TextWithActions {
                     Text("Sign in again to grant these permissions.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.dazeMuted)
                 } actions: {
-                    Button("Allow in Browser…") { google.startSignIn(accountID: account.id) }
-                        .formButtonStyle()
+                    Button("Allow in browser") { google.startSignIn(accountID: account.id) }
+                        .buttonStyle(.dazeSecondary)
                         .disabled(!google.isConfigured || google.signIn.isUnderWay)
                 }
             }
@@ -231,62 +222,67 @@ private struct WithheldPermissionsSection: View {
             let status = app.google.status(ofCalendar: calendar.id)
             let rights = app.google.rights(to: calendar)
             HStack(spacing: Theme.Space.m) {
-                Toggle(
-                    isOn: Binding(
-                        get: { shown.visible },
-                        set: { visible in Task { await model.setVisible(visible) } })
-                ) {
-                    CalendarRowLabel(name: shown.name, status: status)
-                }
-                .toggleStyle(CalendarSwatchToggleStyle(hex: shown.color))
-                .help(shown.visible ? "Hide this calendar" : "Show this calendar")
+                CalendarDot(hex: shown.color, isHollow: !shown.visible)
+                CalendarRowLabel(name: shown.name, status: status)
                 Spacer(minLength: 0)
-                Menu {
-                    if rights.canRename { Button("Rename…") { isRenaming = true } }
-                    if rights.canRecolor { Button("Change Color…") { isColoring = true } }
+                ActionMenu(style: .dazeSmallIcon) {
+                    Label("Options for \(shown.name)", icon: .more)
+                } rows: {
+                    if rights.canRename { CommandButton("Rename") { isRenaming = true } }
+                    if rights.canRecolor { CommandButton("Change color") { isColoring = true } }
                     if rights.sharing != .unavailable {
-                        Button("Sharing…") { share(shown) }
+                        CommandButton("Sharing") { share(shown) }
                     }
-                    Button("Alerts…") { app.settingsDestination = .calendars(id: calendar.id) }
+                    CommandButton("Alerts") { app.settingsDestination = .calendars(id: calendar.id) }
                     if let removal = rights.removal {
-                        Divider()
-                        Button(
-                            removal == .delete ? "Delete…" : "Unsubscribe…", role: .destructive
-                        ) { asksToRemove = true }
+                        MenuLine()
+                        CommandButton(removal == .delete ? "Delete" : "Unsubscribe", role: .destructive) {
+                            asksToRemove = true
+                        }
                     }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .accessibilityLabel("Options for \(shown.name)")
                 }
-                .menuStyle(.button)
-                .iconButtonStyle()
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .popover(isPresented: $isColoring) {
+                .floating(isPresented: $isColoring, edge: .trailing) {
                     CalendarColorPicker(hex: shown.color) { hex in
                         Task { await model.setColor(hex) }
                     }
                     .padding(Theme.Space.l)
+                    .background(.dazeCard)
                 }
+                Toggle(
+                    "Show \(shown.name)",
+                    isOn: Binding(
+                        get: { shown.visible },
+                        set: { visible in Task { await model.setVisible(visible) } })
+                )
+                .toggleStyle(.dazeBareSwitch)
+                .help(shown.visible ? "Hide this calendar" : "Show this calendar")
             }
             .onChange(of: calendar) { model.receive(calendar) }
-            .alert("Rename Calendar", isPresented: $isRenaming) {
-                TextField("Name", text: $model.nameDraft)
-                Button("Rename") { Task { await model.commitName() } }
-                Button("Cancel", role: .cancel) { model.nameDraft = shown.name }
-            } message: {
-                if status?.role != .owner {
-                    Text("Only changes the name for your account.")
-                }
-            }
-            .confirmationDialog(
-                DeleteWording.title(for: shown, removal: rights.removal), isPresented: $asksToRemove
+            .renameCard(
+                "Rename calendar", isPresented: $isRenaming, name: $model.nameDraft,
+                note: status?.role == .owner
+                    ? nil : Text("Only changes the name for your account."),
+                cancel: { model.nameDraft = shown.name }
             ) {
-                Button(DeleteWording.button(removal: rights.removal), role: .destructive) {
+                Task { await model.commitName() }
+            }
+            .question(
+                { (_: CalendarView) in
+                    Text(DeleteWording.title(for: shown, removal: rights.removal))
+                },
+                presenting: Binding(
+                    get: { asksToRemove ? shown : nil }, set: { asksToRemove = $0 != nil })
+            ) { _ in
+                CommandButton(DeleteWording.button(removal: rights.removal), role: .destructive) {
                     let id = calendar.id
-                    Task { await commands.perform(.deleteCalendar) { try $0.deleteCalendar(calendarId: id) } }
+                    Task {
+                        await commands.perform(.deleteCalendar) {
+                            try $0.deleteCalendar(calendarId: id)
+                        }
+                    }
                 }
-            } message: {
+                CommandButton("Cancel", role: .cancel) {}
+            } message: { _ in
                 Text(DeleteWording.message(for: shown, removal: rights.removal))
             }
         }
@@ -304,12 +300,13 @@ private struct WithheldPermissionsSection: View {
 
         var body: some View {
             NavigationLink(value: SettingsDestination.calendars(id: calendar.id)) {
-                HStack(spacing: Theme.Space.m) {
-                    CalendarMark(hex: calendar.color)
+                LinkLine {
+                    CalendarDot(hex: calendar.color, isHollow: !calendar.visible)
                     CalendarRowLabel(
                         name: calendar.name, status: app.google.status(ofCalendar: calendar.id))
                 }
             }
+            .buttonStyle(.plain)
         }
     }
 #endif
@@ -323,10 +320,10 @@ private struct CalendarRowLabel: View {
             Text(name).shortenedOnMac()
             if let error = status?.lastError, status?.isHidden == false {
                 Text(GoogleSentence.shown(error))
-                    .font(.caption)
-                    .foregroundStyle(.dazeAccentInk)
+                    .font(Theme.Typeface.note)
+                    .foregroundStyle(.dazeDanger)
             } else if let role = status?.role.ownLabel {
-                Text(role).font(.caption).foregroundStyle(.secondary)
+                Text(role).font(Theme.Typeface.note).foregroundStyle(.dazeMuted)
             }
         }
     }
@@ -350,7 +347,7 @@ struct GoogleCalendarSection: View {
                         Button(account.displayName) {
                             model.settingsDestination = .accounts(id: account.id)
                         }
-                        .buttonStyle(.link)
+                        .buttonStyle(.dazeQuiet)
                     #else
                         Text(account.displayName)
                     #endif
@@ -370,13 +367,15 @@ struct GoogleCalendarSection: View {
                 SettingsWarning(message: Text(GoogleSentence.shown(error)))
             }
             if google.rights(to: calendar).sharing != .unavailable {
-                Button("Sharing…") { isSharing = true }
-                    .formButtonStyle()
+                Button("Sharing") { isSharing = true }
+                    .buttonStyle(.dazeSecondary)
                     // Not on the section, which would present it once for each of its rows.
                     .sheet(isPresented: $isSharing) {
                         SharingSheet(
                             calendar: calendar, account: account, google: google,
-                            engine: model.engine)
+                            engine: model.engine
+                        )
+                        .dazeSheet()
                     }
             }
         }

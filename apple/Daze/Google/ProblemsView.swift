@@ -12,9 +12,11 @@ struct ProblemsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 if problems.isEmpty {
-                    NothingToSettle()
+                    EmptyPage("No sync issues", icon: .done).frame(minHeight: 360)
                 } else {
-                    ProblemsHeader()
+                    Text("Resolve conflicts below to finish syncing.")
+                        .foregroundStyle(.dazeMuted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(problems, id: \.id) { problem in
                     ProblemCard(
@@ -27,30 +29,11 @@ struct ProblemsView: View {
                     .transition(.opacity)
                 }
             }
-            .padding(Theme.Space.xl)
+            .padding(.horizontal, DazeFormStyle.margin)
+            .padding(.bottom, Theme.Space.xxl)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .animation(.easeOut(duration: 0.2), value: problems.map(\.id))
         }
-    }
-}
-
-private struct ProblemsHeader: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            Text("Sync Issues")
-                .font(Theme.Typeface.detailTitle)
-                .accessibilityAddTraits(.isHeader)
-            Text("Resolve conflicts below to finish syncing.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-private struct NothingToSettle: View {
-    var body: some View {
-        ContentUnavailableView("No Sync Issues", systemImage: "checkmark.circle")
-            .frame(maxWidth: .infinity, minHeight: 360)
     }
 }
 
@@ -63,7 +46,6 @@ struct ProblemCard: View {
     let settle: (@escaping ProblemDecision) -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.block)
         VStack(alignment: .leading, spacing: Theme.Space.l) {
             ProblemTitle(
                 title: problem.title, calendar: calendar?.name, color: calendar?.color,
@@ -79,35 +61,28 @@ struct ProblemCard: View {
                     settle: settle)
             }
         }
-        .padding(Theme.Space.xl)
+        .padding(.vertical, Theme.Space.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background.secondary, in: shape)
-        .overlay { shape.strokeBorder(.gridRow) }
+        .overlay(alignment: .top) { Rectangle().fill(.dazeLine).frame(height: 1) }
         .accessibilityElement(children: .contain)
     }
 }
 
 private struct ProblemTitle: View {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
     let title: String
     let calendar: String?
     let color: String?
     let isEvent: Bool
 
     var body: some View {
-        HStack(spacing: Theme.Space.m) {
-            EventBar(
-                color: color.map { EventPalette(hex: $0, scheme, contrast).mark.color }
-                    ?? .secondary,
-                width: Theme.Detail.titleBar)
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
+            if let color { CalendarDot(hex: color) }
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                 Text(title.isEmpty ? String(localized: "Untitled") : title)
-                    .font(.headline)
+                    .font(Theme.Typeface.section)
                     .accessibilityAddTraits(.isHeader)
                 if isEvent, let calendar {
-                    Text(calendar).font(Theme.Typeface.note).foregroundStyle(.secondary)
+                    Text(calendar).font(Theme.Typeface.note).foregroundStyle(.dazeMuted)
                 }
             }
         }
@@ -132,7 +107,6 @@ private struct ProblemActions<Leading: View, Trailing: View>: View {
                 leading
                 trailing
             }
-            .buttonStyle(.bordered)
         #endif
     }
 }
@@ -171,16 +145,16 @@ private struct ConflictBody: View {
         ProblemActions {
             if fields.count > 1 {
                 Button("All from Daze") { choices.chooseAll(mine: true) }
-                    .formButtonStyle()
+                    .buttonStyle(.dazeSecondary)
                 Button("All from Google") { choices.chooseAll(mine: false) }
-                    .formButtonStyle()
+                    .buttonStyle(.dazeSecondary)
             }
         } trailing: {
-            Button("Save Choices") {
+            Button("Save choices") {
                 guard let decision = choices.decision else { return }
                 settle { [id] in try $0.resolveConflict(id: id, choices: decision) }
             }
-            .mainButtonStyle()
+            .buttonStyle(.dazePrimary)
             .disabled(choices.decision == nil)
         }
         // Reset selections if the conflict fields update while on screen.
@@ -199,7 +173,7 @@ private struct ConflictField: View {
     var body: some View {
         let sides = wording.sides(of: field)
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            Text(ProblemWording.label(field.field)).font(.subheadline.weight(.medium))
+            Text(ProblemWording.label(field.field)).font(Theme.Typeface.strong)
             // Display side by side unless accessibility text sizes require stacking.
             let sideBySide =
                 typeSize.isAccessibilitySize
@@ -231,9 +205,9 @@ private struct ConflictSideView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
             if let origin {
-                Text(origin).font(.caption).foregroundStyle(.secondary)
+                Text(origin).font(Theme.Typeface.note).foregroundStyle(.dazeMuted)
             }
-            if let color = side.color { CalendarMark(hex: color) }
+            if let color = side.color { CalendarDot(hex: color, size: 14) }
             ForEach(Array(side.lines.enumerated()), id: \.offset) { _, line in
                 Text(line.text)
                     .fontWeight(line.isOnlyHere ? .semibold : nil)
@@ -259,7 +233,7 @@ private struct DeletedBody: View {
             Grid(alignment: .topLeading, horizontalSpacing: Theme.Space.l, verticalSpacing: Theme.Space.s) {
                 ForEach(fields, id: \.field) { field in
                     GridRow {
-                        Text(ProblemWording.label(field.field)).foregroundStyle(.secondary)
+                        Text(ProblemWording.label(field.field)).foregroundStyle(.dazeMuted)
                         ConflictSideView(origin: nil, side: wording.mine(of: field))
                     }
                 }
@@ -267,15 +241,15 @@ private struct DeletedBody: View {
         }
         ProblemActions {
         } trailing: {
-            Button("Keep Deleted") {
+            Button("Keep deleted") {
                 settle { [id] in try $0.resolveDeletedEvent(id: id, restore: false) }
             }
-            .formButtonStyle()
+            .buttonStyle(.dazeSecondary)
             .help("Keep the event deleted")
-            Button("Restore Event") {
+            Button("Restore event") {
                 settle { [id] in try $0.resolveDeletedEvent(id: id, restore: true) }
             }
-            .formButtonStyle()
+            .buttonStyle(.dazeSecondary)
             .help("Recreate the event using your version")
         }
     }
@@ -294,15 +268,16 @@ private struct RefusedBody: View {
             .fixedSize(horizontal: false, vertical: true)
         ProblemActions {
         } trailing: {
-            Button("Discard…", role: .destructive) { asksToDiscard = true }
-                .formButtonStyle()
-            Button("Try Again") { settle { [id] in try $0.retryChange(id: id) } }
-                .formButtonStyle()
+            Button("Discard", role: .destructive) { asksToDiscard = true }
+                .buttonStyle(.dazeSecondary)
+            Button("Try again") { settle { [id] in try $0.retryChange(id: id) } }
+                .buttonStyle(.dazeSecondary)
         }
-        .confirmationDialog("Discard Change?", isPresented: $asksToDiscard) {
-            Button("Discard", role: .destructive) {
+        .question("Discard change?", isPresented: $asksToDiscard) {
+            CommandButton("Discard", role: .destructive) {
                 settle { [id] in try $0.discardChange(id: id) }
             }
+            CommandButton("Cancel", role: .cancel) {}
         } message: {
             Text(
                 isEvent

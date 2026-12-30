@@ -1,112 +1,71 @@
 import SwiftUI
 
-/// Horizontal control group on macOS; wraps across lines on iOS (especially at large text sizes).
-struct ControlRow<Content: View>: View {
-    var spacing: CGFloat = Theme.Space.s
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        #if os(macOS)
-            HStack(spacing: spacing) { content }
-        #else
-            WrappingLine(spacing: spacing) { content }
-        #endif
-    }
-}
-
-/// Form picker that falls back to a wrapping multiline menu at iOS accessibility text sizes.
+/// A line of a form that opens a menu, with its label in front.
 struct FormPicker<Value: Hashable, Choices: View>: View {
-    #if os(iOS)
-        @Environment(\.dynamicTypeSize) private var typeSize
-    #endif
-
     let label: LocalizedStringKey
-    /// Optional secondary note shown below the label.
+    /// Shown below the label.
     let note: Text?
     @Binding var selection: Value
-    /// Text for the currently selected value.
+    /// The current choice in words.
     let current: Text
-    /// Optional swatch color for the selected value when rendering a custom menu label.
-    let swatch: Color?
+    /// The current choice's calendar color, if it has one.
+    let hex: String?
     @ViewBuilder let choices: Choices
 
     init(
         _ label: LocalizedStringKey, note: Text? = nil, selection: Binding<Value>, current: Text,
-        swatch: Color? = nil, @ViewBuilder choices: () -> Choices
+        hex: String? = nil, @ViewBuilder choices: () -> Choices
     ) {
         self.label = label
         self.note = note
         _selection = selection
         self.current = current
-        self.swatch = swatch
+        self.hex = hex
         self.choices = choices()
     }
 
     var body: some View {
-        #if os(iOS)
-            if typeSize.isAccessibilitySize {
-                Menu {
-                    Picker(label, selection: $selection) { choices }
-                        .pickerStyle(.inline)
-                        .labelsHidden()
-                } label: {
-                    LabeledContent {
-                        ChoiceWords(current: current, swatch: swatch).foregroundStyle(.tint)
-                    } label: {
-                        words
-                            .multilineTextAlignment(.leading)
-                            .foregroundStyle(Color.primary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // Extend the tap target into the form row's padding.
-                    .padding(Theme.Space.xl)
-                    .contentShape(.rect)
-                }
-                .padding(-Theme.Space.xl)
-            } else {
-                picker
-            }
-        #else
-            picker
-        #endif
-    }
-
-    private var picker: some View {
-        Picker(selection: $selection) { choices } label: { words }
-    }
-
-    @ViewBuilder private var words: some View {
-        Text(label)
-        if let note { note }
+        LabeledContent {
+            ChoiceMenu(label, selection: $selection, current: current, hex: hex) { choices }
+        } label: {
+            // The menu says it to VoiceOver.
+            Text(label).accessibilityHidden(true)
+            if let note { FormNote(note) }
+        }
     }
 }
 
-/// Inline picker used inside a `ControlRow`; uses a wrapping `ChoiceMenu` on iOS.
-struct PhrasePicker<Value: Hashable, Choices: View>: View {
-    let label: LocalizedStringKey
-    @Binding var selection: Value
-    /// Text for the currently selected value.
-    let current: Text
-    @ViewBuilder let choices: Choices
+/// Words below the label they explain.
+struct FormNote: View {
+    let text: Text
 
-    init(
-        _ label: LocalizedStringKey, selection: Binding<Value>, current: Text,
-        @ViewBuilder choices: () -> Choices
-    ) {
-        self.label = label
-        _selection = selection
-        self.current = current
-        self.choices = choices()
+    init(_ text: Text) { self.text = text }
+
+    init(_ key: LocalizedStringKey) { text = Text(key) }
+
+    var body: some View {
+        text
+            .font(Theme.Typeface.note)
+            .foregroundStyle(.dazeMuted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A control's label with a note under it.
+struct LabelWithNote: View {
+    let title: LocalizedStringKey
+    let note: LocalizedStringKey
+
+    init(_ title: LocalizedStringKey, note: LocalizedStringKey) {
+        self.title = title
+        self.note = note
     }
 
     var body: some View {
-        #if os(macOS)
-            Picker(label, selection: $selection) { choices }
-                .labelsHidden()
-                .fixedSize()
-        #else
-            ChoiceMenu(label, selection: $selection, current: current) { choices }
-        #endif
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            FormNote(note)
+        }
     }
 }
 
@@ -229,57 +188,15 @@ struct TextWithActions<Content: View, Actions: View>: View {
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 content.frame(maxWidth: .infinity, alignment: .leading)
                 WrappingLine(spacing: Theme.Space.m) { actions }
-                    .buttonStyle(.bordered)
             }
         #endif
     }
 }
 
 extension View {
-    /// Expands to fill remaining width on its line inside a `ControlRow` on iOS.
-    func fillsControlRow() -> some View {
+    /// Expands to fill remaining width on its line in a `WrappingLine`.
+    func fillsLine() -> some View {
         layoutValue(key: WrappingLine.FillsLine.self, value: true)
-    }
-
-    // Custom macOS controls are pointer-sized; on iOS use touch-sized system styles.
-
-    /// Secondary button style for forms and sheets.
-    @ViewBuilder func formButtonStyle(small: Bool = false) -> some View {
-        #if os(macOS)
-            buttonStyle(DazeButtonStyle(kind: .secondary, size: small ? .small : .regular))
-        #else
-            self
-        #endif
-    }
-
-    /// Primary action button style.
-    @ViewBuilder func mainButtonStyle() -> some View {
-        #if os(macOS)
-            buttonStyle(.dazePrimary)
-        #else
-            buttonStyle(.borderedProminent).tint(.dazeAccent)
-        #endif
-    }
-
-    /// Isolates button tap targets inside list rows on iOS.
-    @ViewBuilder func rowButtons() -> some View {
-        #if os(macOS)
-            self
-        #else
-            buttonStyle(.bordered)
-        #endif
-    }
-
-    /// Styled text field for non-form sheets.
-    @ViewBuilder func sheetField(_ label: LocalizedStringKey) -> some View {
-        #if os(macOS)
-            fieldSurface(label)
-        #else
-            textFieldStyle(.plain)
-                .padding(Theme.Space.l)
-                .background(.fill.tertiary, in: .rect(cornerRadius: Theme.Radius.control))
-                .accessibilityLabel(label)
-        #endif
     }
 
     /// Disables autocorrection and uses uppercase ASCII input on iOS for pairing/recovery codes.
@@ -293,106 +210,12 @@ extension View {
         #endif
     }
 
-    /// Icon-only button style.
-    @ViewBuilder func iconButtonStyle() -> some View {
-        #if os(macOS)
-            buttonStyle(DazeButtonStyle(kind: .quiet, size: .small, isIcon: true))
-        #else
-            labelStyle(.iconOnly).buttonStyle(.borderless)
-        #endif
-    }
-
-    /// Style for menus that add items.
-    @ViewBuilder func addMenuStyle() -> some View {
-        #if os(macOS)
-            menuStyle(.button)
-                .menuIndicator(.hidden)
-                .buttonStyle(DazeButtonStyle(kind: .secondary, opensChoices: true))
-        #else
-            self
-        #endif
-    }
-
-    /// Quiet button aligned under an editor menu.
-    @ViewBuilder func editorButtonStyle() -> some View {
-        #if os(macOS)
-            buttonStyle(.dazeQuiet).padding(.leading, -Theme.Space.l)
-        #else
-            buttonStyle(.borderless)
-        #endif
-    }
-
-    /// Outdents a macOS menu so its label aligns with surrounding text.
-    @ViewBuilder func menuOutdent() -> some View {
-        #if os(macOS)
-            padding(.leading, -Theme.Space.m)
-        #else
-            self
-        #endif
-    }
-
-    /// Switch style for an `EditorRow`, which renders its own label.
-    @ViewBuilder func editorSwitchStyle() -> some View {
-        #if os(macOS)
-            toggleStyle(.dazeSwitch)
-        #else
-            toggleStyle(.switch).labelsHidden()
-        #endif
-    }
-
-    /// Presents a menu item with an icon as a single text element to VoiceOver on iOS.
-    @ViewBuilder func readsAsMenuChoice(_ name: String) -> some View {
-        #if os(macOS)
-            self
-        #else
-            accessibilityElement(children: .ignore)
-                .accessibilityLabel(name)
-                .accessibilityRemoveTraits(.isImage)
-        #endif
-    }
-
-    /// Uses intrinsic width on macOS while allowing wrapping on iOS.
-    @ViewBuilder func menuWidth() -> some View {
-        #if os(macOS)
-            fixedSize()
-        #else
-            self
-        #endif
-    }
-
-    /// Optionally fixes horizontal size on macOS while always allowing wrapping on iOS.
-    @ViewBuilder func fitsOneLineOnMac(_ fits: Bool) -> some View {
-        #if os(macOS)
-            fixedSize(horizontal: fits, vertical: true)
-        #else
-            fixedSize(horizontal: false, vertical: true)
-        #endif
-    }
-
     /// Truncates to one line on macOS (where tooltips show full text) and wraps on iOS.
     @ViewBuilder func shortenedOnMac(_ mode: Text.TruncationMode = .tail) -> some View {
         #if os(macOS)
             lineLimit(1).truncationMode(mode)
         #else
             self
-        #endif
-    }
-
-    /// Link-styled button.
-    @ViewBuilder func linkButtonStyle() -> some View {
-        #if os(macOS)
-            buttonStyle(.link)
-        #else
-            buttonStyle(.borderless)
-        #endif
-    }
-
-    /// Checkbox on macOS, switch on iOS.
-    @ViewBuilder func checkboxStyle() -> some View {
-        #if os(macOS)
-            toggleStyle(.checkbox)
-        #else
-            toggleStyle(.switch)
         #endif
     }
 
@@ -424,7 +247,7 @@ extension View {
     }
 }
 
-/// Form text field that pairs with `LabeledContent` on iOS.
+/// A line of a form with a text field after its label.
 struct LabeledTextField: View {
     private let label: LocalizedStringKey
     @Binding private var text: String
@@ -437,34 +260,14 @@ struct LabeledTextField: View {
     }
 
     var body: some View {
-        #if os(macOS)
+        LabeledContent {
             TextField(label, text: $text, prompt: prompt)
-        #else
-            LabeledContent(label) {
-                TextField(label, text: $text, prompt: prompt)
-                    .multilineTextAlignment(.trailing)
-            }
-        #endif
-    }
-}
-
-/// Layout and VoiceOver helpers for icons inside menu items.
-enum MenuPicture {
-    /// Horizontal padding around custom menu item images on iOS to separate them from adjacent text.
-    static var sideSpace: CGFloat {
-        #if os(macOS)
-            0
-        #else
-            Theme.Space.s
-        #endif
-    }
-
-    /// Explicit accessibility label for custom menu images on iOS so VoiceOver does not hide the choice.
-    static func label(_ name: String) -> Text? {
-        #if os(macOS)
-            nil
-        #else
-            Text(name)
-        #endif
+                .labelsHidden()
+                .fieldSurface(label)
+                .foregroundStyle(.dazeInk)
+                .frame(minWidth: 150, maxWidth: 280)
+        } label: {
+            Text(label).accessibilityHidden(true)
+        }
     }
 }

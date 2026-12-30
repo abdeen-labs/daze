@@ -200,6 +200,29 @@ impl DazeEngine {
             .collect())
     }
 
+    /// Finds events in visible calendars from a year before `now_ms` to two years after it.
+    /// Every word of `query` must appear in the title, location, notes, or a guest's name or
+    /// email, ignoring case and accents. An empty query finds nothing.
+    ///
+    /// Returns one occurrence per event: for a repeating event, the next one that matches, or
+    /// the latest if none is left. Upcoming and current events come first, soonest first, then
+    /// past ones, latest first. Capped at `limit`.
+    pub fn search_events(
+        &self,
+        query: String,
+        now_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<OccurrenceView>, DazeError> {
+        let items = self
+            .engine
+            .search_events(&query, clamped(now_ms), limit as usize);
+        Ok(items
+            .map_err(bad_input)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
     pub fn event_detail(&self, event_id: String, key: String) -> Result<EventDetail, DazeError> {
         let detail = self
             .engine

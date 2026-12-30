@@ -18,7 +18,9 @@
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 switch reader.mode {
                 case .ready:
-                    if reader.canScan { scanButton.mainButtonStyle() }
+                    if reader.canScan {
+                        scanButton.buttonStyle(DazeButtonStyle(kind: .primary, fillsWidth: true))
+                    }
                     typeButton
                 case .scanning:
                     QRScanner(isActive: scenePhase == .active) { code in
@@ -28,24 +30,20 @@
                     }
                     .frame(maxWidth: .infinity)
                     .aspectRatio(1, contentMode: .fit)
-                    .clipShape(.rect(cornerRadius: Theme.Radius.control))
+                    .clipShape(.rect(cornerRadius: Theme.Radius.card))
                     .accessibilityLabel("QR code scanner")
                     failure
                     typeButton
                 case .typing:
                     typing
                     failure
-                    Button {
-                        Task { await reader.read(reader.typed, accept) }
-                    } label: {
-                        Text("Use Code").frame(maxWidth: .infinity)
-                    }
-                    .mainButtonStyle()
+                    Button("Use code") { Task { await reader.read(reader.typed, accept) } }
+                        .buttonStyle(DazeButtonStyle(kind: .primary, fillsWidth: true))
                     .disabled(reader.isReading || reader.typed.allSatisfy(\.isWhitespace))
                     if reader.canScan { scanButton }
                 }
             }
-            .controlSize(.large)
+            .buttonStyle(.dazeWide)
             .disabled(!canRead)
         }
 
@@ -54,17 +52,11 @@
         }
 
         private var scanButton: some View {
-            Button {
-                Task { await reader.scan() }
-            } label: {
-                Label("Scan Code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
-            }
+            Button("Scan code", icon: .scan) { Task { await reader.scan() } }
         }
 
         private var typeButton: some View {
-            Button { reader.type() } label: {
-                Text("Enter Code Manually").frame(maxWidth: .infinity)
-            }
+            Button("Enter code manually") { reader.type() }
         }
 
         @ViewBuilder private var typing: some View {
@@ -75,7 +67,7 @@
                         "Camera access is turned off. Allow camera access in Settings, or enter the code below."
                     )
                     .fixedSize(horizontal: false, vertical: true)
-                    Button("Open Settings") {
+                    Button("Open settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             openURL(url)
                         }
@@ -90,13 +82,13 @@
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text("Code")
                 TextField("", text: $reader.typed, axis: .vertical)
-                    .font(.body.monospaced())
+                    .font(Theme.Typeface.code)
                     .codeEntry()
-                    .sheetField("Code")
+                    .fieldSurface("Code")
                     .privacySensitive()
                 Text("Starts with DAZE. Spaces and line breaks are ignored.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(Theme.Typeface.note)
+                    .foregroundStyle(.dazeMuted)
             }
         }
     }

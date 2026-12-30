@@ -69,24 +69,20 @@ private struct EditScopePromptModifier: ViewModifier {
     let prompter: EditScopePrompter
 
     func body(content: Content) -> some View {
-        let request = prompter.request
-        content.confirmationDialog(
-            request.map(Self.title) ?? Text(verbatim: ""),
-            isPresented: Binding(
-                get: { prompter.request != nil },
-                set: { if !$0 { prompter.dismissed(prompter.request?.id) } }),
-            // The iPhone leaves it out otherwise, and it is what names the event.
-            titleVisibility: .visible,
-            presenting: request
+        content.question(
+            Self.title,
+            presenting: Binding(
+                get: { prompter.request },
+                set: { if $0 == nil { prompter.dismissed(prompter.request?.id) } })
         ) { request in
             let role: ButtonRole? = request.change == .delete ? .destructive : nil
             if request.scopes.isEmpty {
-                Button("Delete Event", role: role) { prompter.respond(.allEvents) }
+                CommandButton("Delete event", role: role) { prompter.respond(.allEvents) }
             }
             ForEach(request.scopes, id: \.self) { scope in
-                Button(Self.label(scope), role: role) { prompter.respond(scope) }
+                CommandButton(Self.label(scope), role: role) { prompter.respond(scope) }
             }
-            Button("Cancel", role: .cancel) { prompter.respond(nil) }
+            CommandButton("Cancel", role: .cancel) { prompter.respond(nil) }
         } message: { request in
             if request.scopes.isEmpty {
                 Text("This cannot be undone.")
@@ -111,9 +107,9 @@ private struct EditScopePromptModifier: ViewModifier {
 
     private static func label(_ scope: EditScope) -> LocalizedStringKey {
         switch scope {
-        case .thisEvent: "This Event"
-        case .thisAndFollowing: "This and Following Events"
-        case .allEvents: "All Events"
+        case .thisEvent: "This event"
+        case .thisAndFollowing: "This and following events"
+        case .allEvents: "All events"
         }
     }
 }

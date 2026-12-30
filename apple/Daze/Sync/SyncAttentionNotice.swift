@@ -17,14 +17,14 @@ nonisolated enum SyncRemedy: Hashable, Sendable {
 
     var label: LocalizedStringResource {
         switch self {
-        case .repairList: "Repair Device List…"
-        case .replaceKeys: "Replace Keys…"
-        case .removeLeftDevice: "Remove Device…"
-        case .planRemovalAgain: "Review Removal…"
-        case .abandonRemoval: "Cancel Removal"
-        case .forgetAccount: "Forget Account…"
-        case .confirmDevices: "Confirm Devices"
-        case .showCalendars: "Show Calendars"
+        case .repairList: "Repair device list…"
+        case .replaceKeys: "Replace keys…"
+        case .removeLeftDevice: "Remove device…"
+        case .planRemovalAgain: "Review removal…"
+        case .abandonRemoval: "Cancel removal"
+        case .forgetAccount: "Forget account…"
+        case .confirmDevices: "Confirm devices"
+        case .showCalendars: "Show calendars"
         }
     }
 }
@@ -41,7 +41,7 @@ nonisolated struct SyncAttentionNotice: Equatable, Sendable {
     init(_ attention: SyncAttention, duringAlarm: Bool = false, knowsRemoval: Bool = false) {
         switch attention {
         case .deviceListAlarm:
-            title = String(localized: "Untrusted Device List")
+            title = String(localized: "Untrusted device list")
             message = String(
                 localized:
                     "The server’s device list doesn’t match what this device trusts. Repairing it replaces account keys and requires a new recovery key; recently added devices may need to be paired again."
@@ -49,7 +49,7 @@ nonisolated struct SyncAttentionNotice: Equatable, Sendable {
             // If the server list has already recovered, confirming devices clears the alarm.
             remedies = [.repairList, .confirmDevices]
         case .unlistedDevices:
-            title = String(localized: "Unapproved Device on Server")
+            title = String(localized: "Unapproved device on server")
             message =
                 duringAlarm
                 ? String(
@@ -62,49 +62,49 @@ nonisolated struct SyncAttentionNotice: Equatable, Sendable {
                 )
             remedies = []
         case .recoveryKeyExposed:
-            title = String(localized: "Recovery Key Compromised")
+            title = String(localized: "Recovery key compromised")
             message = String(
                 localized:
                     "An unapproved device used your recovery key. Replace your account keys and create a new recovery key."
             )
             remedies = [.replaceKeys]
         case .removedFromAccount:
-            title = String(localized: "Device Removed From Account")
+            title = String(localized: "Device removed from account")
             message = String(
                 localized:
                     "Another one of your devices removed it, so syncing has stopped while local data remains. Forget the account here and pair it again to resume syncing."
             )
             remedies = [.forgetAccount]
         case .serverSaysRemoved:
-            title = String(localized: "Server Says This Device Was Removed")
+            title = String(localized: "Server says this device was removed")
             message = String(
                 localized:
                     "Only the server claims this; your other devices haven’t confirmed it. Check another device, then forget the account here and pair it again if this device was removed."
             )
             remedies = [.forgetAccount]
         case .notRecognized:
-            title = String(localized: "Device Not Recognized")
+            title = String(localized: "Device not recognized")
             message = String(
                 localized:
                     "The account may have been deleted on another device. Local data remains; forget the account here to create or join another."
             )
             remedies = [.forgetAccount]
         case .pairAgain:
-            title = String(localized: "Pair This Device Again")
+            title = String(localized: "Pair this device again")
             message = String(
                 localized:
                     "Account keys changed too many times while this device was offline. Forget the account here and pair it again to resume syncing."
             )
             remedies = [.forgetAccount]
         case .removalNeeded:
-            title = String(localized: "Device Signed Out")
+            title = String(localized: "Device signed out")
             message = String(
                 localized:
                     "A signed-out device still holds account keys. Remove it to replace your keys."
             )
             remedies = [.removeLeftDevice]
         case .removalUnfinished:
-            title = String(localized: "Incomplete Device Removal")
+            title = String(localized: "Incomplete device removal")
             message =
                 knowsRemoval
                 ? String(
@@ -117,28 +117,28 @@ nonisolated struct SyncAttentionNotice: Equatable, Sendable {
                 )
             remedies = knowsRemoval ? [.planRemovalAgain, .abandonRemoval] : [.abandonRemoval]
         case .devicesLeftOut(let names):
-            title = String(localized: "Devices Lost Access")
+            title = String(localized: "Devices lost access")
             message = String(
                 localized:
                     "Repairing the device list removed: \(Self.list(names)). Pair your own devices again. If you don’t recognize a device, leave it removed."
             )
             remedies = [.confirmDevices]
         case .newDevices(let names):
-            title = String(localized: "New Devices")
+            title = String(localized: "New devices")
             message = String(
                 localized:
                     "Added since your last check: \(Self.list(names)). Remove any you don’t recognize below."
             )
             remedies = [.confirmDevices]
         case .updateNeeded:
-            title = String(localized: "Update Required")
+            title = String(localized: "Update required")
             message = String(
                 localized:
                     "Another device is running a newer version of Daze. Update Daze on this device to read all synced changes."
             )
             remedies = []
         case .tooManyCalendars:
-            title = String(localized: "Too Many Calendars")
+            title = String(localized: "Too many calendars")
             message = String(
                 localized:
                     "Alert sync has reached the calendar limit, so some alerts won’t reach your iPhone in the background. Remove unused calendars to free space."

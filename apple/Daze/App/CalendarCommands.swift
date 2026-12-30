@@ -18,8 +18,13 @@
         let model: AppModel
 
         var body: some Commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { openWindow(id: SettingsView.id) }
+                    .keyboardShortcut(",")
+            }
+
             CommandGroup(replacing: .newItem) {
-                Button("New Event") {
+                Button("New event") {
                     openWindow(id: MainWindow.id)
                     model.createEvent()
                 }
@@ -27,7 +32,21 @@
                 .disabled(isEditing)
             }
 
+            CommandGroup(after: .textEditing) {
+                Button("Find an event…") {
+                    openWindow(id: MainWindow.id)
+                    model.showsSearch = true
+                }
+                .keyboardShortcut("f")
+                .disabled(isEditing)
+            }
+
             CommandGroup(before: .sidebar) {
+                @Bindable var model = model
+                Toggle("Show agenda", isOn: $model.showsAgenda)
+                    .keyboardShortcut("s", modifiers: [.command, .control])
+                    .disabled(isInactive)
+                Divider()
                 ForEach(ViewMode.allCases) { mode in
                     Toggle(isOn: isShowing(mode)) { Text(mode.label) }
                         .keyboardShortcut(shortcut(for: mode))

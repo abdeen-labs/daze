@@ -1,5 +1,6 @@
 import DazeFFI
 import Foundation
+import SwiftUI
 
 /// The alerts page: the app defaults and the rules, highest priority first.
 @Observable
@@ -79,6 +80,16 @@ final class AlertSettingsModel {
         guard let order = ListOrder.moving(ruleID, by: offset, in: ids), let at = order.firstIndex(of: ruleID)
         else { return }
         await move([ruleID], before: order.dropFirst(at + 1).first)
+    }
+}
+
+extension ReorderDifference where ItemID == String {
+    /// The item the dragged ones go in front of, or nil for the end.
+    nonisolated var next: String? {
+        switch destination.position {
+        case .before(let id): id
+        case .end: nil
+        }
     }
 }
 

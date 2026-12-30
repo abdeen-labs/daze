@@ -1,133 +1,115 @@
 import DazeFFI
 import SwiftUI
 
-/// How the event repeats: a menu of common rules, the pieces of a custom one, and when
-/// it ends.
+/// How the event repeats: the common rules as pills, the pieces of a custom one, and when it ends.
 struct RepeatFields: View {
+    private enum Choice: Hashable {
+        case never, keep, daily, weekly, monthly, custom
+    }
+
     @Bindable var form: EventForm
 
     var body: some View {
-        EditorChoiceRow(
-            "Repeat", systemImage: "repeat", selection: $form.repeatChoice, current: current
-        ) {
-            Text("Never").tag(EventForm.RepeatChoice.never)
-            if form.keptRule != nil {
-                Text("Current Custom Rule").tag(EventForm.RepeatChoice.keep)
-            }
-            Divider()
-            ForEach(RepeatPreset.allCases, id: \.self) { preset in
-                Text(preset.label(start: form.startDay, in: form.context))
-                    .tag(EventForm.RepeatChoice.preset(preset))
-            }
-            Divider()
-            Text("Custom…").tag(EventForm.RepeatChoice.custom)
-        }
-        if form.repeatChoice == .keep, let text = form.keptRule {
-            KeptRule(text: text) { form.repeatChoice = .custom }
-        }
-        if form.repeatChoice == .custom { CustomRuleFields(form: form) }
-        if let rule = form.rule {
-            RepeatEndField(form: form)
-            if form.repeatChoice == .custom || rule.end != .never {
-                EditorNote {
-                    Text(rule.summary(start: form.startDay, in: form.context))
-                        .font(Theme.Typeface.note)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        if let problem = form.problem(in: .repeats) { EditorNote { ProblemText(problem) } }
-    }
-
-    private var current: Text {
-        switch form.repeatChoice {
-        case .never: Text("Never")
-        case .keep: Text("Current Custom Rule")
-        case .preset(let preset): Text(preset.label(start: form.startDay, in: form.context))
-        case .custom: Text("Custom…")
-        }
-    }
-}
-
-private struct KeptRule: View {
-    let text: String
-    let replace: () -> Void
-
-    var body: some View {
-        EditorNote {
-            VStack(alignment: .leading, spacing: Theme.Space.s) {
+        EditorSection("Repeats") {
+            ChoicePills(label: "Repeats", selection: choice, choices: choices)
+            if form.repeatChoice == .keep, let text = form.keptRule {
                 Text(text)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-                Text("Preserved until replaced.")
+            }
+            if form.repeatChoice == .custom { CustomRuleFields(form: form) }
+            if form.rule != nil { RepeatEndField(form: form) }
+            if form.repeatChoice == .custom, let rule = form.rule {
+                Text(rule.summary(start: form.startDay, in: form.context))
                     .font(Theme.Typeface.note)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.dazeMuted)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Replace…", action: replace)
-                    .formButtonStyle()
+            }
+            if let problem = form.problem(in: .repeats) { ProblemText(problem) }
+        }
+        .onAppear {
+            // Rules without a pill are shown by their pieces.
+            if case .preset = form.repeatChoice, choice.wrappedValue == .custom {
+                form.repeatChoice = .custom
             }
         }
+    }
+
+    private var choice: Binding<Choice> {
+        Binding {
+            switch form.repeatChoice {
+            case .never: .never
+            case .keep: .keep
+            case .preset(.daily): .daily
+            case .preset(.weekly): .weekly
+            case .preset(.monthlyOnDay): .monthly
+            case .preset, .custom: .custom
+            }
+        } set: { choice in
+            switch choice {
+            case .never: form.repeatChoice = .never
+            case .keep: form.repeatChoice = .keep
+            case .daily: form.repeatChoice = .preset(.daily)
+            case .weekly: form.repeatChoice = .preset(.weekly)
+            case .monthly: form.repeatChoice = .preset(.monthlyOnDay)
+            case .custom: form.repeatChoice = .custom
+            }
+        }
+    }
+
+    private var choices: [ChoicePills<Choice>.Choice] {
+        var choices: [ChoicePills<Choice>.Choice] = [
+            .init(value: .never, title: String(localized: "Never")),
+            .init(value: .daily, title: String(localized: "Daily")),
+            .init(value: .weekly, title: String(localized: "Weekly")),
+            .init(value: .monthly, title: String(localized: "Monthly")),
+            .init(value: .custom, title: String(localized: "Custom")),
+        ]
+        if form.keptRule != nil {
+            choices.insert(.init(value: .keep, title: String(localized: "As it is", comment: "Keeps the event's own repeat rule, which the editor can't show.")), at: 0)
+        }
+        return choices
     }
 }
 
 private struct CustomRuleFields: View {
     @Bindable var form: EventForm
 
-    /// A line on iPhone has no room for more than a letter each.
-    private var symbols: [String] {
-        #if os(macOS)
-            form.context.calendar.shortStandaloneWeekdaySymbols
-        #else
-            form.context.calendar.veryShortStandaloneWeekdaySymbols
-        #endif
-    }
-
     var body: some View {
-        EditorRow("Every") {
-            ControlRow {
-                NumberField("Interval", value: $form.interval, in: 1...999)
+        let symbols = form.context.calendar.veryShortStandaloneWeekdaySymbols
+        WrappingLine(spacing: Theme.Space.s) {
+            Text("Every", comment: "Starts a repeat rule: “Every 2 weeks”.")
+            NumberField("Interval", value: $form.interval, in: 1...999)
+            ChoiceMenu("Frequency", selection: $form.frequency, current: name(form.frequency)) {
+                ForEach(
+                    [FrequencyView.daily, .weekly, .monthly, .yearly], id: \.self
+                ) { frequency in
+                    name(frequency).tag(frequency)
+                }
+            }
+            if form.frequency == .monthly {
                 ChoiceMenu(
-                    "Frequency", selection: $form.frequency, current: name(form.frequency)
+                    "On", selection: $form.monthlyMode,
+                    current: Text(form.monthlyMode.description(start: form.startDay, in: form.context))
                 ) {
-                    ForEach(
-                        [FrequencyView.daily, .weekly, .monthly, .yearly], id: \.self
-                    ) { frequency in
-                        name(frequency).tag(frequency)
+                    ForEach([MonthlyModeView.dayOfMonth, .weekdayOfMonth], id: \.self) { mode in
+                        Text(mode.description(start: form.startDay, in: form.context)).tag(mode)
                     }
                 }
             }
         }
         if form.frequency == .weekly {
-            EditorRow("On") {
-                ControlRow(spacing: Theme.Space.xs) {
-                    ForEach(WeekdayView.ordered(in: form.context), id: \.self) { weekday in
-                        Toggle(
-                            isOn: Binding {
-                                form.repeats(on: weekday)
-                            } set: {
-                                form.setRepeats($0, on: weekday)
-                            }
-                        ) {
-                            Text(symbols[weekday.index])
-                        }
-                        #if os(macOS)
-                            .toggleStyle(DazeDayToggleStyle())
-                        #else
-                            .toggleStyle(.button)
-                        #endif
-                        .accessibilityLabel(weekday.name(in: form.context))
+            WrappingLine(spacing: Theme.Space.xs) {
+                ForEach(WeekdayView.ordered(in: form.context), id: \.self) { weekday in
+                    let isOn = form.repeats(on: weekday)
+                    Button {
+                        form.setRepeats(!isOn, on: weekday)
+                    } label: {
+                        Text(symbols[weekday.index]).frame(minWidth: 12)
                     }
-                }
-            }
-        }
-        if form.frequency == .monthly {
-            EditorChoiceRow(
-                "On", selection: $form.monthlyMode,
-                current: Text(form.monthlyMode.label(start: form.startDay, in: form.context))
-            ) {
-                ForEach([MonthlyModeView.dayOfMonth, .weekdayOfMonth], id: \.self) { mode in
-                    Text(mode.label(start: form.startDay, in: form.context)).tag(mode)
+                    .buttonStyle(PillStyle(isSelected: isOn))
+                    .accessibilityLabel(weekday.name(in: form.context))
+                    .accessibilityAddTraits(isOn ? [.isToggle, .isSelected] : .isToggle)
                 }
             }
         }
@@ -144,14 +126,16 @@ private struct CustomRuleFields: View {
 }
 
 private struct RepeatEndField: View {
+    @Environment(AppModel.self) private var model
+
     private enum Kind: Hashable {
         case never, date, count
 
         var name: LocalizedStringKey {
             switch self {
-            case .never: "Never"
-            case .date: "On Date"
-            case .count: "After"
+            case .never: "with no end"
+            case .date: "until"
+            case .count: "for"
             }
         }
     }
@@ -159,57 +143,28 @@ private struct RepeatEndField: View {
     @Bindable var form: EventForm
 
     var body: some View {
-        #if os(macOS)
-            EditorRow("End Repeat") {
-                ControlRow {
-                    ChoiceMenu("End Repeat", selection: kind, current: current) { choices }
-                    switch form.repeatEnd {
-                    case .never: EmptyView()
-                    case .until(let date): lastDate(date)
-                    case .count(let count): number(of: count)
-                    }
-                }
+        WrappingLine(spacing: Theme.Space.s) {
+            ChoiceMenu("End", selection: kind, current: Text(kind.wrappedValue.name)) {
+                ForEach([Kind.never, .date, .count], id: \.self) { Text($0.name).tag($0) }
             }
-        #else
-            // The menu has a row to itself, so that all of the row opens it.
-            EditorChoiceRow("End Repeat", selection: kind, current: current) { choices }
             switch form.repeatEnd {
             case .never: EmptyView()
-            case .until(let date): EditorRow("Last Date") { lastDate(date) }
-            case .count(let count): EditorRow("Number") { ControlRow { number(of: count) } }
+            case .until(let date):
+                DateButton(
+                    label: "Last date",
+                    day: Binding { Day(date) } set: { form.repeatEnd = .until(date: $0.localDate) },
+                    context: form.context, today: model.clock.today, isShort: true)
+            case .count(let count):
+                NumberField(
+                    "Number of events",
+                    value: Binding {
+                        Int(count)
+                    } set: {
+                        form.repeatEnd = .count(occurrences: UInt32($0))
+                    }, in: 1...999)
+                Text(count == 1 ? "event" : "events")
             }
-        #endif
-    }
-
-    private var current: Text { Text(kind.wrappedValue.name) }
-
-    private var choices: some View {
-        ForEach([Kind.never, .date, .count], id: \.self) { Text($0.name).tag($0) }
-    }
-
-    private func lastDate(_ date: LocalDate) -> some View {
-        DatePicker(
-            "Last Date",
-            selection: Binding {
-                Day(date).gmtDate
-            } set: {
-                var day = Day(date)
-                day.gmtDate = $0
-                form.repeatEnd = .until(date: day.localDate)
-            }, displayedComponents: .date
-        )
-        .labelsHidden()
-    }
-
-    @ViewBuilder private func number(of count: UInt32) -> some View {
-        NumberField(
-            "Number of Events",
-            value: Binding {
-                Int(count)
-            } set: {
-                form.repeatEnd = .count(occurrences: UInt32($0))
-            }, in: 1...999)
-        Text(count == 1 ? "event" : "events")
+        }
     }
 
     private var kind: Binding<Kind> {
@@ -229,9 +184,9 @@ private struct RepeatEndField: View {
     }
 }
 
-/// A small number with a stepper. What is typed is kept within `range`.
+/// A small number between buttons that change it. What is typed is kept within `range`.
 struct NumberField: View {
-    @ScaledMetric private var width: CGFloat = 48
+    @ScaledMetric private var width: CGFloat = 34
 
     let label: LocalizedStringKey
     @Binding var value: Int
@@ -244,21 +199,26 @@ struct NumberField: View {
     }
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
+            Button("Less", icon: .minus) { limited.wrappedValue -= 1 }
+                .disabled(value <= range.lowerBound)
             TextField(label, value: limited, format: .number)
                 .labelsHidden()
-                .multilineTextAlignment(.trailing)
+                .textFieldStyle(.plain)
+                .font(Theme.Typeface.strong)
+                .monospacedDigit()
+                .multilineTextAlignment(.center)
                 .numberEntry()
-                #if os(macOS)
-                    .fieldSurface(label)
-                #else
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel(label)
-                #endif
                 .frame(width: width)
-            Stepper(label, value: limited, in: range)
-                .labelsHidden()
-                .fixedSize()
+            Button("More", icon: .plus) { limited.wrappedValue += 1 }
+                .disabled(value >= range.upperBound)
+        }
+        .buttonStyle(DazeButtonStyle(kind: .quiet, size: .small, isIcon: true))
+        .padding(.horizontal, 3)
+        .frame(minHeight: Theme.Control.height)
+        .background(.dazeLane, in: Pill())
+        .accessibilityRepresentation {
+            Stepper(label, value: limited, in: range).accessibilityValue(Text(value, format: .number))
         }
     }
 

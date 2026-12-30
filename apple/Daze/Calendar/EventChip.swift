@@ -1,8 +1,8 @@
 import DazeFFI
 import SwiftUI
 
-/// An event chip in the month grid or day list: a bar for all-day and multi-day events, or
-/// a dot, title, and time for timed events. Rendering only; `EventInteraction` adds gestures.
+/// An event on one line: a bar for all-day and longer events, or a dot, title, and time for the rest.
+/// Drawing only; `eventInteraction` adds what it does.
 struct EventChip: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -14,168 +14,79 @@ struct EventChip: View {
     let time: String?
     let isBar: Bool
     let isSelected: Bool
+    var isPast = false
     /// The bar runs on past this edge, so that end stays square.
     var continuesBefore = false
     var continuesAfter = false
 
     var body: some View {
         let palette = EventPalette(hex: hex, colorScheme, contrast)
-        HStack(spacing: 0) {
-            mark(palette)
+        let face = EventFace(palette, treatment: treatment, isPast: isPast, isSelected: isSelected)
+        let isFilled = isBar || isSelected
+        HStack(spacing: Theme.Space.s) {
+            if !isFilled {
+                CalendarDot(hex: hex, size: 8, isHollow: treatment == .tentative)
+                    .opacity(isPast || treatment == .declined ? 0.45 : 1)
+            }
             Text(title)
-                .fontWeight(.medium)
+                .fontWeight(isFilled ? .bold : .semibold)
                 .strikethrough(treatment == .declined)
-                .foregroundStyle(titleStyle(palette))
                 .truncationMode(.tail)
             // At the far end of a long bar a start time would look like the end's.
-            if !isBar { Spacer(minLength: Theme.Space.xs) }
+            if !isBar { Spacer(minLength: 0) }
             if let time {
                 Text(time)
                     .monospacedDigit()
-                    .foregroundStyle(timeStyle(palette))
+                    .foregroundStyle(isFilled ? face.inkStyle : AnyShapeStyle(.dazeMuted))
                     .fixedSize()
-                    .padding(.leading, isBar ? Theme.Space.s : 0)
             }
             if isBar { Spacer(minLength: 0) }
         }
         .font(Theme.Typeface.event)
         .lineLimit(1)
-        .padding(.trailing, isBar ? Theme.Space.s : Theme.Space.xs)
+        .foregroundStyle(isFilled ? face.inkStyle : plainInk)
+        .padding(.leading, isBar ? 11 : isSelected ? Theme.Space.s : Theme.Space.xs)
+        .padding(.trailing, isBar ? Theme.Space.m : Theme.Space.xs)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            EventChipBackground(
-                palette: palette, treatment: treatment, isBar: isBar, isSelected: isSelected,
-                shape: shape)
-        }
+        .background { if isFilled { EventFaceBackground(face: face, shape: shape) } }
         .contentShape(shape)
     }
 
-    /// Titles start at the same place behind either mark.
-    @ViewBuilder private func mark(_ palette: EventPalette) -> some View {
-        let color = isSelected ? palette.selectedText.color : palette.mark.color
-        if isBar {
-            EventBar(color: color)
-                .opacity(treatment == .declined ? 0.5 : 1)
-                .padding(.vertical, Theme.Space.xs)
-                .padding(.leading, Theme.Space.xs)
-                .padding(.trailing, Theme.Space.s)
-        } else {
-            EventDot(treatment: treatment, color: color)
-                .padding(.leading, Theme.Space.xxs)
-                .padding(.trailing, Theme.Space.xs)
-        }
+    private var plainInk: AnyShapeStyle {
+        isPast || treatment == .declined ? AnyShapeStyle(.dazeMuted) : AnyShapeStyle(.dazeInk)
     }
 
+    /// Fully round ends, whatever the height: a radius is never more than half of it.
     private var shape: UnevenRoundedRectangle {
-        let leading = continuesBefore ? 0 : Theme.Radius.chip
-        let trailing = continuesAfter ? 0 : Theme.Radius.chip
+        let leading: CGFloat = continuesBefore ? 0 : 20
+        let trailing: CGFloat = continuesAfter ? 0 : 20
         return UnevenRoundedRectangle(
             topLeadingRadius: leading, bottomLeadingRadius: leading,
-            bottomTrailingRadius: trailing, topTrailingRadius: trailing)
-    }
-
-    private func titleStyle(_ palette: EventPalette) -> AnyShapeStyle {
-        if isSelected { return AnyShapeStyle(palette.selectedText.color) }
-        if treatment == .declined { return AnyShapeStyle(.secondary) }
-        return isBar && treatment != .free
-            ? AnyShapeStyle(palette.text.color) : AnyShapeStyle(.primary)
-    }
-
-    private func timeStyle(_ palette: EventPalette) -> AnyShapeStyle {
-        if isSelected { return AnyShapeStyle(palette.selectedText.color) }
-        return isBar && treatment != .declined && treatment != .free
-            ? AnyShapeStyle(palette.detail.color) : AnyShapeStyle(.secondary)
-    }
-}
-
-/// The fill, stripes, or outline showing an event's treatment, for chips and blocks.
-struct EventChipBackground: View {
-    let palette: EventPalette
-    let treatment: EventTreatment
-    let isBar: Bool
-    let isSelected: Bool
-    let shape: UnevenRoundedRectangle
-
-    var body: some View {
-        if isSelected {
-            shape.fill(palette.selectedFill.color)
-        } else if isBar {
-            switch treatment {
-            case .normal:
-                shape.fill(palette.fill.color)
-            case .tentative:
-                shape.fill(palette.fill.color)
-                    .overlay {
-                        // Stripes lighter than the fill, so they never cost the text contrast.
-                        DiagonalStripes()
-                            .stroke(palette.stripe.color, lineWidth: Theme.Event.stripe)
-                            .clipShape(shape)
-                    }
-                    .overlay { shape.strokeBorder(palette.mark.color.opacity(0.6), lineWidth: Theme.Event.outline) }
-            case .declined:
-                shape.strokeBorder(.tertiary, style: StrokeStyle(lineWidth: Theme.Event.outline, dash: [3, 2]))
-            case .free:
-                shape.strokeBorder(palette.mark.color, lineWidth: Theme.Event.outline)
-            }
-        }
-    }
-}
-
-/// The mark in front of a timed event.
-struct EventDot: View {
-    let treatment: EventTreatment
-    let color: Color
-
-    var body: some View {
-        ZStack {
-            switch treatment {
-            case .normal:
-                Circle().fill(color)
-            case .tentative:
-                Circle().strokeBorder(color, lineWidth: Theme.Event.hollowDotLine)
-                Circle().fill(color)
-                    .mask(alignment: .leading) { Rectangle().frame(width: Theme.Event.dot / 2) }
-            case .declined, .free:
-                Circle().strokeBorder(color, lineWidth: Theme.Event.hollowDotLine)
-            }
-        }
-        .frame(width: Theme.Event.dot, height: Theme.Event.dot)
-    }
-}
-
-private nonisolated struct DiagonalStripes: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let spacing = Theme.Event.stripeSpacing
-        for x in stride(from: rect.minX - rect.height, to: rect.maxX, by: spacing) {
-            path.move(to: CGPoint(x: x, y: rect.maxY))
-            path.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
-        }
-        return path
+            bottomTrailingRadius: trailing, topTrailingRadius: trailing, style: .circular)
     }
 }
 
 #if DEBUG
     #Preview("Chips") {
         let colors = ["#1A73E8", "#F6BF26", "#33B679", "#D50000", "#8E24AA", "#000000", "#FFFFFF"]
+        let kinds: [(String, EventTreatment)] = [
+            ("Normal", .normal), ("Tentative", .tentative), ("Declined", .declined), ("Free", .free),
+        ]
         Grid(horizontalSpacing: 8, verticalSpacing: 4) {
             ForEach(colors, id: \.self) { hex in
-                GridRow {
-                    EventChip(title: "Normal", hex: hex, treatment: .normal, time: nil, isBar: true, isSelected: false)
-                    EventChip(title: "Tentative", hex: hex, treatment: .tentative, time: nil, isBar: true, isSelected: false)
-                    EventChip(title: "Declined", hex: hex, treatment: .declined, time: nil, isBar: true, isSelected: false)
-                    EventChip(title: "Free", hex: hex, treatment: .free, time: nil, isBar: true, isSelected: false)
-                    EventChip(title: "Selected", hex: hex, treatment: .normal, time: nil, isBar: true, isSelected: true)
+                ForEach([true, false], id: \.self) { isBar in
+                    GridRow {
+                        ForEach(kinds, id: \.0) { name, treatment in
+                            EventChip(
+                                title: name, hex: hex, treatment: treatment,
+                                time: isBar ? nil : "9 AM", isBar: isBar, isSelected: false)
+                        }
+                        EventChip(
+                            title: "Selected", hex: hex, treatment: .normal, time: nil, isBar: isBar,
+                            isSelected: true)
+                    }
+                    .frame(width: 120, height: 22)
                 }
-                .frame(width: 110, height: 17)
-                GridRow {
-                    EventChip(title: "Normal", hex: hex, treatment: .normal, time: "9 AM", isBar: false, isSelected: false)
-                    EventChip(title: "Tentative", hex: hex, treatment: .tentative, time: "9 AM", isBar: false, isSelected: false)
-                    EventChip(title: "Declined", hex: hex, treatment: .declined, time: "9 AM", isBar: false, isSelected: false)
-                    EventChip(title: "Free", hex: hex, treatment: .free, time: "9 AM", isBar: false, isSelected: false)
-                    EventChip(title: "Selected", hex: hex, treatment: .normal, time: "9 AM", isBar: false, isSelected: true)
-                }
-                .frame(width: 110, height: 17)
             }
         }
         .padding()

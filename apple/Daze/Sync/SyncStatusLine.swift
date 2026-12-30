@@ -33,12 +33,12 @@ nonisolated enum SyncProgress: Equatable, Sendable {
         }
     }
 
-    var symbol: String {
+    var icon: DazeIcon {
         switch self {
-        case .trouble(.offline): "wifi.slash"
-        case .trouble: "clock.arrow.circlepath"
-        case .upToDate: "checkmark.circle"
-        case .syncing, .notSyncedYet: "arrow.triangle.2.circlepath"
+        case .trouble(.offline): .offline
+        case .trouble: .clock
+        case .upToDate: .done
+        case .syncing, .notSyncedYet: .sync
         }
     }
 }
@@ -51,10 +51,10 @@ struct SyncStatusLine: View {
             if progress == .syncing {
                 ProgressView().controlSize(.mini).accessibilityHidden(true)
             } else {
-                Image(systemName: progress.symbol).accessibilityHidden(true)
+                Icon(progress.icon, size: 16)
             }
             progress.wording.fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.dazeMuted)
     }
 }

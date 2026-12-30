@@ -10,7 +10,7 @@ enum DeleteWording {
     }
 
     static func button(removal: CalendarRights.Removal?) -> LocalizedStringResource {
-        removal == .unsubscribe ? "Unsubscribe" : "Delete Calendar"
+        removal == .unsubscribe ? "Unsubscribe" : "Delete calendar"
     }
 
     static func message(for calendar: CalendarView, removal: CalendarRights.Removal?)

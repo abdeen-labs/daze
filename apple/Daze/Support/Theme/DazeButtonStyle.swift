@@ -1,13 +1,39 @@
 import SwiftUI
 
-/// Custom macOS button style preserving system focus rings, keyboard activation, and VoiceOver.
+/// Interaction state of a control.
+nonisolated struct ControlState: Equatable {
+    var isHovered = false
+    var isPressed = false
+    var isSelected = false
+}
+
+nonisolated enum ControlKind {
+    /// The one main action of a window, card, or page.
+    case primary
+    case secondary
+    /// No background until the pointer is on it.
+    case quiet
+    /// Deletes something.
+    case danger
+}
+
+nonisolated enum ControlExtent {
+    case small, regular
+
+    var height: CGFloat { self == .small ? Theme.Control.smallHeight : Theme.Control.height }
+    var padding: CGFloat { self == .small ? 12 : 16 }
+}
+
+/// Daze's buttons: pills in the accent, in gray, or in words alone.
 struct DazeButtonStyle: ButtonStyle {
     let kind: ControlKind
     var size = ControlExtent.regular
-    /// Renders only the label's icon.
+    /// Round, with only the label's icon.
     var isIcon = false
-    /// Appends a downward chevron for buttons that open a menu or picker.
+    /// Adds an arrow, for buttons that open a menu or picker.
     var opensChoices = false
+    /// As wide as the space it is given.
+    var fillsWidth = false
 
     func makeBody(configuration: Configuration) -> some View {
         Face(configuration: configuration, style: self)
@@ -16,6 +42,7 @@ struct DazeButtonStyle: ButtonStyle {
     private struct Face: View {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.colorSchemeContrast) private var contrast
         @State private var isHovered = false
 
         let configuration: Configuration
@@ -24,22 +51,86 @@ struct DazeButtonStyle: ButtonStyle {
         var body: some View {
             let state = ControlState(
                 isHovered: isHovered && isEnabled, isPressed: configuration.isPressed)
-            ControlFace(
-                kind: style.kind, state: state, size: style.size, isIcon: style.isIcon,
-                // Align horizontally with surrounding field text.
-                padding: style.opensChoices ? Theme.Space.m : nil,
-                isDestructive: configuration.role == .destructive
-            ) {
-                if style.isIcon {
-                    configuration.label.labelStyle(.iconOnly)
-                } else if style.opensChoices {
-                    ChoiceLabel { configuration.label }
-                } else {
-                    configuration.label
+            let height = style.size.height
+            label
+                .font(Theme.Typeface.strong)
+                .foregroundStyle(ink)
+                .padding(.horizontal, style.isIcon ? 0 : padding)
+                .padding(.vertical, 5)
+                .frame(minWidth: height, minHeight: height)
+                .frame(maxWidth: style.fillsWidth ? .infinity : nil)
+                .background { ControlBackground(kind: kind, state: state) }
+                .overlay {
+                    if contrast == .increased, kind != .quiet {
+                        Pill().strokeBorder(.dazeInk.opacity(0.7), lineWidth: 1.5)
+                    }
                 }
+                .opacity(isEnabled ? 1 : 0.42)
+                .focusRing(Pill())
+                .contentShape(Pill())
+                .onHover { isHovered = $0 }
+                .animation(reduceMotion ? nil : Theme.Motion.hover, value: state)
+        }
+
+        @ViewBuilder private var label: some View {
+            if style.isIcon {
+                configuration.label.labelStyle(.dazeIconOnly)
+            } else {
+                HStack(spacing: Theme.Space.s) {
+                    configuration.label.labelStyle(PillLabelStyle())
+                    if style.opensChoices { Icon(.down, size: 12).foregroundStyle(.dazeMuted) }
+                }
+                .onMacOneLine()
             }
-            .onHover { isHovered = $0 }
-            .animation(reduceMotion ? nil : Theme.Motion.hover, value: state)
+        }
+
+        private var kind: ControlKind {
+            configuration.role == .destructive && style.kind != .primary && !style.isIcon
+                ? .danger : style.kind
+        }
+
+        private var padding: CGFloat {
+            kind == .quiet ? style.size.padding - 5 : style.size.padding
+        }
+
+        private var ink: DazeColor {
+            switch kind {
+            case .primary: .dazeOnAccent
+            case .secondary: .dazeInk
+            case .quiet: style.isIcon ? .dazeInk : .dazeAccent
+            case .danger: .dazeDanger
+            }
+        }
+    }
+}
+
+private struct ControlBackground: View {
+    let kind: ControlKind
+    let state: ControlState
+
+    var body: some View {
+        switch kind {
+        case .primary:
+            Pill().fill(.dazeAccent)
+            Pill().fill(.dazeOnAccent.opacity(state.isPressed ? 0.24 : state.isHovered ? 0.14 : 0))
+        case .secondary:
+            Pill().fill(.dazeLane)
+            Pill().fill(.dazeInk.opacity(state.isPressed ? 0.12 : state.isHovered ? 0.06 : 0))
+        case .quiet:
+            Pill().fill(.dazeInk.opacity(state.isPressed ? 0.12 : state.isHovered ? 0.06 : 0))
+        case .danger:
+            Pill().fill(.dazeDangerWash)
+            Pill().fill(.dazeDanger.opacity(state.isPressed ? 0.16 : state.isHovered ? 0.08 : 0))
+        }
+    }
+}
+
+/// An icon and words, closer together than the system puts them.
+struct PillLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 7) {
+            configuration.icon
+            configuration.title
         }
     }
 }
@@ -49,21 +140,88 @@ extension ButtonStyle where Self == DazeButtonStyle {
     static var dazeSecondary: DazeButtonStyle { .init(kind: .secondary) }
     static var dazeQuiet: DazeButtonStyle { .init(kind: .quiet) }
     static var dazeIcon: DazeButtonStyle { .init(kind: .quiet, isIcon: true) }
-    /// Quiet choice button with a trailing chevron.
-    static var dazeChoice: DazeButtonStyle { .init(kind: .quiet, opensChoices: true) }
+    static var dazeSmall: DazeButtonStyle { .init(kind: .secondary, size: .small) }
+    /// As wide as the space it is given.
+    static var dazeWide: DazeButtonStyle { .init(kind: .secondary, fillsWidth: true) }
+    static var dazeSmallIcon: DazeButtonStyle { .init(kind: .quiet, size: .small, isIcon: true) }
+    /// Shows the current choice and an arrow.
+    static var dazeChoice: DazeButtonStyle { .init(kind: .secondary, opensChoices: true) }
 }
 
-/// Selected value paired with a trailing dropdown chevron.
-struct ChoiceLabel<Value: View>: View {
-    @ViewBuilder let value: Value
+/// Buttons on something in an event's color: dark for the main one, see-through for the rest.
+struct EventButtonStyle: ButtonStyle {
+    let palette: EventPalette
+    var isMain = false
+    var isSelected = false
+    var fillsWidth = true
+    var isIcon = false
 
-    var body: some View {
-        HStack(spacing: Theme.Space.s) {
-            value
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration, style: self)
+    }
+
+    private struct Face: View {
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.colorSchemeContrast) private var contrast
+        @State private var isHovered = false
+
+        let configuration: Configuration
+        let style: EventButtonStyle
+
+        var body: some View {
+            let palette = style.palette
+            let isDark = style.isMain || style.isSelected
+            let shade = configuration.isPressed ? 0.18 : isHovered && isEnabled ? 0.08 : 0
+            Group {
+                if style.isIcon {
+                    configuration.label.labelStyle(.dazeIconOnly)
+                } else {
+                    configuration.label.labelStyle(PillLabelStyle()).onMacOneLine()
+                }
+            }
+            .font(Theme.Typeface.text(13, .bold))
+            .foregroundStyle(isDark ? .white : palette.text.color)
+            .padding(.horizontal, style.isIcon ? 0 : 10)
+            .padding(.vertical, 5)
+            .frame(minWidth: Theme.Control.height, minHeight: Theme.Control.height)
+            .frame(maxWidth: style.fillsWidth && !style.isIcon ? .infinity : nil)
+            .background {
+                if isDark {
+                    Pill().fill(palette.text.color)
+                    Pill().fill(.white.opacity(shade))
+                } else {
+                    if !style.isIcon { Pill().fill(palette.raised.color) }
+                    Pill().fill(.black.opacity(shade))
+                }
+                if contrast == .increased, !style.isIcon {
+                    Pill().strokeBorder(palette.text.color, lineWidth: 1.5)
+                }
+            }
+            .opacity(isEnabled ? 1 : 0.5)
+            .focusRing(Pill())
+            .contentShape(Pill())
+            .onHover { isHovered = $0 }
+            .animation(Theme.Motion.hover, value: isHovered)
         }
+    }
+}
+
+extension View {
+    /// Gives the keyboard focus ring the control's shape on the Mac.
+    func focusRing(_ shape: some Shape) -> some View {
+        #if os(macOS)
+            contentShape(.focusEffect, shape)
+        #else
+            self
+        #endif
+    }
+
+    /// Labels stay on one line on the Mac. The iPhone wraps them, for large text sizes.
+    @ViewBuilder func onMacOneLine() -> some View {
+        #if os(macOS)
+            lineLimit(1).fixedSize(horizontal: true, vertical: false)
+        #else
+            multilineTextAlignment(.center)
+        #endif
     }
 }

@@ -1,37 +1,42 @@
 #if os(macOS)
     import SwiftUI
 
-    /// Main window containing the sidebar, calendar view, toolbar, and window-level sheets.
+    /// The main window: today's agenda at the side, and the calendar under its toolbar. Everything
+    /// that opens over them is drawn here.
     struct MainWindow: View {
         static let id = "main"
 
         @Environment(AppModel.self) private var model
-        @State private var calendarWidth: CGFloat = 0
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             @Bindable var model = model
-            NavigationSplitView {
-                SidebarView()
-                    .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
-            } detail: {
-                MainContent()
-                    .frame(minWidth: 560, minHeight: 420)
-                    .onGeometryChange(for: CGFloat.self, of: \.size.width) { calendarWidth = $0 }
-                    .navigationTitle(model.periodTitle)
-                    .toolbar(removing: .title)
-                    .toolbar { CalendarToolbar(model: model, width: calendarWidth) }
+            HStack(spacing: 0) {
+                if model.showsAgenda {
+                    AgendaPanel()
+                        .transition(.move(edge: .leading))
+                }
+                VStack(spacing: 0) {
+                    CalendarToolbar()
+                    MainContent()
+                }
+                .frame(minWidth: 620, maxWidth: .infinity, minHeight: 500, maxHeight: .infinity)
             }
+            .animation(reduceMotion ? nil : Theme.Motion.slide, value: model.showsAgenda)
+            .background(.dazeWindow)
+            .overlayPreferenceValue(EditorAnchorKey.self) { EditorLayer(anchor: $0) }
+            .editScopePrompt(model.scopePrompter)
+            .question({ Text($0.title) }, presenting: $model.notice) { _ in
+                CommandButton("OK") {}
+            } message: {
+                Text($0.message)
+            }
+            .floatingHost()
+            .ignoresSafeArea(.container, edges: .top)
+            .dazeLook(model.appearance)
+            .navigationTitle(model.periodTitle)
             .task { await model.start() }
             .focusedSceneValue(\.calendarWindow, model)
-            .sheet(item: $model.editorRequest) { request in
-                EventEditorView(request: request)
-            }
-            .editScopePrompt(model.scopePrompter)
-            .alert(model.notice?.title ?? "", item: $model.notice) { _ in
-                Button("OK") {}
-            } message: { notice in
-                Text(notice.message)
-            }
         }
     }
 
@@ -40,79 +45,23 @@
 
         var body: some View {
             if case .failed(let notice) = model.phase {
-                ContentUnavailableView {
-                    Label(notice.title, systemImage: "exclamationmark.triangle")
-                } description: {
+                VStack(spacing: Theme.Space.m) {
+                    Icon(.warning, size: 34).foregroundStyle(.dazeMuted)
+                    Text(notice.title).font(Theme.Typeface.page)
                     Text(notice.message)
-                } actions: {
-                    Button("Try Again") {
+                        .foregroundStyle(.dazeMuted)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 380)
+                    Button("Try again") {
                         Task { await model.start() }
                     }
-                    .buttonStyle(.dazeSecondary)
+                    .buttonStyle(.dazePrimary)
+                    .padding(.top, Theme.Space.m)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 CalendarContentView()
             }
-        }
-    }
-
-    /// Daze's own controls in the window's toolbar, without the glass the system would put
-    /// behind them.
-    private struct CalendarToolbar: ToolbarContent {
-        private static let icon = DazeButtonStyle(kind: .quiet, size: .toolbar, isIcon: true)
-
-        let model: AppModel
-        /// The calendar's, which the toolbar's part above it shares.
-        let width: CGFloat
-
-        var body: some ToolbarContent {
-            ToolbarItem(placement: .navigation) {
-                PeriodTitle(
-                    title: model.periodTitle, days: model.periodDays, context: model.clock.context,
-                    room: PeriodTitle.room(inWidth: width))
-            }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarSpacer(.flexible)
-            ToolbarItem(placement: .primaryAction) {
-                HStack(spacing: 0) {
-                    Button("Previous", systemImage: "chevron.left") { model.movePeriod(by: -1) }
-                        .buttonStyle(Self.icon)
-                        .help("Previous period")
-                    Button("Next", systemImage: "chevron.right") { model.movePeriod(by: 1) }
-                        .buttonStyle(Self.icon)
-                        .help("Next period")
-                    Button("Today") { model.goToToday() }
-                        .buttonStyle(DazeButtonStyle(kind: .quiet, size: .toolbar))
-                        .help("Go to today")
-                }
-            }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .primaryAction) {
-                SegmentedChoice(
-                    label: "View",
-                    selection: Binding(get: { model.viewMode }, set: { model.setViewMode($0) }),
-                    choices: ViewMode.allCases, size: .toolbar
-                ) { Text($0.label) }
-                .padding(.horizontal, Theme.Space.s)
-            }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .primaryAction) {
-                let showsWords = PeriodTitle.leavesRoomForWords(inWidth: width)
-                Button {
-                    model.createEvent()
-                } label: {
-                    if showsWords {
-                        Label("New Event", systemImage: "plus").labelStyle(.titleAndIcon)
-                    } else {
-                        Label("New Event", systemImage: "plus")
-                    }
-                }
-                .buttonStyle(DazeButtonStyle(kind: .primary, size: .toolbar, isIcon: !showsWords))
-                .help("New event")
-                .padding(.trailing, Theme.Space.s)
-            }
-            .sharedBackgroundVisibility(.hidden)
-            .visibilityPriority(.high)
         }
     }
 
@@ -120,7 +69,7 @@
         #Preview("Window") {
             MainWindow()
                 .sampleModel()
-                .frame(width: 1120, height: 760)
+                .frame(width: 1360, height: 880)
         }
     #endif
 #endif

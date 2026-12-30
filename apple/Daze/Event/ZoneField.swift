@@ -1,11 +1,10 @@
 import SwiftUI
 
-/// A time zone as a button with its city, which opens a searchable list.
+/// A time zone as a button with its city, which opens a list to search.
 struct ZoneField: View {
     @State private var showsList = false
 
     let label: LocalizedStringKey
-    let systemImage: String?
     /// Nil is a floating time.
     let zone: String?
     /// Zones' offsets are shown as they are on this date.
@@ -14,61 +13,33 @@ struct ZoneField: View {
     let choose: (String?) -> Void
 
     init(
-        _ label: LocalizedStringKey, systemImage: String? = nil, zone: String?, date: Date,
-        context: DateContext,
+        _ label: LocalizedStringKey, zone: String?, date: Date, context: DateContext,
         choose: @escaping (String?) -> Void
     ) {
         self.label = label
-        self.systemImage = systemImage
         self.zone = zone
         self.date = date
         self.context = context
         self.choose = choose
     }
 
-    #if os(macOS)
-        var body: some View {
-            EditorRow(label, systemImage: systemImage) {
-                Button {
-                    showsList = true
-                } label: {
-                    name
-                }
-                .buttonStyle(.dazeChoice)
-                .accessibilityLabel(label)
-                .accessibilityValue(name)
-                .popover(isPresented: $showsList, arrowEdge: .trailing) { list }
-            }
+    var body: some View {
+        Button {
+            showsList = true
+        } label: {
+            name
         }
-    #else
-        /// The whole row is the button.
-        var body: some View {
-            Button {
-                showsList = true
-            } label: {
-                LabeledContent {
-                    HStack(spacing: Theme.Space.xs) {
-                        name
-                        Image(systemName: "chevron.up.chevron.down")
-                            .imageScale(.small)
-                            .accessibilityHidden(true)
-                    }
-                    .foregroundStyle(.tint)
-                } label: {
-                    Text(label).foregroundStyle(Color.primary)
-                }
+        .buttonStyle(.dazeChoice)
+        .accessibilityLabel(label)
+        .accessibilityValue(name)
+        .floating(isPresented: $showsList) {
+            ZoneChooser(
+                current: zone, device: context.calendar.timeZone.identifier, date: date,
+                locale: context.calendar.locale ?? .current, close: { showsList = false }
+            ) {
+                choose($0)
+                showsList = false
             }
-            .sheet(isPresented: $showsList) { list }
-        }
-    #endif
-
-    private var list: some View {
-        ZoneChooser(
-            current: zone, device: context.calendar.timeZone.identifier, date: date,
-            locale: context.calendar.locale ?? .current
-        ) {
-            choose($0)
-            showsList = false
         }
     }
 
@@ -81,136 +52,121 @@ struct ZoneField: View {
     }
 }
 
-#if os(macOS)
-    /// Every time zone, with the device's own and “Floating” first. Typing filters the list,
-    /// arrow keys navigate, and Return selects.
-    struct ZoneChooser: View {
-        @FocusState private var searchIsFocused: Bool
-        @State private var search = ""
-        @State private var zones: [ZoneChoice] = []
-        @State private var highlighted: ZoneChoice.ID?
+/// Every time zone, with the device's own and “Floating” first. Typing filters the list,
+/// arrow keys navigate, and Return selects.
+private struct ZoneChooser: View {
+    @FocusState private var searchIsFocused: Bool
+    @State private var search = ""
+    @State private var zones: [ZoneChoice] = []
+    @State private var highlighted: ZoneChoice.ID?
 
-        let current: String?
-        let device: String
-        let date: Date
-        let locale: Locale
-        let choose: (String?) -> Void
+    let current: String?
+    let device: String
+    let date: Date
+    let locale: Locale
+    let close: () -> Void
+    let choose: (String?) -> Void
 
-        var body: some View {
-            let shown = ZoneChoice.matching(search, in: zones, device: device)
-            VStack(spacing: 0) {
-                TextField("Search Time Zones", text: $search, prompt: Text("City or time zone"))
-                    .fieldSurface("Search Time Zones")
-                    .focused($searchIsFocused)
-                    .onSubmit { if let highlighted { choose(highlighted) } }
-                    .onKeyPress(keys: [.upArrow, .downArrow]) { press in
-                        move(press.key == .downArrow ? 1 : -1, in: shown)
-                        return .handled
-                    }
-                    .padding(10)
-                Rectangle().fill(.gridRow).frame(height: Theme.Space.hairline)
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            if search.isEmpty { FloatingRow(isCurrent: current == nil) { choose(nil) } }
-                            ForEach(shown) { zone in
-                                ZoneRow(
-                                    zone: zone, isCurrent: zone.id == current,
-                                    isHighlighted: zone.id == highlighted
-                                ) { choose(zone.id) }
-                            }
+    var body: some View {
+        let shown = ZoneChoice.matching(search, in: zones, device: device)
+        VStack(spacing: 0) {
+            TextField("Search time zones", text: $search, prompt: Text("City or time zone"))
+                .fieldSurface("Search time zones")
+                .autocorrectionDisabled()
+                .focused($searchIsFocused)
+                .onSubmit { if let highlighted { choose(highlighted) } }
+                .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                    move(press.key == .downArrow ? 1 : -1, in: shown)
+                    return .handled
+                }
+                .onKeyPress(.escape) {
+                    close()
+                    return .handled
+                }
+                .padding(10)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if search.isEmpty {
+                            ZoneRow(
+                                name: Text("Floating"), note: Text("Local time in any time zone"),
+                                isCurrent: current == nil, isHighlighted: false
+                            ) { choose(nil) }
                         }
-                        .padding(6)
+                        ForEach(shown) { zone in
+                            ZoneRow(
+                                name: Text(zone.city),
+                                note: Text(verbatim: "\(zone.name), \(zone.offset)"),
+                                isCurrent: zone.id == current,
+                                isHighlighted: zone.id == highlighted
+                            ) { choose(zone.id) }
+                        }
                     }
-                    .onChange(of: highlighted) { proxy.scrollTo(highlighted) }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 6)
                 }
-                .overlay {
-                    if shown.isEmpty, !zones.isEmpty { ContentUnavailableView.search(text: search) }
+                .onChange(of: highlighted) { proxy.scrollTo(highlighted) }
+            }
+            .overlay {
+                if shown.isEmpty, !zones.isEmpty {
+                    Text("No time zones found").foregroundStyle(.dazeMuted)
                 }
             }
-            .frame(width: 320, height: 340)
-            .onAppear {
-                zones = ZoneChoice.all(at: date, locale: locale)
+        }
+        .frame(width: 320, height: 340)
+        .background(.dazeCard)
+        .onAppear {
+            zones = ZoneChoice.all(at: date, locale: locale)
+            #if os(macOS)
                 searchIsFocused = true
-            }
-            .onChange(of: search) {
-                highlighted =
-                    search.isEmpty
-                    ? nil : ZoneChoice.matching(search, in: zones, device: device).first?.id
-            }
+            #endif
         }
-
-        private func move(_ step: Int, in shown: [ZoneChoice]) {
-            guard !shown.isEmpty else { return }
-            let index = shown.firstIndex { $0.id == highlighted }
-            let next = index.map { $0 + step } ?? (step > 0 ? 0 : shown.count - 1)
-            highlighted = shown[min(max(next, 0), shown.count - 1)].id
+        .onChange(of: search) {
+            highlighted =
+                search.isEmpty
+                ? nil : ZoneChoice.matching(search, in: zones, device: device).first?.id
         }
     }
 
-    private struct ZoneRow: View {
-        let zone: ZoneChoice
-        let isCurrent: Bool
-        let isHighlighted: Bool
-        let choose: () -> Void
+    private func move(_ step: Int, in shown: [ZoneChoice]) {
+        guard !shown.isEmpty else { return }
+        let index = shown.firstIndex { $0.id == highlighted }
+        let next = index.map { $0 + step } ?? (step > 0 ? 0 : shown.count - 1)
+        highlighted = shown[min(max(next, 0), shown.count - 1)].id
+    }
+}
 
-        var body: some View {
-            ListRow(isCurrent: isCurrent, isHighlighted: isHighlighted, choose: choose) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(zone.city)
-                    Text(zone.name).font(.caption).opacity(0.7)
+private struct ZoneRow: View {
+    @State private var isHovered = false
+
+    let name: Text
+    let note: Text
+    let isCurrent: Bool
+    let isHighlighted: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: Theme.Space.m) {
+                VStack(alignment: .leading, spacing: 1) {
+                    name.font(Theme.Typeface.strong)
+                    note.font(Theme.Typeface.note).foregroundStyle(.dazeMuted)
                 }
-                Spacer()
-                Text(zone.offset).font(.callout).monospacedDigit().opacity(0.7)
+                Spacer(minLength: 0)
+                if isCurrent { Icon(.check, size: 14) }
             }
-        }
-    }
-
-    private struct FloatingRow: View {
-        let isCurrent: Bool
-        let choose: () -> Void
-
-        var body: some View {
-            ListRow(isCurrent: isCurrent, isHighlighted: false, choose: choose) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Floating")
-                    Text("Local time in any time zone").font(.caption).opacity(0.7)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background {
+                if isHighlighted || isHovered {
+                    RoundedRectangle(cornerRadius: Theme.Radius.menuRow).fill(.dazeHighlight)
                 }
-                Spacer()
             }
+            .contentShape(.rect)
         }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
     }
-
-    private struct ListRow<Content: View>: View {
-        @State private var isHovered = false
-
-        let isCurrent: Bool
-        let isHighlighted: Bool
-        let choose: () -> Void
-        @ViewBuilder let content: Content
-
-        var body: some View {
-            Button(action: choose) {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark")
-                        .imageScale(.small)
-                        .opacity(isCurrent ? 1 : 0)
-                        .accessibilityHidden(true)
-                    content
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .background(
-                ControlFill(
-                    isVisibleAtRest: false,
-                    state: ControlState(isHovered: isHovered, isSelected: isHighlighted)),
-                in: .rect(cornerRadius: Theme.Radius.control))
-            .onHover { isHovered = $0 }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
-        }
-    }
-#endif
+}

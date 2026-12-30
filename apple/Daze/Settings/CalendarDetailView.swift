@@ -36,14 +36,14 @@ struct CalendarDetailView: View {
             if let removal = rights.removal {
                 Section {
                     Button(
-                        removal == .unsubscribe ? "Unsubscribe…" : "Delete Calendar…",
+                        removal == .unsubscribe ? "Unsubscribe" : "Delete calendar",
                         role: .destructive, action: delete
                     )
-                    .formButtonStyle()
+                    .buttonStyle(.dazeSecondary)
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.daze)
         .onChange(of: calendar) { model.receive(calendar) }
         .task(id: app.alertsRevision) {
             appDefaults = await commands.perform(.loadSettings) {
@@ -81,8 +81,8 @@ private struct CalendarIdentitySection: View {
                     get: { calendar.visible },
                     set: { visible in Task { await model.setVisible(visible) } })
             ) {
-                Text("Show in calendar")
-                Text("Hidden calendars still trigger alerts.")
+                LabelWithNote(
+                    "Show in calendar", note: "Hidden calendars still trigger alerts.")
             }
         }
     }
@@ -100,8 +100,8 @@ private struct LinkSection: View {
     let refresh: () -> Void
 
     private var refreshButton: some View {
-        Button("Refresh Now", action: refresh)
-            .formButtonStyle(small: true)
+        Button("Refresh now", action: refresh)
+            .buttonStyle(.dazeSmall)
             .disabled(isRefreshing)
     }
 
@@ -166,7 +166,7 @@ private struct CalendarAlertsSection: View {
 
     var body: some View {
         let own = model.calendar.value.defaultAlerts
-        Section("Default Alerts") {
+        Section("Default alerts") {
             FormPicker(
                 "Alerts",
                 selection: Binding(
@@ -188,12 +188,12 @@ private struct CalendarAlertsSection: View {
             }
         }
         if let own {
-            Section("Timed Events") {
+            Section("Timed events") {
                 AlertListEditor(own.timed, kind: .timed) { alerts in
                     Task { await model.setTimedAlerts(alerts) }
                 }
             }
-            Section("All-Day Events") {
+            Section("All-day events") {
                 AlertListEditor(own.allDay, kind: .allDay) { alerts in
                     Task { await model.setAllDayAlerts(alerts) }
                 }

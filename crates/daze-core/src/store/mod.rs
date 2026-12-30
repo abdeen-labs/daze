@@ -46,7 +46,7 @@ mod settings;
 mod shared;
 
 pub use alerts::{AlertState, OneOffAlert};
-pub use events::{EventsInRange, StoredSeries};
+pub use events::{EventText, EventsInRange, StoredSeries, TextFilter};
 pub use known_alerts::{KnownAlerts, KnownSpan};
 pub use live_alerts::LiveAlerts;
 pub use outbox::{OutboxEntry, OutboxId};

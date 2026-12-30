@@ -36,40 +36,37 @@ struct SharingSheet: View {
             .padding(Theme.Space.xxl)
             .frame(width: 600)
         #else
-            NavigationStack {
+            PhoneSheet("Sharing", confirm: "Done", action: { dismiss() }) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Theme.Space.xl) { content }
-                        .padding(Theme.Space.xl)
+                        .padding(.horizontal, Theme.Phone.margin)
+                        .padding(.bottom, Theme.Space.xxl)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .navigationTitle("Sharing")
-                .navigationBarTitleDisplayMode(.inline)
-                .keepsBarButtons()
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
-                    }
-                }
             }
         #endif
     }
 
     @ViewBuilder private var content: some View {
         HStack(spacing: Theme.Space.m) {
-            CalendarMark(hex: calendar.color)
-            Text("Sharing “\(calendar.name)”")
-                .font(Theme.Typeface.detailTitle)
-                .accessibilityAddTraits(.isHeader)
+            CalendarDot(hex: calendar.color, size: 14)
+            #if os(macOS)
+                Text("Sharing “\(calendar.name)”")
+                    .font(Theme.Typeface.page)
+                    .accessibilityAddTraits(.isHeader)
+            #else
+                Text(calendar.name).font(Theme.Typeface.section)
+            #endif
         }
         if account?.needsSignIn == true {
             SharingBlocked(
                 reason: "Sign in to this Google account again to view sharing settings.",
-                button: "Sign In Again…", signIn: signIn)
+                button: "Sign in again", signIn: signIn)
         } else if google.rights(to: calendar).sharing == .needsPermission {
             SharingBlocked(
                 reason: "Daze doesn’t have permission to manage sharing. Sign in again to grant it.",
-                button: "Allow in Browser…", signIn: signIn)
+                button: "Allow in browser", signIn: signIn)
         } else {
             SharingContent(model: model)
                 .task { await model.load() }
@@ -84,6 +81,13 @@ struct SharingSheet: View {
     }
 }
 
+/// A thin line across a sheet.
+struct SheetLine: View {
+    var body: some View {
+        Rectangle().fill(.dazeLine).frame(height: 1).accessibilityHidden(true)
+    }
+}
+
 private struct SharingBlocked: View {
     let reason: LocalizedStringKey
     let button: LocalizedStringKey
@@ -92,7 +96,7 @@ private struct SharingBlocked: View {
     var body: some View {
         Text(reason).fixedSize(horizontal: false, vertical: true)
         Button(button, action: signIn)
-            .formButtonStyle()
+            .buttonStyle(.dazeSecondary)
     }
 }
 
@@ -104,32 +108,35 @@ private struct SharingContent: View {
         case .loading:
             HStack(spacing: Theme.Space.m) {
                 ProgressView().controlSize(.small)
-                Text("Loading…").foregroundStyle(.secondary)
+                Text("Loading…").foregroundStyle(.dazeMuted)
             }
             .frame(maxWidth: .infinity, minHeight: 120)
         case .failed(let message):
             VStack(spacing: Theme.Space.l) {
                 Text(message).multilineTextAlignment(.center)
-                Button("Try Again") { Task { await model.load() } }
-                    .formButtonStyle()
+                Button("Try again") { Task { await model.load() } }
+                    .buttonStyle(.dazeSecondary)
             }
             .frame(maxWidth: .infinity, minHeight: 120)
         case .loaded:
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(model.rules, id: \.id) { rule in
                     SharingRow(model: model, rule: rule)
-                    if rule.id != model.rules.last?.id { Divider() }
+                    if rule.id != model.rules.last?.id { SheetLine() }
                 }
             }
-            Divider()
+            SheetLine()
             AddPersonFields(model: model)
             Toggle("Notify people by email", isOn: $model.notifies)
+                .toggleStyle(.dazeCheck)
             if let failure = model.failure { SettingsWarning(message: Text(failure)) }
         }
     }
 }
 
 private struct SharingRow: View {
+    static let iconColumn: CGFloat = 26
+
     let model: SharingModel
     let rule: SharingRuleView
 
@@ -148,7 +155,7 @@ private struct SharingRow: View {
                         access
                         Spacer(minLength: 0)
                     }
-                    .padding(.leading, Theme.Detail.iconColumn)
+                    .padding(.leading, SharingRow.iconColumn)
                 }
             #endif
         }
@@ -157,14 +164,14 @@ private struct SharingRow: View {
     }
 
     @ViewBuilder private var who: some View {
-        Image(systemName: rule.grantee.symbol)
-            .foregroundStyle(.secondary)
-            .frame(width: Theme.Detail.iconColumn)
+        Icon(rule.grantee.icon)
+            .foregroundStyle(.dazeMuted)
+            .frame(width: SharingRow.iconColumn)
             .accessibilityHidden(true)
         Text(rule.grantee.title)
             .shortenedOnMac()
             .truncationMode(.middle)
-        if model.isOwn(rule) { Text("You").foregroundStyle(.secondary) }
+        if model.isOwn(rule) { Text("You").foregroundStyle(.dazeMuted) }
     }
 
     @ViewBuilder private var access: some View {
@@ -175,13 +182,13 @@ private struct SharingRow: View {
             ) { role in
                 Task { await model.setRole(role, of: rule) }
             }
-            Button("Remove \(rule.grantee.title)", systemImage: "xmark") {
+            Button("Remove \(rule.grantee.title)", icon: .close) {
                 Task { await model.remove(rule) }
             }
-            .iconButtonStyle()
+            .buttonStyle(.dazeSmallIcon)
             .help("Stop sharing")
         } else {
-            Text(rule.role.label).foregroundStyle(.secondary)
+            Text(rule.role.label).foregroundStyle(.dazeMuted)
         }
     }
 }
@@ -208,17 +215,13 @@ private struct AddPersonFields: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
             HStack {
-                Text("Add People").font(.headline)
+                Text("Add people").font(Theme.Typeface.section)
                 Spacer()
-                Picker("Kind", selection: $model.newKind) {
-                    Text("Person").tag(SharingModel.Kind.person)
-                    Text("Group").tag(SharingModel.Kind.group)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
+                SegmentedChoice(
+                    label: "Kind", selection: $model.newKind, choices: [.person, .group]
+                ) { $0 == .person ? Text("Person") : Text("Group") }
             }
-            ControlRow(spacing: Theme.Space.m) {
+            WrappingLine(spacing: Theme.Space.m) {
                 TextField(
                     "Email address", text: $model.newAddress,
                     prompt: Text(verbatim: "name@example.com")
@@ -226,17 +229,16 @@ private struct AddPersonFields: View {
                 .labelsHidden()
                 .autocorrectionDisabled()
                 .emailEntry()
-                .fillsControlRow()
-                #if os(iOS)
-                    .textFieldStyle(.roundedBorder)
-                #endif
                 .onSubmit(add)
+                .fieldSurface("Email address")
+                .frame(minWidth: 200)
+                .fillsLine()
                 RolePicker(
                     title: "Permission", role: model.newRole, roles: SharingModel.allRoles
                 ) { model.newRole = $0 }
                 Button("Share", action: add)
-                        .formButtonStyle()
-                        .disabled(!model.canAdd)
+                    .buttonStyle(.dazePrimary)
+                    .disabled(!model.canAdd)
             }
         }
     }
@@ -255,12 +257,12 @@ extension GranteeView {
         }
     }
 
-    fileprivate var symbol: String {
+    fileprivate var icon: DazeIcon {
         switch self {
-        case .everyone: "globe"
-        case .user: "person"
-        case .group: "person.2"
-        case .domain: "building.2"
+        case .everyone: .globe
+        case .user: .person
+        case .group: .people
+        case .domain: .building
         }
     }
 }

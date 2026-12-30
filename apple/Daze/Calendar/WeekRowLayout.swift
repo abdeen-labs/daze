@@ -29,7 +29,9 @@ nonisolated struct WeekRowLayout: Layout {
     }
 
     let metrics: WeekRowMetrics
-    var dayCount = 7
+    var columns = DayColumns(count: 7)
+    /// The space on both sides of a line that starts and ends in this row.
+    var lineInset: CGFloat = Theme.Grid.gap / 2
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
@@ -38,10 +40,7 @@ nonisolated struct WeekRowLayout: Layout {
     func placeSubviews(
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
     ) {
-        // Whole points keep separators sharp and columns aligned from row to row.
-        func edge(_ column: Int) -> CGFloat {
-            (bounds.width * CGFloat(column) / CGFloat(dayCount)).rounded()
-        }
+        func edge(_ column: Int) -> CGFloat { columns.edge(column, in: bounds.width) }
         for subview in subviews {
             var frame: CGRect
             switch subview[SlotKey.self] {
@@ -50,8 +49,8 @@ nonisolated struct WeekRowLayout: Layout {
                     x: edge(column), y: 0, width: edge(column + 1) - edge(column),
                     height: bounds.height)
             case .line(let line, let columns, let flushLeading, let flushTrailing):
-                let left = edge(columns.lowerBound) + (flushLeading ? 1 : 4)
-                let right = edge(columns.upperBound + 1) - (flushTrailing ? 0 : 3)
+                let left = edge(columns.lowerBound) + (flushLeading ? 0 : lineInset)
+                let right = edge(columns.upperBound + 1) - (flushTrailing ? 0 : lineInset)
                 frame = CGRect(
                     x: left, y: metrics.header + CGFloat(line) * (metrics.line + metrics.spacing),
                     width: max(0, right - left), height: metrics.line)

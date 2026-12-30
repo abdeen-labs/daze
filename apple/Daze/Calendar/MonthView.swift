@@ -37,14 +37,14 @@
                 ForEach(weekdays, id: \.self) { weekday in
                     Text(context.calendar.shortStandaloneWeekdaySymbols[weekday - 1])
                         .font(Theme.Typeface.weekday)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.dazeMuted)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, Theme.Space.m)
+                        .padding(.leading, 13)
                         .accessibilityLabel(
                             context.calendar.standaloneWeekdaySymbols[weekday - 1])
                 }
             }
-            .padding(.vertical, Theme.Space.s)
+            .frame(height: Theme.Grid.headerHeight)
             // Each day cell reads its own weekday, so these would only repeat it.
             .accessibilityHidden(true)
         }

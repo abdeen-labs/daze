@@ -19,7 +19,7 @@
         }
     }
 
-    /// System calendar SF Symbol showing today's day of the month.
+    /// A calendar and today's day of the month.
     private struct MenuBarGlyph: View {
         @Environment(AppModel.self) private var model
         @Environment(\.openWindow) private var openWindow
@@ -28,11 +28,23 @@
 
         var body: some View {
             let today = model.clock.today
-            Image(systemName: "\(today.components.day).calendar")
-                .accessibilityLabel(
-                    "Daze, \(model.clock.context.format(today, model.clock.context.style.weekday(.wide).month(.wide).day()))"
-                )
-                .onAppear { mainWindow.adopt(openWindow) }
+            HStack(spacing: 3) {
+                Image(nsImage: Self.icon)
+                Text(today.components.day, format: .number)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                "Daze, \(model.clock.context.format(today, model.clock.context.style.weekday(.wide).month(.wide).day()))"
+            )
+            .onAppear { mainWindow.adopt(openWindow) }
         }
+
+        /// The menu bar draws an image at its own size, whatever frame it is given.
+        private static let icon: NSImage = {
+            let image = NSImage(named: "Icons/\(DazeIcon.calendar.rawValue)")?.copy() as? NSImage
+            image?.size = NSSize(width: 17, height: 17)
+            image?.isTemplate = true
+            return image ?? NSImage()
+        }()
     }
 #endif

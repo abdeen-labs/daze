@@ -31,16 +31,16 @@ struct KeyChangeSheet: View {
 
     var body: some View {
         let changes = question.changes
-        SyncSheetFrame(title: "Recovery Key Replaced") {
+        SyncSheetFrame(title: "Recovery key replaced") {
             ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
                 TextWithActions {
                     RecoveryKeyWording.change(change.by, change.atMs, on: sync.thisDeviceID)
                         .fixedSize(horizontal: false, vertical: true)
                 } actions: {
-                    Button("Not Me…") {
+                    Button("Not me") {
                         show(.remove(sync.devicesToRemove(ifNotMine: change)))
                     }
-                    .formButtonStyle(small: true)
+                    .buttonStyle(.dazeSmall)
                 }
             }
             Text(
@@ -51,7 +51,7 @@ struct KeyChangeSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             if let failure { SettingsWarning(message: Text(failure)) }
             SyncSheetButtons(
-                confirm: changes.count == 1 ? "Confirm Change" : "Confirm All Changes",
+                confirm: changes.count == 1 ? "Confirm change" : "Confirm all changes",
                 isWorking: isWorking, cancel: { dismiss() }, action: accept)
         }
         .disabled(isWorking)

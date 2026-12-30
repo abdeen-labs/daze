@@ -6,6 +6,22 @@
 
     @testable import Daze
 
+    @Observable private final class Question {
+        var isAsked = true
+        var answers = 0
+    }
+
+    private struct Asking: View {
+        @Bindable var question: Question
+        var body: some View {
+            Color.clear
+                .question("Sure?", isPresented: $question.isAsked) {
+                    CommandButton("OK") { question.answers += 1 }
+                }
+                .floatingHost()
+        }
+    }
+
     /// Reads the editor the way VoiceOver does, so a restyle can't leave a field without a name.
     @MainActor @Suite(.serialized) struct EditorAccessibilityTests {
         private struct Control: CustomStringConvertible {
@@ -28,9 +44,9 @@
             }
             expectNames(
                 [
-                    "Title", "Location", "All-Day", "Starts", "Ends", "Time Zone", "Repeat",
-                    "Interval", "Frequency", "Tuesday", "End Repeat", "Number of Events",
-                    "Calendar", "Alerts", "Alert", "Remove Alert", "URL", "Notes",
+                    "Title", "Enlarge", "Date", "All day", "Starts", "Ends", "Work", "Weekly",
+                    "Interval", "Frequency", "Tuesday", "End", "Number of events", "Alert",
+                    "Remove alert", "Add alert", "Notes", "Add place", "More fields",
                 ], in: controls)
         }
 
@@ -43,10 +59,10 @@
                         frequency: .monthly, interval: 2, weekdays: [],
                         monthly: .dayOfMonth,
                         end: .until(date: LocalDate(year: 2027, month: 12, day: 26))))
-                $0.alerts = [.onDay(daysBefore: 1, minuteOfDay: 540)]
+                $0.alerts = [.onDay(daysBefore: 3, minuteOfDay: 540)]
             }
             expectNames(
-                ["Title", "Location", "Starts", "Ends", "On", "Last Date", "Alert Day", "Alert Time"],
+                ["Title", "Starts", "Ends", "On", "Last date", "Alert day", "Alert time"],
                 in: controls)
         }
 
@@ -62,16 +78,15 @@
                 isRecurring: true, calendars: bench.model.calendars, context: .test())
             expectNames(
                 [
-                    "Add Guest", "Add", "Optional, Jordan Lee", "Remove Jordan Lee",
-                    "Optional, Morgan Diaz", "Remove Morgan Diaz", "Remove Studio 2", "Email Guests",
-                    "Video Call", "Visibility", "Critique notes",
+                    "Place", "Add guest", "Options for Jordan Lee", "Options for Morgan Diaz",
+                    "Options for Studio 2", "Email the guests", "Google Meet", "Critique notes",
                 ], in: await controls(of: form, in: bench.model))
         }
 
         @Test(arguments: [
-            (EventTypeView.focusTime, ["Invitations", "Message", "Do Not Disturb in Google Chat"]),
+            (EventTypeView.focusTime, ["Invitations", "Message", "Do not disturb in Google Chat"]),
             (.outOfOffice, ["Invitations", "Message"]),
-            (.workingLocation, ["Place", "Name"]),
+            (.workingLocation, ["Working from", "Name"]),
         ])
         func everyFieldOfAKindOfEventHasAName(kind: EventTypeView, fields: [String]) async {
             let bench = await GoogleBench()
@@ -82,6 +97,45 @@
             form.kindSettings.decline = .newConflicts
             form.kindSettings.place = .office
             expectNames(Set(fields + ["Kind"]), in: await controls(of: form, in: bench.model))
+        }
+
+        /// VoiceOver presses a button without going through its style, so what closes a question
+        /// can't be in the style.
+        @Test func pressingAButtonInAQuestionClosesIt() async throws {
+            Self.setAssistiveTechnologyIsRunning(true)
+            defer { Self.setAssistiveTechnologyIsRunning(false) }
+            let question = Question()
+            let host = NSHostingView(rootView: Asking(question: question))
+            let window = Self.window(around: host)
+            defer { window.close() }
+            var button: NSObject?
+            for _ in 0..<100 where button == nil {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+                button = Self.button("OK", under: host)
+            }
+            _ = try #require(button).perform(NSSelectorFromString("accessibilityPerformPress"))
+            #expect(question.answers == 1)
+            #expect(!question.isAsked)
+        }
+
+        private static func button(_ title: String, under element: Any) -> NSObject? {
+            let role: String? = value("accessibilityRole", of: element)
+            if role == NSAccessibility.Role.button.rawValue, name(of: element) == title {
+                return element as? NSObject
+            }
+            let children: [Any] = value("accessibilityChildren", of: element) ?? []
+            return children.lazy.compactMap { button(title, under: $0) }.first
+        }
+
+        /// Never ordered in, so nothing appears on screen.
+        private static func window(around host: NSView) -> NSWindow {
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 480, height: 800), styleMask: .titled,
+                backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            return window
         }
 
         private func expectNames(_ names: Set<String>, in controls: [Control]) {
@@ -104,12 +158,7 @@
             Self.setAssistiveTechnologyIsRunning(true)
             defer { Self.setAssistiveTechnologyIsRunning(false) }
             let host = NSHostingView(rootView: EventEditorForm(form: form).environment(model))
-            // Never ordered in, so nothing appears on screen.
-            let window = NSWindow(
-                contentRect: CGRect(x: 0, y: 0, width: 480, height: 800), styleMask: .titled,
-                backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
-            window.contentView = host
+            let window = Self.window(around: host)
             defer { window.close() }
             var found: [Control] = []
             // The tree fills in over a few updates. Take it once it stops growing.

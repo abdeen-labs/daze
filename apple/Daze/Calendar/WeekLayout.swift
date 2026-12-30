@@ -53,7 +53,7 @@ nonisolated struct WeekLayout: Equatable, Sendable {
         let lane: Int
         let isBar: Bool
         /// The bar carries on from the week before, or into the week after.
-        let continuesBefore: Bool
+        var continuesBefore: Bool
         let continuesAfter: Bool
     }
 

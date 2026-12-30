@@ -5,14 +5,20 @@ import Foundation
 /// load, and remembers the view and the day for the next launch.
 @Observable
 final class PhoneCalendar {
+    /// What is in front of the calendar, besides an event and the editor.
+    enum Sheet {
+        case search, calendars, addCalendar, settings
+    }
+
     let model: AppModel
     private(set) var position: PhonePosition
     /// Days the agenda lists.
     private(set) var agendaDays: Range<Day>
     /// Goes up whenever a view should bring its day, or now, into view.
     private(set) var revealRequests = 0
-    /// The event whose details are open.
-    private(set) var openEvent: OccurrenceView?
+    var sheet: Sheet?
+    /// The event on the card. Commands that ask something close it, as they do every popover.
+    var openEvent: OccurrenceView? { model.openCard }
 
     @ObservationIgnored private let defaults: UserDefaults
     /// Waits for the event of a tapped notification.
@@ -135,7 +141,25 @@ final class PhoneCalendar {
     func open(_ occurrence: OccurrenceView) {
         search?.cancel()
         model.selectedOccurrenceID = nil
-        openEvent = occurrence
+        sheet = nil
+        model.openCard = occurrence
+    }
+
+    /// Goes to an event that isn't on screen, such as one that was searched for, and opens it.
+    func show(_ occurrence: OccurrenceView) {
+        go(to: occurrence.days(in: model.clock.context).lowerBound)
+        open(occurrence)
+    }
+
+    /// Opens a page of the settings.
+    func openSettings(_ destination: SettingsDestination = .general) {
+        model.openCard = nil
+        if destination == .addCalendar {
+            sheet = .addCalendar
+        } else {
+            model.settingsDestination = destination
+            sheet = .settings
+        }
     }
 
     /// Goes to the day of an alert whose notification was tapped, and opens its event. The
@@ -167,7 +191,7 @@ final class PhoneCalendar {
     }
 
     func closeEvent() {
-        openEvent = nil
+        model.openCard = nil
     }
 
     func createEvent() {
@@ -179,7 +203,7 @@ final class PhoneCalendar {
     /// is gone.
     func eventsReloaded() {
         guard let openEvent else { return }
-        self.openEvent = Self.current(openEvent, in: model.occurrences)
+        model.openCard = Self.current(openEvent, in: model.occurrences)
     }
 
     /// The same event after a change. An edit can give an occurrence another ID, so an event

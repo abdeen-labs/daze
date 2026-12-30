@@ -101,7 +101,15 @@ fn six_weeks_of_twenty_thousand_events_draw_quickly() {
     let plan = median(|| {
         bench.engine.pending_alerts(from, to, 64).unwrap();
     });
+    let search = |query: &str| {
+        let now = at("2027-03-01T00:00:00Z");
+        let found = || bench.engine.search_events(query, now, 100_000).unwrap();
+        (found().len(), median(|| drop(found())))
+    };
+    let (few, narrow) = search("event 123");
+    let (all, broad) = search("e");
     println!("occurrences: {shown} in {draw:?}; alerts for a week: {planned} in {plan:?}");
+    println!("search: {few} found in {narrow:?}, {all} in {broad:?}");
     let _ = std::fs::remove_dir_all(&dir);
     if !cfg!(debug_assertions) {
         assert!(draw < Duration::from_millis(20), "{draw:?}");

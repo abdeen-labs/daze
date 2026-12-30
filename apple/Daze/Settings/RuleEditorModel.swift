@@ -22,15 +22,15 @@ nonisolated enum ConditionKind: CaseIterable, Hashable, Sendable {
 
     var name: LocalizedStringResource {
         switch self {
-        case .allDay: "All-Day or Timed"
+        case .allDay: "All day or timed"
         case .location: "Location"
         case .guests: "Guests"
-        case .videoLink: "Video Link"
-        case .reply: "Your Reply"
-        case .eventType: "Event Type"
+        case .videoLink: "Video link"
+        case .reply: "Your reply"
+        case .eventType: "Event type"
         case .title: "Title"
         case .length: "Length"
-        case .timeOfDay: "Time of Day"
+        case .timeOfDay: "Time of day"
         }
     }
 

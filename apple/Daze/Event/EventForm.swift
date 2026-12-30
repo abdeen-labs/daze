@@ -479,6 +479,14 @@ final class EventForm {
         if choice == .custom, alertRows.isEmpty { addAlert() }
     }
 
+    /// Makes this the only alert.
+    func setOnlyAlert(_ spec: AlertSpecView) {
+        alertsWereConverted = false
+        alertChoice = .custom
+        guard alertRows.map(\.spec) != [spec] else { return }
+        replaceRows(with: [spec])
+    }
+
     func addAlert() {
         let used = Set(alertRows.map(\.spec))
         let choices: [AlertSpecView] =

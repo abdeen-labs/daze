@@ -15,9 +15,13 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
     var width: CGFloat
     var hourHeight: CGFloat
     var isRightToLeft = false
+    /// The day that gets a wider column, if it is one of `days`.
+    var wideDay: Day?
+    /// How much shows of the last day; see `DayColumns.peek`.
+    var peek: CGFloat?
 
     /// The shortest a block is drawn: one line of text.
-    static let minimumBlockHeight: CGFloat = 18
+    static let minimumBlockHeight: CGFloat = 20
 
     var dayCount: Int { days.lowerBound.distance(to: days.upperBound) }
 
@@ -26,10 +30,13 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
         Int((minimumBlockHeight / hourHeight * 60).rounded(.up))
     }
 
-    /// The leading edge of a day's column, on a whole point. `index` can be `dayCount`.
-    func edge(_ index: Int) -> CGFloat {
-        (width * CGFloat(index) / CGFloat(dayCount)).rounded()
+    var columns: DayColumns {
+        let wide = wideDay.flatMap { days.contains($0) ? days.lowerBound.distance(to: $0) : nil }
+        return DayColumns(count: dayCount, wide: dayCount > 1 ? wide : nil, peek: peek)
     }
+
+    /// The leading edge of a day's column, on a whole point. `index` can be `dayCount`.
+    func edge(_ index: Int) -> CGFloat { columns.edge(index, in: width) }
 
     func y(minute: Int) -> CGFloat {
         CGFloat(minute) / 60 * hourHeight
@@ -43,29 +50,30 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
 
     func day(atX x: CGFloat) -> Day {
         let x = isRightToLeft ? width - x : x
-        let index = Int((x / max(width, 1) * CGFloat(dayCount)).rounded(.down))
-        return days.lowerBound + min(max(index, 0), dayCount - 1)
+        return days.lowerBound + columns.index(at: x, in: width)
     }
 
     /// Where a block goes, from the leading edge. It leaves a strip free at the end of its
     /// day, so there is always some empty space to click.
     func frame(of placed: OverlapLayout.Placed) -> CGRect {
         let index = days.lowerBound.distance(to: placed.piece.day)
-        let left = edge(index) + 2
-        let column = max(0, edge(index + 1) - 8 - left) / CGFloat(placed.columnCount)
-        let height = blockHeight(of: placed.piece)
+        let margin = Theme.Grid.gap / 2
+        let left = edge(index) + margin + 4
+        let column = max(0, edge(index + 1) - margin - 8 - left) / CGFloat(placed.columnCount)
         let minutes = OverlapLayout.drawnMinutes(
             of: placed.piece, minimum: Self.minimumMinutes(hourHeight: hourHeight))
+        let isLast = placed.column + placed.width >= placed.columnCount
         // The small gaps keep blocks that touch in time apart on screen.
         return CGRect(
-            x: left + column * CGFloat(placed.column), y: y(minute: minutes.lowerBound) + 0.5,
-            width: max(0, column * CGFloat(placed.width) - 1), height: height)
+            x: left + column * CGFloat(placed.column), y: y(minute: minutes.lowerBound) + 1,
+            width: max(0, column * CGFloat(placed.width) - (isLast ? 0 : 3)),
+            height: blockHeight(of: placed.piece))
     }
 
     func blockHeight(of piece: WallSpan.Piece) -> CGFloat {
         let minutes = OverlapLayout.drawnMinutes(
             of: piece, minimum: Self.minimumMinutes(hourHeight: hourHeight))
-        return y(minute: minutes.count) - 1
+        return y(minute: minutes.count) - 2
     }
 
     // MARK: Scrolling

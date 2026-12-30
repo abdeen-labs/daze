@@ -5,7 +5,6 @@
     /// The settings: a list of pages, in a sheet of their own.
     struct PhoneSettings: View {
         @Environment(\.dismiss) private var dismiss
-        @Environment(\.dynamicTypeSize) private var typeSize
         @State private var commands: SettingsCommands
         @State private var path: [SettingsDestination] = []
 
@@ -17,46 +16,53 @@
         }
 
         var body: some View {
+            @Bindable var commands = commands
             NavigationStack(path: $path) {
-                List {
-                    link("General", "gearshape", .general)
-                    link("Calendars", "calendar", .calendars(id: nil))
-                    link(
-                        "Accounts", "person.crop.circle", .accounts(id: nil),
-                        count: model.google.problems.count)
-                    link("Alerts", "bell", .alerts)
-                    link(
-                        "Sync", "arrow.triangle.2.circlepath", .sync,
-                        count: model.sync.state.attention.count)
-                }
-                .navigationTitle("Settings")
-                .navigationBarTitleDisplayMode(.inline)
-                .keepsBarButtons()
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
+                VStack(spacing: 0) {
+                    PhoneTitle(title: "Settings", close: { dismiss() })
+                    ScrollView {
+                        VStack(spacing: Theme.Space.xs) {
+                            link("General", .settings, .general)
+                            link("Appearance", .palette, .appearance)
+                            link("Calendars", .calendar, .calendars(id: nil))
+                            link(
+                                "Accounts", .person, .accounts(id: nil),
+                                count: model.google.problems.count)
+                            link("Alerts", .bell, .alerts)
+                            link(
+                                "Sync", .devices, .sync, count: model.sync.state.attention.count)
+                        }
+                        .padding(.horizontal, Theme.Phone.margin)
+                        .padding(.vertical, Theme.Space.l)
                     }
                 }
-                .settingsPages(commands: commands, path: $path)
+                .phonePage()
+                .phoneSettingsPages(commands: commands, path: $path)
             }
-            .settingsNotices(commands, model)
+            .question({ Text($0.title) }, presenting: $commands.notice) { _ in
+                CommandButton("OK") {}
+            } message: {
+                Text($0.message)
+            }
+            // Failures of the app itself, while this covers it.
+            .noticeCard(model, isEnabled: commands.notice == nil)
+            .floatingHost()
+            .presentationBackground(.dazeWindow)
         }
 
         private func link(
-            _ title: LocalizedStringKey, _ systemImage: String, _ destination: SettingsDestination,
+            _ title: LocalizedStringKey, _ icon: DazeIcon, _ destination: SettingsDestination,
             count: Int = 0
         ) -> some View {
             NavigationLink(value: destination) {
-                HStack {
-                    if typeSize.isAccessibilitySize {
-                        Text(title)
-                    } else {
-                        Label(title, systemImage: systemImage)
-                    }
-                    Spacer(minLength: 0)
+                LinkLine {
+                    Icon(icon, size: 21).frame(width: 30)
+                    Text(title).font(Theme.Typeface.text(14, .semibold))
                     if count > 0 { CountPill(count: count) }
                 }
+                .frame(minHeight: 50)
             }
+            .buttonStyle(.plain)
         }
     }
 
@@ -65,7 +71,8 @@
         /// sheet over whatever is open.
         var phonePath: [SettingsDestination] {
             switch self {
-            case .general, .alerts, .sync, .calendars(id: nil), .accounts(id: nil): [self]
+            case .general, .appearance, .alerts, .sync, .calendars(id: nil), .accounts(id: nil):
+                [self]
             case .calendars: [.calendars(id: nil), self]
             case .accounts, .problems: [.accounts(id: nil), self]
             case .addCalendar: []
@@ -74,35 +81,58 @@
     }
 
     extension View {
+        /// A page in Daze's own frame, without the system's bar.
+        fileprivate func phonePage() -> some View {
+            frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { Rectangle().fill(.dazeWindow).ignoresSafeArea() }
+                .toolbarVisibility(.hidden, for: .navigationBar)
+                .background { SwipeBack() }
+        }
+
+        fileprivate func settingsTitle(_ title: LocalizedStringKey) -> some View {
+            modifier(SettingsTitle(title: title))
+        }
+
         /// The pages a settings stack can show, and the sheet that adds a calendar.
-        func settingsPages(
+        fileprivate func phoneSettingsPages(
             commands: SettingsCommands, path: Binding<[SettingsDestination]>
         ) -> some View {
-            modifier(SettingsPages(commands: commands, path: path))
-        }
-
-        /// Failures of the commands on these pages, and of the app while they cover it.
-        func settingsNotices(_ commands: SettingsCommands, _ model: AppModel) -> some View {
-            modifier(SettingsNotices(commands: commands, model: model))
+            modifier(PhoneSettingsPages(commands: commands, path: path))
         }
     }
 
-    private struct SettingsNotices: ViewModifier {
-        @Bindable var commands: SettingsCommands
-        let model: AppModel
+    private struct SettingsTitle: ViewModifier {
+        @Environment(\.dismiss) private var dismiss
+
+        let title: LocalizedStringKey
 
         func body(content: Content) -> some View {
-            content
-                .alert(commands.notice?.title ?? "", item: $commands.notice) { _ in
-                    Button("OK") {}
-                } message: { notice in
-                    Text(notice.message)
-                }
-                .background { Color.clear.noticeAlert(model, isEnabled: commands.notice == nil) }
+            VStack(spacing: 0) {
+                PhoneTitle(title: title, back: { dismiss() }).padding(.bottom, Theme.Space.m)
+                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            .phonePage()
         }
     }
 
-    private struct SettingsPages: ViewModifier {
+    /// Keeps the swipe from the edge that goes back, which hiding the system's bar turns off.
+    private struct SwipeBack: UIViewControllerRepresentable {
+        func makeUIViewController(context: Context) -> Controller { Controller() }
+        func updateUIViewController(_ controller: Controller, context: Context) {}
+
+        final class Controller: UIViewController, UIGestureRecognizerDelegate {
+            override func viewDidAppear(_ animated: Bool) {
+                super.viewDidAppear(animated)
+                navigationController?.interactivePopGestureRecognizer?.delegate = self
+            }
+
+            func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+                (navigationController?.viewControllers.count ?? 0) > 1
+            }
+        }
+    }
+
+    private struct PhoneSettingsPages: ViewModifier {
         @Environment(AppModel.self) private var model
         @State private var isAdding = false
 
@@ -136,6 +166,9 @@
             case .general:
                 GeneralSettingsView(commands: commands)
                     .settingsTitle("General")
+            case .appearance:
+                AppearanceSettingsView(settings: model.appearance)
+                    .settingsTitle("Appearance")
             case .calendars(id: nil):
                 PhoneCalendarList(commands: commands)
             case .calendars(let id?):
@@ -143,21 +176,25 @@
                     PhoneCalendarPage(calendar: calendar, commands: commands)
                 } else {
                     // Deleted locally or remotely.
-                    ContentUnavailableView("Calendar Deleted", systemImage: "calendar")
+                    EmptyPage("Calendar deleted", icon: .calendar)
+                        .settingsTitle("Calendar")
                 }
             case .accounts(id: nil):
                 PhoneAccountList()
             case .accounts(let id?):
                 if let account = model.google.account(id: id) {
-                    AccountDetailView(account: account, commands: commands)
-                        .safeAreaInset(edge: .top) { SignInBanner(google: model.google) }
-                        .settingsTitle("Google Account")
+                    VStack(spacing: 0) {
+                        SignInBanner(google: model.google)
+                        AccountDetailView(account: account, commands: commands)
+                    }
+                    .settingsTitle("Google account")
                 } else {
-                    ContentUnavailableView("Signed Out", systemImage: "person.crop.circle")
+                    EmptyPage("Signed out", icon: .person)
+                        .settingsTitle("Google account")
                 }
             case .problems:
                 ProblemsView(commands: commands)
-                    .settingsTitle("Sync Issues")
+                    .settingsTitle("Sync issues")
             case .alerts:
                 AlertSettingsView(commands: commands)
                     .settingsTitle("Alerts")
@@ -170,9 +207,17 @@
         }
     }
 
-    extension View {
-        fileprivate func settingsTitle(_ title: LocalizedStringKey) -> some View {
-            navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+    /// A small heading over rows.
+    private struct PhoneHeading: View {
+        let title: String
+
+        var body: some View {
+            Text(title)
+                .font(Theme.Typeface.note)
+                .foregroundStyle(.dazeMuted)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, Theme.Space.xl)
+                .padding(.bottom, Theme.Space.xs)
         }
     }
 
@@ -185,33 +230,29 @@
         let commands: SettingsCommands
 
         var body: some View {
-            List {
-                if let list {
-                    ForEach(list.groups(of: model.calendars)) { group in
-                        Section(group.title) {
-                            ForEach(group.calendars, id: \.id) { calendar in
-                                NavigationLink(value: SettingsDestination.calendars(id: calendar.id)) {
-                                    row(calendar)
-                                }
-                            }
-                            .onMove { source, destination in
-                                var ids = group.calendars.map(\.id)
-                                ids.move(fromOffsets: source, toOffset: destination)
-                                Task { await list.reorder(ids) }
-                            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let list {
+                        ForEach(list.groups(of: model.calendars)) { group in
+                            PhoneHeading(title: group.title)
+                            rows(of: group, in: list)
                         }
                     }
-                }
-                Section {
-                    Button("Add Calendar…") { model.settingsDestination = .addCalendar }
-                    ICloudStatusView(connection: model.iCloud)
-                } footer: {
-                    if model.calendars.isEmpty {
-                        Text("Create a local calendar or subscribe to a URL.")
-                    } else {
-                        Text("Hold and drag to reorder.")
+                    VStack(alignment: .leading, spacing: Theme.Space.l) {
+                        FormNote(
+                            model.calendars.isEmpty
+                                ? "Create a local calendar or subscribe to a URL."
+                                : "Hold and drag to reorder.")
+                        Button("Add calendar", icon: .plus) {
+                            model.settingsDestination = .addCalendar
+                        }
+                        ICloudStatusView(connection: model.iCloud)
                     }
+                    .buttonStyle(.dazeSecondary)
+                    .padding(.vertical, Theme.Space.xl)
                 }
+                .padding(.horizontal, Theme.Phone.margin)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .settingsTitle("Calendars")
             .onChange(of: model.calendars.map(\.id), initial: true) { _, ids in
@@ -223,16 +264,40 @@
             }
         }
 
-        private func row(_ calendar: CalendarView) -> some View {
-            HStack(spacing: Theme.Space.m) {
-                CalendarMark(hex: calendar.color)
-                Text(calendar.name)
-                Spacer(minLength: 0)
-                if PhoneCalendarProblem.message(for: calendar, in: model) != nil {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.yellow)
-                        .accessibilityLabel("Couldn’t be refreshed")
+        private func rows(of group: CalendarGroup, in list: CalendarListModel) -> some View {
+            let ids = group.calendars.map(\.id)
+            return VStack(spacing: 0) {
+                ForEach(group.calendars, id: \.id) { calendar in
+                    NavigationLink(value: SettingsDestination.calendars(id: calendar.id)) {
+                        LinkLine {
+                            CalendarDot(
+                                hex: calendar.color, size: 14, isHollow: !calendar.visible)
+                            Text(calendar.name)
+                            if CalendarProblem.message(for: calendar, in: model) != nil {
+                                Icon(.warning, size: 18)
+                                    .foregroundStyle(.dazeDanger)
+                                    .accessibilityLabel("Couldn’t be refreshed")
+                            }
+                        }
+                        .frame(minHeight: Theme.Control.fieldHeight)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityActions {
+                        ForEach([-1, 1], id: \.self) { offset in
+                            if let order = ListOrder.moving(calendar.id, by: offset, in: ids) {
+                                Button(offset < 0 ? "Move up" : "Move down") {
+                                    Task { await list.reorder(order) }
+                                }
+                            }
+                        }
+                    }
                 }
+                .reorderable()
+            }
+            .reorderContainer(for: CalendarView.self, itemID: \.id) { difference in
+                let order = ListOrder.moving(
+                    difference.sources, before: difference.next, in: ids)
+                Task { await list.reorder(order) }
             }
         }
     }
@@ -251,13 +316,18 @@
                 // Each calendar gets its own state, so nothing typed for one can reach another.
                 .id(calendar.id)
                 .settingsTitle("Calendar")
-                .confirmationDialog(
-                    DeleteWording.title(for: calendar, removal: removal),
-                    isPresented: $asksToDelete, titleVisibility: .visible
-                ) {
-                    Button(DeleteWording.button(removal: removal), role: .destructive, action: delete)
+                .question(
+                    { Text(DeleteWording.title(for: $0, removal: removal)) },
+                    presenting: Binding {
+                        asksToDelete ? calendar : nil
+                    } set: {
+                        asksToDelete = $0 != nil
+                    }
+                ) { _ in
+                    CommandButton(DeleteWording.button(removal: removal), role: .destructive, action: delete)
+                    CommandButton("Cancel", role: .cancel) {}
                 } message: {
-                    Text(DeleteWording.message(for: calendar, removal: removal))
+                    Text(DeleteWording.message(for: $0, removal: removal))
                 }
         }
 
@@ -279,39 +349,46 @@
 
         var body: some View {
             let google = model.google
-            Group {
+            ScrollView {
                 if google.accounts.isEmpty {
-                    ScrollView { ConnectGoogleView(google: google) }
+                    ConnectGoogleView(google: google)
                 } else {
-                    List {
+                    VStack(alignment: .leading, spacing: 0) {
+                        SignInBanner(google: google)
                         if !google.problems.isEmpty {
-                            NavigationLink(value: SettingsDestination.problems) {
-                                HStack {
-                                    Text("Sync Issues")
-                                    Spacer(minLength: 0)
-                                    CountPill(count: google.problems.count)
-                                }
+                            link(.problems) {
+                                Text("Sync issues")
+                                CountPill(count: google.problems.count)
                             }
                         }
-                        Section("Google") {
-                            ForEach(google.accounts, id: \.id) { account in
-                                NavigationLink(value: SettingsDestination.accounts(id: account.id)) {
-                                    AccountListRow(
-                                        name: account.displayName, state: google.state(of: account))
-                                }
+                        PhoneHeading(title: String(localized: "Google"))
+                        ForEach(google.accounts, id: \.id) { account in
+                            link(.accounts(id: account.id)) {
+                                AccountListRow(
+                                    name: account.displayName, state: google.state(of: account))
                             }
                         }
-                        Section {
-                            Button("Add Google Account…") { google.startSignIn() }
+                        VStack(alignment: .leading, spacing: Theme.Space.m) {
+                            Button("Add Google account", icon: .plus) { google.startSignIn() }
+                                .buttonStyle(.dazeSecondary)
                                 .disabled(!google.isConfigured || google.signIn.isUnderWay)
-                        } footer: {
-                            if !google.isConfigured { Text(SignInWording.notConfigured) }
+                            if !google.isConfigured { FormNote(Text(SignInWording.notConfigured)) }
                         }
+                        .padding(.vertical, Theme.Space.xl)
                     }
-                    .safeAreaInset(edge: .top) { SignInBanner(google: google) }
+                    .padding(.horizontal, Theme.Phone.margin)
                 }
             }
             .settingsTitle("Accounts")
+        }
+
+        private func link(
+            _ destination: SettingsDestination, @ViewBuilder label: () -> some View
+        ) -> some View {
+            NavigationLink(value: destination) {
+                LinkLine { label() }.frame(minHeight: Theme.Control.fieldHeight)
+            }
+            .buttonStyle(.plain)
         }
     }
 #endif

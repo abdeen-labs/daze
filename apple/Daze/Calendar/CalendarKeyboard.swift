@@ -1,4 +1,5 @@
 #if os(macOS)
+    import DazeFFI
     import SwiftUI
 
     extension View {
@@ -54,13 +55,22 @@
                     return .handled
                 }
                 .onKeyPress(.return) {
-                    guard model.selectedOccurrence != nil else { return .ignored }
+                    guard let occurrence = model.selectedOccurrence else { return .ignored }
                     onMove()
-                    model.openSelectedEvent()
+                    // The second Return edits what the first one opened.
+                    if model.openDetail != nil, occurrence.canEdit {
+                        model.edit(occurrence)
+                    } else {
+                        model.openSelectedEvent()
+                    }
                     return .handled
                 }
                 .onKeyPress(.escape) {
                     if onEscape() { return .handled }
+                    if model.openDetail != nil || model.openDayList != nil {
+                        model.closePopovers()
+                        return .handled
+                    }
                     guard model.selectedOccurrenceID != nil else { return .ignored }
                     model.selectedOccurrenceID = nil
                     return .handled

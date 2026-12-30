@@ -60,6 +60,13 @@ nonisolated extension AlertSpecView {
             : before(minutes: days * 1440, in: context)
     }
 
+    /// "10 min", for a pill.
+    static func length(minutes: Int, in context: DateContext) -> String {
+        Duration.seconds(minutes * 60).formatted(
+            .units(allowed: [.days, .hours, .minutes], width: .abbreviated)
+                .locale(context.calendar.locale ?? .current))
+    }
+
     private static func span(minutes: Int, in context: DateContext) -> String {
         // Weeks only when they come out even: "10 days", not "1 week, 3 days".
         let units: Set<Duration.UnitsFormatStyle.Unit> =

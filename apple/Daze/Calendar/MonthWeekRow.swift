@@ -15,12 +15,12 @@
 
         var body: some View {
             let context = model.clock.context
-            WeekRowLayout(metrics: metrics) {
+            WeekRowLayout(metrics: metrics, lineInset: Theme.Month.gap / 2 + 4) {
                 ForEach(0..<7) { column in
                     let day = week.start + column
                     MonthDayCell(
                         day: day, isInMonth: month.contains(day), isToday: day == model.clock.today,
-                        isWeekend: context.isWeekend(day), isSelected: day == model.selectedDay,
+                        isSelected: day == (model.editorForm?.startDay ?? model.selectedDay),
                         eventCount: week.occurrenceIDs(on: day).count, headerHeight: metrics.header)
                         .weekSlot(.day(column))
                         .accessibilitySortPriority(priority(column: column, line: -1))
@@ -64,6 +64,7 @@
                 treatment: occurrence.treatment,
                 time: showsTime ? context.compactTime(ms: occurrence.startMs) : nil,
                 isBar: segment.isBar, isSelected: isSelected,
+                isPast: occurrence.isPast(nowMs: model.clock.now().ms),
                 continuesBefore: segment.continuesBefore, continuesAfter: segment.continuesAfter)
                 .opacity(isOutside(segment) ? Theme.Month.outsideOpacity : 1)
                 .eventInteraction(
@@ -98,32 +99,34 @@
         }
     }
 
-    /// One day cell: its date label, background, and tap target.
+    /// One day: a tile with its number, which takes clicks. Its events lie over it.
     private struct MonthDayCell: View {
         @Environment(AppModel.self) private var model
-        @Environment(\.appearsActive) private var appearsActive
 
         let day: Day
         let isInMonth: Bool
         let isToday: Bool
-        let isWeekend: Bool
         let isSelected: Bool
         let eventCount: Int
         let headerHeight: CGFloat
 
         var body: some View {
-            background
-                .overlay(alignment: .top) {
-                    Rectangle().fill(.gridRow).frame(height: Theme.Space.hairline)
+            let shape = RoundedRectangle(cornerRadius: Theme.Radius.lane)
+            shape
+                .fill(isToday ? .dazeToday : .dazeLane)
+                .opacity(isInMonth || isToday ? 1 : 0.5)
+                .overlay {
+                    if isSelected { shape.strokeBorder(.dazeAccent, lineWidth: 2) }
                 }
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(.gridColumn).frame(width: Theme.Space.hairline)
+                .padding(Theme.Month.gap / 2)
+                .anchorPreference(key: EditorAnchorKey.self, value: .bounds) {
+                    day == model.editorForm?.startDay ? $0 : nil
                 }
                 .contentShape(.rect)
                 .onTapGesture { model.click(day: day, count: currentClickCount) }
                 .contextMenu {
-                    Button("New Event") { model.createEvent(on: day) }
-                    Button("New All-Day Event") { model.createEvent(on: day, allDay: true) }
+                    Button("New event") { model.createEvent(on: day) }
+                    Button("New all-day event") { model.createEvent(on: day, allDay: true) }
                 }
                 // The number alone stands for the day. If the whole cell did, it would cover
                 // the day's events for anyone exploring the screen with VoiceOver.
@@ -137,18 +140,10 @@
         private var number: some View {
             Text(label)
                 .font(Theme.Typeface.monthDay)
-                .fontWeight(isToday ? .semibold : .regular)
-                .foregroundStyle(numberStyle)
+                .foregroundStyle(isToday ? .dazeAccent : isInMonth ? .dazeInk : .dazeFaint)
                 .lineLimit(1)
-                .padding(.horizontal, isToday && isFirstOfMonth ? Theme.Space.s : 0)
-                .frame(
-                    minWidth: isToday ? Theme.Month.numberSize : nil,
-                    minHeight: Theme.Month.numberSize)
-                .background {
-                    if isToday { Capsule().fill(.dazeAccent) }
-                }
-                // The circle reaches out so that today's number stays in line with the rest.
-                .padding(.leading, isToday ? Theme.Space.xs : Theme.Space.m)
+                .padding(.leading, 13)
+                .padding(.top, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: headerHeight)
                 .accessibilityElement(children: .ignore)
@@ -159,32 +154,14 @@
                         comment: "VoiceOver: how many events a day has."))
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { model.click(day: day, count: 1) }
-                .accessibilityAction(named: "New Event") { model.createEvent(on: day) }
+                .accessibilityAction(named: "New event") { model.createEvent(on: day) }
         }
 
         /// The first of a month names it, so the edges of the grid explain themselves.
         private var label: String {
             let style = model.clock.context.style
             return model.clock.context.format(
-                day, isFirstOfMonth ? style.month(.abbreviated).day() : style.day())
-        }
-
-        private var isFirstOfMonth: Bool { day == day.firstOfMonth }
-
-        private var numberStyle: AnyShapeStyle {
-            if isToday { return AnyShapeStyle(.white) }
-            if !isInMonth { return AnyShapeStyle(.tertiary) }
-            return isWeekend ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
-        }
-
-        private var background: some View {
-            let wash: DayWash.Kind =
-                if isSelected {
-                    appearsActive ? .selected : .selectedInactive
-                } else {
-                    isWeekend ? .weekend : .plain
-                }
-            return Rectangle().fill(.dayWash(wash))
+                day, day == day.firstOfMonth ? style.month(.abbreviated).day() : style.day())
         }
 
         private var accessibilityLabel: Text {

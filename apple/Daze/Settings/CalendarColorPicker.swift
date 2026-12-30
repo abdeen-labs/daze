@@ -8,7 +8,7 @@ struct CalendarColorPicker: View {
     var body: some View {
         Group {
             #if os(macOS)
-                HStack(spacing: 7) { choices }
+                HStack(spacing: 4) { choices }
             #else
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))]) { choices }
             #endif
@@ -29,8 +29,8 @@ struct CalendarColorPicker: View {
 
 private struct ColorSwatch: View {
     #if os(macOS)
-        private static let size: CGFloat = 18
-        private static let target: CGFloat = 18
+        private static let size: CGFloat = 20
+        private static let target: CGFloat = 22
     #else
         private static let size: CGFloat = 30
         private static let target: CGFloat = 44
@@ -41,16 +41,14 @@ private struct ColorSwatch: View {
     let action: () -> Void
 
     var body: some View {
-        let fill = RGB(hex: color.hex)
+        let fill = CalendarTone.tone(of: color.hex)
         Button(action: action) {
             Circle()
                 .fill(fill.color)
-                .strokeBorder(.primary.opacity(0.15))
                 .frame(width: Self.size, height: Self.size)
                 .overlay {
                     if isSelected {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: Self.size * 0.55, weight: .bold))
+                        Icon(.check, size: Self.size * 0.6)
                             .foregroundStyle(fill.contrast(with: .white) >= 2.5 ? .white : .black)
                     }
                 }
@@ -74,8 +72,18 @@ private struct CustomColorWell: View {
     let onChange: (String) -> Void
 
     var body: some View {
+        Icon(.palette, size: 16)
+            .foregroundStyle(.dazeInk)
+            .frame(width: 28, height: 28)
+            .background(.dazeLane, in: .circle)
+            .accessibilityHidden(true)
+            // The system's own well opens its color panel. It is there, but not to be seen.
+            .overlay { well.opacity(0.02).clipShape(.circle) }
+    }
+
+    private var well: some View {
         ColorPicker(
-            "Custom Color",
+            "Custom color",
             selection: Binding(
                 get: { picked ?? RGB(hex: hex).color },
                 set: { picked = $0 }),

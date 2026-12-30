@@ -11,12 +11,12 @@ nonisolated extension AlertCategory {
         let standard = [
             action(
                 .snooze(minutes: AlertResponse.defaultSnoozeMinutes),
-                String(localized: "Snooze 5 Minutes")),
+                String(localized: "Snooze 5 minutes")),
             action(.dismiss, String(localized: "Dismiss")),
-            action(.snooze(minutes: 15), String(localized: "Snooze 15 Minutes")),
-            action(.snooze(minutes: 60), String(localized: "Snooze 1 Hour")),
+            action(.snooze(minutes: 15), String(localized: "Snooze 15 minutes")),
+            action(.snooze(minutes: 60), String(localized: "Snooze 1 hour")),
         ]
-        let untilStart = action(.snoozeUntilStart, String(localized: "Snooze Until Start"))
+        let untilStart = action(.snoozeUntilStart, String(localized: "Snooze until start"))
         // Closing a notification counts as dismissing the alert.
         return Set(
             [(upcoming, standard + [untilStart]), (started, standard), (pushed, standard)].map {

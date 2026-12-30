@@ -211,7 +211,7 @@ import Testing
 
     @Test func aRemovalOnlyTheServerClaimsIsNotStatedAsFact() {
         let claimed = SyncAttentionNotice(.serverSaysRemoved)
-        #expect(claimed.title.contains("Server Says"))
+        #expect(claimed.title.contains("Server says"))
         #expect(claimed.message.contains("Only the server claims this"))
         #expect(
             SyncAttentionNotice(.removedFromAccount).message.contains("your devices removed it"))

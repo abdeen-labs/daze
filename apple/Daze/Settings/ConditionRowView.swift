@@ -8,14 +8,14 @@ struct ConditionRowView: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            ControlRow {
+            WrappingLine {
                 controls
             }
             Spacer(minLength: 0)
-            Button("Remove Condition", systemImage: "minus.circle") {
+            Button("Remove condition", icon: .close) {
                 model.removeCondition(row.id)
             }
-            .iconButtonStyle()
+            .buttonStyle(.dazeSmallIcon)
             .help("Remove this condition")
         }
         .accessibilityElement(children: .contain)
@@ -94,7 +94,7 @@ private struct YesNoCondition: View {
     }
 
     var body: some View {
-        PhrasePicker(
+        ChoiceMenu(
             label, selection: Binding(get: { value }, set: { onChange($0) }),
             current: Text(value ? yes : no)
         ) {
@@ -106,8 +106,6 @@ private struct YesNoCondition: View {
 
 /// Several choices, any of which will do.
 private struct ChoicesCondition<Choice: Hashable>: View {
-    @Environment(\.locale) private var locale
-
     let label: LocalizedStringResource
     let choices: [Choice]
     let chosen: [Choice]
@@ -116,29 +114,20 @@ private struct ChoicesCondition<Choice: Hashable>: View {
 
     var body: some View {
         Text(label)
-        Menu {
+            .accessibilityHidden(true)
+        WrappingLine(spacing: Theme.Control.pillSpacing) {
             ForEach(choices, id: \.self) { choice in
-                Toggle(
-                    name(choice),
-                    isOn: Binding(
-                        get: { chosen.contains(choice) },
-                        set: { isOn in
-                            // In the order the menu shows them.
-                            onChange(choices.filter { $0 == choice ? isOn : chosen.contains($0) })
-                        }))
-            }
-        } label: {
-            if chosen.isEmpty {
-                Text("Choose…")
-            } else {
-                Text(AlertPhrases(locale: locale).alternatives(chosen.map(name)))
-                    .shortenedOnMac()
-                    .multilineTextAlignment(.leading)
+                let isChosen = chosen.contains(choice)
+                Button(name(choice)) {
+                    // In the order they are shown.
+                    onChange(choices.filter { $0 == choice ? !isChosen : chosen.contains($0) })
+                }
+                .buttonStyle(PillStyle(isSelected: isChosen))
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }
-        .fitsOneLineOnMac(chosen.count < 4)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(label))
-        .accessibilityValue(chosen.map(name).formatted(.list(type: .or).locale(locale)))
     }
 }
 
@@ -149,8 +138,9 @@ private struct TitleCondition: View {
         Text("Title contains").accessibilityHidden(true)
         TextField("Title contains", text: $text, prompt: Text("Text"))
             .labelsHidden()
-            .textFieldStyle(.roundedBorder)
-            .fillsControlRow()
+            .fieldSurface("Title contains")
+            .frame(minWidth: 180)
+            .fillsLine()
     }
 }
 
@@ -165,7 +155,7 @@ private struct LengthCondition: View {
 
     var body: some View {
         let amount = minutes / unit.minutes
-        PhrasePicker(
+        ChoiceMenu(
             "Length",
             selection: Binding(get: { comparison }, set: { onChange($0, minutes) }),
             current: comparison == .atLeast ? Text("Lasts at least") : Text("Lasts at most")
@@ -179,7 +169,7 @@ private struct LengthCondition: View {
         } onStep: { direction in
             _ = set(amount + direction)
         }
-        PhrasePicker(
+        ChoiceMenu(
             "Unit", selection: Binding(get: { unit }, set: { setUnit($0) }),
             current: Text(unit.label(amount: amount))
         ) {

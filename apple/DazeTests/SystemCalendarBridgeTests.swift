@@ -14,7 +14,7 @@ nonisolated struct SystemCalendarBridgeTests {
 
     init() {
         store = FakeEventStore(accounts: [
-            FakeAccount(.local, "On My Mac", [FakeCalendar("local", "Local")]),
+            FakeAccount(.local, "On my Mac", [FakeCalendar("local", "Local")]),
             FakeAccount(.calDAV, "someone@gmail.com", [google]),
             FakeAccount(.calDAV, "iCloud", [home, work]),
             FakeAccount(.subscribed, "Subscriptions", [FakeCalendar("feed", "Feed")]),

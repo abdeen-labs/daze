@@ -1,23 +1,23 @@
 import SwiftUI
 
-/// A numeric field with a stepper.
+/// A number to type over, between buttons that change it one step.
 ///
 /// Valid numbers are forwarded while typing so subsequent actions see them immediately.
 /// On blur or submit, the field syncs to the retained value.
 struct AmountField: View {
     @Environment(\.locale) private var locale
-    @ScaledMetric private var width: CGFloat = 56
+    @ScaledMetric private var width: CGFloat = 38
     @State private var text: String
     @FocusState private var isFocused: Bool
 
-    let label: LocalizedStringResource
+    let label: LocalizedStringKey
     let amount: Int
     /// Receives the entered number and whether editing is in progress; returns the retained value.
     let onChange: (Int, _ isTyping: Bool) -> Int
     let onStep: (_ direction: Int) -> Void
 
     init(
-        _ label: LocalizedStringResource, amount: Int,
+        _ label: LocalizedStringKey, amount: Int,
         onChange: @escaping (Int, _ isTyping: Bool) -> Int,
         onStep: @escaping (_ direction: Int) -> Void
     ) {
@@ -29,11 +29,15 @@ struct AmountField: View {
     }
 
     var body: some View {
-        HStack(spacing: 2) {
-            TextField(text: $text) { Text(label) }
+        HStack(spacing: 0) {
+            Button("Less", icon: .minus) { onStep(-1) }
+                .accessibilityHidden(true)
+            TextField(label, text: $text)
                 .labelsHidden()
-                .textFieldStyle(.roundedBorder)
-                .multilineTextAlignment(.trailing)
+                .textFieldStyle(.plain)
+                .font(Theme.Typeface.strong)
+                .foregroundStyle(.dazeInk)
+                .multilineTextAlignment(.center)
                 .monospacedDigit()
                 .frame(width: width)
                 .numberEntry()
@@ -44,16 +48,21 @@ struct AmountField: View {
                     if isFocused, let number { _ = onChange(number, true) }
                 }
                 .onChange(of: amount) { if !isFocused || number != amount { show(amount) } }
-            Stepper {
-                Text(label)
-            } onIncrement: {
-                onStep(1)
-            } onDecrement: {
-                onStep(-1)
-            }
-            .labelsHidden()
-            .menuWidth()
+                .accessibilityLabel(label)
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: onStep(1)
+                    case .decrement: onStep(-1)
+                    @unknown default: break
+                    }
+                }
+            Button("More", icon: .plus) { onStep(1) }
+                .accessibilityHidden(true)
         }
+        .buttonStyle(.dazeSmallIcon)
+        .padding(.horizontal, 3)
+        .frame(minHeight: Theme.Control.height)
+        .background(.dazeLane, in: Pill())
     }
 
     private var number: Int? {
@@ -71,31 +80,21 @@ struct AmountField: View {
 
 /// Picks a time of day as minutes after midnight.
 struct TimeOfDayField: View {
-    let label: LocalizedStringResource
+    @Environment(\.locale) private var locale
+
+    let label: LocalizedStringKey
     let minuteOfDay: Int
     let onChange: (Int) -> Void
 
-    init(_ label: LocalizedStringResource, minuteOfDay: Int, onChange: @escaping (Int) -> Void) {
+    init(_ label: LocalizedStringKey, minuteOfDay: Int, onChange: @escaping (Int) -> Void) {
         self.label = label
         self.minuteOfDay = minuteOfDay
         self.onChange = onChange
     }
 
     var body: some View {
-        DatePicker(
-            selection: Binding(
-                get: { WallTime(minutes: minuteOfDay).gmtDate },
-                set: {
-                    var time = WallTime(minutes: 0)
-                    time.gmtDate = $0
-                    onChange(time.minuteOfDay)
-                }),
-            displayedComponents: .hourAndMinute
-        ) {
-            Text(label)
-        }
-        .labelsHidden()
-        .menuWidth()
-        .environment(\.timeZone, .gmt)
+        TimeButton(
+            label: label, minute: minuteOfDay, context: AlertPhrases(locale: locale).context,
+            change: onChange)
     }
 }

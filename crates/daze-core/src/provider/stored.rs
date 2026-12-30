@@ -13,20 +13,22 @@ use crate::model::{
     Recurrence, Window, Zone,
 };
 use crate::recur::{self, EditScope};
-use crate::store::Store;
+use crate::store::{Store, TextFilter};
 
 /// Calls `found` for every non-canceled occurrence overlapping `window`, along with the
 /// event supplying its content and its parent series (if repeating). Events that fail
-/// recurrence expansion are passed to `failed` instead of aborting the query.
+/// recurrence expansion are passed to `failed` instead of aborting the query. `filter` limits
+/// the events as in [`Store::matching_events_in_range`].
 pub fn for_each_occurrence(
     store: &Store,
     calendars: &[CalendarId],
     window: Window,
+    filter: Option<&TextFilter<'_>>,
     device_zone: &TimeZone,
     found: &mut dyn FnMut(&Occurrence, &Event, Option<&Event>),
     failed: &mut dyn FnMut(&Event, &Error),
 ) -> Result<()> {
-    let stored = store.events_in_range(window, Some(calendars))?;
+    let stored = store.matching_events_in_range(window, Some(calendars), filter)?;
     for mut event in stored.singles.into_iter().chain(stored.orphan_overrides) {
         if event.is_cancelled() {
             continue;

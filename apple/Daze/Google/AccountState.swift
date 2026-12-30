@@ -41,7 +41,7 @@ nonisolated enum AccountState: Equatable, Sendable {
 }
 
 nonisolated extension AccountView {
-    var displayName: String { name ?? String(localized: "Google Account") }
+    var displayName: String { name ?? String(localized: "Google account") }
 }
 
 /// Calendar-level actions available to the user, based on role and granted Google permissions.

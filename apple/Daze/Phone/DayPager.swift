@@ -7,14 +7,23 @@
         let context: DateContext
         @ViewBuilder let page: (Day) -> Page
 
+        private struct Strip: Hashable {
+            let width: CGFloat
+            let mode: PhoneViewMode
+            let isWide: Bool
+        }
+
         var body: some View {
             GeometryReader { proxy in
                 if proxy.size.width > 0 {
                     PageStrip(
                         position: position, context: context, width: proxy.size.width, page: page
                     )
-                    // Another width puts every page in another place.
-                    .id(proxy.size.width)
+                    // Another width puts every page in another place, and another view has other
+                    // pages: a week's strip must never be left with pages of three days.
+                    .id(
+                        Strip(
+                            width: proxy.size.width, mode: position.mode, isWide: position.isWide))
                 }
             }
         }
@@ -63,7 +72,7 @@
                     }
                 }
             }
-            .scrollTargetBehavior(.paging)
+            .scrollTargetBehavior(PageSnap(width: width))
             .scrollPosition($scroll)
             .scrollIndicators(.hidden)
             // On its side, a phone has room beside the page, where the next one would show.
@@ -73,8 +82,9 @@
             } action: { _, new in
                 index = min(max(new, 0), pages.count - 1)
             }
-            .onScrollPhaseChange { _, phase in
-                guard phase == .idle else { return }
+            .onScrollPhaseChange { last, phase in
+                // A new strip reports that it is at rest before anything has moved it.
+                guard phase == .idle, last != .idle else { return }
                 phone.turned(to: pages[index])
                 if index < 10 || index > pages.count - 10 { renew() }
             }
@@ -99,6 +109,22 @@
             pages = phone.position.pages(around: Self.reach, in: context)
             index = Self.reach
             scroll.scrollTo(x: CGFloat(Self.reach) * width)
+        }
+    }
+
+    /// Comes to rest on a page, at most one away from where the swipe began. The system's paging
+    /// goes by the width of the screen, and on its side a phone's pages are narrower than that.
+    nonisolated struct PageSnap: ScrollTargetBehavior {
+        let width: CGFloat
+
+        func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+            target.rect.origin.x = rest(
+                near: target.rect.minX, from: context.originalTarget.rect.minX)
+        }
+
+        func rest(near x: CGFloat, from start: CGFloat) -> CGFloat {
+            let first = (start / width).rounded()
+            return min(max((x / width).rounded(), first - 1), first + 1) * width
         }
     }
 

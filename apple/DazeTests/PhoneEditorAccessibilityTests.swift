@@ -6,8 +6,8 @@
 
     @testable import Daze
 
-    /// Reads the iPhone's editor the way VoiceOver does. A menu whose choice VoiceOver can't read
-    /// is missing from what it finds, although it looks right on screen.
+    /// Reads the iPhone's editor the way VoiceOver does. Something VoiceOver can't read is missing
+    /// from what it finds, although it looks right on screen.
     @MainActor @Suite(.serialized) struct PhoneEditorAccessibilityTests {
         private struct Control: CustomStringConvertible {
             let name: String
@@ -16,14 +16,15 @@
         }
 
         @Test(arguments: [DynamicTypeSize.large, .accessibility5])
-        func theRowsWithMenusReadAsTheirLabelAndChoice(size: DynamicTypeSize) async throws {
+        func everyFieldHasANameAndEveryChoiceIsAButton(size: DynamicTypeSize) async throws {
             let model = await AppModel.started()
             let form = EventForm(
                 draft: EditorRequest.preview { _ in }.draft, isRecurring: false,
                 calendars: model.calendars, context: model.clock.context)
             let calendar = try #require(model.calendar(id: form.calendarID))
             let controls = try await controls(of: form, in: model, size: size)
-            for name in ["Repeat, Never", "Calendar, \(calendar.name)", "Alerts, Default"] {
+            #expect(!controls.contains { $0.name.isEmpty }, "Without a name among \(controls)")
+            for name in ["Cancel", "Add event", "Date", calendar.name, "Never", "Default"] {
                 let row = controls.first { $0.name == name }
                 #expect(row != nil, "No \(name) among \(controls)")
                 #expect(row?.traits.contains(.button) == true)

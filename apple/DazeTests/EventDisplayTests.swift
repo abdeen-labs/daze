@@ -63,48 +63,47 @@ struct EventDisplayTests {
         #expect(DateContext.test(locale: "de_DE").compactTime(ms: nine) == "09:00")
     }
 
-    /// The offered colors, which have tuned values, and others, which are derived.
+    /// The offered colors, which have a chosen tone, and others, which are derived.
     @Test(
         arguments: CalendarColor.palette.map(\.hex) + [
             "#E67C73", "#000000", "#FFFFFF", "#808080", "#00FF00", "#0000FF", "#FFFF00", "nonsense",
         ])
-    func textKeepsItsContrast(hex: String) {
+    func eventTextKeepsItsContrast(hex: String) {
         for dark in [false, true] {
             for increased in [false, true] {
                 let palette = EventPalette(hex: hex, dark: dark, increasedContrast: increased)
                 let ratio = increased ? 7.0 : 4.5
                 #expect(palette.text.contrast(with: palette.fill) >= ratio)
-                #expect(palette.text.contrast(with: palette.stripe) >= ratio)
-                #expect(palette.detail.contrast(with: palette.fill) >= 4.5)
-                #expect(palette.detail.contrast(with: palette.stripe) >= 4.5)
-                #expect(palette.onMark.contrast(with: palette.mark) >= 3)
-                #expect(palette.selectedText.contrast(with: palette.selectedFill) >= ratio)
+                #expect(palette.text.contrast(with: palette.raised) >= ratio)
+                #expect(palette.onPale.contrast(with: palette.pale) >= ratio)
+                #expect(palette.onPast.contrast(with: palette.past) >= ratio)
+                #expect(palette.onOpen.contrast(with: palette.open) >= ratio)
             }
         }
     }
 
-    /// A calendar the app made is drawn in its tuned color, not a derived one.
-    @Test func everyOfferedColorIsTuned() {
+    @Test func everyOfferedColorHasAChosenTone() {
         for color in CalendarColor.palette {
-            #expect(CalendarSwatch.named(color.hex.lowercased()) != nil, "\(color.hex)")
+            #expect(CalendarTone.isChosen(color.hex.lowercased()), "\(color.hex)")
         }
     }
 
-    @Test(arguments: [ColorScheme.light, .dark])
-    func theAccentIsReadable(scheme: ColorScheme) {
-        var environment = EnvironmentValues()
-        environment.colorScheme = scheme
-        func rgb(_ color: Color) -> RGB {
-            let parts = color.resolve(in: environment)
-            return RGB(
-                red: Double(parts.red), green: Double(parts.green), blue: Double(parts.blue))
+    @Test(arguments: DazeAccent.allCases)
+    func textIsReadableInEveryLook(accent: DazeAccent) {
+        for (isTinted, dark, increased) in [
+            (false, false, false), (true, false, false), (false, true, false), (true, true, false),
+            (false, false, true), (true, false, true), (false, true, true), (true, true, true),
+        ] {
+            let palette = DazePalette(
+                DazeLook(accent: accent, isTinted: isTinted), dark: dark, increasedContrast: increased)
+            let ratio = increased ? 7.0 : 4.5
+            for surface in [palette.window, palette.lane, palette.today, palette.card] {
+                #expect(palette.ink.contrast(with: surface) >= ratio)
+                #expect(palette.muted.contrast(with: surface) >= ratio, "muted")
+                #expect(palette.accent.contrast(with: surface) >= 4.5, "accent")
+                #expect(palette.danger.contrast(with: surface) >= 4.5, "danger")
+            }
+            #expect(palette.onAccent.contrast(with: palette.accent) >= 4.5)
         }
-        let window: RGB = scheme == .dark ? RGB(hex: "#1E1E1E") : .white
-        let ink = rgb(.dazeAccentInk)
-        let wash = DayWash(kind: .selected).resolve(in: environment).resolve(in: environment)
-        let selectedDay = window.mixed(with: ink, Double(wash.opacity))
-        #expect(RGB.white.contrast(with: rgb(.dazeAccent)) >= 4.5)
-        #expect(ink.contrast(with: window) >= 4.5)
-        #expect(ink.contrast(with: selectedDay) >= 4.5)
     }
 }

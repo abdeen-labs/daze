@@ -12,6 +12,8 @@ nonisolated struct DetailPresentation: Equatable, Sendable {
         case block(day: Day)
         /// Its row in the "+N more" list of a day.
         case list(day: Day)
+        /// Its row in today's agenda, where it opens in place.
+        case agenda
     }
 
     var occurrenceID: String
@@ -51,6 +53,7 @@ extension AppModel {
     /// event duration from app settings.
     func createEvent(from start: Date, to end: Date?, allDay: Bool) {
         closePopovers()
+        selectedOccurrenceID = nil
         let (startMs, endMs) = (start.ms, end?.ms)
         Task {
             let draft = await perform(.createEvent) { engine in
@@ -82,6 +85,11 @@ extension AppModel {
             return
         }
         let id = occurrence.id
+        // A click on the event that is open closes it.
+        if openDetail == DetailPresentation(occurrenceID: id, anchor: anchor) {
+            openDetail = nil
+            return
+        }
         pendingClick = Task {
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
@@ -91,7 +99,7 @@ extension AppModel {
 
     /// Handles a click on empty space in a day.
     func click(day: Day, count: Int) {
-        pendingClick?.cancel()
+        closePopovers()
         selectedOccurrenceID = nil
         selectedDay = day
         if count > 1 { createEvent(on: day, allDay: true) }
@@ -162,6 +170,12 @@ extension AppModel {
             }
             if let request { editorRequest = request }
         }
+    }
+
+    /// Closes the editor, after a question when something was typed in it.
+    func cancelEditing() {
+        guard let form = editorForm, !form.isSaving else { return }
+        if form.isChanged { asksToDiscard = true } else { editorRequest = nil }
     }
 
     // MARK: Changing

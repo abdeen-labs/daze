@@ -7,7 +7,7 @@ struct PairingProgress: View {
     var body: some View {
         VStack(spacing: Theme.Space.l) {
             ProgressView().controlSize(.small)
-            Text(text).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(text).foregroundStyle(.dazeMuted).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
     }
@@ -32,11 +32,11 @@ struct PairingFailure: View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             if failure.isAlarm {
                 Label(
-                    "Possible Unauthorized Access",
-                    systemImage: "exclamationmark.triangle.fill"
+                    "Possible unauthorized access",
+                    icon: .warning
                 )
                 .fontWeight(.semibold)
-                .foregroundStyle(.dazeAccentInk)
+                .foregroundStyle(.dazeAccent)
             }
             Text(failure.message).fixedSize(horizontal: false, vertical: true)
         }

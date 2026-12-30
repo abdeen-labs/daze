@@ -64,55 +64,44 @@ nonisolated struct RGB: Equatable, Sendable {
     }
 }
 
-/// Resolved colors for rendering an event. Offered palette colors use tuned values in
-/// `CalendarSwatch`; other colors are derived here to preserve readability in light mode,
-/// dark mode, and Increase Contrast.
+/// The colors of one event. `CalendarTone` picks the main one, and the rest are worked out here so
+/// that text stays readable in light mode, dark mode, and Increase Contrast.
 nonisolated struct EventPalette: Equatable, Sendable {
-    /// Background fill behind an event's title.
+    /// The event's color at full strength, behind a confirmed or selected event and on cards.
     let fill: RGB
-    /// Stripe color drawn over `fill` for tentative events.
-    let stripe: RGB
-    /// Title text color on `fill`.
+    /// Text on `fill`.
     let text: RGB
-    /// Secondary text color (time and location) on `fill`.
-    let detail: RGB
-    /// Bars, dots, borders, and other marks on the window background.
+    /// A panel or button on `fill`.
+    let raised: RGB
+    /// Behind an event that doesn't take up time.
+    let pale: RGB
+    let onPale: RGB
+    /// Behind an event that is over.
+    let past: RGB
+    let onPast: RGB
+    /// Behind an event that is waiting for a reply, inside its outline.
+    let open: RGB
+    let onOpen: RGB
+    /// Dots and outlines.
     let mark: RGB
-    /// Checkmark color on `mark`.
-    let onMark: RGB
-    /// Background fill for a selected event.
-    let selectedFill: RGB
-    /// Text color on `selectedFill`.
-    let selectedText: RGB
 
     init(hex: String, dark: Bool, increasedContrast: Bool) {
-        let window = dark ? RGB(red: 0.12, green: 0.12, blue: 0.13) : .white
-        let ink: RGB = dark ? .white : .black
-        let base = RGB(hex: hex)
-        let swatch = CalendarSwatch.named(hex)
-        let tones = dark ? swatch?.dark : swatch?.light
-
-        let fill =
-            tones?.fill
-            // Darken bright colors in dark mode enough to maintain text contrast.
-            ?? base.mixed(with: window, dark ? 0.72 : 0.84)
-            .moved(toward: window, untilContrast: 9.5, on: ink)
-        let text = (tones?.text ?? base)
-            .moved(toward: ink, untilContrast: increasedContrast ? 12 : 9, on: fill)
+        let window = dark ? RGB(hex: "#17191A") : .white
+        let ink = RGB(hex: dark ? "#F1F2EF" : "#1B1D1C")
+        let fill = CalendarTone.tone(of: hex)
         self.fill = fill
-        self.text = text
-        stripe = fill.mixed(with: window, 0.5)
-        detail = increasedContrast
-            ? text
-            : text.mixed(with: fill, 0.25).moved(toward: ink, untilContrast: 4.6, on: fill)
-        mark = (tones?.bar ?? base)
-            .moved(toward: ink, untilContrast: increasedContrast ? 4.5 : 3, on: window)
-        // Marks are light in dark mode, so a dark checkmark suits all of them.
-        onMark = !dark && mark.contrast(with: .white) >= 3 ? .white : .black
-        // Darken light colors so white selected text maintains contrast.
-        selectedFill = (swatch?.light.bar ?? base)
-            .moved(toward: .black, untilContrast: increasedContrast ? 8 : 4.8, on: .white)
-        selectedText = .white
+        text = increasedContrast ? .black : RGB(hex: "#17191A")
+        raised = fill.mixed(with: .white, 0.45)
+        pale = window.mixed(with: fill, increasedContrast ? 0.28 : 0.34)
+        onPale = ink
+        past = window.mixed(with: fill, 0.32)
+        onPast =
+            (dark ? ink.mixed(with: fill, 0.22) : RGB(hex: "#666B68"))
+            .moved(toward: dark ? .white : .black, untilContrast: increasedContrast ? 7 : 4.6, on: past)
+        open = dark ? RGB(hex: "#282B2D") : .white
+        onOpen = ink
+        mark = increasedContrast
+            ? fill.moved(toward: dark ? .white : .black, untilContrast: 3, on: window) : fill
     }
 }
 

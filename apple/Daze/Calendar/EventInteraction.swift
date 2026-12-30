@@ -21,8 +21,9 @@
                     model.click(occurrence, count: currentClickCount, on: day, anchor: anchor)
                 }
                 .contextMenu { EventMenuItems(occurrence: occurrence, open: open) }
-                .popover(isPresented: isPresented, arrowEdge: .trailing) {
-                    EventDetailPopover(occurrence: occurrence)
+                .sideCard(isPresented: isPresented) {
+                    EventCard(occurrence: occurrence)
+                        .frame(width: Theme.Card.width)
                 }
                 .help(occurrence.displayTitle)
                 .accessibilityElement(children: .ignore)
@@ -51,23 +52,6 @@
             } set: { shown in
                 let own = DetailPresentation(occurrenceID: occurrence.id, anchor: anchor)
                 if !shown, model.openDetail == own { model.openDetail = nil }
-            }
-        }
-    }
-
-    /// The commands on an event, for its context menu.
-    private struct EventMenuItems: View {
-        @Environment(AppModel.self) private var model
-
-        let occurrence: OccurrenceView
-        let open: () -> Void
-
-        var body: some View {
-            Button("Open", action: open)
-            if occurrence.canEdit {
-                Button("Edit…") { model.edit(occurrence) }
-                Divider()
-                Button("Delete…", role: .destructive) { model.delete(occurrence) }
             }
         }
     }

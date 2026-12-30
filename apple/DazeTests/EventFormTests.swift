@@ -42,6 +42,34 @@ struct EventFormTests {
 
     // MARK: Time
 
+    @Test func anEndTypedWithoutADateIsTheNextTimeItComes() {
+        let form = Self.form(Self.draft(from: 22 * 60, minutes: 60))
+        form.setEndMinute(23 * 60 + 30)
+        #expect(form.end == WallTime(day: Self.tuesday, minuteOfDay: 23 * 60 + 30))
+        form.setEndMinute(60)
+        #expect(form.end == WallTime(day: Self.tuesday + 1, minuteOfDay: 60))
+        // Now that it ends on another day, that day stays.
+        form.setEndMinute(120)
+        #expect(form.end == WallTime(day: Self.tuesday + 1, minuteOfDay: 120))
+    }
+
+    @Test func theCalendarShowsTheFormOnItsOwnClock() {
+        let form = Self.form(Self.draft(from: 23 * 60, zone: "America/Los_Angeles", endZone: "America/Los_Angeles"))
+        // 11 PM in Los Angeles is 2 AM the next day in New York.
+        let start = WallSpan.minutes(at: Self.tuesday + 1, minute: 120)
+        #expect(form.gridSpan(in: .test()) == WallSpan(start: start, end: start + 60))
+        #expect(form.barDays(in: .test()) == nil)
+    }
+
+    @Test func aDayOrLongerIsABar() {
+        let long = Self.form(Self.draft(from: 0, minutes: 2 * 1440))
+        #expect(long.gridSpan(in: .test()) == nil)
+        #expect(long.barDays(in: .test()) == Self.tuesday...Self.tuesday + 1)
+        let allDay = Self.form(Self.allDayDraft(days: 3))
+        #expect(allDay.gridSpan(in: .test()) == nil)
+        #expect(allDay.barDays(in: .test()) == Self.tuesday...Self.tuesday + 2)
+    }
+
     @Test func movingTheStartKeepsTheLength() {
         let form = Self.form(Self.draft())
         form.setStart(WallTime(day: Self.tuesday + 3, minuteOfDay: 23 * 60 + 30))

@@ -6,21 +6,27 @@
     /// collects the rest behind "+N more".
     struct AllDaySection: View {
         @Environment(AppModel.self) private var model
-        @ScaledMetric(relativeTo: .subheadline) private var line = Theme.Month.line
+        @ScaledMetric(relativeTo: .subheadline) private var line = Theme.Grid.bar
 
         private static let mostLines = 4
 
         let row: WeekLayout
+        let columns: DayColumns
         let occurrences: [String: OccurrenceView]
 
         var body: some View {
-            let lines = min(max(row.laneCount, 1), Self.mostLines)
+            let edited = model.editorForm.flatMap {
+                EditedBar(
+                    $0, in: row, own: model.editedOccurrenceID, lastLane: Self.mostLines - 1,
+                    context: model.clock.context)
+            }
+            let lines = max(min(row.laneCount, Self.mostLines), edited.map { $0.lane + 1 } ?? 0)
             let fitted = row.fitted(lines: lines)
             let metrics = WeekRowMetrics(
-                header: Theme.Space.xs, line: line, spacing: Theme.Month.lineSpacing)
-            WeekRowLayout(metrics: metrics, dayCount: row.dayCount) {
+                header: Theme.Space.xxs, line: line, spacing: Theme.Grid.barSpacing)
+            WeekRowLayout(metrics: metrics, columns: columns) {
                 ForEach(0..<row.dayCount, id: \.self) { column in
-                    AllDayCell(day: row.start + column, isFirst: column == 0)
+                    AllDayCell(day: row.start + column)
                         .weekSlot(.day(column))
                 }
                 ForEach(fitted.segments) { segment in
@@ -40,12 +46,14 @@
                     }
                 }
                 AllDayDragPreview(row: row)
+                edited
             }
-            .frame(height: metrics.header + CGFloat(lines) * (metrics.line + metrics.spacing) + Theme.Space.xxs)
+            // A strip stays when there are none, for making one.
+            .frame(height: metrics.header + CGFloat(lines) * (metrics.line + metrics.spacing) + Theme.Space.xs)
             .clipped()
             .coordinateSpace(.allDaySection)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("All-Day Events")
+            .accessibilityLabel("All-day events")
             .onChange(of: model.openDetail) {
                 model.openInListIfHidden(in: row, showing: fitted)
             }
@@ -67,14 +75,13 @@
         @Environment(AppModel.self) private var model
 
         let day: Day
-        let isFirst: Bool
 
         var body: some View {
-            GridDayBackground(day: day, isFirst: isFirst)
+            Color.clear
                 .contentShape(.rect)
                 .onTapGesture { model.click(day: day, count: currentClickCount) }
                 .contextMenu {
-                    Button("New All-Day Event") { model.createEvent(on: day, allDay: true) }
+                    Button("New all-day event") { model.createEvent(on: day, allDay: true) }
                 }
                 .accessibilityHidden(true)
         }
@@ -90,7 +97,8 @@
 
         var body: some View {
             let anchor = DetailPresentation.Anchor.chip(week: row)
-            let isDragged = occurrence.id == session.occurrence?.id
+            let isDragged =
+                occurrence.id == session.occurrence?.id || occurrence.id == model.editedOccurrenceID
             let isSelected = occurrence.id == model.selectedOccurrenceID
             let showsTime = occurrence.allDay == nil && !segment.continuesBefore
             EventChip(
@@ -98,6 +106,7 @@
                 treatment: occurrence.treatment,
                 time: showsTime ? model.clock.context.compactTime(ms: occurrence.startMs) : nil,
                 isBar: true, isSelected: isSelected && !isDragged,
+                isPast: occurrence.isPast(nowMs: model.clock.now().ms),
                 continuesBefore: segment.continuesBefore,
                 continuesAfter: segment.continuesAfter)
                 .opacity(isDragged ? Theme.Event.draggedOpacity : 1)

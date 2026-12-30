@@ -1,0 +1,50 @@
+#if os(iOS)
+    import SwiftUI
+
+    /// The week around a day, to move the day within it with one tap.
+    struct WeekStrip: View {
+        @Binding var day: Day
+        let context: DateContext
+        let today: Day
+
+        var body: some View {
+            let start = context.startOfWeek(containing: day)
+            HStack(spacing: Theme.Phone.monthGap) {
+                ForEach(start..<start + 7) { tile($0) }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .sensoryFeedback(.selection, trigger: day)
+            .accessibilityElement(children: .contain)
+        }
+
+        private func tile(_ tileDay: Day) -> some View {
+            let isSelected = tileDay == day
+            let shape = RoundedRectangle(cornerRadius: Theme.Radius.lane)
+            return Button {
+                day = tileDay
+            } label: {
+                VStack(spacing: 1) {
+                    Text(context.format(tileDay, context.style.weekday(.abbreviated)))
+                        .font(Theme.Typeface.text(9, .medium, relativeTo: .caption))
+                        .foregroundStyle(isSelected ? .dazeOnAccent : .dazeMuted)
+                    Text(context.format(tileDay, context.style.day()))
+                        .font(Theme.Typeface.heading(15, relativeTo: .headline))
+                        .foregroundStyle(isSelected ? .dazeOnAccent : .dazeInk)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .background {
+                    shape.fill(isSelected ? .dazeAccent : .dazeLane)
+                    if tileDay == today, !isSelected {
+                        shape.strokeBorder(.dazeAccent, lineWidth: 2)
+                    }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(PhoneDayWording.name(of: tileDay, isToday: tileDay == today, in: context))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+    }
+#endif

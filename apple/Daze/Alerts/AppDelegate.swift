@@ -36,7 +36,7 @@
         func applicationWillFinishLaunching(_ notification: Notification) {
             // Keep unit tests from opening a window or taking the focus.
             if Self.isHostingTests { NSApp.setActivationPolicy(.prohibited) }
-            _ = model
+            model.appearance.applyTheme()
         }
 
         func applicationDidFinishLaunching(_ notification: Notification) {

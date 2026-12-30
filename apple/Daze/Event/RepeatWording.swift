@@ -52,29 +52,6 @@ nonisolated enum RepeatPreset: CaseIterable, Hashable, Sendable {
         }
         self = match
     }
-
-    /// The preset's name in the repeat menu.
-    func label(start: Day, in context: DateContext) -> String {
-        let weekday = WeekdayView(of: start).name(in: context)
-        switch self {
-        case .daily: return String(localized: "Every Day")
-        case .weekdays: return String(localized: "Every Weekday")
-        case .weekly: return String(localized: "Every Week on \(weekday)")
-        case .monthlyOnDay:
-            return String(
-                localized: "Every Month on the \(MonthPosition.ordinal(of: start, in: context))",
-                comment: "A repeat choice. The variable is a date in the month, such as “29th”.")
-        case .monthlyOnWeekday:
-            switch MonthPosition(of: start) {
-            case .first: return String(localized: "Every Month on the First \(weekday)")
-            case .second: return String(localized: "Every Month on the Second \(weekday)")
-            case .third: return String(localized: "Every Month on the Third \(weekday)")
-            case .fourth: return String(localized: "Every Month on the Fourth \(weekday)")
-            case .last: return String(localized: "Every Month on the Last \(weekday)")
-            }
-        case .yearly: return String(localized: "Every Year")
-        }
-    }
 }
 
 /// Which of its weekday a date is in its month. As in the engine, the last one is always
@@ -186,21 +163,6 @@ nonisolated extension MonthlyModeView {
         case .third: String(localized: "on the third \(weekday)")
         case .fourth: String(localized: "on the fourth \(weekday)")
         case .last: String(localized: "on the last \(weekday)")
-        }
-    }
-
-    /// The same as a choice of its own in a menu: "The 29th" or "The Last Tuesday".
-    func label(start: Day, in context: DateContext) -> String {
-        if self == .dayOfMonth {
-            return String(localized: "The \(MonthPosition.ordinal(of: start, in: context))")
-        }
-        let weekday = WeekdayView(of: start).name(in: context)
-        return switch MonthPosition(of: start) {
-        case .first: String(localized: "The First \(weekday)")
-        case .second: String(localized: "The Second \(weekday)")
-        case .third: String(localized: "The Third \(weekday)")
-        case .fourth: String(localized: "The Fourth \(weekday)")
-        case .last: String(localized: "The Last \(weekday)")
         }
     }
 }

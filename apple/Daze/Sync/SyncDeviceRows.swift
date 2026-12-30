@@ -14,18 +14,18 @@ struct DeviceLabel<Badge: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
             DeviceSymbol(kind: kind)
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                ControlRow(spacing: Theme.Space.s) {
+                WrappingLine(spacing: Theme.Space.s) {
                     Text(DeviceWording.name(name)).shortenedOnMac(.middle)
                     if isThisDevice {
-                        Text("This device").font(.caption).foregroundStyle(.secondary)
+                        Text("This device").font(Theme.Typeface.note).foregroundStyle(.dazeMuted)
                     }
                     badge
                 }
                 Text(
                     "\(DeviceWording.origin(addedBy)), \(Date(ms: addedMs), format: .dateTime.year().month().day().hour().minute())"
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(Theme.Typeface.note)
+                .foregroundStyle(.dazeMuted)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -53,8 +53,8 @@ struct UnlistedDeviceLabel: View {
                 Text(
                     "Reported by server since \(Date(ms: device.addedMs), format: .dateTime.year().month().day().hour().minute())"
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(Theme.Typeface.note)
+                .foregroundStyle(.dazeMuted)
             }
         }
         .accessibilityElement(children: .combine)
@@ -62,22 +62,21 @@ struct UnlistedDeviceLabel: View {
 }
 
 private struct DeviceSymbol: View {
-    @ScaledMetric(relativeTo: .body) private var width = Theme.Detail.iconColumn
+    @ScaledMetric(relativeTo: .body) private var width = 20 as CGFloat
 
     let kind: DeviceKind?
 
     var body: some View {
-        Image(systemName: symbol)
-            .foregroundStyle(.secondary)
+        Icon(icon)
+            .foregroundStyle(.dazeMuted)
             .frame(width: width)
-            .accessibilityHidden(true)
     }
 
-    private var symbol: String {
+    private var icon: DazeIcon {
         switch kind {
-        case .mac: "laptopcomputer"
-        case .iphone: "iphone"
-        case nil: "questionmark.square.dashed"
+        case .mac: .laptop
+        case .iphone: .phone
+        case nil: .question
         }
     }
 }
@@ -90,7 +89,10 @@ struct DeviceBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.dazeAccentInk)
+            .font(Theme.Typeface.text(11, .bold, relativeTo: .caption))
+            .foregroundStyle(.dazeAccent)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(.dazeToday, in: Pill())
     }
 }

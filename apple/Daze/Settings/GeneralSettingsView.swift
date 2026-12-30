@@ -20,7 +20,7 @@ struct GeneralSettingsView: View {
 
     var body: some View {
         Form {
-            Section("New Events") {
+            Section("New events") {
                 DefaultCalendarPicker(
                     calendars: GeneralSettingsModel.choices(from: model.calendars),
                     selection: settings.settings.value?.defaultCalendarId,
@@ -37,7 +37,7 @@ struct GeneralSettingsView: View {
                 LoginItemSection(model: loginItem)
             #endif
         }
-        .formStyle(.grouped)
+        .formStyle(.daze)
         .task(id: model.settingsRevision) { await settings.load() }
     }
 }
@@ -67,14 +67,18 @@ private struct DefaultCalendarPicker: View {
                     ? Text("iCloud default applies to this device only.")
                     : nil,
                 selection: Binding(get: { selection }, set: { if let id = $0 { onChange(id) } }),
-                current: current.map { Text($0.name) } ?? Text("None")
+                current: current.map { Text($0.name) } ?? Text("None"), hex: current?.color
             ) {
                 // A picker needs a matching choice until the settings have loaded.
                 if current == nil {
                     Text("None").tag(selection)
                 }
                 ForEach(calendars, id: \.id) { calendar in
-                    Text(calendar.name).tag(String?.some(calendar.id))
+                    HStack(spacing: Theme.Space.m) {
+                        CalendarDot(hex: calendar.color)
+                        Text(calendar.name)
+                    }
+                    .tag(String?.some(calendar.id))
                 }
             }
         }
@@ -114,8 +118,8 @@ private struct EventLengthPicker: View {
                         get: { model.isRequested },
                         set: { on in Task { await model.set(on) } })
                 ) {
-                    Text("Open at login")
-                    Text("Required for alerts when the window is closed.")
+                    LabelWithNote(
+                        "Open at login", note: "Required for alerts when the window is closed.")
                 }
                 .disabled(model.status == nil || model.isChanging)
                 if model.status == .requiresApproval {
@@ -146,8 +150,8 @@ private struct EventLengthPicker: View {
             HStack(alignment: .firstTextBaseline) {
                 SettingsWarning(message: Text(message))
                 Spacer()
-                Button("Open Login Items…", action: openSystemSettings)
-                    .formButtonStyle()
+                Button("Open Login Items", action: openSystemSettings)
+                    .buttonStyle(.dazeSecondary)
             }
         }
     }

@@ -23,14 +23,14 @@ struct ICloudStatusView: View {
         case .unavailable, .connected:
             EmptyView()
         case .notAsked:
-            Button("Connect iCloud Calendars…") {
+            Button("Connect iCloud calendars") {
                 Task { await connection.connect() }
             }
             .disabled(connection.isAsking)
         case .denied:
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 explanation("Daze doesn’t have access to your iCloud calendars.")
-                Button("Open Privacy Settings…") {
+                Button("Open privacy settings") {
                     if let url = Self.privacySettings { openURL(url) }
                 }
             }
@@ -48,9 +48,9 @@ struct ICloudStatusView: View {
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
-            Image(systemName: "icloud.slash")
+            Icon(.offline, size: 16)
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.dazeMuted)
     }
 
     private static var appBecameActive: Notification.Name {

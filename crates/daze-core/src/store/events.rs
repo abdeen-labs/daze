@@ -1,13 +1,14 @@
 use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, Row, ffi, params};
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::bounds::Bounds;
 use super::outbox::{self, OutboxId};
 use super::{Store, from_json, skip_damaged, to_json};
 use crate::error::{Error, Result};
-use crate::model::{CalendarId, Changes, Event, EventId, Window};
+use crate::model::{Attendee, CalendarId, Changes, Event, EventId, Window};
 
 /// What [`Store::events_in_range`] found, in no particular order.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -27,6 +28,18 @@ pub struct StoredSeries {
     /// Ordered by occurrence key.
     pub overrides: Vec<Event>,
 }
+
+/// The text of a stored event. Reading only this is much cheaper than reading the [`Event`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct EventText {
+    pub title: String,
+    pub notes: Option<String>,
+    pub location: Option<String>,
+    pub attendees: Vec<Attendee>,
+}
+
+/// Whether to return an event, judged by its text.
+pub type TextFilter<'a> = dyn Fn(&EventText) -> bool + 'a;
 
 /// The index is named because the planner has no statistics to go on, and would otherwise
 /// favor `events_by_uid` when given calendars, reading everything they contain.
@@ -426,6 +439,17 @@ impl Store {
         window: Window,
         calendars: Option<&[CalendarId]>,
     ) -> Result<EventsInRange> {
+        self.matching_events_in_range(window, calendars, None)
+    }
+
+    /// Like [`Store::events_in_range`], for only the events that pass `filter`. A series is
+    /// returned, with all of its overrides, when it passes or an override in range does.
+    pub fn matching_events_in_range(
+        &self,
+        window: Window,
+        calendars: Option<&[CalendarId]>,
+        filter: Option<&TextFilter<'_>>,
+    ) -> Result<EventsInRange> {
         let calendars = calendars.map(|ids| to_json(&ids)).transpose()?;
         // Bounds are whole seconds. Rounding the start down and the end up keeps the window
         // from losing the fraction.
@@ -442,6 +466,13 @@ impl Store {
             let mut statement = tx.prepare_cached(RANGE_SQL)?;
             let mut rows = statement.query(params![start, end, calendars])?;
             while let Some(row) = rows.next()? {
+                if let Some(filter) = filter {
+                    let id: String = row.get(0)?;
+                    let text = skip_damaged(from_json(row, 1, "event", &id));
+                    if !text.is_some_and(|text| filter(&text)) {
+                        continue;
+                    }
+                }
                 match row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)? {
                     "single" => found.singles.extend(skip_damaged(read_event(row))),
                     "series" => {

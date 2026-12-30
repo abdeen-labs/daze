@@ -32,7 +32,7 @@ nonisolated extension AlertNotice {
     init(summarizing alerts: [AlertView], nowMs: Int64) {
         id = "summary-\(nowMs)"
         title = String(
-            localized: "\(alerts.count) More Alerts",
+            localized: "\(alerts.count) more alerts",
             comment: "Notification title. The alerts came due while the Mac was asleep.")
         body = alerts.map(AlertWording.title).formatted(.list(type: .and, width: .standard))
         threadID = "summary"

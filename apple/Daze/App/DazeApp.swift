@@ -16,13 +16,20 @@ struct DazeApp: App {
                     .environment(model)
             }
             .defaultLaunchBehavior(AppDelegate.isHostingTests ? .suppressed : .automatic)
-            .defaultSize(width: 1240, height: 800)
+            .windowStyle(.hiddenTitleBar)
+            .defaultSize(width: 1360, height: 880)
             .commands { CalendarCommands(model: model) }
 
-            Settings {
+            // Not a `Settings` scene, which always draws the system's title bar.
+            Window("Settings", id: SettingsView.id) {
                 SettingsView()
                     .environment(model)
             }
+            .windowStyle(.hiddenTitleBar)
+            .windowResizability(.contentSize)
+            .defaultLaunchBehavior(.suppressed)
+            .restorationBehavior(.disabled)
+            .commandsRemoved()
 
             MenuBarItem(model: model, mainWindow: delegate.mainWindow)
         #else
