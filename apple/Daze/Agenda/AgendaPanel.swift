@@ -17,11 +17,20 @@
                     .padding(.horizontal, Theme.Agenda.margin)
                     .padding(.top, Theme.Agenda.topSpace)
                     .padding(.bottom, Theme.Space.l)
-                ScrollView {
-                    AgendaDay(section: section)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            AgendaDay(section: section)
+                            AgendaReminders(day: today)
+                        }
                         .padding(.bottom, Theme.Space.l)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    // One opened from the search may be far down.
+                    .onChange(of: model.reminders.openDetail) { _, detail in
+                        if let detail, detail.anchor == .agenda { proxy.scrollTo(detail.entryID) }
+                    }
                 }
-                .scrollBounceBehavior(.basedOnSize)
                 if let attention = model.sync.state.attention.first {
                     SyncAttentionRow(attention: attention)
                         .padding(.vertical, Theme.Space.s)
@@ -70,12 +79,21 @@
                 TimelineView(.everyMinute) { timeline in
                     let status = AgendaStatus(
                         of: section.rows, nowMs: model.clock.now(timeline.date).ms)
-                    Text(status.wording(in: context))
+                    self.status(status, in: context)
                         .font(Theme.Typeface.text(14, .semibold))
                         .foregroundStyle(.dazeAccent)
                         .lineLimit(2)
                 }
             }
+        }
+
+        /// A day without events can still have reminders.
+        private func status(_ status: AgendaStatus, in context: DateContext) -> Text {
+            let count = model.reminders.today.count
+            guard count > 0, status == .nothing || status == .nothingElse else {
+                return Text(status.wording(in: context))
+            }
+            return Text("^[\(count) reminder](inflect: true) due", comment: "Status of today’s agenda.")
         }
     }
 

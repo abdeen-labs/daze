@@ -20,6 +20,8 @@ pub struct ChangeSet {
     /// What [`AppSettings`] holds, also when it follows from something else: without the
     /// calendar that was the default, another one is.
     pub settings: bool,
+    /// Reminders, their lists, or the settings about them.
+    pub reminders: bool,
 }
 
 impl ChangeSet {
@@ -28,12 +30,14 @@ impl ChangeSet {
         events: false,
         alerts: false,
         settings: false,
+        reminders: false,
     };
     pub const ALERTS: Self = Self {
         calendars: false,
         events: false,
         alerts: true,
         settings: false,
+        reminders: false,
     };
     /// Events, and with them the alerts they have.
     pub const EVENTS: Self = Self {
@@ -41,6 +45,14 @@ impl ChangeSet {
         events: true,
         alerts: true,
         settings: false,
+        reminders: false,
+    };
+    pub const REMINDERS: Self = Self {
+        calendars: false,
+        events: false,
+        alerts: false,
+        settings: false,
+        reminders: true,
     };
     /// Everything about calendars and events, for when one comes or goes.
     pub const ALL: Self = Self {
@@ -48,6 +60,7 @@ impl ChangeSet {
         events: true,
         alerts: true,
         settings: false,
+        reminders: false,
     };
 
     pub fn is_empty(self) -> bool {
@@ -64,6 +77,7 @@ impl std::ops::BitOr for ChangeSet {
             events: self.events | other.events,
             alerts: self.alerts | other.alerts,
             settings: self.settings | other.settings,
+            reminders: self.reminders | other.reminders,
         }
     }
 }
@@ -130,7 +144,7 @@ pub enum Repeat {
 
 impl Repeat {
     /// Whether both stand for the same rule.
-    pub(super) fn is_same(&self, other: &Repeat) -> bool {
+    pub(crate) fn is_same(&self, other: &Repeat) -> bool {
         match (self, other) {
             (Repeat::Custom { rule_text: a, .. }, Repeat::Custom { rule_text: b, .. }) => a == b,
             _ => self == other,

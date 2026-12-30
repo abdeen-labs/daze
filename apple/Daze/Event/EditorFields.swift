@@ -397,7 +397,7 @@ private struct ExtraFields: View {
 }
 
 /// Leading-icon row for an extra field; accessibility labeling is provided by the child control.
-private struct ExtraRow<Content: View>: View {
+struct ExtraRow<Content: View>: View {
     let icon: DazeIcon
     @ViewBuilder let content: Content
 
@@ -413,7 +413,7 @@ private struct ExtraRow<Content: View>: View {
 
 extension View {
     /// Focuses the field on appear when newly revealed by the user.
-    fileprivate func focusedWhenOpened(_ isNew: Bool) -> some View {
+    func focusedWhenOpened(_ isNew: Bool) -> some View {
         modifier(FocusedWhenOpened(isNew: isNew))
     }
 }

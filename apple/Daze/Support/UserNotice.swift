@@ -17,6 +17,8 @@ nonisolated enum EngineActivity: Sendable {
     case createAccount, recoverAccount, joinAccount, addPhone, addMac, loadDevices, confirmDevices
     case renameDevice, removeDevice, abandonRemoval, makeRecoveryKey, replaceRecoveryKey
     case leaveAccount, deleteAccount, forgetAccount
+    case loadReminders, openReminder, createReminder, saveReminder, completeReminder
+    case deleteReminder, changeReminderSettings
     case addAssistant, changeAssistants
 
     fileprivate var failureTitle: String {
@@ -59,8 +61,24 @@ nonisolated enum EngineActivity: Sendable {
         case .leaveAccount: String(localized: "Couldn’t leave account")
         case .deleteAccount: String(localized: "Couldn’t delete account")
         case .forgetAccount: String(localized: "Couldn’t forget account")
+        case .loadReminders: String(localized: "Couldn’t load reminders")
+        case .openReminder: String(localized: "Couldn’t open reminder")
+        case .createReminder: String(localized: "Couldn’t create reminder")
+        case .saveReminder: String(localized: "Couldn’t save reminder")
+        case .completeReminder: String(localized: "Couldn’t update reminder")
+        case .deleteReminder: String(localized: "Couldn’t delete reminder")
+        case .changeReminderSettings: String(localized: "Couldn’t update reminder settings")
         case .addAssistant: String(localized: "Couldn’t add assistant")
         case .changeAssistants: String(localized: "Couldn’t update assistants")
+        }
+    }
+
+    fileprivate var isAboutReminders: Bool {
+        switch self {
+        case .loadReminders, .openReminder, .createReminder, .saveReminder, .completeReminder,
+            .deleteReminder, .changeReminderSettings:
+            true
+        default: false
         }
     }
 
@@ -86,6 +104,9 @@ nonisolated extension UserNotice {
             return syncMessage(for: error, during: activity)
         }
         if activity.isAboutGoogle, let message = googleMessage(for: error, during: activity) {
+            return message
+        }
+        if activity.isAboutReminders, let message = reminderMessage(for: error, during: activity) {
             return message
         }
         return switch error as? DazeError {
@@ -126,6 +147,28 @@ nonisolated extension UserNotice {
             default:
                 String(localized: "An unexpected error occurred. Try again, or reopen Daze.")
             }
+        }
+    }
+
+    /// Returns a message about reminders, or nil to fall back to generic wording.
+    private static func reminderMessage(
+        for error: any Error, during activity: EngineActivity
+    ) -> String? {
+        switch error as? DazeError {
+        case .NotFound:
+            switch activity {
+            case .createReminder:
+                String(localized: "There is no list for new reminders. Add one in the Reminders app.")
+            case .changeReminderSettings:
+                String(localized: "This list no longer exists.")
+            default:
+                String(localized: "This reminder no longer exists. It may have been deleted or completed elsewhere.")
+            }
+        case .ReadOnly:
+            String(localized: "This list is read-only, or Daze no longer has access to reminders.")
+        case .InvalidInput:
+            String(localized: "Check the reminder’s date and repeat settings.")
+        case .Network, .InvalidData, .Internal, nil: nil
         }
     }
 

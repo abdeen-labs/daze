@@ -92,6 +92,9 @@
                 }
                 // Shared coordinate space so all-day drag gestures span both the bars and day headers.
                 .coordinateSpace(.allDaySection)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) {
+                    session.allDayHeight = $0
+                }
                 .padding(.leading, labelWidth)
                 ScrollView {
                     HStack(alignment: .top, spacing: 0) {
@@ -120,6 +123,7 @@
                     return top...top + max(0, height)
                 } action: { _, visible in
                     edges.scroll.visible = visible.lowerBound..<visible.upperBound
+                    session.scrolled = max(0, visible.lowerBound)
                 }
                 .onScrollPhaseChange { _, phase, context in
                     if phase == .idle, isCurrent { state.offset = context.geometry.contentOffset.y }
@@ -148,6 +152,7 @@
                 }
             }
             .onChange(of: model.occurrences) { session.reloaded() }
+            .onChange(of: model.reminderEntries) { session.reloaded() }
         }
 
         private var isCurrent: Bool {
@@ -256,15 +261,22 @@
             let context = model.clock.context
             let occurrences = Dictionary(
                 model.occurrences.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let entries = model.reminderEntries.filter { $0.minute == nil }
+            let reminders = Dictionary(
+                entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let row = WeekLayout(
                 start: days.lowerBound, dayCount: days.count,
-                items: model.occurrences.map { LayoutItem($0, in: context) }.filter(\.isBar))
+                items: model.occurrences.map { LayoutItem($0, in: context) }.filter(\.isBar)
+                    + entries.map { LayoutItem($0, in: context) })
             let lines = state.showsAllAllDay ? row.laneCount : min(row.laneCount, Self.fewLines)
             let fitted = row.fitted(lines: lines)
             let metrics = WeekRowMetrics(
                 header: 0, line: line, spacing: Theme.Grid.barSpacing)
             // Reserve an extra lane while dragging an all-day event.
-            let room = lines + (session.dayDrag == nil ? 0 : 1)
+            // For a reminder from this row the lane stays while it is over the grid. The grid
+            // would otherwise move under the finger.
+            let isMoving = session.reminderDrag.map { $0.startedInAllDay || $0.shown.minute == nil }
+            let room = lines + (session.dayDrag == nil && isMoving != true ? 0 : 1)
             WeekRowLayout(metrics: metrics, columns: columns) {
                 ForEach(fitted.segments) { segment in
                     if let occurrence = occurrences[segment.id] {
@@ -278,6 +290,10 @@
                                     ? Theme.Event.draggedOpacity : 1)
                             .touchDragsDays(of: occurrence, isEnabled: occurrence.canEdit)
                             .weekSlot(segment.startingHere.slot)
+                    } else if let entry = reminders[segment.id] {
+                        CalendarReminder(entry: entry, isPeek: entry.day == peekDay)
+                            .touchDragsReminder(entry, isEnabled: entry.day != peekDay)
+                            .weekSlot(segment.slot)
                     }
                 }
                 ForEach(row.days) { day in
@@ -293,6 +309,7 @@
                     }
                 }
                 AllDayDragPreview(row: row, lastLane: lines)
+                AllDayReminderPreview(row: row, lastLane: lines)
             }
             .frame(height: CGFloat(room) * (metrics.line + metrics.spacing))
             // Background touch-drag target for creating new all-day events on empty space.
@@ -320,6 +337,7 @@
         private struct Grip {
             let kind: TimeDrag.Kind
             let occurrence: OccurrenceView?
+            var reminder: ReminderEntry?
             let start: CGPoint
         }
 
@@ -342,6 +360,9 @@
             let clock = model.clock
             let blocks = GridBlock.blocks(
                 of: model.occurrences, on: days, hourHeight: hourHeight, in: clock.context)
+            let reminders = ReminderStacks.place(
+                model.reminderEntries, over: blocks.map(\.placed),
+                in: TimeGridGeometry(days: days, width: 0, hourHeight: hourHeight))
             TimeGridLayout(
                 days: days, hourHeight: hourHeight, peek: peekDay == nil ? nil : Theme.Phone.peek
             ) {
@@ -367,7 +388,9 @@
                     .timeGridSlot(.block(block.placed))
                     .accessibilitySortPriority(priority(block.placed.piece))
                 }
+                ReminderGridChips(placed: reminders, days: days, peekDay: peekDay)
                 TimeDragPreview(days: days, hourHeight: hourHeight)
+                ReminderDragPreview(days: days, hourHeight: hourHeight)
                 if session.occurrence == nil {
                     ForEach(blocks.filter { $0.occurrence.id == model.selectedOccurrenceID && $0.placed.piece.day != peekDay }) {
                         handles(for: $0)
@@ -376,7 +399,7 @@
             }
             .contentShape(.rect)
             .gesture(
-                TouchDrag(minimumDuration: TouchDrag.hold) { hold(at: $0, among: blocks) } moved: {
+                TouchDrag(minimumDuration: TouchDrag.hold) { hold(at: $0, among: blocks, reminders) } moved: {
                     move(to: $0)
                 } ended: {
                     letGo($0)
@@ -391,11 +414,23 @@
             .sensoryFeedback(trigger: session.timeDrag?.span) { old, new in
                 old != nil && new != nil ? .selection : nil
             }
+            .sensoryFeedback(trigger: grip == nil ? nil : session.reminderDrag?.target) {
+                old, new in old != nil && new != nil ? .selection : nil
+            }
         }
 
         // MARK: Dragging
 
-        private func hold(at location: CGPoint, among blocks: [GridBlock]) {
+        private func hold(
+            at location: CGPoint, among blocks: [GridBlock], _ reminders: [ReminderStacks.Placed]
+        ) {
+            // Reminders lie on top of the events.
+            if let placed = session.geometry.reminder(at: location, among: reminders) {
+                let entry = placed.entries[0]
+                guard !placed.isMore, placed.day != peekDay, entry.reminder.canEdit else { return }
+                take(Grip(kind: .move(WallSpan(start: 0, end: 0)), occurrence: nil, reminder: entry, start: location))
+                return
+            }
             let placed = session.geometry.block(at: location, among: blocks.map(\.placed))
             guard let block = blocks.first(where: { $0.placed == placed }) else {
                 take(.createByTouch(minutes: state.newEventMinutes), nil, at: location)
@@ -407,20 +442,33 @@
         }
 
         private func take(_ kind: TimeDrag.Kind, _ occurrence: OccurrenceView?, at start: CGPoint) {
-            grip = Grip(kind: kind, occurrence: occurrence, start: start)
+            take(Grip(kind: kind, occurrence: occurrence, start: start))
+        }
+
+        private func take(_ grip: Grip) {
+            self.grip = grip
             grips += 1
             edges.scroll.contentHeight = 24 * hourHeight
-            edges.scroll.take(at: start)
-            report(start)
+            edges.scroll.take(at: grip.start)
+            report(grip.start)
         }
 
         private func move(to location: CGPoint) {
-            edges.scroll.move(to: location)
+            if grip?.reminder != nil, location.y < edges.scroll.visible.lowerBound {
+                // Over the all-day row, where a reminder can be dropped, so don't scroll.
+                edges.scroll.letGo()
+            } else {
+                edges.scroll.move(to: location)
+            }
             report(location)
         }
 
         private func report(_ location: CGPoint) {
             guard let grip else { return }
+            if let reminder = grip.reminder {
+                session.update(reminder, isInGrid: true, from: grip.start, to: location, in: model)
+                return
+            }
             session.update(grip.kind, grip.occurrence, from: grip.start, to: location, in: model)
         }
 

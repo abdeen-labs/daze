@@ -26,6 +26,7 @@ pub(super) const TOOLS: &[Spec] = &[Spec {
                   is shown as busy blocks its whole days, which are then listed.",
     changes: false,
     destroys: false,
+    about_reminders: false,
     schemas: schemas::<FindFreeTime, FreeTime>,
     run: |reach, arguments| run(arguments, |input| find(reach, &input)),
 }];

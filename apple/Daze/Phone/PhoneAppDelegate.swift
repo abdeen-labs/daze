@@ -19,7 +19,8 @@
                 : nil
             return AppModel(
                 engine: engine, iCloud: ICloudConnection(bridge: EngineBootstrap.systemCalendars),
-                google: EngineBootstrap.makeGoogleAccounts(), sync: sync, pushes: pushes)
+                google: EngineBootstrap.makeGoogleAccounts(), sync: sync, pushes: pushes,
+                reminders: EngineBootstrap.makeRemindersConnection())
         }()
 
         func application(

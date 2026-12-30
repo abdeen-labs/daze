@@ -171,4 +171,14 @@ nonisolated extension RepeatView {
     /// Whether the engine could put a custom rule in words. For the rare rule that it can't, the
     /// summary is only "Custom".
     static func isWorded(_ summary: String) -> Bool { summary != "Custom" }
+
+    /// Human-readable summary such as "Every Wednesday". Nil when there is no rule.
+    func wording(from start: Day, in context: DateContext) -> String? {
+        switch self {
+        case .none: nil
+        case .custom(_, let summary):
+            Self.isWorded(summary) ? summary : String(localized: "Repeats on a custom schedule")
+        case .rule(let rule): rule.summary(start: start, in: context)
+        }
+    }
 }

@@ -63,6 +63,9 @@ pub struct AssistantsView {
     /// them, with either value. An iCloud calendar that the user hid is gone, and each of these
     /// may be it under a new ID.
     pub undecided_calendar_ids: Vec<String>,
+    /// The reminder lists that assistants may see, as long as Daze shows them too. Every other
+    /// list is hidden from them, new ones included.
+    pub shared_reminder_list_ids: Vec<String>,
     /// The last 50 calls, latest first.
     pub activity: Vec<AssistantActivityView>,
 }
@@ -134,6 +137,15 @@ impl DazeEngine {
         hidden: bool,
     ) -> Result<(), DazeError> {
         self.assistants.set_hidden(calendar_id, hidden)
+    }
+
+    /// Shows a reminder list to assistants, or hides it again. Applies from their next call.
+    pub fn set_reminder_list_shared_with_assistants(
+        &self,
+        list_id: String,
+        shared: bool,
+    ) -> Result<(), DazeError> {
+        self.assistants.set_reminder_list_shared(&list_id, shared)
     }
 
     pub fn clear_assistant_activity(&self) -> Result<(), DazeError> {
@@ -229,6 +241,7 @@ mod server {
                     .collect(),
                 hidden_calendar_ids: ids(overview.hidden_calendars),
                 undecided_calendar_ids: ids(overview.undecided_calendars),
+                shared_reminder_list_ids: overview.shared_reminder_lists,
                 activity: overview
                     .activity
                     .into_iter()
@@ -286,6 +299,10 @@ mod server {
                 .set_calendar_hidden(&calendar_id.into(), hidden)?)
         }
 
+        pub fn set_reminder_list_shared(&self, id: &str, shared: bool) -> Result<(), DazeError> {
+            Ok(self.get()?.set_reminder_list_shared(id, shared)?)
+        }
+
         pub fn clear_activity(&self) -> Result<(), DazeError> {
             Ok(self.get()?.clear_activity()?)
         }
@@ -322,6 +339,7 @@ mod server {
                 assistants: Vec::new(),
                 hidden_calendar_ids: Vec::new(),
                 undecided_calendar_ids: Vec::new(),
+                shared_reminder_list_ids: Vec::new(),
                 activity: Vec::new(),
             })
         }
@@ -356,6 +374,10 @@ mod server {
         }
 
         pub fn set_hidden(&self, _: String, _: bool) -> Result<(), DazeError> {
+            unavailable()
+        }
+
+        pub fn set_reminder_list_shared(&self, _: &str, _: bool) -> Result<(), DazeError> {
             unavailable()
         }
 

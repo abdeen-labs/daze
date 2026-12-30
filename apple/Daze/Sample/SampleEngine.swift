@@ -22,8 +22,11 @@
             var snoozes: [AlertView] = []
             var google = SampleGoogle()
             var sync = SampleSync()
+            var reminders = SampleReminders()
             var assistants = SampleAssistants()
             var context: DateContext
+            /// The time tests and previews fixed, if any.
+            var now: Date?
             var nextID = 1
 
             mutating func makeID(_ prefix: String) -> String {
@@ -38,18 +41,22 @@
 
         /// `alertsSoon` adds events whose alerts are due from right away to a few minutes
         /// after `today`. `withGoogle` adds two Google accounts with everything the app can
-        /// show about them, and `withSync` a Daze account with a few devices.
+        /// show about them, `withSync` a Daze account with a few devices, and `withReminders` a few
+        /// lists of reminders.
         init(
-            empty: Bool = false, today: Date = .now, context: DateContext = .current,
-            alertsSoon: Bool = false, withGoogle: Bool = false, withSync: Bool = false
+            empty: Bool = false, today fixedNow: Date? = nil, context: DateContext = .current,
+            alertsSoon: Bool = false, withGoogle: Bool = false, withSync: Bool = false,
+            withReminders: Bool = false
         ) {
-            var state = State(context: context)
+            let today = fixedNow ?? .now
+            var state = State(context: context, now: fixedNow)
             if !empty {
                 state.fill(today: context.day(at: today))
                 state.assistants.fill(now: today)
             }
             if withGoogle { state.fillGoogle(today: context.day(at: today)) }
             if withSync { state.fillSync(now: today) }
+            if withReminders { state.reminders.fill(today: context.day(at: today), now: today) }
             if alertsSoon { state.addAlertsSoon(after: today) }
             self.state = Mutex(state)
         }
@@ -64,12 +71,13 @@
         /// engine does.
         func change<T>(
             calendars: Bool = false, events: Bool = false, alerts: Bool = false,
-            settings: Bool = false,
+            settings: Bool = false, reminders: Bool = false,
             _ body: (inout State) throws -> T
         ) rethrows -> T {
             let result = try state.withLock { try body(&$0) }
             let changes = ChangeSet(
-                calendars: calendars, events: events, alerts: alerts, settings: settings)
+                calendars: calendars, events: events, alerts: alerts, settings: settings,
+                reminders: reminders)
             if let listener = listener.withLock({ $0 }) {
                 DispatchQueue.global().async { listener.engineChanged(changes: changes) }
             }

@@ -12,16 +12,23 @@ final class GridDragSession {
     enum Drag: Equatable {
         case time(TimeDrag)
         case day(DayDrag)
+        case reminder(ReminderDrag)
     }
 
     private(set) var drag: Drag?
     /// The event being dragged, or nil while creating one. Kept apart from `drag` so the
     /// blocks underneath don't redraw as the pointer moves.
     private(set) var occurrence: OccurrenceView?
+    /// The same for a reminder.
+    private(set) var reminder: ReminderEntry?
 
     /// Kept up to date by the view.
     @ObservationIgnored var geometry = TimeGridGeometry(
         days: Day(number: 0)..<Day(number: 1), width: 1, hourHeight: Theme.Grid.hourHeight)
+    /// How far the grid is scrolled, and how high the all-day section above it is. A reminder
+    /// can be dragged from one to the other.
+    @ObservationIgnored var scrolled: CGFloat = 0
+    @ObservationIgnored var allDayHeight: CGFloat = 0
 
     private enum Stage {
         /// `idle` also covers the remainder of a canceled drag.
@@ -43,6 +50,10 @@ final class GridDragSession {
 
     var dayDrag: DayDrag? {
         if case .day(let drag) = drag { drag } else { nil }
+    }
+
+    var reminderDrag: ReminderDrag? {
+        if case .reminder(let drag) = drag { drag } else { nil }
     }
 
     // MARK: From the gestures
@@ -68,6 +79,34 @@ final class GridDragSession {
                     kind: kind ?? .create, from: origin.day, to: geometry.day(atX: location.x))))
     }
 
+    /// Drags a reminder. The locations are in the space of the time grid, or in that of the
+    /// all-day section above it.
+    func update(
+        _ entry: ReminderEntry, isInGrid: Bool, from start: CGPoint, to location: CGPoint,
+        in model: AppModel
+    ) {
+        guard let due = entry.reminder.due else { return }
+        let isFirst = origin == nil
+        guard let origin = begin(nil, reminder: entry, at: start, in: model) else { return }
+        if isFirst { model.select(entry) }
+        show(
+            .reminder(
+                ReminderDrag(
+                    due: due, from: isInGrid ? .time(origin) : .day(entry.day),
+                    to: place(of: location, isInGrid: isInGrid))))
+    }
+
+    /// The two areas share their columns, so only the height tells them apart.
+    private func place(of location: CGPoint, isInGrid: Bool) -> ReminderDrag.Place {
+        if isInGrid {
+            return location.y < scrolled
+                ? .day(geometry.day(atX: location.x)) : .time(geometry.point(at: location))
+        }
+        guard location.y > allDayHeight else { return .day(geometry.day(atX: location.x)) }
+        return .time(
+            geometry.point(at: CGPoint(x: location.x, y: location.y - allDayHeight + scrolled)))
+    }
+
     /// The pointer let go. Returns the save, for tests to wait on.
     @discardableResult
     func end(in model: AppModel) -> Task<Void, Never>? {
@@ -90,6 +129,8 @@ final class GridDragSession {
             return nil
         case .day(let day):
             return save(day.change, in: model)
+        case .reminder(let drag):
+            return save(drag.target, in: model)
         }
     }
 
@@ -121,15 +162,18 @@ final class GridDragSession {
 
     /// Starts a drag or continues it. Returns where it began, or nil when it doesn't count.
     private func begin(
-        _ occurrence: OccurrenceView?, at start: CGPoint, in model: AppModel
+        _ occurrence: OccurrenceView?, reminder: ReminderEntry? = nil, at start: CGPoint,
+        in model: AppModel
     ) -> GridPoint? {
         if let origin { return stage == .dragging ? origin : nil }
         gestureCount += 1
         let origin = geometry.point(at: start)
         self.origin = origin
-        guard stage != .saving, occurrence?.canEdit ?? true else { return nil }
+        guard stage != .saving, occurrence?.canEdit ?? true, reminder?.reminder.canEdit ?? true
+        else { return nil }
         stage = .dragging
         self.occurrence = occurrence
+        self.reminder = reminder
         model.closePopovers()
         if let occurrence {
             model.select(occurrence, on: origin.day)
@@ -166,9 +210,29 @@ final class GridDragSession {
         }
     }
 
+    private func save(_ due: ReminderDueView?, in model: AppModel) -> Task<Void, Never>? {
+        guard let reminder = reminder?.reminder, let due else {
+            clear()
+            return nil
+        }
+        stage = .saving
+        return Task {
+            guard await model.reminders.reschedule(reminder, to: due),
+                model.reminders.isLoaded(reminder)
+            else {
+                clear()
+                return
+            }
+            stage = .saved
+            try? await Task.sleep(for: .seconds(1))
+            reloaded()
+        }
+    }
+
     private func clear() {
         drag = nil
         occurrence = nil
+        reminder = nil
         stage = .idle
     }
 }

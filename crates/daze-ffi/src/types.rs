@@ -516,6 +516,9 @@ pub struct ChangeSet {
     /// `app_settings` changed (default calendar or default event duration, including when
     /// the default calendar is deleted).
     pub settings: bool,
+    /// Reminders, their lists, or `reminder_settings` changed.
+    #[uniffi(default = false)]
+    pub reminders: bool,
 }
 
 /// Engine-managed preferences. UI-only preferences (active view, first weekday) stay in Swift.

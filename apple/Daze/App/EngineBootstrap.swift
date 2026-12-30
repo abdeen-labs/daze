@@ -13,7 +13,10 @@ nonisolated enum EngineBootstrap {
                 return EngineClient { SampleEngine(empty: true) }
             }
             if UserDefaults.standard.bool(forKey: "DazeSampleData") {
-                return EngineClient { SampleEngine(alertsSoon: true, withGoogle: true, withSync: true) }
+                return EngineClient {
+                    SampleEngine(
+                        alertsSoon: true, withGoogle: true, withSync: true, withReminders: true)
+                }
             }
         #endif
         return EngineClient { try openEngine() }
@@ -39,6 +42,25 @@ nonisolated enum EngineBootstrap {
         #endif
         return SystemCalendarBridge(store: EventKitStore())
     }()
+
+    /// EventKit reminder bridge, nil when `systemCalendars` is.
+    static let systemReminders: SystemReminderBridge? = {
+        #if DEBUG
+            if isAutomated || UserDefaults.standard.bool(forKey: "DazeSampleData") {
+                return nil
+            }
+        #endif
+        return SystemReminderBridge(store: EventKitReminderStore())
+    }()
+
+    @MainActor static func makeRemindersConnection() -> RemindersConnection {
+        #if DEBUG
+            if !isAutomated, UserDefaults.standard.bool(forKey: "DazeSampleData") {
+                return RemindersConnection(bridge: nil, state: .connected)
+            }
+        #endif
+        return RemindersConnection(bridge: systemReminders)
+    }
 
     /// The client ID comes from the build setting `DAZE_GOOGLE_CLIENT_ID`; see docs/google.md.
     /// Tests, previews, and sample data never reach Google.
@@ -121,6 +143,7 @@ nonisolated enum EngineBootstrap {
                 logger.error("iCloud calendars: \(String(reflecting: error), privacy: .private)")
             }
         }
+        if let systemReminders { engine.setSystemReminders(store: systemReminders) }
         #if os(macOS)
             do {
                 try engine.startAssistants()

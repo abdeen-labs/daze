@@ -29,6 +29,7 @@
             let occurrences = Dictionary(
                 model.occurrences.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let bars = model.occurrences.map { LayoutItem($0, in: context) }.filter(\.isBar)
+            let reminders = model.reminderEntries.filter { $0.minute == nil }
             let today = model.clock.today
             // Widen today's column only in multi-day week view.
             let wideDay = model.viewMode == .week ? today : nil
@@ -42,8 +43,10 @@
                         row: WeekLayout(
                             start: days.lowerBound,
                             dayCount: days.lowerBound.distance(to: days.upperBound),
-                            items: bars),
-                        columns: columns, occurrences: occurrences)
+                            items: bars + reminders.map { LayoutItem($0, in: context) }),
+                        columns: columns, occurrences: occurrences,
+                        reminders: Dictionary(
+                            reminders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
                 }
                 .padding(.leading, labelWidth)
                 .padding(.trailing, scrollBarWidth)
@@ -66,6 +69,7 @@
                 .scrollPosition($position)
                 .onScrollGeometryChange(for: CGRect.self, of: \.visibleRect) { _, rect in
                     visible.range = rect.minY..<max(rect.minY, rect.maxY)
+                    session.scrolled = max(0, rect.minY)
                 }
                 .onGeometryChange(for: CGFloat.self) { [baseHourHeight] proxy in
                     max(baseHourHeight, (proxy.size.height / 24).rounded(.up))
@@ -84,6 +88,7 @@
             .onAppear(perform: scrollToOpeningTime)
             .onChange(of: model.todayRequests, scrollToOpeningTime)
             .onChange(of: model.occurrences) { session.reloaded() }
+            .onChange(of: model.reminderEntries) { session.reloaded() }
             .onChange(of: days, initial: true) {
                 session.cancel()
                 session.geometry.days = days
@@ -92,6 +97,9 @@
             .onChange(of: model.openDetail) { _, detail in
                 // Scroll to events opened externally (e.g., menu bar or search); leave clicked
                 // visible blocks in place.
+                if detail != nil { revealSelection(onlyIfHidden: true) }
+            }
+            .onChange(of: model.reminders.openDetail) { _, detail in
                 if detail != nil { revealSelection(onlyIfHidden: true) }
             }
             .onChange(of: model.editorRequest?.id) { revealEdited() }
@@ -120,6 +128,14 @@
         /// already partially visible.
         private func revealSelection(onlyIfHidden: Bool = false) {
             let context = model.clock.context
+            if let entry = model.selectedReminder {
+                guard let minute = entry.minute, model.visibleDays.contains(entry.day) else { return }
+                let start = WallSpan.minutes(at: entry.day, minute: minute)
+                let piece = WallSpan(start: start, end: start + TimeDrag.step)
+                    .pieces(of: entry.id, in: model.visibleDays).first
+                if let piece { reveal(piece, onlyIfHidden: onlyIfHidden) }
+                return
+            }
             guard let occurrence = model.selectedOccurrence,
                 !LayoutItem(occurrence, in: context).isBar,
                 let piece = occurrence.wallSpan(in: context)
@@ -224,6 +240,7 @@
             .contextMenu {
                 Button("New event") { model.createEvent(on: day) }
                 Button("New all-day event") { model.createEvent(on: day, allDay: true) }
+                    NewReminderItem(day: day)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
@@ -255,6 +272,8 @@
         let wideDay: Day?
 
         var body: some View {
+            let blocks = GridBlock.blocks(
+                of: model.occurrences, on: days, hourHeight: hourHeight, in: model.clock.context)
             TimeGridLayout(days: days, hourHeight: hourHeight, wideDay: wideDay) {
                 ForEach(days) { day in
                     TimeGridColumn(day: day, isToday: day == model.clock.today)
@@ -264,11 +283,13 @@
                     NowLine(hourHeight: hourHeight)
                         .timeGridSlot(.column(days.lowerBound.distance(to: model.clock.today)))
                 }
-                TimeGridBlocks(
-                    blocks: GridBlock.blocks(
-                        of: model.occurrences, on: days, hourHeight: hourHeight,
-                        in: model.clock.context),
-                    days: days, hourHeight: hourHeight)
+                TimeGridBlocks(blocks: blocks, days: days, hourHeight: hourHeight)
+                ReminderGridChips(
+                    placed: ReminderStacks.place(
+                        model.reminderEntries, over: blocks.map(\.placed),
+                        in: TimeGridGeometry(days: days, width: 0, hourHeight: hourHeight)),
+                    days: days)
+                ReminderDragPreview(days: days, hourHeight: hourHeight)
                 TimeDragPreview(days: days, hourHeight: hourHeight)
                 EditedEventPreview(days: days, hourHeight: hourHeight)
             }
@@ -327,6 +348,7 @@
                 .contextMenu {
                     Button("New event") { model.createEvent(on: day) }
                     Button("New all-day event") { model.createEvent(on: day, allDay: true) }
+                    NewReminderItem(day: day)
                 }
                 // Day accessibility is handled by `DayHeader`.
                 .accessibilityHidden(true)

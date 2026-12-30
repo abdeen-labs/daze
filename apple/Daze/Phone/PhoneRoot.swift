@@ -13,6 +13,7 @@
 
         var body: some View {
             @Bindable var model = phone.model
+            @Bindable var reminders = phone.model.reminders
             PhoneMainScreen()
                 .onGeometryChange(for: Bool.self) {
                     $0.size.width >= PhonePosition.wideWidth
@@ -20,8 +21,9 @@
                     phone.setWide($0)
                 }
                 .editScopePrompt(model.scopePrompter)
+                .reminderDeletion(model)
                 // Defer root alerts while a sheet or editor covers the screen.
-                .noticeCard(model, isEnabled: phone.sheet == nil && model.editorRequest == nil)
+                .noticeCard(model, isEnabled: phone.sheet == nil && model.editorRequest == nil && reminders.form == nil)
                 .floatingHost()
                 .background { Rectangle().fill(.dazeWindow).ignoresSafeArea() }
                 .dazeLook(model.appearance)
@@ -32,12 +34,20 @@
                         .background { Rectangle().fill(.dazeWindow).ignoresSafeArea() }
                         .dazeLook(model.appearance)
                 }
+                .fullScreenCover(item: $reminders.form) { _ in
+                    ReminderEditorSheet()
+                        .floatingHost()
+                        .background { Rectangle().fill(.dazeWindow).ignoresSafeArea() }
+                        .dazeLook(model.appearance)
+                }
                 .task {
                     phone.start()
                     await model.start()
                 }
                 .onChange(of: scenePhase) { _, scenePhase in
                     if scenePhase == .active { Task { await model.becameActive() } }
+                    // The system may stop the app before the moment to undo a check is over.
+                    if scenePhase == .background { Task { await model.reminders.flush() } }
                 }
                 .onChange(of: model.clock.today) { phone.todayChanged(from: $0, to: $1) }
                 .onChange(of: model.clock.context) { phone.datesChanged() }
@@ -60,10 +70,15 @@
         private var front: Binding<PhoneFront.Kind?> {
             Binding {
                 if phone.openEvent != nil { return .event }
+                if phone.model.reminders.openCard != nil { return .reminder }
                 return phone.sheet.map(PhoneFront.Kind.sheet)
             } set: { front in
                 guard front == nil else { return }
-                if phone.openEvent != nil { phone.closeEvent() } else { phone.sheet = nil }
+                if phone.openEvent != nil || phone.model.reminders.openCard != nil {
+                    phone.closeEvent()
+                } else {
+                    phone.sheet = nil
+                }
             }
         }
     }
@@ -90,6 +105,7 @@
     private struct PhoneFront: View {
         enum Kind: Identifiable, Hashable {
             case event
+            case reminder
             case sheet(PhoneCalendar.Sheet)
 
             var id: Self { self }
@@ -103,6 +119,7 @@
             Group {
                 switch front {
                 case .event: PhoneEventCard()
+                case .reminder: PhoneReminderCard()
                 case .sheet(.search): PhoneSearch()
                 case .sheet(.calendars): PhoneCalendarsCard()
                 case .sheet(.settings): PhoneSettings(model: model)

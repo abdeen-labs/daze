@@ -124,6 +124,7 @@ impl Engine {
             }
             core.announce(ChangeSet {
                 settings: true,
+                reminders: false,
                 ..ChangeSet::ALL
             });
             core.account_item(&account.id)
@@ -147,6 +148,7 @@ impl Engine {
             core.google.sign_out(&account, everywhere).await?;
             core.announce(ChangeSet {
                 settings: true,
+                reminders: false,
                 ..ChangeSet::ALL
             });
             Ok(())
@@ -178,6 +180,7 @@ impl Engine {
                 .await?;
             core.announce(ChangeSet {
                 settings: true,
+                reminders: false,
                 ..ChangeSet::CALENDARS
             });
             Ok(core.with_capabilities(made))

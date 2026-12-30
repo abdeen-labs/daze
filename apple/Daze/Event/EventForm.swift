@@ -6,21 +6,12 @@ import Foundation
 /// `draft` is what gets saved. Unchanged fields are returned verbatim so the engine can
 /// distinguish untouched repeat rules or times from edited ones.
 @Observable
-final class EventForm {
+final class EventForm: RepeatEditing {
     /// Where a problem is shown.
     enum Field: Hashable, Sendable {
         case time, repeats, url, alerts, guests
         /// At the top of the form.
         case form
-    }
-
-    enum RepeatChoice: Hashable, Sendable {
-        case never
-        case preset(RepeatPreset)
-        /// The rule in `customRule`.
-        case custom
-        /// The event's own rule, which the form can't show.
-        case keep
     }
 
     enum AlertChoice: Hashable, Sendable {
@@ -48,12 +39,6 @@ final class EventForm {
         var more: EventMoreView
     }
 
-    private struct RepeatState: Equatable {
-        var choice: RepeatChoice
-        var rule: RepeatRuleView
-        var end: RepeatEndView
-    }
-
     private struct TimedSpan: Equatable {
         var start: WallTime
         var end: WallTime
@@ -64,8 +49,8 @@ final class EventForm {
     let isRecurring: Bool
     let context: DateContext
     private let calendars: [CalendarView]
-    private let originalRepeat: RepeatState
-    private let originalStartDay: Day
+    let originalRepeat: RepeatState
+    let originalStartDay: Day
 
     var title: String
     var location: String
@@ -110,7 +95,13 @@ final class EventForm {
     /// The dates an all-day event got from its times, so turning it back restores them.
     @ObservationIgnored private var beforeAllDay: (span: TimedSpan, first: Day, last: Day)?
 
-    private var repeats: RepeatState
+    var repeats: RepeatState
+    var savedRepeat: RepeatView { original.repeat }
+    var repeatProblem: String? { problem(in: .repeats) }
+
+    func countName(_ count: Int) -> LocalizedStringResource {
+        count == 1 ? LocalizedStringResource("event") : LocalizedStringResource("events")
+    }
 
     private(set) var alertChoice: AlertChoice
     private(set) var alertRows: [AlertRow]
@@ -182,17 +173,7 @@ final class EventForm {
         firstDay = first
         originalStartDay = first
 
-        let weekly = RepeatPreset.weekly.rule()
-        let repeats =
-            switch draft.repeat {
-            case .none: RepeatState(choice: .never, rule: weekly, end: .never)
-            case .custom: RepeatState(choice: .keep, rule: weekly, end: .never)
-            case .rule(let rule):
-                RepeatState(
-                    choice: RepeatPreset(matching: rule, start: first).map(RepeatChoice.preset)
-                        ?? .custom,
-                    rule: rule.normalized(start: first), end: rule.end)
-            }
+        let repeats = RepeatState(draft.repeat, start: first)
         self.repeats = repeats
         originalRepeat = repeats
 
@@ -370,104 +351,6 @@ final class EventForm {
         return .timed(
             start: start.localDateTime, startZone: startZone, end: end.localDateTime,
             endZone: endZone)
-    }
-
-    // MARK: Repeat
-
-    var repeatChoice: RepeatChoice {
-        get { repeats.choice }
-        set {
-            guard newValue != repeats.choice else { return }
-            // Custom starts from whatever was chosen before it.
-            if newValue == .custom, case .preset(let preset) = repeats.choice {
-                repeats.rule = preset.rule()
-            }
-            repeats.choice = newValue
-        }
-    }
-
-    /// The event came with a rule the form can't show. This says it in words, or gives the
-    /// rule itself when there are none.
-    var keptRule: String? {
-        guard case .custom(let text, let summary) = original.repeat else { return nil }
-        return RepeatView.isWorded(summary) ? summary : text
-    }
-
-    /// The rule as chosen, or nil when there is none or it is kept as it is.
-    var rule: RepeatRuleView? {
-        var rule: RepeatRuleView
-        switch repeats.choice {
-        case .never, .keep: return nil
-        case .preset(let preset): rule = preset.rule()
-        case .custom: rule = repeats.rule
-        }
-        rule.end = repeats.end
-        return rule.normalized(start: startDay)
-    }
-
-    var frequency: FrequencyView {
-        get { repeats.rule.frequency }
-        set { repeats.rule.frequency = newValue }
-    }
-
-    var interval: Int {
-        get { Int(repeats.rule.interval) }
-        set { repeats.rule.interval = UInt32(min(max(newValue, 1), 999)) }
-    }
-
-    var monthlyMode: MonthlyModeView {
-        get { repeats.rule.monthly }
-        set { repeats.rule.monthly = newValue }
-    }
-
-    func repeats(on weekday: WeekdayView) -> Bool {
-        let chosen = repeats.rule.weekdays
-        return chosen.isEmpty ? weekday == WeekdayView(of: startDay) : chosen.contains(weekday)
-    }
-
-    /// Adds or removes a weekday. The last one stays, because a weekly rule needs one.
-    func setRepeats(_ on: Bool, on weekday: WeekdayView) {
-        var chosen = WeekdayView.all.filter(repeats(on:))
-        chosen.removeAll { $0 == weekday }
-        if on { chosen.append(weekday) }
-        guard !chosen.isEmpty else { return }
-        // Only the start's own weekday is stored as none, so that it follows the start.
-        chosen = WeekdayView.all.filter(chosen.contains)
-        repeats.rule.weekdays = chosen == [WeekdayView(of: startDay)] ? [] : chosen
-    }
-
-    var repeatEnd: RepeatEndView {
-        get { repeats.end }
-        set { repeats.end = newValue }
-    }
-
-    /// A last date to suggest: a sensible number of repeats from the start.
-    var suggestedLastDay: Day {
-        let frequency = rule?.frequency ?? .weekly
-        let months =
-            switch frequency {
-            case .daily: 1
-            case .weekly: 3
-            case .monthly: 12
-            case .yearly: 60
-            }
-        return startDay.adding(months: months)
-    }
-
-    /// Whether the repeat rule changed. Moving an event without changing its rule leaves this
-    /// false so the engine adjusts the rule according to the edit scope.
-    var isRepeatChanged: Bool {
-        guard repeats != originalRepeat else { return false }
-        switch (repeats.choice, original.repeat) {
-        case (.never, .none), (.keep, .custom): return false
-        case (_, .rule(let old)): return rule != old.normalized(start: originalStartDay)
-        default: return true
-        }
-    }
-
-    private var repeatView: RepeatView {
-        guard isRepeatChanged else { return original.repeat }
-        return rule.map(RepeatView.rule) ?? .none
     }
 
     // MARK: Alerts

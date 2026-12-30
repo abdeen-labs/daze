@@ -35,6 +35,14 @@ final class SettingsCommands {
         }
     }
 
+    /// The same for the calls about reminders.
+    func performReminders<T: Sendable>(
+        _ activity: EngineActivity,
+        _ work: @escaping @Sendable (EngineClient.Engine) throws -> T
+    ) async -> T? {
+        await attempt(activity) { try await engine.runReminders(work) }
+    }
+
     /// The same for the calls that use the network.
     func performAsync<T: Sendable>(
         _ activity: EngineActivity,

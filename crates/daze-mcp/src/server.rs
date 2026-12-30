@@ -59,6 +59,8 @@ pub struct Overview {
     /// Also hidden, until [`Assistants::set_calendar_hidden`] says one way or the other. A
     /// hidden iCloud calendar is missing, and each of these may be it under a new ID.
     pub undecided_calendars: Vec<CalendarId>,
+    /// The IDs of the reminder lists that assistants may see, as long as Daze shows them too.
+    pub shared_reminder_lists: Vec<String>,
     /// Latest first.
     pub activity: Vec<Activity>,
 }
@@ -132,6 +134,7 @@ impl Assistants {
             connected,
             hidden_calendars: sharing.hidden,
             undecided_calendars: sharing.undecided,
+            shared_reminder_lists: settings.reminder_lists,
             activity: self.shared.book.activity(),
         })
     }
@@ -202,6 +205,11 @@ impl Assistants {
 
     pub fn set_calendar_hidden(&self, id: &CalendarId, hidden: bool) -> Result<()> {
         self.shared.book.set_hidden(id, hidden)
+    }
+
+    /// Applies to the next call. An assistant sees which tools there are when it connects.
+    pub fn set_reminder_list_shared(&self, id: &str, shared: bool) -> Result<()> {
+        self.shared.book.set_reminder_list_shared(id, shared)
     }
 
     pub fn clear_activity(&self) -> Result<()> {

@@ -14,6 +14,7 @@ Daze is a native calendar for macOS and iPhone, with a Rust core and an end-to-e
 | Minimum OS | macOS 27 and iOS 27 |
 | License | GPL-3.0-or-later, app and server |
 | Calendars | Google, iCloud, local, link (ICS) |
+| Reminders | Apple Reminders through EventKit. Google Tasks is out of scope because its API can't read or write a due time |
 | Google access | Single External OAuth project, published; requires Google verification before public release |
 | Server | Single hosted server; self-hosting is out of scope |
 | Users | Single user initially, with all server tables keyed by account |
@@ -54,6 +55,7 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 | iCloud | EventKit, full access | `EKEventStoreChanged` | Events and calendars; no sharing |
 | Local | SQLite | Immediate | Full |
 | Link | HTTPS fetch of the ICS file | Hourly | None |
+| Reminders | EventKit, full access to reminders | `EKEventStoreChanged` | Reminders; no subtasks, tags, flags, or images |
 
 **Google**
 
@@ -66,6 +68,16 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 - Treat EventKit as the source of truth and do not mirror it into SQLite.
 - Show only the iCloud account from EventKit so Google calendars added in System Settings do not appear twice.
 - Do not assume EventKit calendar IDs match between macOS and iPhone.
+
+**Reminders**
+
+- Reminders are separate from events. Daze stores and syncs none of their content; iCloud keeps them in step across devices.
+- Lists from every account in EventKit are shown. Visibility, the default list, and showing completed reminders are per-device settings.
+- A reminder without a time is a date and is never converted between time zones. One with a time may have a time zone or float.
+- Overdue reminders are also shown on today.
+- Completing a repeating reminder advances it to its next date. Only the current instance is shown.
+- The system sends reminder notifications. Daze keeps an alarm at the due time, moves it with the due time, and leaves other alarms alone.
+- Links added in the Reminders app are not readable through EventKit, and the Reminders app doesn't show links added by Daze.
 
 **Edits to repeating events** offer three scopes: this event, this and following, or all events.
 
@@ -141,6 +153,7 @@ On the Mac, a menu bar item shows an icon, the day, both, or a short date, and o
 - The next event skips all-day, declined, canceled, and free events. Its title is shortened and can be hidden.
 - From 10 minutes before an event with a call until it ends, the item shows a video icon and the panel offers Join.
 - The panel lists 1, 2, 3, or 7 days. Calendars can be left out of it; new ones are included.
+- The panel also lists reminders that are overdue or due today, unless that is turned off.
 - These settings stay on the Mac.
 
 ## Assistants
@@ -151,6 +164,7 @@ On the Mac, Daze can offer its calendars to assistants through the Model Context
 - Each assistant has its own key, stored in the Keychain and revocable on its own. Both sides prove they know it, the app first, and it is never sent.
 - An assistant can view, or view and edit. The app checks this on every call.
 - The user chooses which calendars assistants see. New calendars are visible by default. While a hidden iCloud calendar is missing, unrecognized iCloud calendars stay hidden until the user decides.
+- Assistants see only the reminder lists the user turns on, and can list, search, add, and complete reminders in them. A new list, or one that returns under a new ID, stays hidden.
 - Guests are emailed only when the call asks for it. iCloud always tells guests, so a change that would reach them is refused without that.
 - Daze keeps the last 50 requests on the device: time, assistant, tool, and outcome, never event content. Nothing about assistants syncs.
 

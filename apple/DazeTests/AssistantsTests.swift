@@ -100,6 +100,21 @@
             #expect(page.model.state?.hiddenCalendarIds == [])
         }
 
+        @Test func onlyAChosenReminderListIsShared() async throws {
+            let page = try Page()
+            let lists = [FakeReminderList("home", "Home"), FakeReminderList("work", "Work")]
+            page.temporary.engine.setSystemReminders(
+                store: SystemReminderBridge(store: FakeReminderStore(lists: lists)))
+            await page.model.load()
+            #expect(page.model.state?.sharedReminderListIds == [])
+            await page.model.setShared(true, reminderList: "home")
+            #expect(page.model.state?.sharedReminderListIds == ["home"])
+            #expect(await page.model.setShared(true, reminderList: "gone") == false)
+            #expect(page.model.state?.sharedReminderListIds == ["home"])
+            await page.model.setShared(false, reminderList: "home")
+            #expect(page.model.state?.sharedReminderListIds == [])
+        }
+
         @Test func theNameFollowsTheAppUntilItIsTyped() throws {
             let adding = AddAssistantModel(engine: try TemporaryEngine().client)
             adding.kind = .claudeCode

@@ -6,6 +6,7 @@
     /// "+N more" overflow.
     struct AllDaySection: View {
         @Environment(AppModel.self) private var model
+        @Environment(GridDragSession.self) private var session
         @ScaledMetric(relativeTo: .subheadline) private var line = Theme.Grid.bar
 
         private static let mostLines = 4
@@ -13,6 +14,7 @@
         let row: WeekLayout
         let columns: DayColumns
         let occurrences: [String: OccurrenceView]
+        let reminders: [String: ReminderEntry]
 
         var body: some View {
             let edited = model.editorForm.flatMap {
@@ -20,7 +22,10 @@
                     $0, in: row, own: model.editedOccurrenceID, lastLane: Self.mostLines - 1,
                     context: model.clock.context)
             }
-            let lines = max(min(row.laneCount, Self.mostLines), edited.map { $0.lane + 1 } ?? 0)
+            // A reminder dragged up from the grid needs a line to land on.
+            let dropped = session.reminderDrag?.shown.minute == nil && session.reminder != nil ? 1 : 0
+            let lines = max(
+                min(row.laneCount, Self.mostLines), edited.map { $0.lane + 1 } ?? 0, dropped)
             let fitted = row.fitted(lines: lines)
             let metrics = WeekRowMetrics(
                 header: Theme.Space.xxs, line: line, spacing: Theme.Grid.barSpacing)
@@ -32,6 +37,10 @@
                 ForEach(fitted.segments) { segment in
                     if let occurrence = occurrences[segment.id] {
                         AllDayChip(row: row.start, segment: segment, occurrence: occurrence)
+                            .weekSlot(segment.slot)
+                    } else if let entry = reminders[segment.id] {
+                        CalendarReminder(entry: entry, anchor: .chip(week: row.start))
+                            .dragsReminder(entry, isInGrid: false)
                             .weekSlot(segment.slot)
                     }
                 }
@@ -46,28 +55,34 @@
                     }
                 }
                 AllDayDragPreview(row: row)
+                AllDayReminderPreview(row: row, lastLane: max(lines - 1, 0))
                 edited
             }
             // Preserve a minimal hit target when empty so users can create all-day events.
             .frame(height: metrics.header + CGFloat(lines) * (metrics.line + metrics.spacing) + Theme.Space.xs)
             .clipped()
             .coordinateSpace(.allDaySection)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { session.allDayHeight = $0 }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("All-day events")
             .onChange(of: model.openDetail) {
                 model.openInListIfHidden(in: row, showing: fitted)
+            }
+            .onChange(of: model.reminders.openDetail) {
+                model.openReminderInListIfHidden(in: row, showing: fitted)
             }
         }
 
         private func moreButton(day: Day, count: Int, fitted: WeekLayout.Fitted) -> some View {
             let ids = row.occurrenceIDs(on: day)
             let hidesSelection =
-                model.selectedOccurrenceID.map { id in
+                (model.selectedOccurrenceID ?? model.reminders.selectedID).map { id in
                     ids.contains(id) && !fitted.segments.contains { $0.id == id }
                 } ?? false
             return MoreEventsButton(
                 day: day, count: count, hidesSelection: hidesSelection,
-                occurrences: ids.compactMap { occurrences[$0] })
+                occurrences: ids.compactMap { occurrences[$0] },
+                reminders: ids.compactMap { reminders[$0] })
         }
     }
 
@@ -82,6 +97,7 @@
                 .onTapGesture { model.click(day: day, count: currentClickCount) }
                 .contextMenu {
                     Button("New all-day event") { model.createEvent(on: day, allDay: true) }
+                    NewReminderItem(day: day)
                 }
                 .accessibilityHidden(true)
         }

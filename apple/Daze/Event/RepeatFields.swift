@@ -2,12 +2,8 @@ import DazeFFI
 import SwiftUI
 
 /// Recurrence editor controls: preset pills, custom frequency/weekday builder, and end condition.
-struct RepeatFields: View {
-    private enum Choice: Hashable {
-        case never, keep, daily, weekly, monthly, custom
-    }
-
-    @Bindable var form: EventForm
+struct RepeatFields<Form: RepeatEditing>: View {
+    @Bindable var form: Form
 
     var body: some View {
         EditorSection("Repeats") {
@@ -25,7 +21,7 @@ struct RepeatFields: View {
                     .foregroundStyle(.dazeMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let problem = form.problem(in: .repeats) { ProblemText(problem) }
+            if let problem = form.repeatProblem { ProblemText(problem) }
         }
         .onAppear {
             // Expand non-pill preset rules into the custom rule editor.
@@ -35,7 +31,7 @@ struct RepeatFields: View {
         }
     }
 
-    private var choice: Binding<Choice> {
+    private var choice: Binding<PillChoice> {
         Binding {
             switch form.repeatChoice {
             case .never: .never
@@ -57,8 +53,8 @@ struct RepeatFields: View {
         }
     }
 
-    private var choices: [ChoicePills<Choice>.Choice] {
-        var choices: [ChoicePills<Choice>.Choice] = [
+    private var choices: [ChoicePills<PillChoice>.Choice] {
+        var choices: [ChoicePills<PillChoice>.Choice] = [
             .init(value: .never, title: String(localized: "Never")),
             .init(value: .daily, title: String(localized: "Daily")),
             .init(value: .weekly, title: String(localized: "Weekly")),
@@ -72,8 +68,13 @@ struct RepeatFields: View {
     }
 }
 
-private struct CustomRuleFields: View {
-    @Bindable var form: EventForm
+/// The rules that have a pill of their own.
+private enum PillChoice: Hashable {
+    case never, keep, daily, weekly, monthly, custom
+}
+
+private struct CustomRuleFields<Form: RepeatEditing>: View {
+    @Bindable var form: Form
 
     var body: some View {
         let symbols = form.context.calendar.veryShortStandaloneWeekdaySymbols
@@ -125,27 +126,27 @@ private struct CustomRuleFields: View {
     }
 }
 
-private struct RepeatEndField: View {
-    @Environment(AppModel.self) private var model
+private enum RepeatEndKind: Hashable {
+    case never, date, count
 
-    private enum Kind: Hashable {
-        case never, date, count
-
-        var name: LocalizedStringKey {
-            switch self {
-            case .never: "forever"
-            case .date: "until"
-            case .count: "for"
-            }
+    var name: LocalizedStringKey {
+        switch self {
+        case .never: "forever"
+        case .date: "until"
+        case .count: "for"
         }
     }
+}
 
-    @Bindable var form: EventForm
+private struct RepeatEndField<Form: RepeatEditing>: View {
+    @Environment(AppModel.self) private var model
+
+    @Bindable var form: Form
 
     var body: some View {
         WrappingLine(spacing: Theme.Space.s) {
             ChoiceMenu("End", selection: kind, current: Text(kind.wrappedValue.name)) {
-                ForEach([Kind.never, .date, .count], id: \.self) { Text($0.name).tag($0) }
+                ForEach([RepeatEndKind.never, .date, .count], id: \.self) { Text($0.name).tag($0) }
             }
             switch form.repeatEnd {
             case .never: EmptyView()
@@ -156,18 +157,18 @@ private struct RepeatEndField: View {
                     context: form.context, today: model.clock.today, isShort: true)
             case .count(let count):
                 NumberField(
-                    "Number of events",
+                    "How many times",
                     value: Binding {
                         Int(count)
                     } set: {
                         form.repeatEnd = .count(occurrences: UInt32($0))
                     }, in: 1...999)
-                Text(count == 1 ? "event" : "events")
+                Text(form.countName(Int(count)))
             }
         }
     }
 
-    private var kind: Binding<Kind> {
+    private var kind: Binding<RepeatEndKind> {
         Binding {
             switch form.repeatEnd {
             case .never: .never

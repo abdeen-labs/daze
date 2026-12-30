@@ -11,6 +11,7 @@ pub mod model;
 pub mod platform;
 pub mod provider;
 pub mod recur;
+pub mod reminders;
 pub mod store;
 
 pub use engine::Engine;

@@ -21,6 +21,12 @@
                     VisibleCalendarsSection(
                         calendars: model.calendars, hidden: Set(state.hiddenCalendarIds),
                         undecided: Set(state.undecidedCalendarIds), model: assistants)
+                    let lists = model.reminders.lists.filter(\.isVisible)
+                    if !lists.isEmpty {
+                        SharedListsSection(
+                            lists: lists, shared: Set(state.sharedReminderListIds),
+                            model: assistants)
+                    }
                     if !state.activity.isEmpty {
                         ActivitySection(calls: state.activity, model: assistants)
                     }
@@ -292,6 +298,63 @@
         }
     }
 
+    // MARK: - Reminders
+
+    private struct SharedListsSection: View {
+        let lists: [ReminderListView]
+        let shared: Set<String>
+        let model: AssistantsModel
+
+        var body: some View {
+            Section {
+                ForEach(lists, id: \.id) { list in
+                    SharedListRow(list: list, isShared: shared.contains(list.id), model: model)
+                }
+            } header: {
+                Text("Reminder lists assistants can see")
+            } footer: {
+                Text(
+                    "Assistants see only the lists you turn on. One that can edit can also add reminders and complete them."
+                )
+            }
+        }
+    }
+
+    private struct SharedListRow: View {
+        @State private var isOn: OptimisticValue<Bool>
+
+        let list: ReminderListView
+        let isShared: Bool
+        let model: AssistantsModel
+
+        init(list: ReminderListView, isShared: Bool, model: AssistantsModel) {
+            isOn = OptimisticValue(isShared)
+            self.list = list
+            self.isShared = isShared
+            self.model = model
+        }
+
+        var body: some View {
+            Toggle(
+                isOn: Binding(
+                    get: { isOn.value },
+                    set: { shared in
+                        Task {
+                            await isOn.change(to: shared) {
+                                await model.setShared(shared, reminderList: list.id)
+                            }
+                        }
+                    })
+            ) {
+                HStack(spacing: Theme.Space.m) {
+                    CalendarDot(hex: list.color)
+                    Text(list.title).lineLimit(1).truncationMode(.tail)
+                }
+            }
+            .onChange(of: isShared) { isOn.receive(isShared) }
+        }
+    }
+
     // MARK: - Activity
 
     private struct ActivitySection: View {
@@ -322,7 +385,7 @@
             } header: {
                 Text("Recent activity")
             } footer: {
-                Text("Daze keeps the last 50 requests on this Mac, without anything about the events.")
+                Text("Daze keeps the last 50 requests on this Mac, without anything about the events or reminders.")
             }
         }
     }

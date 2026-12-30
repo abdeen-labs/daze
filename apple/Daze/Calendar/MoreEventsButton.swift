@@ -12,6 +12,7 @@
         /// True when the currently selected event is among the hidden occurrences.
         let hidesSelection: Bool
         let occurrences: [OccurrenceView]
+        var reminders: [ReminderEntry] = []
 
         var body: some View {
             Button {
@@ -34,10 +35,12 @@
             .buttonStyle(.plain)
             .onHover { isHovered = $0 }
             .floating(isPresented: isPresented) {
-                DayEventsList(day: day, occurrences: occurrences)
+                DayEventsList(day: day, occurrences: occurrences, reminders: reminders)
             }
             .accessibilityLabel(
-                Text("^[\(count) more event](inflect: true)", comment: "VoiceOver: count of hidden events on a day."))
+                reminders.isEmpty
+                    ? Text("^[\(count) more event](inflect: true)", comment: "VoiceOver: count of hidden events on a day.")
+                    : Text("^[\(count) more item](inflect: true)", comment: "VoiceOver: count of hidden events and reminders on a day."))
         }
 
         private var isPresented: Binding<Bool> {

@@ -13,6 +13,7 @@ mod free_time;
 mod helper;
 mod limits;
 mod reading;
+mod reminders;
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;

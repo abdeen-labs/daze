@@ -31,10 +31,12 @@ nonisolated extension SystemCalendarError {
             case .eventStoreNotAuthorized: .NoAccess
             case .eventNotMutable, .calendarReadOnly, .calendarIsImmutable, .invitesCannotBeMoved,
                 .sourceDoesNotAllowCalendarAddDelete, .calendarDoesNotAllowEvents,
-                .sourceDoesNotAllowEvents:
+                .sourceDoesNotAllowEvents, .calendarDoesNotAllowReminders,
+                .sourceDoesNotAllowReminders:
                 .ReadOnly(message: message)
             case .startDateCollidesWithOtherOccurrence, .durationGreaterThanRecurrence,
-                .datesInverted, .noStartDate, .noEndDate, .startDateTooFarInFuture:
+                .datesInverted, .noStartDate, .noEndDate, .startDateTooFarInFuture,
+                .recurringReminderRequiresDueDate, .priorityIsInvalid, .sourceMismatch:
                 .Refused(message: message)
             default: .Failed(message: message)
             }

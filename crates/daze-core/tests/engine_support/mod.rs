@@ -1,6 +1,7 @@
 //! An engine with an in-memory database, secrets, network and clock.
 #![allow(dead_code)] // Each test binary uses a different part of this.
 
+pub mod reminders;
 pub mod system;
 
 use std::collections::VecDeque;

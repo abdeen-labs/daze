@@ -12,6 +12,7 @@
         let metrics: WeekRowMetrics
         let showsTimes: Bool
         let occurrences: [String: OccurrenceView]
+        let reminders: [String: ReminderEntry]
 
         var body: some View {
             let context = model.clock.context
@@ -21,7 +22,9 @@
                     MonthDayCell(
                         day: day, isInMonth: month.contains(day), isToday: day == model.clock.today,
                         isSelected: day == (model.editorForm?.startDay ?? model.selectedDay),
-                        eventCount: week.occurrenceIDs(on: day).count, headerHeight: metrics.header)
+                        eventCount: week.occurrenceIDs(on: day).count { occurrences[$0] != nil },
+                        reminderCount: week.occurrenceIDs(on: day).count { reminders[$0] != nil },
+                        headerHeight: metrics.header)
                         .weekSlot(.day(column))
                         .accessibilitySortPriority(priority(column: column, line: -1))
                 }
@@ -33,6 +36,12 @@
                                     segment.lane, columns: segment.columns,
                                     flushLeading: segment.continuesBefore,
                                     flushTrailing: segment.continuesAfter))
+                            .accessibilitySortPriority(
+                                priority(column: segment.columns.lowerBound, line: segment.lane))
+                    } else if let entry = reminders[segment.id] {
+                        CalendarReminder(entry: entry, anchor: .chip(week: week.start))
+                            .opacity(isOutside(segment) ? Theme.Month.outsideOpacity : 1)
+                            .weekSlot(segment.slot)
                             .accessibilitySortPriority(
                                 priority(column: segment.columns.lowerBound, line: segment.lane))
                     }
@@ -49,6 +58,9 @@
             .accessibilityElement(children: .contain)
             .onChange(of: model.openDetail) {
                 model.openInListIfHidden(in: week, showing: fitted)
+            }
+            .onChange(of: model.reminders.openDetail) {
+                model.openReminderInListIfHidden(in: week, showing: fitted)
             }
         }
 
@@ -82,12 +94,14 @@
             let ids = week.occurrenceIDs(on: day)
             let shown = Set(fitted.segments.map(\.id))
             let hidesSelection =
-                model.selectedOccurrenceID.map { ids.contains($0) && !shown.contains($0) } ?? false
+                (model.selectedOccurrenceID ?? model.reminders.selectedID)
+                .map { ids.contains($0) && !shown.contains($0) } ?? false
             // Placed in the reserved overflow lane; see `WeekLayout.fitted`.
             let line = (fitted.segments.filter { $0.columns.contains(column) }.map(\.lane).max() ?? -1) + 1
             return MoreEventsButton(
                 day: day, count: count, hidesSelection: hidesSelection,
-                occurrences: ids.compactMap { occurrences[$0] })
+                occurrences: ids.compactMap { occurrences[$0] },
+                reminders: ids.compactMap { reminders[$0] })
                 .weekSlot(
                     .line(line, columns: column...column, flushLeading: false, flushTrailing: false))
                 .accessibilitySortPriority(priority(column: column, line: line))
@@ -108,6 +122,7 @@
         let isToday: Bool
         let isSelected: Bool
         let eventCount: Int
+        let reminderCount: Int
         let headerHeight: CGFloat
 
         var body: some View {
@@ -127,6 +142,7 @@
                 .contextMenu {
                     Button("New event") { model.createEvent(on: day) }
                     Button("New all-day event") { model.createEvent(on: day, allDay: true) }
+                    NewReminderItem(day: day)
                 }
                 // Expose only the day-number header to VoiceOver; making the full cell accessible
                 // would occlude overlaid event chips during screen exploration.
@@ -148,13 +164,21 @@
                 .frame(height: headerHeight)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(accessibilityLabel)
-                .accessibilityValue(
-                    Text(
-                        "^[\(eventCount) event](inflect: true)",
-                        comment: "VoiceOver: number of events on a day."))
+                .accessibilityValue(count)
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { model.click(day: day, count: 1) }
                 .accessibilityAction(named: "New event") { model.createEvent(on: day) }
+        }
+
+        private var count: Text {
+            let events = Text(
+                "^[\(eventCount) event](inflect: true)",
+                comment: "VoiceOver: number of events on a day.")
+            guard reminderCount > 0 else { return events }
+            let reminders = Text(
+                "^[\(reminderCount) reminder](inflect: true)",
+                comment: "VoiceOver: number of reminders on a day.")
+            return Text("\(events), \(reminders)")
         }
 
         /// Includes the abbreviated month name on the first day of each month.

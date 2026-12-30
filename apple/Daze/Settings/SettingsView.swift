@@ -20,6 +20,7 @@ nonisolated enum SettingsDestination: Hashable, Sendable {
     case alerts
     /// Device sync settings.
     case sync
+    case reminders
     #if os(macOS)
         /// Assistants that can use the calendars.
         case assistants
@@ -28,7 +29,7 @@ nonisolated enum SettingsDestination: Hashable, Sendable {
 
 /// Top-level settings sidebar tabs.
 nonisolated enum SettingsTab: Hashable, Sendable {
-    case general, appearance, calendars, accounts, alerts, sync
+    case general, appearance, calendars, accounts, alerts, sync, reminders
     #if os(macOS)
         case menuBar
         case assistants
@@ -45,6 +46,7 @@ nonisolated enum SettingsTab: Hashable, Sendable {
         case .accounts: .accounts(id: nil)
         case .alerts: .alerts
         case .sync: .sync
+        case .reminders: .reminders
         #if os(macOS)
             case .assistants: .assistants
         #endif
@@ -64,6 +66,7 @@ nonisolated extension SettingsDestination {
         case .accounts, .problems: .accounts
         case .alerts: .alerts
         case .sync: .sync
+        case .reminders: .reminders
         #if os(macOS)
             case .assistants: .assistants
         #endif
@@ -137,6 +140,8 @@ nonisolated extension SettingsDestination {
                 SettingsPage("Alerts") { AlertSettingsView(commands: commands) }
             case .sync:
                 SettingsPage("Sync") { SyncSettingsView(commands: commands) }
+            case .reminders:
+                SettingsPage("Reminders") { ReminderSettingsView(commands: commands) }
             case .assistants:
                 SettingsPage("Assistants") { AssistantsSettingsView(commands: commands) }
             }
@@ -152,6 +157,7 @@ nonisolated extension SettingsDestination {
                 row("Appearance", .palette, .appearance)
                 row("Menu bar", .menuBar, .menuBar)
                 row("Calendars", .calendar, .calendars)
+                row("Reminders", .done, .reminders)
                 row("Accounts", .person, .accounts, count: model.google.problems.count)
                 row("Alerts", .bell, .alerts)
                 row("Sync", .devices, .sync, count: model.sync.state.attention.count)

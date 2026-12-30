@@ -21,6 +21,7 @@ nonisolated struct MenuBarAgenda: Equatable, Sendable {
     static let mostAllDay = 3
     static let mostTimed = 6
     static let mostLater = 3
+    static let mostReminders = 5
 
     /// `days` counts today.
     init(_ occurrences: [OccurrenceView], nowMs: Int64, days: Int, in context: DateContext) {
@@ -40,6 +41,15 @@ nonisolated struct MenuBarAgenda: Equatable, Sendable {
             return LaterDay(day: day + offset, events: events, more: starting.count - events.count)
         }
     }
+
+    #if os(macOS)
+        /// Overdue reminders, the oldest first, and then those due today that aren't completed.
+        @MainActor static func reminders(in model: AppModel) -> [ReminderEntry] {
+            guard model.menuBar.options.showsReminders else { return [] }
+            return AgendaReminders.dated(on: model.clock.today, in: model)
+                .filter { !$0.reminder.isCompleted }
+        }
+    #endif
 
     private static func split(
         _ occurrences: [OccurrenceView]

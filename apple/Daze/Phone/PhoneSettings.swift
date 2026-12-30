@@ -25,6 +25,7 @@
                             link("General", .settings, .general)
                             link("Appearance", .palette, .appearance)
                             link("Calendars", .calendar, .calendars(id: nil))
+                            link("Reminders", .done, .reminders)
                             link(
                                 "Accounts", .person, .accounts(id: nil),
                                 count: model.google.problems.count)
@@ -71,7 +72,8 @@
         /// sheet instead.
         var phonePath: [SettingsDestination] {
             switch self {
-            case .general, .appearance, .alerts, .sync, .calendars(id: nil), .accounts(id: nil):
+            case .general, .appearance, .alerts, .sync, .reminders, .calendars(id: nil),
+                .accounts(id: nil):
                 [self]
             case .calendars: [.calendars(id: nil), self]
             case .accounts, .problems: [.accounts(id: nil), self]
@@ -202,6 +204,9 @@
             case .sync:
                 SyncSettingsView(commands: commands)
                     .settingsTitle("Sync")
+            case .reminders:
+                ReminderSettingsView(commands: commands)
+                    .settingsTitle("Reminders")
             case .addCalendar:
                 EmptyView()
             }

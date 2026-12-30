@@ -19,7 +19,8 @@
                 engine: EngineBootstrap.makeClient(), defaults: EngineBootstrap.defaults,
                 iCloud: ICloudConnection(bridge: EngineBootstrap.systemCalendars),
                 google: EngineBootstrap.makeGoogleAccounts(),
-                sync: EngineBootstrap.makeSync())
+                sync: EngineBootstrap.makeSync(),
+                reminders: EngineBootstrap.makeRemindersConnection())
             model.alerts.onOpen = { [weak model, mainWindow] target in
                 mainWindow.open()
                 if let target {
@@ -69,6 +70,17 @@
 
         func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
             false
+        }
+
+        /// Saves a reminder that was checked a moment ago.
+        func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+            let reminders = model.reminders
+            guard reminders.hasUnsavedTicks else { return .terminateNow }
+            Task {
+                await reminders.flush()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
         }
 
         /// Handles Dock icon clicks and reopening the app.

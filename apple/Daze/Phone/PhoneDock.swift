@@ -42,20 +42,37 @@
 
         private var height: CGFloat { isInHeader ? Theme.Phone.shortDock : Theme.Phone.dock }
 
-        private var newEvent: some View {
-            Button {
-                phone.createEvent()
-            } label: {
-                Icon(.plus, size: isInHeader ? 20 : 24)
-                    .foregroundStyle(.dazeOnAccent)
-                    .frame(width: height, height: height)
-                    .background { DockBackground() }
-                    .contentShape(.circle)
+        /// Makes an event, or asks which when there are reminders too.
+        @ViewBuilder private var newEvent: some View {
+            if model.reminders.isConnected {
+                ActionMenu(style: DockButtonStyle()) {
+                    plus
+                } rows: {
+                    CommandButton("New event", icon: .calendar) { phone.createEvent() }
+                    CommandButton("New reminder", icon: .done) { phone.createReminder() }
+                }
+                .disabled(model.phase != .ready)
+                .accessibilityLabel("New")
+                .accessibilityShowsLargeContentViewer { Label("New", icon: .plus) }
+            } else {
+                Button {
+                    phone.createEvent()
+                } label: {
+                    plus
+                }
+                .buttonStyle(DockButtonStyle())
+                .disabled(model.phase != .ready)
+                .accessibilityLabel("New event")
+                .accessibilityShowsLargeContentViewer { Label("New event", icon: .plus) }
             }
-            .buttonStyle(DockButtonStyle())
-            .disabled(model.phase != .ready)
-            .accessibilityLabel("New event")
-            .accessibilityShowsLargeContentViewer { Label("New event", icon: .plus) }
+        }
+
+        private var plus: some View {
+            Icon(.plus, size: isInHeader ? 20 : 24)
+                .foregroundStyle(.dazeOnAccent)
+                .frame(width: height, height: height)
+                .background { DockBackground() }
+                .contentShape(.circle)
         }
 
         private var views: some View {

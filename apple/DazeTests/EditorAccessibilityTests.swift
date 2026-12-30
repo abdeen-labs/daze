@@ -45,7 +45,7 @@
             expectNames(
                 [
                     "Title", "Enlarge", "Date", "All day", "Starts", "Ends", "Work", "Weekly",
-                    "Interval", "Frequency", "Tuesday", "End", "Number of events", "Alert",
+                    "Interval", "Frequency", "Tuesday", "End", "How many times", "Alert",
                     "Remove alert", "Add alert", "Notes", "Add location", "More fields",
                 ], in: controls)
         }

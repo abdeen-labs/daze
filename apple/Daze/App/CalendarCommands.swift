@@ -29,6 +29,18 @@
                 }
                 .keyboardShortcut("n")
                 .disabled(isEditing)
+                Button("New reminder") {
+                    guard model.reminders.isConnected else {
+                        // Connecting is a choice of its own, made on that page.
+                        model.settingsDestination = .reminders
+                        openWindow(id: SettingsView.id)
+                        return
+                    }
+                    openWindow(id: MainWindow.id)
+                    model.createReminder()
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(isEditing)
             }
 
             CommandGroup(after: .textEditing) {
@@ -68,13 +80,24 @@
             }
 
             CommandMenu("Event") {
-                Button("Open") { model.openSelectedEvent() }
-                    .disabled(isInactive || model.selectedOccurrence == nil)
+                Button("Open") {
+                    if model.selectedReminder == nil {
+                        model.openSelectedEvent()
+                    } else {
+                        model.openSelectedReminder()
+                    }
+                }
+                .disabled(isInactive || model.selectedOccurrence == nil && model.selectedReminder == nil)
                 Button("Edit…") {
                     if let occurrence = model.selectedOccurrence { model.edit(occurrence) }
+                    if let entry = model.selectedReminder { model.edit(entry.reminder) }
                 }
                 .keyboardShortcut("e")
                 .disabled(isInactive || !canEditSelection)
+                Button(isSelectionCompleted ? "Mark as not completed" : "Mark as completed") {
+                    if let entry = model.selectedReminder { model.reminders.toggle(entry.reminder) }
+                }
+                .disabled(isInactive || !(model.selectedReminder?.reminder.canEdit ?? false))
                 Button("Join call") {
                     if let event = model.eventToJoin { Task { await model.join(event) } }
                 }
@@ -83,14 +106,20 @@
                 Divider()
                 Button("Delete…") {
                     if let occurrence = model.selectedOccurrence { model.delete(occurrence) }
+                    if let entry = model.selectedReminder { model.delete(entry.reminder) }
                 }
                 .disabled(isInactive || !canEditSelection)
             }
         }
 
-        private var isEditing: Bool { model.editorRequest != nil }
+        private var isEditing: Bool { model.editorRequest != nil || model.reminders.form != nil }
         private var isInactive: Bool { window == nil || isEditing }
-        private var canEditSelection: Bool { model.selectedOccurrence?.canEdit ?? false }
+        private var canEditSelection: Bool {
+            model.selectedOccurrence?.canEdit ?? model.selectedReminder?.reminder.canEdit ?? false
+        }
+        private var isSelectionCompleted: Bool {
+            model.selectedReminder.map { model.reminders.isCompleted($0.reminder) } ?? false
+        }
 
         private func isShowing(_ mode: ViewMode) -> Binding<Bool> {
             Binding {

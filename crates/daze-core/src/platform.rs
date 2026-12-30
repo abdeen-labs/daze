@@ -8,8 +8,10 @@ use crate::error::Error;
 use crate::model::{AccountId, CalendarId};
 
 mod system_calendar;
+mod system_reminders;
 
 pub use system_calendar::*;
+pub use system_reminders::*;
 
 /// Where the key that alert IDs are computed under is kept.
 pub const ALERT_ID_KEY: &str = "alert-id-key";

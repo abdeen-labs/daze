@@ -237,6 +237,31 @@
             #expect(status.occurrences?.contains { $0.calendarId == added } == true)
         }
 
+        @Test func listsRemindersThatAreOverdueOrDueToday() async throws {
+            let now = context.date(on: day, hour: 9)
+            let engine = SampleEngine(today: now, context: context, withReminders: true)
+            let model = await AppModel.started(engine: engine)
+            func ids() -> [String] { MenuBarAgenda.reminders(in: model).map(\.reminder.id) }
+            let all = ["expenses", "passport", "milk", "plants", "vitamins", "slides", "call", "invite"]
+            #expect(await model.wait { _ in Set(ids()) == Set(all) })
+            #expect(ids().prefix(2) == ["expenses", "passport"])
+
+            // It stays for a moment, so a wrong click can be taken back.
+            let first = try #require(MenuBarAgenda.reminders(in: model).first?.reminder)
+            model.reminders.toggle(first)
+            #expect(ids().first == "expenses")
+            await model.reminders.flush()
+            #expect(await model.wait { _ in ids().first == "passport" })
+
+            // One that was completed earlier today has nothing left to do, even if they show.
+            try await model.engine.run { try $0.setShowsCompletedReminders(shows: true) }
+            #expect(await model.wait { $0.reminders.overview.today.contains { $0.isCompleted } })
+            #expect(!ids().contains("package"))
+
+            model.menuBar.options.showsReminders = false
+            #expect(ids().isEmpty)
+        }
+
         @Test func doesNothingWhileTheItemIsOff() async {
             let model = await model(at: 9, 25)
             model.menuBar.options.isShown = false
@@ -255,7 +280,8 @@
 
             let changed = MenuBarOptions(
                 isShown: false, look: .date, showsNextEvent: true, lead: .today, titleLimit: 40,
-                hidesTitles: true, showsCallIcon: false, days: 7, hiddenCalendars: ["work", "home"])
+                hidesTitles: true, showsCallIcon: false, days: 7, hiddenCalendars: ["work", "home"],
+                showsReminders: false)
             MenuBarSettings(defaults: defaults).options = changed
             #expect(MenuBarSettings(defaults: defaults).options == changed)
         }

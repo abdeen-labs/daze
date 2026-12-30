@@ -10,6 +10,7 @@
 
         let day: Day
         let occurrences: [OccurrenceView]
+        var reminders: [ReminderEntry] = []
 
         var body: some View {
             let context = model.clock.context
@@ -26,6 +27,7 @@
                         ) { row in
                             AgendaEventRow(row: row, anchor: .list(day: day))
                         }
+                        ForEach(reminders) { ReminderRow(entry: $0, anchor: .list(day: day)) }
                     }
                     .onGeometryChange(for: CGFloat.self, of: \.size.height) { contentHeight = $0 }
                 }

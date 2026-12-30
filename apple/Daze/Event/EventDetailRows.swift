@@ -120,10 +120,7 @@ nonisolated extension EventDetail {
         case .none:
             // Fallback when the occurrence is recurring but no rule metadata is present.
             isRecurring ? String(localized: "Part of a repeating event") : nil
-        case .custom(_, let summary):
-            RepeatView.isWorded(summary)
-                ? summary : String(localized: "Repeats on a custom schedule")
-        case .rule(let rule): rule.summary(start: start, in: context)
+        case .custom, .rule: `repeat`.wording(from: start, in: context)
         }
     }
 }

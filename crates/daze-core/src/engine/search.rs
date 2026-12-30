@@ -56,7 +56,7 @@ impl Engine {
         limit: usize,
     ) -> Result<Vec<OccurrenceItem>> {
         let query = Query::new(query);
-        if query.words.is_empty() || limit == 0 {
+        if query.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
         let core = &self.core;
@@ -145,17 +145,23 @@ fn place_of(item: &OccurrenceItem, now: Timestamp) -> (bool, i64) {
     place(item.start, item.end, now)
 }
 
-struct Query {
+/// Words to look for, without regard to case and accents.
+pub(crate) struct Query {
     words: Vec<String>,
 }
 
 impl Query {
-    fn new(query: &str) -> Self {
+    pub(crate) fn new(query: &str) -> Self {
         let mut folded = String::new();
         fold_into(&mut folded, query);
         Self {
             words: folded.split_whitespace().map(str::to_string).collect(),
         }
+    }
+
+    /// A query without words is a blank one, and finds nothing.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.words.is_empty()
     }
 
     fn matches_event(&self, event: &Event) -> bool {
@@ -176,7 +182,7 @@ impl Query {
         )
     }
 
-    fn matches(
+    pub(crate) fn matches(
         &self,
         title: &str,
         location: Option<&str>,

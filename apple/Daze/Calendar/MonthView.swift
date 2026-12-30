@@ -9,14 +9,19 @@
         var body: some View {
             let context = model.clock.context
             let grid = MonthGrid(containing: model.focusedDay, in: context)
-            let items = model.occurrences.map { LayoutItem($0, in: context) }
+            let reminders = model.reminderEntries
+            let items =
+                model.occurrences.map { LayoutItem($0, in: context) }
+                + reminders.map { LayoutItem($0, in: context) }
             VStack(spacing: 0) {
                 WeekdayHeader(context: context)
                 MonthWeeks(
                     grid: grid,
                     weeks: grid.weekStarts.map { WeekLayout(start: $0, items: items) },
                     occurrences: Dictionary(
-                        model.occurrences.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
+                        model.occurrences.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+                    reminders: Dictionary(
+                        reminders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
             }
             .calendarKeyboard { direction in
                 switch direction {
@@ -68,6 +73,7 @@
         let grid: MonthGrid
         let weeks: [WeekLayout]
         let occurrences: [String: OccurrenceView]
+        let reminders: [String: ReminderEntry]
 
         var body: some View {
             let metrics = WeekRowMetrics(
@@ -77,7 +83,8 @@
                 ForEach(weeks, id: \.start) { week in
                     MonthWeekRow(
                         week: week, fitted: week.fitted(lines: lines), month: grid.month,
-                        metrics: metrics, showsTimes: showsTimes, occurrences: occurrences)
+                        metrics: metrics, showsTimes: showsTimes, occurrences: occurrences,
+                        reminders: reminders)
                 }
             }
             .onGeometryChange(for: Int.self) { proxy in

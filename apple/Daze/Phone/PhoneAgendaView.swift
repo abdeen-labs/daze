@@ -13,9 +13,10 @@
         var body: some View {
             let context = model.clock.context
             let first = phone.position.day
+            let reminders = Set(model.reminderEntries.map(\.day))
             let agenda = Agenda(
-                of: model.occurrences, on: phone.agendaDays, always: [first, model.clock.today],
-                in: context)
+                of: model.occurrences, on: phone.agendaDays,
+                always: reminders.union([first, model.clock.today]), in: context)
             let startsAtTitle = phone.agendaDays.lowerBound == first
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -34,13 +35,16 @@
                                     .padding(.bottom, Theme.Space.s)
                             }
                             if section.rows.isEmpty {
-                                Text("No events")
-                                    .foregroundStyle(.dazeMuted)
-                                    .padding(.horizontal, Theme.Agenda.margin)
-                                    .frame(minHeight: Theme.Agenda.row)
+                                if !reminders.contains(section.day) {
+                                    Text("No events")
+                                        .foregroundStyle(.dazeMuted)
+                                        .padding(.horizontal, Theme.Agenda.margin)
+                                        .frame(minHeight: Theme.Agenda.row)
+                                }
                             } else {
                                 AgendaDay(section: section, anchor: .list(day: section.day))
                             }
+                            AgendaReminders(day: section.day, anchor: .list(day: section.day))
                         }
                         .id(section.day)
                     }

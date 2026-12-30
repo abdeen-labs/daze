@@ -1,0 +1,330 @@
+import DazeFFI
+import SwiftUI
+
+/// The form for a new or existing reminder.
+struct ReminderEditorForm: View {
+    @Environment(AppModel.self) private var model
+
+    let form: ReminderForm
+
+    var body: some View {
+        @Bindable var reminders = model.reminders
+        Group {
+            #if os(macOS)
+                ReminderEditorCard(form: form, save: save)
+            #else
+                PhoneReminderEditor(form: form, save: save)
+            #endif
+        }
+        .environment(\.locale, form.context.calendar.locale ?? .current)
+        .question(
+            form.isNew ? "Discard this reminder?" : "Discard your changes?",
+            isPresented: $reminders.asksToDiscard
+        ) {
+            CommandButton("Discard", role: .destructive) { model.reminders.form = nil }
+            CommandButton("Keep editing", role: .cancel) {}
+        }
+    }
+
+    private func save() {
+        Task {
+            await model.reminders.save()
+            let problem = [ReminderForm.Field.form, .due, .repeats, .link].lazy
+                .compactMap(form.problem(in:)).first
+            if let problem { AccessibilityNotification.Announcement(problem).post() }
+        }
+    }
+}
+
+private struct ReminderFields: View {
+    @Environment(AppModel.self) private var model
+
+    @Bindable var form: ReminderForm
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Editor.sectionSpacing) {
+            if let problem = form.problem(in: .form) { ProblemText(problem) }
+            due
+            if form.due != nil { RepeatFields(form: form) }
+            list
+            EditorSection("Priority") {
+                ChoicePills(
+                    label: "Priority", selection: $form.priority,
+                    choices: [ReminderPriorityView.none, .low, .medium, .high].map {
+                        .init(value: $0, title: $0.label)
+                    })
+            }
+            ExtraRow(icon: .notes) {
+                TextField("Notes", text: $form.notes, prompt: Text("Notes"), axis: .vertical)
+                    .lineLimit(2...10)
+                    .fieldSurface("Notes")
+            }
+            ExtraRow(icon: .link) {
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    TextField("Link", text: $form.link, prompt: Text(verbatim: "https://example.com"))
+                        .webAddressEntry()
+                        .fieldSurface("Link", isInvalid: form.problem(in: .link) != nil)
+                    if let problem = form.problem(in: .link) {
+                        ProblemText(problem)
+                    } else if !form.link.isEmpty {
+                        FormNote("The Reminders app doesn’t show links added in other apps.")
+                    }
+                }
+            }
+        }
+    }
+
+    private var due: some View {
+        EditorSection("Due") {
+            WrappingLine(spacing: Theme.Space.s) {
+                if let day = form.day {
+                    DateButton(
+                        label: "Date", day: Binding { day } set: { form.setDay($0) },
+                        context: form.context, today: model.clock.today, isShort: false)
+                    if let minute = form.minute {
+                        TimeButton(
+                            label: "Time", minute: minute, context: form.context,
+                            change: form.setMinute)
+                        Button("Remove time", icon: .close) { form.setMinute(nil) }
+                            .buttonStyle(.dazeIcon)
+                            .labelStyle(.dazeIconOnly)
+                            .help("Remove time")
+                    } else {
+                        Button("Add time", icon: .clock) { form.setMinute(suggestedMinute) }
+                            .buttonStyle(PillStyle())
+                    }
+                    Button("No due date") { form.setDay(nil) }
+                        .buttonStyle(PillStyle())
+                } else {
+                    Button("Add due date", icon: .calendar) { form.setDay(model.clock.today) }
+                        .buttonStyle(PillStyle())
+                }
+            }
+            if let problem = form.problem(in: .due) { ProblemText(problem) }
+        }
+    }
+
+    /// The next whole hour today, or the morning of another day.
+    private var suggestedMinute: Int {
+        let clock = model.clock
+        guard form.day == clock.today else { return 9 * 60 }
+        return min(clock.minuteOfToday(at: .now) / 60 + 1, 23) * 60
+    }
+
+    private var list: some View {
+        EditorSection("List") {
+            if form.lists.count <= Theme.Editor.mostPills {
+                ChoicePills(
+                    label: "List", selection: $form.listID,
+                    choices: form.lists.map { .init(value: $0.id, title: $0.title, hex: $0.color) })
+            } else {
+                ChoiceMenu(
+                    "List", selection: $form.listID, current: Text(form.list?.title ?? ""),
+                    hex: form.list?.color
+                ) {
+                    ReminderListChoices(lists: form.lists)
+                }
+            }
+        }
+    }
+}
+
+/// Lists for a `ChoiceMenu`, under their accounts if there are several.
+struct ReminderListChoices: View {
+    let lists: [ReminderListView]
+
+    var body: some View {
+        let groups = ReminderListGroup.groups(of: lists)
+        ForEach(groups) { group in
+            Section {
+                ForEach(group.lists, id: \.id) { list in
+                    HStack(spacing: Theme.Space.m) {
+                        CalendarDot(hex: list.color)
+                        Text(list.title)
+                    }
+                    .tag(list.id)
+                }
+            } header: {
+                if groups.count > 1 { Text(group.title) }
+            }
+        }
+    }
+}
+
+/// The lists of one account, in the engine's order.
+nonisolated struct ReminderListGroup: Identifiable {
+    let id: String
+    let title: String
+    var lists: [ReminderListView]
+
+    static func groups(of lists: [ReminderListView]) -> [ReminderListGroup] {
+        var groups: [ReminderListGroup] = []
+        for list in lists {
+            if let index = groups.firstIndex(where: { $0.id == list.accountId }) {
+                groups[index].lists.append(list)
+            } else {
+                groups.append(.init(id: list.accountId, title: list.account, lists: [list]))
+            }
+        }
+        return groups
+    }
+}
+
+#if os(macOS)
+    private struct ReminderEditorCard: View {
+        @Environment(AppModel.self) private var model
+        @State private var contentHeight: CGFloat = 420
+
+        @Bindable var form: ReminderForm
+        let save: () -> Void
+
+        var body: some View {
+            VStack(spacing: 0) {
+                EditorTitleField(
+                    title: $form.title, prompt: "Reminder title", font: Theme.Typeface.editorTitle,
+                    isFocusedAtFirst: true)
+                    .padding(.horizontal, Theme.Editor.padding)
+                    .padding(.top, Theme.Editor.padding - 3)
+                    .padding(.bottom, Theme.Space.l)
+                ScrollView {
+                    ReminderFields(form: form)
+                        .padding(.horizontal, Theme.Editor.padding)
+                        .padding(.bottom, Theme.Space.s)
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) {
+                            contentHeight = $0
+                        }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .disabled(form.isSaving)
+                .frame(maxHeight: contentHeight)
+                HStack(spacing: Theme.Space.s) {
+                    Spacer(minLength: 0)
+                    if form.isSaving {
+                        ProgressView().controlSize(.small).accessibilityLabel("Saving")
+                    }
+                    Button("Cancel", role: .cancel) { model.reminders.cancelEditing() }
+                        .buttonStyle(.dazeQuiet)
+                    Button(form.isNew ? "Add reminder" : "Save", action: save)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .buttonStyle(.dazePrimary)
+                        .disabled(!form.canSave)
+                        .help("Save reminder (⌘Return)")
+                }
+                .disabled(form.isSaving)
+                .padding(Theme.Editor.padding)
+                .padding(.top, -Theme.Space.s)
+            }
+            .frame(width: Theme.Editor.width)
+        }
+    }
+
+    /// Shows the reminder editor over the main window.
+    struct ReminderEditorLayer: View {
+        @Environment(AppModel.self) private var model
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            let form = model.reminders.form
+            ZStack {
+                if let form {
+                    // Clicking outside the editor cancels editing.
+                    Rectangle()
+                        .fill(.black.opacity(0.3))
+                        .onTapGesture { model.reminders.cancelEditing() }
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                    FloatingPlace(anchor: .zero, placement: .center) {
+                        ReminderEditorForm(form: form)
+                            .background(.dazeCard)
+                            .floatingCard(cornerRadius: Theme.Radius.window)
+                            .id(ObjectIdentifier(form))
+                    }
+                    .accessibilityAddTraits(.isModal)
+                    .transition(
+                        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+                }
+            }
+            .animation(Theme.Motion.appear, value: form.map(ObjectIdentifier.init))
+            .onKeyPress(.escape) {
+                model.reminders.cancelEditing()
+                return .handled
+            }
+        }
+    }
+#else
+    /// The full-screen editor. Keeps the last form while the sheet goes away.
+    struct ReminderEditorSheet: View {
+        @Environment(AppModel.self) private var model
+        @State private var kept: ReminderForm?
+
+        var body: some View {
+            if let form = model.reminders.form ?? kept {
+                ReminderEditorForm(form: form)
+                    .onAppear { kept = form }
+                    .interactiveDismissDisabled(form.isChanged || form.isSaving)
+            }
+        }
+    }
+
+    private struct PhoneReminderEditor: View {
+        @Environment(AppModel.self) private var model
+
+        @Bindable var form: ReminderForm
+        let save: () -> Void
+
+        var body: some View {
+            VStack(spacing: 0) {
+                HStack {
+                    Button("Cancel", icon: .close) { model.reminders.cancelEditing() }
+                        .buttonStyle(DazeButtonStyle(kind: .secondary, isIcon: true))
+                    Spacer()
+                    if form.isSaving { ProgressView().accessibilityLabel("Saving") }
+                    Button(form.isNew ? "Add reminder" : "Save", action: save)
+                        .buttonStyle(.dazePrimary)
+                        .disabled(!form.canSave)
+                }
+                .disabled(form.isSaving)
+                .padding(.horizontal, Theme.Phone.margin)
+                .padding(.vertical, Theme.Space.l)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        EditorTitleField(
+                            title: $form.title, prompt: "Reminder title",
+                            font: Theme.Typeface.phoneTitle, isFocusedAtFirst: form.isNew)
+                        ReminderFields(form: form)
+                    }
+                    .padding(.horizontal, Theme.Phone.margin)
+                    .padding(.bottom, 32)
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .disabled(form.isSaving)
+            }
+            .background(.dazeWindow)
+        }
+    }
+#endif
+
+extension View {
+    /// Asks before a reminder is deleted. Attach once, to the main window or screen.
+    func reminderDeletion(_ model: AppModel) -> some View {
+        question(
+            { Text("Delete “\($0.displayTitle)”?") },
+            presenting: Binding {
+                model.reminders.toDelete
+            } set: {
+                model.reminders.toDelete = $0
+            }
+        ) { reminder in
+            CommandButton("Delete", role: .destructive) {
+                Task { await model.reminders.delete(reminder) }
+            }
+            CommandButton("Cancel", role: .cancel) {}
+        } message: {
+            $0.repeats
+                ? Text("It repeats, and every future date is deleted too. This can’t be undone.")
+                : Text("This can’t be undone.")
+        }
+    }
+}

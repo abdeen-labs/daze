@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Live event search field and results list (upcoming events first, then past events).
+/// Live search field and results list: upcoming events first, then past events, then reminders.
 struct EventSearch: View {
     @Environment(AppModel.self) private var model
     #if os(iOS)
@@ -10,7 +10,7 @@ struct EventSearch: View {
     @FocusState private var isFocused: Bool
     @State private var query = ""
     /// Nil before a search completes.
-    @State private var found: [OccurrenceView]?
+    @State private var found: [Hit]?
     @State private var pointedID: String?
     @State private var listHeight: CGFloat = 0
 
@@ -34,7 +34,7 @@ struct EventSearch: View {
                     Rectangle().fill(.dazeLine).frame(height: 1)
                 #endif
                 if found.isEmpty {
-                    Text("No events found")
+                    Text(model.reminders.isConnected ? "No events or reminders found" : "No events found")
                         .foregroundStyle(.dazeMuted)
                         .padding(Theme.Space.xl)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -61,8 +61,14 @@ struct EventSearch: View {
                 try $0.searchEvents(query: words, nowMs: now, limit: 40)
             }
             guard !Task.isCancelled, let events else { return }
-            found = events
-            pointedID = events.first?.id
+            // Without reminders the events are still worth showing.
+            let reminders = try? await model.engine.runReminders {
+                try $0.searchReminders(query: words, limit: 20)
+            }
+            guard !Task.isCancelled else { return }
+            let hits = events.map(Hit.event) + (reminders ?? []).map(Hit.reminder)
+            found = hits
+            pointedID = hits.first?.id
         }
     }
 
@@ -73,9 +79,10 @@ struct EventSearch: View {
                 "Search events", text: $query, prompt: Text("Title, location, guest, or notes"))
                 .textFieldStyle(.plain)
                 .font(Theme.Typeface.text(15, .medium))
-                .accessibilityLabel("Search events")
+                .accessibilityLabel(
+                    model.reminders.isConnected ? "Search events and reminders" : "Search events")
                 .focused($isFocused)
-                .onSubmit { if let occurrence = pointed { open(occurrence) } }
+                .onSubmit { if let pointed { open(pointed) } }
                 .onKeyPress(keys: [.upArrow, .downArrow]) { press in
                     move(by: press.key == .downArrow ? 1 : -1)
                     return .handled
@@ -88,16 +95,28 @@ struct EventSearch: View {
         .padding(.horizontal, Theme.Space.xl)
     }
 
-    private func results(_ found: [OccurrenceView]) -> some View {
+    private func results(_ found: [Hit]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(found, id: \.id) { occurrence in
-                        SearchRow(occurrence: occurrence, isPointed: occurrence.id == pointedID)
-                            .onHover { if $0 { pointedID = occurrence.id } }
-                            .onTapGesture { open(occurrence) }
+                    let firstReminder = found.first(where: \.isReminder)?.id
+                    ForEach(found) { hit in
+                        if hit.id == firstReminder {
+                            Text("Reminders")
+                                .font(Theme.Typeface.note)
+                                .foregroundStyle(.dazeMuted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10)
+                                .padding(.top, Theme.Space.m)
+                                .padding(.bottom, Theme.Space.xs)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        row(for: hit)
+                            .onHover { if $0 { pointedID = hit.id } }
+                            .onTapGesture { open(hit) }
                             .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { open(occurrence) }
+                            .accessibilityAction { open(hit) }
+                            .id(hit.id)
                     }
                 }
                 .padding(6)
@@ -111,12 +130,34 @@ struct EventSearch: View {
         }
     }
 
-    private var pointed: OccurrenceView? { found?.first { $0.id == pointedID } }
+    @ViewBuilder private func row(for hit: Hit) -> some View {
+        switch hit {
+        case .event(let occurrence):
+            SearchRow(occurrence: occurrence, isPointed: hit.id == pointedID)
+        case .reminder(let reminder):
+            ReminderSearchRow(reminder: reminder, isPointed: hit.id == pointedID)
+        }
+    }
+
+    private var pointed: Hit? { found?.first { $0.id == pointedID } }
 
     private func move(by step: Int) {
         guard let found, !found.isEmpty else { return }
         let index = found.firstIndex { $0.id == pointedID } ?? -1
         pointedID = found[min(max(index + step, 0), found.count - 1)].id
+    }
+
+    private func open(_ hit: Hit) {
+        switch hit {
+        case .event(let occurrence): open(occurrence)
+        case .reminder(let reminder):
+            #if os(macOS)
+                close()
+                model.show(reminder)
+            #else
+                phone.show(reminder)
+            #endif
+        }
     }
 
     private func open(_ occurrence: OccurrenceView) {
@@ -135,6 +176,58 @@ struct EventSearch: View {
         #else
             phone.sheet = nil
         #endif
+    }
+}
+
+private enum Hit: Identifiable {
+    case event(OccurrenceView)
+    case reminder(ReminderView)
+
+    var id: String {
+        switch self {
+        case .event(let occurrence): occurrence.id
+        case .reminder(let reminder): "reminder/\(reminder.id)/\(reminder.key)"
+        }
+    }
+
+    var isReminder: Bool { if case .reminder = self { true } else { false } }
+}
+
+private struct ReminderSearchRow: View {
+    @Environment(AppModel.self) private var model
+
+    let reminder: ReminderView
+    let isPointed: Bool
+
+    var body: some View {
+        let isDone = model.reminders.isCompleted(reminder)
+        let due =
+            reminder.dueWording(today: model.clock.today, in: model.clock.context)
+            ?? String(localized: "No due date")
+        HStack(spacing: 11) {
+            ReminderCheck(hex: reminder.color, isOn: isDone, size: 14)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(reminder.displayTitle)
+                    .fontWeight(.semibold)
+                    .strikethrough(isDone)
+                    .foregroundStyle(isDone ? .dazeMuted : .dazeInk)
+                Text(due)
+                    .font(Theme.Typeface.note)
+                    .foregroundStyle(.dazeMuted)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background {
+            if isPointed {
+                RoundedRectangle(cornerRadius: Theme.Radius.menuRow).fill(.dazeHighlight)
+            }
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(isDone ? "Completed reminder" : "Reminder")
     }
 }
 

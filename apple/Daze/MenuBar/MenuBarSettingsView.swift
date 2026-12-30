@@ -64,6 +64,12 @@
                         }
                     }
                     .disabled(!options.isShown)
+                    if model.reminders.isConnected {
+                        Toggle(isOn: $settings.options.showsReminders) {
+                            LabelWithNote("Reminders", note: "Overdue and due today.")
+                        }
+                        .disabled(!options.isShown)
+                    }
                     if !calendars.isEmpty {
                         VStack(alignment: .leading, spacing: Theme.Space.m) {
                             LabelWithNote(

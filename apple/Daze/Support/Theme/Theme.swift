@@ -96,6 +96,26 @@ nonisolated enum Theme {
         static let draggedOpacity = 0.35
     }
 
+    enum Reminder {
+        #if os(macOS)
+            /// The checkbox on a chip, and in a list.
+            static let check: CGFloat = 13
+            static let listCheck: CGFloat = 17
+            /// Height of a timed reminder in the time grid.
+            static let gridChip: CGFloat = 21
+        #else
+            static let check: CGFloat = 16
+            static let listCheck: CGFloat = 22
+            static let gridChip: CGFloat = 27
+        #endif
+        /// The least width of a timed reminder beside an event's title.
+        static let leastWidth: CGFloat = 96
+        static let stackGap: CGFloat = 2
+        static let checkLine: CGFloat = 1.6
+        /// Opacity of a reminder that is done.
+        static let doneOpacity = 0.5
+    }
+
     enum Agenda {
         static let width: CGFloat = 300
         static let margin: CGFloat = 12

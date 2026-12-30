@@ -214,9 +214,10 @@
         /// A model over sample data that keeps its preferences to itself.
         static func sample(withGoogle: Bool = false) -> AppModel {
             AppModel(
-                engine: EngineClient { SampleEngine(withGoogle: withGoogle) },
+                engine: EngineClient { SampleEngine(withGoogle: withGoogle, withReminders: true) },
                 defaults: UserDefaults(suiteName: "dev.abdeen.calendar.preview") ?? .standard,
-                google: GoogleAccounts(clientID: "sample", browser: SampleSignInBrowser()))
+                google: GoogleAccounts(clientID: "sample", browser: SampleSignInBrowser()),
+                reminders: RemindersConnection(bridge: nil, state: .connected))
         }
     }
 

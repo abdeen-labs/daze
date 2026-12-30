@@ -6,7 +6,7 @@
     nonisolated struct SampleAssistants {
         var view = AssistantsView(
             isEnabled: false, status: .off, port: 47653, assistants: [], hiddenCalendarIds: [],
-            undecidedCalendarIds: [], activity: [])
+            undecidedCalendarIds: [], sharedReminderListIds: [], activity: [])
 
         mutating func fill(now: Date) {
             func ago(_ minutes: Int64) -> Int64 { now.ms - minutes * 60_000 }
@@ -102,6 +102,13 @@
                 state.assistants.view.hiddenCalendarIds.removeAll { $0 == calendarId }
                 state.assistants.view.undecidedCalendarIds.removeAll { $0 == calendarId }
                 if hidden { state.assistants.view.hiddenCalendarIds.append(calendarId) }
+            }
+        }
+
+        func setReminderListSharedWithAssistants(listId: String, shared: Bool) throws {
+            change { state in
+                state.assistants.view.sharedReminderListIds.removeAll { $0 == listId }
+                if shared { state.assistants.view.sharedReminderListIds.append(listId) }
             }
         }
 

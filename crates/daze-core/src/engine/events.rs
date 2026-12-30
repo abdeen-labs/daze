@@ -580,7 +580,7 @@ fn repeat_of(located: &Located) -> Repeat {
     })
 }
 
-pub(super) fn shown_repeat(recurrence: Option<&Recurrence>, start: &EventTime) -> Repeat {
+pub(crate) fn shown_repeat(recurrence: Option<&Recurrence>, start: &EventTime) -> Repeat {
     let Some(recurrence) = recurrence else {
         return Repeat::None;
     };

@@ -24,7 +24,9 @@
             .animation(reduceMotion ? nil : Theme.Motion.slide, value: model.showsAgenda)
             .background(.dazeWindow)
             .overlayPreferenceValue(EditorAnchorKey.self) { EditorLayer(anchor: $0) }
+            .overlay { ReminderEditorLayer() }
             .editScopePrompt(model.scopePrompter)
+            .reminderDeletion(model)
             .question({ Text($0.title) }, presenting: $model.notice) { _ in
                 CommandButton("OK") {}
             } message: {

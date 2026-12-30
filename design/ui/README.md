@@ -10,6 +10,7 @@ The images in this folder show the previous interface before the redesign. `befo
 - **Color hierarchy:** The window background is white with soft gray day columns, leaving event colors as the highest-saturation elements. The accent color is reserved for today, the current-time indicator, selection, and primary buttons.
 - **Surfaces and elevation:** Controls and cards use flat, rounded geometry with no card borders, no grid lines, and no group boxes. Only floating overlays cast a shadow.
 - **Event state styling:** Each visual treatment maps to one state: filled for confirmed, outlined for awaiting reply, pale for free time, struck through for declined, and faded for past events.
+- **Reminders:** A reminder is never drawn as an event. It has a round checkbox in its list's color and a title, with no colored fill. Completed ones are struck through and faded, and overdue ones show their old due date in the danger color.
 
 ## Color
 

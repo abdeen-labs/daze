@@ -33,6 +33,7 @@
                         ) {
                             showSettings(.addCalendar)
                         }
+                        MenuBarReminders(open: open, openToday: { openDay(model.clock.today) })
                     } else {
                         // Updates in-progress and remaining events every minute.
                         TimelineView(.everyMinute) { timeline in
@@ -46,7 +47,8 @@
                                         occurrences, nowMs: now.ms,
                                         days: model.menuBar.options.days,
                                         in: model.clock.context),
-                                    nowMs: now.ms, open: open, openDay: openDay
+                                    nowMs: now.ms, open: open, openReminder: open,
+                                    openDay: openDay
                                 )
                                 .onGeometryChange(for: CGFloat.self, of: \.size.height) {
                                     listHeight = $0
@@ -88,6 +90,11 @@
             openApp()
             model.show(
                 eventID: occurrence.eventId, key: occurrence.key, startMs: occurrence.startMs)
+        }
+
+        private func open(_ reminder: ReminderView) {
+            openApp()
+            model.show(reminder)
         }
 
         private func openDay(_ day: Day) {
@@ -180,6 +187,7 @@
         let agenda: MenuBarAgenda
         let nowMs: Int64
         let open: (OccurrenceView) -> Void
+        let openReminder: (ReminderView) -> Void
         let openDay: (Day) -> Void
 
         var body: some View {
@@ -197,6 +205,7 @@
                 if agenda.moreToday > 0 {
                     more(agenda.moreToday, on: today)
                 }
+                MenuBarReminders(open: openReminder, openToday: { openDay(today) })
                 ForEach(agenda.later, id: \.day) { later in
                     Group {
                         if later.day == today + 1 {
@@ -247,7 +256,7 @@
 
     private struct MenuBarHeading: View {
         let title: LocalizedStringKey
-        let detail: String
+        var detail = ""
 
         var body: some View {
             HStack(alignment: .firstTextBaseline) {
@@ -259,6 +268,78 @@
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    /// Reminders that are overdue or due today. One that was just checked stays until it is saved.
+    private struct MenuBarReminders: View {
+        @Environment(AppModel.self) private var model
+
+        let open: (ReminderView) -> Void
+        let openToday: () -> Void
+
+        var body: some View {
+            let entries = MenuBarAgenda.reminders(in: model)
+            if !entries.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    MenuBarHeading(title: "Reminders")
+                    ForEach(entries.prefix(MenuBarAgenda.mostReminders)) { entry in
+                        MenuBarReminderRow(entry: entry) { open(entry.reminder) }
+                    }
+                    let more = entries.count - MenuBarAgenda.mostReminders
+                    if more > 0 {
+                        Button("\(more) more", action: openToday)
+                            .buttonStyle(MenuBarRowStyle(inset: 28))
+                            .foregroundStyle(.dazeMuted)
+                    }
+                }
+                .padding(.top, 6)
+            }
+        }
+    }
+
+    private struct MenuBarReminderRow: View {
+        @Environment(AppModel.self) private var model
+
+        let entry: ReminderEntry
+        let open: () -> Void
+
+        /// Centers the checkbox on the calendar dots of the rows above it.
+        private static let checkInset = 14.0
+
+        var body: some View {
+            let look = ReminderLook(entry.reminder, in: model)
+            Button(action: open) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(entry.reminder.displayTitle)
+                        .font(Theme.Typeface.strong)
+                        .strikethrough(look.isDone)
+                        .foregroundStyle(look.isDone ? .dazeMuted : .dazeInk)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let note = entry.note(in: model.clock.context) {
+                        Text(note)
+                            .monospacedDigit()
+                            .foregroundStyle(look.isOverdue ? .dazeDanger : .dazeMuted)
+                            .fixedSize()
+                    }
+                }
+            }
+            .buttonStyle(MenuBarRowStyle(inset: 28))
+            // Beside the row's button and not in it, so that each gets its own clicks.
+            .overlay(alignment: .leading) {
+                Button {
+                    model.reminders.toggle(entry.reminder)
+                } label: {
+                    ReminderCheck(hex: entry.reminder.color, isOn: look.isDone)
+                        .padding(.leading, Self.checkInset)
+                        .padding(.trailing, 7)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+            .reminderAccessibility(entry, look: look, open: open)
         }
     }
 

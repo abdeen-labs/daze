@@ -61,6 +61,9 @@ pub(crate) struct Settings {
     /// The calendars that weren't hidden when every hidden calendar was last there. Kept only
     /// while something is hidden.
     pub known: Vec<Known>,
+    /// The reminder lists that assistants may see. Only the ones the user chose, so that a list
+    /// that comes back under another ID stays out until the user chooses it again.
+    pub reminder_lists: Vec<String>,
 }
 
 /// A calendar that no assistant may see. An iCloud calendar can come back under another ID,
@@ -198,6 +201,7 @@ impl Default for Settings {
             clients: Vec::new(),
             hidden: Vec::new(),
             known: Vec::new(),
+            reminder_lists: Vec::new(),
         }
     }
 }
@@ -279,6 +283,24 @@ impl Book {
             }
             // Remembers the others now, in case this one is gone the next time.
             settings.sort(calendars);
+            Ok(())
+        })
+    }
+
+    /// Whether assistants may see a reminder list. It must be there to be shared, but not to be
+    /// taken back.
+    pub fn set_reminder_list_shared(&self, id: &str, shared: bool) -> Result<()> {
+        if shared {
+            let lists = self.engine.reminder_settings()?.lists;
+            if !lists.iter().any(|list| list.id == id) {
+                return Err(daze_core::Error::NotFound(format!("reminder list {id}")).into());
+            }
+        }
+        self.change(|settings| {
+            settings.reminder_lists.retain(|other| other != id);
+            if shared {
+                settings.reminder_lists.push(id.to_string());
+            }
             Ok(())
         })
     }

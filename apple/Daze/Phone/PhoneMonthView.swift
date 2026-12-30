@@ -96,12 +96,14 @@
             let events = Dictionary(
                 uniqueKeysWithValues: Agenda(of: model.occurrences, on: month.days, in: context)
                     .sections.map { ($0.day, $0.rows) })
+            let reminders = Dictionary(grouping: model.reminderEntries, by: \.day)
             VStack(spacing: Theme.Phone.monthGap) {
                 ForEach(month.weekStarts) { week in
                     HStack(spacing: Theme.Phone.monthGap) {
                         ForEach(week..<week + 7) { day in
                             DayTile(
                                 day: day, events: events[day] ?? [],
+                                reminders: reminders[day] ?? [],
                                 isInMonth: month.month.contains(day),
                                 isToday: day == model.clock.today,
                                 isSelected: day == phone.position.day, isLow: tile < 52)
@@ -120,6 +122,7 @@
 
         let day: Day
         let events: [Agenda.Row]
+        let reminders: [ReminderEntry]
         let isInMonth: Bool
         let isToday: Bool
         let isSelected: Bool
@@ -140,7 +143,11 @@
                         .font(Theme.Typeface.heading(14, relativeTo: .headline))
                         .foregroundStyle(
                             isSelected ? .dazeOnAccent : isInMonth ? .dazeInk : .dazeFaint)
-                    if isInMonth { EventMarks(events: events, limit: isLow ? 2 : 3) }
+                    if isInMonth {
+                        EventMarks(
+                            events: events, reminders: reminders.filter { !$0.reminder.isCompleted },
+                            limit: isLow ? 2 : 3)
+                    }
                 }
                 .padding(.top, isLow ? 2 : 7)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -159,14 +166,15 @@
             .accessibilityShowsLargeContentViewer { Text(number) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(PhoneDayWording.name(of: day, isToday: isToday, in: context))
-            .accessibilityValue(PhoneDayWording.count(events.count))
+            .accessibilityValue(
+                PhoneDayWording.count(events.count, reminders: reminders.count))
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { phone.go(to: day) }
             .accessibilityAction(named: "New event") { model.createEvent(on: day) }
         }
     }
 
-    /// Color indicator bars representing a day's upcoming events.
+    /// Color indicator bars representing a day's upcoming events, and circles for reminders.
     private struct EventMarks: View {
         /// Staggered bar offsets and widths within the indicator stack.
         private static let places: [(indent: CGFloat, width: CGFloat)] = [(0, 26), (5, 18), (0, 21)]
@@ -175,16 +183,30 @@
         @Environment(\.colorSchemeContrast) private var contrast
 
         let events: [Agenda.Row]
+        let reminders: [ReminderEntry]
         let limit: Int
 
         var body: some View {
             let shown = events.filter { $0.occurrence.treatment != .declined }
+            // The circles take the last line.
+            let bars = reminders.isEmpty ? limit : limit - 1
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(zip(shown, Self.places.prefix(limit))), id: \.0.id) { row, place in
+                ForEach(Array(zip(shown, Self.places.prefix(bars))), id: \.0.id) { row, place in
                     Pill()
                         .fill(EventPalette(hex: row.occurrence.color, colorScheme, contrast).fill.color)
                         .frame(width: place.width, height: 5)
                         .padding(.leading, place.indent)
+                }
+                if !reminders.isEmpty {
+                    HStack(spacing: 2) {
+                        ForEach(reminders.prefix(3)) { entry in
+                            Circle()
+                                .strokeBorder(
+                                    EventPalette(hex: entry.reminder.color, colorScheme, contrast)
+                                        .mark.color, lineWidth: 1.5)
+                                .frame(width: 7, height: 7)
+                        }
+                    }
                 }
             }
             .frame(width: Self.places[0].width, alignment: .leading)
@@ -201,6 +223,7 @@
             let rows =
                 Agenda(of: model.occurrences, on: day..<day + 1, in: context).sections.first?.rows
                 ?? []
+            let reminders = AgendaReminders.dated(on: day, in: model)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Theme.Space.s) {
                     Text(context.shortName(of: day))
@@ -208,12 +231,17 @@
                         .accessibilityAddTraits(.isHeader)
                         .padding(.leading, Theme.Space.xs)
                         .padding(.bottom, Theme.Space.xs)
-                    if rows.isEmpty {
+                    if rows.isEmpty && reminders.isEmpty {
                         Text("No events")
                             .foregroundStyle(.dazeMuted)
                             .padding(.leading, Theme.Space.xs)
                     }
                     ForEach(rows) { PhoneEventBar(row: $0) }
+                    ForEach(reminders) { entry in
+                        ReminderRow(entry: entry, anchor: .list(day: day)) {
+                            phone.open(entry.reminder)
+                        }
+                    }
                 }
                 .padding(.horizontal, Theme.Space.xl)
                 .padding(.top, Theme.Space.l)
@@ -237,9 +265,14 @@
         var body: some View {
             let context = model.clock.context
             let grid = MonthGrid(containing: first, in: context)
-            let items = model.occurrences.map { LayoutItem($0, in: context) }
+            let entries = model.reminderEntries
+            let items =
+                model.occurrences.map { LayoutItem($0, in: context) }
+                + entries.map { LayoutItem($0, in: context) }
             let occurrences = Dictionary(
                 model.occurrences.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let reminders = Dictionary(
+                entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let metrics = WeekRowMetrics(
                 header: 26, line: line, spacing: Theme.Month.lineSpacing)
             VStack(spacing: 0) {
@@ -248,7 +281,7 @@
                         week: WeekLayout(start: start, items: items), month: grid.month,
                         metrics: metrics,
                         lines: metrics.lines(inHeight: height / CGFloat(grid.weekStarts.count)),
-                        occurrences: occurrences)
+                        occurrences: occurrences, reminders: reminders)
                 }
             }
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
@@ -266,6 +299,7 @@
         let metrics: WeekRowMetrics
         let lines: Int
         let occurrences: [String: OccurrenceView]
+        let reminders: [String: ReminderEntry]
 
         var body: some View {
             let fitted = week.fitted(lines: lines)
@@ -273,13 +307,18 @@
                 ForEach(week.days) { day in
                     WideDayTile(
                         day: day, isInMonth: month.contains(day),
-                        eventCount: week.occurrenceIDs(on: day).count,
+                        eventCount: week.occurrenceIDs(on: day).count { occurrences[$0] != nil },
+                        reminderCount: week.occurrenceIDs(on: day).count { reminders[$0] != nil },
                         headerHeight: metrics.header)
                         .weekSlot(.day(week.start.distance(to: day)))
                 }
                 ForEach(fitted.segments) { segment in
                     if let occurrence = occurrences[segment.id] {
                         PhoneEventChip(occurrence: occurrence, segment: segment)
+                            .opacity(isOutside(segment) ? Theme.Month.outsideOpacity : 1)
+                            .weekSlot(segment.slot)
+                    } else if let entry = reminders[segment.id] {
+                        CalendarReminder(entry: entry)
                             .opacity(isOutside(segment) ? Theme.Month.outsideOpacity : 1)
                             .weekSlot(segment.slot)
                     }
@@ -311,6 +350,7 @@
         let day: Day
         let isInMonth: Bool
         let eventCount: Int
+        let reminderCount: Int
         let headerHeight: CGFloat
 
         var body: some View {
@@ -335,7 +375,7 @@
                 .onTapGesture { phone.openDay(day) }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(PhoneDayWording.name(of: day, isToday: isToday, in: context))
-                .accessibilityValue(PhoneDayWording.count(eventCount))
+                .accessibilityValue(PhoneDayWording.count(eventCount, reminders: reminderCount))
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { phone.openDay(day) }
                 .accessibilityAction(named: "New event") { model.createEvent(on: day) }

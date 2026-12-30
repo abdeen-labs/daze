@@ -68,6 +68,15 @@
             }
         }
 
+        @discardableResult
+        func setShared(_ shared: Bool, reminderList id: String) async -> Bool {
+            let done = await commands.performReminders(.changeAssistants) {
+                try $0.setReminderListSharedWithAssistants(listId: id, shared: shared)
+            }
+            await load()
+            return done != nil
+        }
+
         func clearActivity() async {
             await change { try $0.clearAssistantActivity() }
         }

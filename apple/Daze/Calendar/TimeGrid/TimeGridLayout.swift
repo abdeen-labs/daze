@@ -8,6 +8,7 @@ nonisolated struct TimeGridLayout: Layout {
         /// The full height of one day, counted from 0.
         case column(Int)
         case block(OverlapLayout.Placed)
+        case reminder(ReminderStacks.Placed)
     }
 
     struct SlotKey: LayoutValueKey {
@@ -37,6 +38,8 @@ nonisolated struct TimeGridLayout: Layout {
                 frame = CGRect(
                     x: left, y: 0, width: geometry.edge(index + 1) - left, height: bounds.height)
             case .block(let placed):
+                frame = geometry.frame(of: placed)
+            case .reminder(let placed):
                 frame = geometry.frame(of: placed)
             }
             subview.place(

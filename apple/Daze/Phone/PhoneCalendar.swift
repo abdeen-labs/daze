@@ -141,6 +141,7 @@ final class PhoneCalendar {
     func open(_ occurrence: OccurrenceView) {
         search?.cancel()
         model.selectedOccurrenceID = nil
+        model.reminders.openCard = nil
         sheet = nil
         model.openCard = occurrence
     }
@@ -153,7 +154,7 @@ final class PhoneCalendar {
 
     /// Presents settings at `destination` (or the standalone add-calendar sheet).
     func openSettings(_ destination: SettingsDestination = .general) {
-        model.openCard = nil
+        closeEvent()
         if destination == .addCalendar {
             sheet = .addCalendar
         } else {
@@ -189,8 +190,10 @@ final class PhoneCalendar {
         }
     }
 
+    /// Closes the card of an event or a reminder.
     func closeEvent() {
         model.openCard = nil
+        model.reminders.openCard = nil
     }
 
     func createEvent() {

@@ -104,10 +104,15 @@
             return isToday ? Text("Today, \(date)") : Text(date)
         }
 
-        static func count(_ events: Int) -> Text {
-            Text(
+        static func count(_ events: Int, reminders: Int = 0) -> Text {
+            let events = Text(
                 "^[\(events) event](inflect: true)",
                 comment: "VoiceOver: number of events on a day.")
+            guard reminders > 0 else { return events }
+            let count = Text(
+                "^[\(reminders) reminder](inflect: true)",
+                comment: "VoiceOver: number of reminders on a day.")
+            return Text("\(events), \(count)")
         }
     }
 

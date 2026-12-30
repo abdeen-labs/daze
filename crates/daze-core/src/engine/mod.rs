@@ -27,6 +27,7 @@ use crate::provider::{
     CalendarProvider, EventAccess, FeedFetcher, HttpFetcher, ICloudProvider, LinkProvider,
     LinkSubscription, LocalProvider, Located, Refreshed, stored,
 };
+use crate::reminders::Reminders;
 use crate::store::{DEFAULT_CALENDAR, DEFAULT_CALENDAR_HERE, DEFAULT_EVENT_MINUTES, Store};
 
 mod alerts;
@@ -36,21 +37,24 @@ mod google;
 mod icloud;
 mod known;
 mod notify;
+mod reminders;
 mod search;
 pub mod shared;
 mod validate;
 mod view;
 
-pub(crate) use view::web_url;
-
 pub use alerts::{DueAlert, DueAlerts};
 pub use assistants::ChosenOccurrences;
+pub(crate) use events::shown_repeat;
 pub use google::{
     AccountItem, ConflictItem, ConflictItemField, ConflictText, EventMore, ProblemItem, SyncStatus,
 };
 use notify::Notifier;
+pub use reminders::ReminderSettings;
+pub(crate) use search::Query;
 pub(crate) use validate::check_color;
 use validate::{check_defaults, check_name, find_zone};
+pub(crate) use view::web_url;
 pub use view::{
     AlertItem, AlertSettings, AppSettings, CalendarPatch, ChangeSet, EventDetail, EventDraft,
     EventExtras, Guest, OccurrenceItem, Repeat, SeriesStart,
@@ -102,6 +106,7 @@ struct Core {
     link: LinkProvider,
     google: GoogleProvider,
     icloud: ICloudProvider,
+    reminders: Reminders,
     device: RwLock<DeviceZone>,
     clock: Clock,
     notifier: Notifier,
@@ -190,6 +195,7 @@ impl Engine {
             local: LocalProvider::new(store.clone()),
             link: LinkProvider::new(store.clone(), parts.secrets.clone(), parts.fetcher),
             icloud: ICloudProvider::new(store.clone()),
+            reminders: Reminders::default(),
             store,
             secrets: parts.secrets,
             device: RwLock::new(DeviceZone { zone, name }),
@@ -238,7 +244,7 @@ impl Engine {
             }
             *device = DeviceZone { zone, name };
         }
-        self.core.announce(ChangeSet::EVENTS);
+        self.core.announce(ChangeSet::EVENTS | ChangeSet::REMINDERS);
         Ok(())
     }
 
@@ -366,6 +372,7 @@ impl Engine {
             // An alert shows its calendar's name and color.
             alerts: renamed || recolored,
             settings: false,
+            reminders: false,
         });
         Ok(core.with_capabilities(after))
     }
@@ -718,6 +725,7 @@ impl Core {
             events: refreshed.events,
             alerts: refreshed.events,
             settings: false,
+            reminders: false,
         });
     }
 

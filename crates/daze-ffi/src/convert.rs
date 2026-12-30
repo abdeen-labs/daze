@@ -208,6 +208,7 @@ impl From<core::ChangeSet> for ChangeSet {
             events: changes.events,
             alerts: changes.alerts,
             settings: changes.settings,
+            reminders: changes.reminders,
         }
     }
 }

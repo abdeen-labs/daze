@@ -94,16 +94,18 @@ struct EventEditorForm: View {
     }
 }
 
-/// Multiline-wrapping title input field.
-private struct TitleField: View {
+/// Multiline-wrapping title input field, for the event and the reminder editor.
+struct EditorTitleField: View {
     @FocusState private var isFocused: Bool
 
-    @Bindable var form: EventForm
+    @Binding var title: String
+    let prompt: LocalizedStringKey
     let font: Font
+    let isFocusedAtFirst: Bool
 
     var body: some View {
         TextField(
-            "Title", text: $form.title, prompt: Text("Event title").foregroundStyle(.dazeFaint),
+            "Title", text: $title, prompt: Text(prompt).foregroundStyle(.dazeFaint),
             axis: .vertical)
             .textFieldStyle(.plain)
             .labelsHidden()
@@ -111,18 +113,30 @@ private struct TitleField: View {
             .font(font)
             .focused($isFocused)
             .accessibilityLabel("Title")
-            // Strip newlines since event titles are single-paragraph.
-            .onChange(of: form.title) {
-                if form.title.contains("\n") { form.title = form.title.replacing("\n", with: "") }
+            // Strip newlines since titles are single-paragraph.
+            .onChange(of: title) {
+                if title.contains("\n") { title = title.replacing("\n", with: "") }
             }
-            .onAppear {
-                #if os(macOS)
-                    isFocused = true
-                #else
-                    // Auto-focus only for new events on iOS so the keyboard doesn't obscure existing details.
-                    isFocused = form.isNew
-                #endif
-            }
+            .onAppear { isFocused = isFocusedAtFirst }
+    }
+}
+
+private struct TitleField: View {
+    @Bindable var form: EventForm
+    let font: Font
+
+    var body: some View {
+        EditorTitleField(
+            title: $form.title, prompt: "Event title", font: font, isFocusedAtFirst: isFocusedAtFirst)
+    }
+
+    private var isFocusedAtFirst: Bool {
+        #if os(macOS)
+            true
+        #else
+            // Auto-focus only for new events on iOS so the keyboard doesn't obscure existing details.
+            form.isNew
+        #endif
     }
 }
 

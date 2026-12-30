@@ -18,13 +18,14 @@ use crate::book::Access;
 mod free;
 mod moment;
 mod read;
+mod reminders;
 mod write;
 
 use moment::Clock;
 
 /// Every tool, in the order that clients list them.
 pub(crate) fn all() -> impl Iterator<Item = &'static Spec> {
-    [read::TOOLS, free::TOOLS, write::TOOLS]
+    [read::TOOLS, free::TOOLS, write::TOOLS, reminders::TOOLS]
         .into_iter()
         .flatten()
 }
@@ -38,6 +39,8 @@ pub(crate) struct Spec {
     pub changes: bool,
     /// Whether it can overwrite or remove something. Means nothing for one that only reads.
     destroys: bool,
+    /// Whether it works on reminders, which the user shares list by list.
+    pub about_reminders: bool,
     schemas: fn(Tool) -> Tool,
     pub run: fn(&Reach<'_>, JsonObject) -> Outcome<Value>,
 }
@@ -123,20 +126,29 @@ fn no_such_event() -> ToolError {
         .into()
 }
 
-/// What one call may reach: the calendars that assistants may see, and nothing else.
+/// What one call may reach: the calendars and reminder lists that assistants may see, and
+/// nothing else.
 pub(crate) struct Reach<'a> {
     engine: &'a Engine,
     access: Access,
     calendars: Vec<Calendar>,
+    /// The IDs of the lists that the user shares.
+    reminder_lists: Vec<String>,
 }
 
 impl<'a> Reach<'a> {
     /// `calendars` are the ones that assistants may see.
-    pub fn new(engine: &'a Engine, calendars: Vec<Calendar>, access: Access) -> Self {
+    pub fn new(
+        engine: &'a Engine,
+        calendars: Vec<Calendar>,
+        reminder_lists: Vec<String>,
+        access: Access,
+    ) -> Self {
         Self {
             engine,
             access,
             calendars,
+            reminder_lists,
         }
     }
 

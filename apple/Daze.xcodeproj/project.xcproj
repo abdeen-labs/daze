@@ -108,6 +108,7 @@
         "INFOPLIST_FILE[sdk=iphone*]": "Config/PhoneInfo.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "Daze",
         "INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription": "Daze shows your iCloud calendars, alerts you about their events, and saves the changes you make to them.",
+        "INFOPLIST_KEY_NSRemindersFullAccessUsageDescription": "Daze shows your reminders next to your events and saves the changes you make to them.",
         "INFOPLIST_KEY_NSViewGestureRecognizerIsExclusive": "NO",
         "INFOPLIST_KEY_NSViewGestureRecognizerIsExclusive[sdk=macosx*]": "NO",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",

@@ -845,4 +845,5 @@ const EVERYTHING: ChangeSet = ChangeSet {
     events: true,
     alerts: true,
     settings: true,
+    reminders: false,
 };

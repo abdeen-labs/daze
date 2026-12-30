@@ -46,6 +46,8 @@
         /// Calendars left out of the panel and the item. Kept as exclusions so that a calendar
         /// added later shows up.
         var hiddenCalendars: Set<String> = []
+        /// Whether the panel lists reminders that are overdue or due today.
+        var showsReminders = true
 
         static let titleLimits = [10, 20, 30, 40]
         static let dayCounts = [1, 2, 3, 7]
@@ -88,6 +90,7 @@
             read(
                 Key.hiddenCalendars, { defaults.stringArray(forKey: $0).map(Set.init) },
                 into: &options.hiddenCalendars)
+            read(Key.showsReminders, defaults.bool, into: &options.showsReminders)
             self.options = options
         }
 
@@ -105,6 +108,7 @@
             defaults.set(options.showsCallIcon, forKey: Key.showsCallIcon)
             defaults.set(options.days, forKey: Key.days)
             defaults.set(options.hiddenCalendars.sorted(), forKey: Key.hiddenCalendars)
+            defaults.set(options.showsReminders, forKey: Key.showsReminders)
         }
 
         private enum Key {
@@ -117,6 +121,7 @@
             static let showsCallIcon = "MenuBarCallIcon"
             static let days = "MenuBarDays"
             static let hiddenCalendars = "MenuBarHiddenCalendars"
+            static let showsReminders = "MenuBarReminders"
         }
     }
 #endif
