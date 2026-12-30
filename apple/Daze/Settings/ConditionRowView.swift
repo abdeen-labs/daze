@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// One condition of a rule, laid out to read as a phrase.
+/// Editable row representing a single alert rule condition.
 struct ConditionRowView: View {
     let row: RuleEditorModel.ConditionRow
     let model: RuleEditorModel
@@ -104,7 +104,7 @@ private struct YesNoCondition: View {
     }
 }
 
-/// Several choices, any of which will do.
+/// Multi-select pill group where matching any selected option satisfies the condition.
 private struct ChoicesCondition<Choice: Hashable>: View {
     let label: LocalizedStringResource
     let choices: [Choice]
@@ -119,7 +119,7 @@ private struct ChoicesCondition<Choice: Hashable>: View {
             ForEach(choices, id: \.self) { choice in
                 let isChosen = chosen.contains(choice)
                 Button(name(choice)) {
-                    // In the order they are shown.
+                    // Preserve the display order of choices.
                     onChange(choices.filter { $0 == choice ? !isChosen : chosen.contains($0) })
                 }
                 .buttonStyle(PillStyle(isSelected: isChosen))
@@ -195,7 +195,7 @@ private struct TimeOfDayCondition: View {
         Text("Starts between")
         TimeOfDayField("Earliest start", minuteOfDay: from) { onChange($0, to) }
         Text("and", comment: "Between two times of day: “Starts between 9:00 AM and 5:00 PM”.")
-        // Midnight as the end means the end of the day.
+        // Midnight (0) as an end time represents end of day (1440).
         TimeOfDayField("Latest start", minuteOfDay: to % 1440) {
             onChange(from, $0 == 0 ? 1440 : $0)
         }
@@ -203,7 +203,7 @@ private struct TimeOfDayCondition: View {
 }
 
 private extension TimeUnit {
-    /// Follows the number in the field before it.
+    /// Pluralized unit label matching the preceding numeric field.
     func label(amount: Int) -> LocalizedStringResource {
         switch self {
         case .minutes: amount == 1 ? "minute" : "minutes"

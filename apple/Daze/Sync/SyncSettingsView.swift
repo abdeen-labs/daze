@@ -460,7 +460,7 @@ private struct LeavingSection: View {
 #if os(macOS)
     // MARK: - In the main window
 
-    /// What needs attention in sync, at the end of the agenda. Opens the Sync settings.
+    /// Agenda footer row for an active sync attention item; clicking opens Sync settings.
     struct SyncAttentionRow: View {
         @Environment(AppModel.self) private var model
         @Environment(\.openWindow) private var openWindow

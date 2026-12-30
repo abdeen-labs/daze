@@ -81,7 +81,7 @@ struct SharingSheet: View {
     }
 }
 
-/// A thin line across a sheet.
+/// Horizontal 1pt divider for sheets.
 struct SheetLine: View {
     var body: some View {
         Rectangle().fill(.dazeLine).frame(height: 1).accessibilityHidden(true)

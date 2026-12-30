@@ -46,7 +46,7 @@
                 [
                     "Title", "Enlarge", "Date", "All day", "Starts", "Ends", "Work", "Weekly",
                     "Interval", "Frequency", "Tuesday", "End", "Number of events", "Alert",
-                    "Remove alert", "Add alert", "Notes", "Add place", "More fields",
+                    "Remove alert", "Add alert", "Notes", "Add location", "More fields",
                 ], in: controls)
         }
 
@@ -78,8 +78,8 @@
                 isRecurring: true, calendars: bench.model.calendars, context: .test())
             expectNames(
                 [
-                    "Place", "Add guest", "Options for Jordan Lee", "Options for Morgan Diaz",
-                    "Options for Studio 2", "Email the guests", "Google Meet", "Critique notes",
+                    "Location", "Add guest", "Options for Jordan Lee", "Options for Morgan Diaz",
+                    "Options for Studio 2", "Email guests", "Google Meet", "Critique notes",
                 ], in: await controls(of: form, in: bench.model))
         }
 
@@ -99,8 +99,8 @@
             expectNames(Set(fields + ["Kind"]), in: await controls(of: form, in: bench.model))
         }
 
-        /// VoiceOver presses a button without going through its style, so what closes a question
-        /// can't be in the style.
+        /// VoiceOver invokes button actions directly without going through `ButtonStyle`, so
+        /// dialog dismissal cannot live in the button style.
         @Test func pressingAButtonInAQuestionClosesIt() async throws {
             Self.setAssistiveTechnologyIsRunning(true)
             defer { Self.setAssistiveTechnologyIsRunning(false) }

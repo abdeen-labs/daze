@@ -1,8 +1,8 @@
 import DazeFFI
 import SwiftUI
 
-/// An event on one line: a bar for all-day and longer events, or a dot, title, and time for the rest.
-/// Drawing only; `eventInteraction` adds what it does.
+/// Single-line event view: a filled bar for all-day/multi-day events, or a dot, title, and start
+/// time for timed events. Purely visual; interaction is added by `eventInteraction`.
 struct EventChip: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -10,12 +10,12 @@ struct EventChip: View {
     let title: String
     let hex: String
     let treatment: EventTreatment
-    /// The start time, when the chip shows one.
+    /// Optional start time label.
     let time: String?
     let isBar: Bool
     let isSelected: Bool
     var isPast = false
-    /// The bar runs on past this edge, so that end stays square.
+    /// Keeps the leading or trailing edge square when the bar continues across week boundaries.
     var continuesBefore = false
     var continuesAfter = false
 
@@ -32,7 +32,7 @@ struct EventChip: View {
                 .fontWeight(isFilled ? .bold : .semibold)
                 .strikethrough(treatment == .declined)
                 .truncationMode(.tail)
-            // At the far end of a long bar a start time would look like the end's.
+            // Keep start time next to the title on multi-day bars so it isn't mistaken for an end time.
             if !isBar { Spacer(minLength: 0) }
             if let time {
                 Text(time)
@@ -56,7 +56,7 @@ struct EventChip: View {
         isPast || treatment == .declined ? AnyShapeStyle(.dazeMuted) : AnyShapeStyle(.dazeInk)
     }
 
-    /// Fully round ends, whatever the height: a radius is never more than half of it.
+    /// Capsule-rounded ends on non-continuing edges (radius clamped to half height by SwiftUI).
     private var shape: UnevenRoundedRectangle {
         let leading: CGFloat = continuesBefore ? 0 : 20
         let trailing: CGFloat = continuesAfter ? 0 : 20

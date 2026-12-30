@@ -1,7 +1,7 @@
 #if os(iOS)
     import SwiftUI
 
-    /// Pages of days that turn with a swipe. Each page goes by its first day.
+    /// Horizontal swipe pager for day/week/month pages, keyed by each page's first day.
     struct DayPager<Page: View>: View {
         let position: PhonePosition
         let context: DateContext
@@ -19,8 +19,8 @@
                     PageStrip(
                         position: position, context: context, width: proxy.size.width, page: page
                     )
-                    // Another width puts every page in another place, and another view has other
-                    // pages: a week's strip must never be left with pages of three days.
+                    // Rebuild strip when width, view mode, or wide layout changes so page offsets
+                    // and spans stay consistent.
                     .id(
                         Strip(
                             width: proxy.size.width, mode: position.mode, isWide: position.isWide))
@@ -29,9 +29,8 @@
         }
     }
 
-    /// The pages in one long strip, of which only the ones near the screen exist. Their
-    /// places are worked out here, because a lazy stack only estimates where a page that it
-    /// hasn't made yet will be, and opens on the wrong one.
+    /// Horizontal virtualized page strip rendering only adjacent pages. Positions are computed
+    /// explicitly because LazyHStack estimates offscreen widths and lands on the wrong offset.
     private struct PageStrip<Page: View>: View {
         /// Pages reachable in one swipe in each direction. Rebuilt when scrolling stops near an edge.
         private static var reach: Int { 200 }
@@ -39,7 +38,7 @@
         @Environment(PhoneCalendar.self) private var phone
         @State private var pages: [Day]
         @State private var scroll: ScrollPosition
-        /// The page that covers most of the screen.
+        /// Index of the currently centered page.
         @State private var index: Int
 
         private let position: PhonePosition
@@ -75,7 +74,7 @@
             .scrollTargetBehavior(PageSnap(width: width))
             .scrollPosition($scroll)
             .scrollIndicators(.hidden)
-            // On its side, a phone has room beside the page, where the next one would show.
+            // Clip horizontal overflow in landscape so adjacent pages don't peek into safe-area margins.
             .clipShape(PageColumn())
             .onScrollGeometryChange(for: Int.self) { [width] geometry in
                 Int((geometry.contentOffset.x / width).rounded())
@@ -83,7 +82,7 @@
                 index = min(max(new, 0), pages.count - 1)
             }
             .onScrollPhaseChange { last, phase in
-                // A new strip reports that it is at rest before anything has moved it.
+                // Ignore the initial idle phase reported before any user scroll.
                 guard phase == .idle, last != .idle else { return }
                 phone.turned(to: pages[index])
                 if index < 10 || index > pages.count - 10 { renew() }
@@ -112,8 +111,8 @@
         }
     }
 
-    /// Comes to rest on a page, at most one away from where the swipe began. The system's paging
-    /// goes by the width of the screen, and on its side a phone's pages are narrower than that.
+    /// Custom page-snapping behavior (max one page per swipe) using the container width rather
+    /// than full screen width.
     nonisolated struct PageSnap: ScrollTargetBehavior {
         let width: CGFloat
 
@@ -128,7 +127,7 @@
         }
     }
 
-    /// As wide as the page, and open at the top and bottom, where it goes on under the bars.
+    /// Clips horizontally to the page width while allowing vertical overflow under translucent bars.
     private nonisolated struct PageColumn: Shape {
         func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -400)) }
     }

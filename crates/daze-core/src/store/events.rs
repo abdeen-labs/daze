@@ -29,7 +29,7 @@ pub struct StoredSeries {
     pub overrides: Vec<Event>,
 }
 
-/// The text of a stored event. Reading only this is much cheaper than reading the [`Event`].
+/// Text fields of a stored event, deserialized cheaply without loading the full [`Event`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct EventText {
     pub title: String,
@@ -38,7 +38,7 @@ pub struct EventText {
     pub attendees: Vec<Attendee>,
 }
 
-/// Whether to return an event, judged by its text.
+/// Predicate for filtering stored events by their text fields.
 pub type TextFilter<'a> = dyn Fn(&EventText) -> bool + 'a;
 
 /// The index is named because the planner has no statistics to go on, and would otherwise
@@ -442,8 +442,8 @@ impl Store {
         self.matching_events_in_range(window, calendars, None)
     }
 
-    /// Like [`Store::events_in_range`], for only the events that pass `filter`. A series is
-    /// returned, with all of its overrides, when it passes or an override in range does.
+    /// Like [`Store::events_in_range`], returning only events that satisfy `filter`. A series
+    /// is included with all of its overrides if either the series or any in-range override matches.
     pub fn matching_events_in_range(
         &self,
         window: Window,

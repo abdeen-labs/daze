@@ -3,9 +3,8 @@
     import SwiftUI
 
     extension FocusedValues {
-        /// The model, while the main window is the key window. Commands that act on what it
-        /// shows are disabled when it is nil, so they can't fire while someone types in
-        /// settings.
+        /// Active `AppModel` while the main calendar window is key; nil disables calendar shortcuts
+        /// in other windows such as Settings.
         @Entry var calendarWindow: AppModel?
     }
 
@@ -33,7 +32,7 @@
             }
 
             CommandGroup(after: .textEditing) {
-                Button("Find an event…") {
+                Button("Search events…") {
                     openWindow(id: MainWindow.id)
                     model.showsSearch = true
                 }

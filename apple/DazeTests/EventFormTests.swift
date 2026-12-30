@@ -48,7 +48,7 @@ struct EventFormTests {
         #expect(form.end == WallTime(day: Self.tuesday, minuteOfDay: 23 * 60 + 30))
         form.setEndMinute(60)
         #expect(form.end == WallTime(day: Self.tuesday + 1, minuteOfDay: 60))
-        // Now that it ends on another day, that day stays.
+        // Once the end time rolls into the next day, subsequent time edits stay on that day.
         form.setEndMinute(120)
         #expect(form.end == WallTime(day: Self.tuesday + 1, minuteOfDay: 120))
     }

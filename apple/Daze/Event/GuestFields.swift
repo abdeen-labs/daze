@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Who is invited, with a field for one more.
+/// Editor controls for viewing, adding, and managing event attendees.
 struct GuestFields: View {
     @Bindable var form: EventForm
 
@@ -25,7 +25,7 @@ struct GuestFields: View {
             }
             if let problem = form.problem(in: .guests) { ProblemText(problem) }
             if form.asksAboutEmails {
-                Toggle("Email the guests", isOn: $form.notifiesGuests)
+                Toggle("Email guests", isOn: $form.notifiesGuests)
                     .toggleStyle(.dazeCheck)
                     .padding(.vertical, Theme.Space.xs)
             }
@@ -57,7 +57,7 @@ private struct GuestEditRow: View {
     }
 }
 
-/// What kind of event it is, and the settings that go with the kind.
+/// Editor controls for Google event type and type-specific settings.
 struct KindFields: View {
     @Bindable var form: EventForm
 
@@ -113,7 +113,7 @@ struct KindFields: View {
             }
         }
         if form.kindSettings.place != .home {
-            TextField("Name", text: $form.kindSettings.placeName, prompt: Text("Name of the place"))
+            TextField("Name", text: $form.kindSettings.placeName, prompt: Text("Location name"))
                 .fieldSurface("Name")
         }
     }

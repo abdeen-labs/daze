@@ -2,13 +2,12 @@
     import DazeFFI
     import SwiftUI
 
-    /// Events day by day, from the chosen day on, which the screen's title names. An event opens in
-    /// its place.
+    /// iOS chronological agenda list with inline event expansion and incremental earlier/later loading.
     struct PhoneAgendaView: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
         @State private var position = ScrollPosition()
-        /// The first events are here, and the list is at its day.
+        /// Tracks whether the initial scroll to the anchor day has completed.
         @State private var isInPlace = false
 
         var body: some View {
@@ -55,7 +54,7 @@
             }
             .gesture(SidewaysSwipe())
             .scrollPosition($position, anchor: .top)
-            // Earlier events are above, out of sight until they are looked for.
+            // Scroll past the "Earlier events" button to start at the anchor day once loaded.
             .task(id: model.occurrences.isEmpty) {
                 guard !isInPlace, !model.occurrences.isEmpty else { return }
                 isInPlace = true

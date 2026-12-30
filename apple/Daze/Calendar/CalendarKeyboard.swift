@@ -7,8 +7,8 @@
         /// Tab steps through events, Return opens the selection, Delete deletes it, and Escape
         /// deselects it.
         ///
-        /// `onEscape` can use Escape for something better by returning true. `onMove` runs
-        /// after a key moved the selection or is about to open it, so the view can scroll.
+        /// Return true from `onEscape` to intercept Escape before default handling. `onMove` runs
+        /// after keyboard navigation or before opening so the view can scroll the selection into view.
         func calendarKeyboard(
             onEscape: @escaping () -> Bool = { false }, onMove: @escaping () -> Void = {},
             onArrow: @escaping (ArrowDirection) -> Void
@@ -57,7 +57,7 @@
                 .onKeyPress(.return) {
                     guard let occurrence = model.selectedOccurrence else { return .ignored }
                     onMove()
-                    // The second Return edits what the first one opened.
+                    // Second Return opens the editor when details are already open.
                     if model.openDetail != nil, occurrence.canEdit {
                         model.edit(occurrence)
                     } else {
@@ -82,7 +82,7 @@
     }
 
     extension KeyEquivalent {
-        /// What Shift-Tab arrives as.
+        /// ASCII End of Medium (0x19), delivered by macOS for Shift-Tab.
         fileprivate static let backTab = KeyEquivalent("\u{19}")
     }
 #endif

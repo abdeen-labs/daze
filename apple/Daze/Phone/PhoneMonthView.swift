@@ -2,8 +2,8 @@
     import DazeFFI
     import SwiftUI
 
-    /// The month: small tiles with the chosen day's events below them, or beside them on a short
-    /// screen. Where there is room, large tiles with the events in them.
+    /// iOS month view: compact day tiles with a selected-day event list (beside or below), or
+    /// full-sized event cells on wide screens.
     struct PhoneMonthView: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
@@ -48,8 +48,7 @@
             DayPager(position: phone.position, context: model.clock.context) {
                 CompactMonthPage(first: $0, tile: max(0, height))
             }
-            // Seven columns have no room for larger numbers. Set out here, so that it holds for
-            // the measurements in the cells too.
+            // Cap Dynamic Type at the pager level so 7-column cell measurements stay consistent.
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
     }
@@ -80,7 +79,7 @@
         }
     }
 
-    // MARK: - The small tiles
+    // MARK: - Compact tiles
 
     private struct CompactMonthPage: View {
         static let margin: CGFloat = 12
@@ -124,16 +123,16 @@
         let isInMonth: Bool
         let isToday: Bool
         let isSelected: Bool
-        /// There is less room above and below the number.
+        /// Compact tile height with tighter vertical spacing.
         let isLow: Bool
 
         var body: some View {
             let context = model.clock.context
             let number = context.format(day, context.style.day())
-            // Pages beside this one can have the same day at their edges.
+            // Avoid highlighting overflow days shared with adjacent month pages.
             let isSelected = isSelected && isInMonth
             Button {
-                // A day at the edge belongs to the next page.
+                // Tapping a leading/trailing month day navigates to its page.
                 isInMonth ? phone.select(day) : phone.go(to: day)
             } label: {
                 VStack(spacing: isLow ? 0 : Theme.Space.xs) {
@@ -167,9 +166,9 @@
         }
     }
 
-    /// A day's first events as short lines in their colors.
+    /// Color indicator bars representing a day's upcoming events.
     private struct EventMarks: View {
-        /// Where each line is, in a box as wide as the first one.
+        /// Staggered bar offsets and widths within the indicator stack.
         private static let places: [(indent: CGFloat, width: CGFloat)] = [(0, 26), (5, 18), (0, 21)]
 
         @Environment(\.colorScheme) private var colorScheme
@@ -221,12 +220,12 @@
                 .padding(.bottom, Theme.Space.l)
             }
             .gesture(SidewaysSwipe())
-            // Another day starts from its top.
+            // Reset scroll position when switching selected day.
             .id(day)
         }
     }
 
-    // MARK: - The large tiles
+    // MARK: - Wide tiles
 
     private struct WideMonthPage: View {
         @Environment(AppModel.self) private var model
@@ -254,7 +253,7 @@
             }
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
             .padding(.horizontal, CompactMonthPage.margin)
-            // Day view and the list show the same events at any size.
+            // Cap Dynamic Type in wide month cells; day and agenda views support larger text.
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
     }

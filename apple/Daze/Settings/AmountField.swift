@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A number to type over, between buttons that change it one step.
+/// A numeric field with decrement and increment buttons.
 ///
 /// Valid numbers are forwarded while typing so subsequent actions see them immediately.
 /// On blur or submit, the field syncs to the retained value.
@@ -30,7 +30,7 @@ struct AmountField: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Button("Less", icon: .minus) { onStep(-1) }
+            Button("Decrease", icon: .minus) { onStep(-1) }
                 .accessibilityHidden(true)
             TextField(label, text: $text)
                 .labelsHidden()
@@ -56,7 +56,7 @@ struct AmountField: View {
                     @unknown default: break
                     }
                 }
-            Button("More", icon: .plus) { onStep(1) }
+            Button("Increase", icon: .plus) { onStep(1) }
                 .accessibilityHidden(true)
         }
         .buttonStyle(.dazeSmallIcon)

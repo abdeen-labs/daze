@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// The side of the window: today, what is on, and the way to the calendars and settings.
+    /// Sidebar panel showing today's agenda, sync alerts, and calendar/settings controls.
     struct AgendaPanel: View {
         @Environment(AppModel.self) private var model
 
@@ -43,7 +43,7 @@
         }
     }
 
-    /// "Wednesday, January 13" on two lines, and what is next.
+    /// Two-line date header ("Wednesday,\nJanuary 13") with the current agenda status.
     private struct AgendaHeader: View {
         @Environment(AppModel.self) private var model
 
@@ -57,7 +57,7 @@
                 } label: {
                     VStack(alignment: .leading, spacing: -2) {
                         Text("\(context.format(section.day, context.style.weekday(.wide))),",
-                            comment: "The weekday, on the line above the date.")
+                            comment: "Weekday shown above the date.")
                         Text(context.format(section.day, context.style.month(.wide).day()))
                     }
                     .font(Theme.Typeface.agendaTitle)
@@ -117,7 +117,7 @@
             .frame(height: 58)
         }
 
-        /// The colors of the calendars that are shown, each over the end of the one before.
+        /// Overlapping color dots for visible calendars.
         private var dots: some View {
             HStack(spacing: -4) {
                 ForEach(model.calendars.filter(\.visible).prefix(6), id: \.id) { calendar in
@@ -137,7 +137,7 @@
     }
 
     extension View {
-        /// Dragging this moves the window, and a double-click zooms it, as on any title bar.
+        /// Enables window dragging and double-click zoom, matching standard title bar behavior.
         func movesWindow() -> some View {
             contentShape(.rect)
                 .gesture(WindowDragGesture())

@@ -200,13 +200,14 @@ impl DazeEngine {
             .collect())
     }
 
-    /// Finds events in visible calendars from a year before `now_ms` to two years after it.
-    /// Every word of `query` must appear in the title, location, notes, or a guest's name or
-    /// email, ignoring case and accents. An empty query finds nothing.
+    /// Searches visible calendars from one year before `now_ms` to two years after `now_ms`.
+    /// Every token in `query` must appear in the title, location, notes, or a guest's name or
+    /// email (case- and diacritic-insensitive). A blank query returns no results.
     ///
-    /// Returns one occurrence per event: for a repeating event, the next one that matches, or
-    /// the latest if none is left. Upcoming and current events come first, soonest first, then
-    /// past ones, latest first. Capped at `limit`.
+    /// Returns at most one occurrence per series: the next matching occurrence, or the most
+    /// recent matching occurrence if no upcoming one remains (modified occurrences whose own
+    /// text matches are returned separately). Ongoing and upcoming events come first (earliest
+    /// start first), followed by past events (most recent start first), capped at `limit`.
     pub fn search_events(
         &self,
         query: String,

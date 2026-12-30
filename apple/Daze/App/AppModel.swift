@@ -2,8 +2,7 @@ import DazeFFI
 import Foundation
 import SwiftUI
 
-/// The app's state and the commands that change it. One instance lives as long as the app
-/// and reaches every view through the environment.
+/// Root application state and engine command coordinator, shared via SwiftUI environment.
 ///
 /// The engine is the source of truth. Commands call it and return; the engine then reports
 /// a `ChangeSet`, and `reload(_:)` is the only thing that replaces `calendars` and
@@ -23,56 +22,55 @@ final class AppModel {
     let iCloud: ICloudConnection
     let google: GoogleAccounts
     let sync: SyncModel
-    /// The iPhone's alerts. Nil on the Mac, which plans its own in `alerts`.
+    /// Push-delivered alert handler on iOS; nil on macOS, which schedules local notifications via `alerts`.
     let pushes: PushedAlerts?
     let appearance: AppearanceSettings
-    /// Asks which occurrences a change applies to, in the main window. A sheet needs its
-    /// own; see `EditScopePrompter`.
+    /// Main-window recurrence scope prompter. Sheets must own a separate `EditScopePrompter`.
     let scopePrompter = EditScopePrompter()
 
     private(set) var phase = Phase.starting
 
-    // MARK: What the engine reports
+    // MARK: Engine state
 
     /// Every calendar, in sidebar order.
     private(set) var calendars: [CalendarView] = []
     /// Everything in `visibleDays`, sorted by start.
     private(set) var occurrences: [OccurrenceView] = []
-    /// Everything today, for the agenda, whatever days the calendar shows.
+    /// Today's occurrences for the agenda panel, independent of `visibleDays`.
     private(set) var todaysOccurrences: [OccurrenceView] = []
     /// Incremented whenever alert rules, defaults, or pending alerts may have changed.
     private(set) var alertsRevision = 0
     /// Incremented whenever `appSettings` may have changed.
     private(set) var settingsRevision = 0
 
-    // MARK: What the window shows
+    // MARK: View state
 
-    /// The day the visible period is built around.
+    /// Anchor day for the current period.
     private(set) var focusedDay: Day
     private(set) var viewMode: ViewMode
-    /// The days that make up the current period (the month itself, without its neighbors).
+    /// Days in the active period (excluding leading/trailing month padding).
     private(set) var periodDays: Range<Day>
-    /// The days on screen. Occurrences are loaded for exactly these.
+    /// Days currently rendered; `occurrences` is loaded for this exact range.
     private(set) var visibleDays: Range<Day>
 
     /// Incremented each time the user navigates to today so time grids scroll to now
     /// even when today is already visible.
     private(set) var todayRequests = 0
 
-    /// The day the keyboard and new events use.
+    /// Active day for keyboard navigation and new-event defaults.
     var selectedDay: Day?
     /// The selected event's `OccurrenceView.id`.
     var selectedOccurrenceID: String?
-    /// The event whose detail popover is open, and where it hangs from.
+    /// Currently open detail popover and its anchor.
     var openDetail: DetailPresentation?
-    /// The event that is open on the iPhone's card.
+    /// Event currently presented in the iOS detail sheet.
     var openCard: OccurrenceView?
     /// The day whose "+N more" list is open.
     var openDayList: Day?
-    /// Set to show the event editor.
+    /// Non-nil while the event editor is open.
     var editorRequest: EditorRequest? {
         didSet {
-            // Made once, so a reload in the background doesn't disturb what is being typed.
+            // Constructed once per request so background reloads don't overwrite unsaved edits.
             editorForm = editorRequest.map {
                 EventForm(
                     draft: $0.draft, existing: $0.existing, isRecurring: $0.isRecurring,
@@ -80,29 +78,28 @@ final class AppModel {
             }
         }
     }
-    /// Asks whether to throw away what was typed in the editor.
+    /// Presents the discard-changes confirmation dialog.
     var asksToDiscard = false
-    /// What the editor holds, which the calendar shows in place.
+    /// Active editor form state, also used to render the live calendar preview.
     private(set) var editorForm: EventForm?
-    /// The editor is a large panel in front of the calendar instead of a card beside the event.
+    /// Whether the macOS editor is expanded into the centered panel layout.
     var editorIsLarge: Bool {
         didSet { defaults.set(editorIsLarge, forKey: Self.largeEditorKey) }
     }
-    /// The agenda is at the side of the Mac's window.
+    /// Whether the macOS agenda sidebar is visible.
     var showsAgenda: Bool { didSet { defaults.set(!showsAgenda, forKey: Self.hiddenAgendaKey) } }
     var showsSearch = false
-    /// Which settings page to show the next time the settings window opens. The iPhone's
-    /// settings go to it at once and set it back to `.general`.
+    /// Target settings page when opening settings; iOS consumes and resets this to `.general`.
     var settingsDestination = SettingsDestination.general
     /// Current error notice presented to the user.
     var notice: UserNotice?
 
     @ObservationIgnored private let relay = EngineChangeRelay()
     @ObservationIgnored private let defaults: UserDefaults
-    /// Waits to see whether a click is the first half of a double-click.
+    /// Delayed single-click task awaiting potential double-click cancellation.
     @ObservationIgnored var pendingClick: Task<Void, Never>?
     @ObservationIgnored private var background: [Task<Void, Never>] = []
-    /// Set where pages decide what is loaded, instead of `viewMode`; see `show(_:around:)`.
+    /// Explicit day range override used by paged iOS views; see `show(_:around:)`.
     @ObservationIgnored private var pagedDays: Range<Day>?
 
     init(
@@ -219,7 +216,7 @@ final class AppModel {
                 calendars = loaded
             }
         }
-        // A calendar's color and visibility show in its occurrences.
+        // Calendar color and visibility changes affect rendered occurrences.
         if changes.events || changes.calendars {
             await reloadOccurrences()
         }
@@ -257,7 +254,7 @@ final class AppModel {
     }
 
     private func refreshDueCalendars() async {
-        // A failed refresh shows in the calendar's or account's status, not as a notice.
+        // Refresh failures are surfaced in calendar/account status rather than as modal alerts.
         _ = try? await engine.runAsync { try await $0.refreshDueCalendars() }
         await google.reload()
     }
@@ -269,13 +266,13 @@ final class AppModel {
                 let zone = clock.context.calendar.timeZone.identifier
                 _ = try? await engine.run { try $0.setDeviceZone(zone: zone) }
             }
-            // Only now, or alerts could be planned for the old zone.
+            // Re-evaluate alerts after updating the device time zone.
             alerts.alertsMayHaveChanged()
             await reloadOccurrences()
         }
     }
 
-    // MARK: Moving around
+    // MARK: Navigation
 
     var periodTitle: String {
         viewMode.title(for: focusedDay, today: clock.today, in: clock.context)
@@ -311,8 +308,7 @@ final class AppModel {
         todayRequests += 1
     }
 
-    /// Loads these days from now on, whatever `viewMode` is. The iPhone's views turn like
-    /// pages, so they load the pages on both sides of the one on screen.
+    /// Overrides the loaded day range (used by iOS paged views to preload adjacent pages).
     func show(_ days: Range<Day>, around day: Day) {
         pagedDays = days
         focusedDay = day
@@ -320,7 +316,7 @@ final class AppModel {
         updateVisibleDays()
     }
 
-    /// Moves by whole periods: days, weeks, or months.
+    /// Steps `focusedDay` by `offset` periods.
     func movePeriod(by offset: Int) {
         closePopovers()
         selectedOccurrenceID = nil
@@ -349,13 +345,13 @@ final class AppModel {
     private static let largeEditorKey = "LargeEditor"
     private static let hiddenAgendaKey = "AgendaHidden"
 
-    // MARK: Looking things up
+    // MARK: Lookups
 
     func occurrence(id: String) -> OccurrenceView? {
         occurrences.first { $0.id == id } ?? todaysOccurrences.first { $0.id == id }
     }
 
-    /// The occurrence that is open in the editor, if it is loaded.
+    /// Loaded occurrence ID corresponding to the active editor draft, if any.
     var editedOccurrenceID: String? {
         guard let draft = editorRequest?.draft, let id = draft.eventId else { return nil }
         return occurrences.first { $0.eventId == id && $0.key == draft.key }?.id

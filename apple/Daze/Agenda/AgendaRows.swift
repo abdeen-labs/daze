@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// The events of one day in a column, with a line at the current time when it is today.
+/// Vertical list of a day's events, with a current-time indicator line when showing today.
 struct AgendaDay: View {
     @Environment(AppModel.self) private var model
 
@@ -41,7 +41,7 @@ private struct AgendaNowLine: View {
     }
 }
 
-/// The column of times, as wide as the clock needs.
+/// Fixed-width leading time column sized for the active clock format.
 private struct AgendaTime: View {
     @Environment(AppModel.self) private var model
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
@@ -58,7 +58,7 @@ private struct AgendaTime: View {
 }
 
 extension Theme.Agenda {
-    /// "12:30 PM" needs more room than "12:30".
+    /// 12-hour clock strings need extra width for AM/PM.
     static func timeColumn(in context: DateContext) -> CGFloat {
         let cycle = context.calendar.locale?.hourCycle
         let isLong = cycle == .oneToTwelve || cycle == .zeroToEleven
@@ -66,7 +66,7 @@ extension Theme.Agenda {
     }
 }
 
-/// An event in a list. A click opens it in place, in its color.
+/// Single agenda row that expands inline when opened.
 struct AgendaEventRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -90,7 +90,7 @@ struct AgendaEventRow: View {
                     row: row, isSelected: isSelected,
                     isPast: occurrence.isPast(nowMs: nowMs ?? model.clock.now().ms))
                     .onTapGesture {
-                        // Nothing to wait for on a touch screen, which has no double-click.
+                        // Touch screens have no double-click, so open immediately.
                         #if os(macOS)
                             model.click(
                                 occurrence, count: currentClickCount, on: row.day, anchor: anchor)
@@ -159,7 +159,7 @@ private struct AgendaEventLine: View {
     }
 }
 
-/// An event that is open in a list: what it is, and what can be done about it.
+/// Inline expanded event card inside an agenda list.
 private struct OpenAgendaEvent: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
@@ -219,10 +219,10 @@ private struct OpenAgendaEvent: View {
         let context = model.clock.context
         let time = row.time.wording(in: context)
         guard let detail, let repeats = detail.repeats(on: row.day, in: context) else { return time }
-        // In the middle of a sentence.
+        // Lowercase first character to embed mid-sentence.
         let locale = context.calendar.locale
         let words = repeats.prefix(1).lowercased(with: locale) + repeats.dropFirst()
-        return String(localized: "\(time), \(words)", comment: "An event's time, then how it repeats.")
+        return String(localized: "\(time), \(words)", comment: "Event time followed by recurrence summary.")
     }
 
     /// "Studio 2 with Priya, Jordan, Morgan"
@@ -236,12 +236,12 @@ private struct OpenAgendaEvent: View {
             formatter.personNameComponents(from: guest.displayName)?.givenName ?? guest.displayName
         }
         if guests.count > 4 {
-            names.append(String(localized: "\(guests.count - 4) more", comment: "Guests left out of a list of names."))
+            names.append(String(localized: "\(guests.count - 4) more", comment: "Overflow count of additional guests."))
         }
         let people = names.formatted(.list(type: .and, width: .narrow))
         guard let location else {
-            return String(localized: "With \(people)", comment: "Who is invited to an event.")
+            return String(localized: "With \(people)", comment: "Invited guests list.")
         }
-        return String(localized: "\(location) with \(people)", comment: "An event's place, then who is invited.")
+        return String(localized: "\(location) with \(people)", comment: "Event location followed by invited guests.")
     }
 }

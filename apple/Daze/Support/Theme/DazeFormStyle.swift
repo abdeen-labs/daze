@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Lays out a `Form` the way Daze's settings look: sections under headings, with thin lines between
-/// their rows and no boxes.
+/// Borderless settings form style with section headings and 1pt row dividers.
 struct DazeFormStyle: FormStyle {
     func makeBody(configuration: Configuration) -> some View {
         ScrollView {
@@ -57,7 +56,7 @@ private struct FormSection: View {
     }
 }
 
-/// A label with its value or control at the far end, or below when it doesn't fit.
+/// Places the control trailing on one line, falling back to stacked layout when width is tight.
 private struct FormLineStyle: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
         ViewThatFits(in: .horizontal) {

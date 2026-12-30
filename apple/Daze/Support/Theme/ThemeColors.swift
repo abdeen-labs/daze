@@ -1,20 +1,19 @@
 import SwiftUI
 
-/// Daze's colors for one look, light or dark. Everything on screen that isn't an event is drawn
-/// from these.
+/// Resolved UI surface and foreground palette for a `DazeLook` and color scheme.
 nonisolated struct DazePalette: Equatable, Sendable {
-    /// Text.
+    /// Primary foreground text.
     let ink: RGB
-    /// Text that matters less.
+    /// Secondary foreground text.
     let muted: RGB
-    /// Text that is barely needed, such as the days of a neighboring month.
+    /// Tertiary foreground text, such as out-of-month dates.
     let faint: RGB
     let window: RGB
-    /// Day columns, fields, and buttons at rest.
+    /// Neutral surface for day columns, text fields, and resting secondary buttons.
     let lane: RGB
-    /// Today's column and the agenda.
+    /// Highlighted surface for today's column and the agenda sidebar.
     let today: RGB
-    /// Cards, menus, and pickers.
+    /// Elevated surface for cards, menus, and pickers.
     let card: RGB
     let line: RGB
     let accent: RGB
@@ -62,7 +61,7 @@ nonisolated struct DazePalette: Equatable, Sendable {
     }
 }
 
-/// One of Daze's colors, or a mix of two, worked out where it is drawn.
+/// Dynamic `ShapeStyle` resolved against the current `DazeLook`, color scheme, and contrast.
 nonisolated struct DazeColor: ShapeStyle {
     fileprivate let color: @Sendable (DazePalette) -> RGB
 
@@ -81,13 +80,13 @@ nonisolated extension ShapeStyle where Self == DazeColor {
     static var dazeCard: DazeColor { .init { $0.card } }
     static var dazeLine: DazeColor { .init { $0.line } }
     static var dazeAccent: DazeColor { .init { $0.accent } }
-    /// Text and symbols on `dazeAccent`.
+    /// Foreground color for content on `dazeAccent`.
     static var dazeOnAccent: DazeColor { .init { $0.onAccent } }
     static var dazeDanger: DazeColor { .init { $0.danger } }
-    /// Behind text in `dazeDanger`.
+    /// Soft background fill for destructive buttons and danger badges.
     static var dazeDangerWash: DazeColor { .init { $0.window.mixed(with: $0.danger, 0.13) } }
-    /// Behind something chosen or pointed at, on a card.
+    /// Selection and hover fill on card surfaces.
     static var dazeHighlight: DazeColor { .init { $0.card.mixed(with: $0.accent, 0.12) } }
-    /// The same in the agenda.
+    /// Selection and hover fill on `dazeToday` surfaces.
     static var dazeTodayHighlight: DazeColor { .init { $0.today.mixed(with: $0.accent, 0.1) } }
 }

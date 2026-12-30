@@ -1,20 +1,21 @@
 import SwiftUI
 
-// Menus, pickers, and questions, drawn by Daze above everything else in their window.
+// Custom floating overlays (menus, pickers, cards, and dialogs) rendered above window content.
 //
-// A view declares what it shows with `floating` or `question`. The nearest `floatingHost()`
-// above it, one per window or sheet, does the drawing, so nothing is clipped by a scroll view.
+// Descendant views publish overlays via `floating`, `sideCard`, `centerCard`, or `question`.
+// The nearest ancestor `floatingHost()` (one per window or sheet) renders them in an overlay
+// so scroll views never clip them.
 
 nonisolated enum FloatingPlacement: Equatable, Sendable {
-    /// Below the view it belongs to, or above when there is more room.
+    /// Below the anchor view, flipping above when space below is insufficient.
     case beside(HorizontalEdge)
-    /// To the right of the view it belongs to, or to the left when there is no room. The rest of
-    /// the window stays in use.
+    /// Adjacent to the anchor (trailing, or leading if cramped) without blocking window
+    /// interaction.
     case side
-    /// Over a dimmed window.
+    /// Centered over a dimmed backdrop.
     case center
 
-    /// Where something of this size goes, always inside `bounds`.
+    /// Computes the overlay origin for `size` relative to `anchor`, clamped within `bounds`.
     func origin(of size: CGSize, anchor: CGRect, in bounds: CGRect) -> CGPoint {
         func inside(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
             max(low, min(value, high))
@@ -28,7 +29,7 @@ nonisolated enum FloatingPlacement: Equatable, Sendable {
             let after = anchor.maxX + Theme.Card.gap
             let before = anchor.minX - Theme.Card.gap - size.width
             let last = bounds.maxX - margin - size.width
-            // Over the end of a view that leaves no room on either side.
+            // Fall back to overlapping the trailing edge when neither side has room.
             let x = after <= last ? after : before >= bounds.minX + margin ? before : last
             return CGPoint(
                 x: max(bounds.minX + margin, x),
@@ -63,7 +64,7 @@ private nonisolated struct FloatingKey: PreferenceKey {
 }
 
 extension View {
-    /// Shows a menu or picker beside this view.
+    /// Presents a floating menu or picker anchored to this view.
     func floating(
         isPresented: Binding<Bool>, edge: HorizontalEdge = .leading,
         @ViewBuilder content: @escaping () -> some View
@@ -73,7 +74,7 @@ extension View {
         })
     }
 
-    /// Shows a card next to this view, and leaves the window beneath it in use.
+    /// Presents a non-modal card beside this view without blocking window interaction.
     func sideCard(
         isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> some View
     ) -> some View {
@@ -82,7 +83,7 @@ extension View {
         })
     }
 
-    /// Shows a card in the middle of the dimmed window.
+    /// Presents a modal card centered over a dimmed backdrop.
     func centerCard(
         isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> some View
     ) -> some View {
@@ -91,9 +92,10 @@ extension View {
         })
     }
 
-    /// Draws what the views inside float. The root of every window and sheet needs it.
+    /// Renders floating overlays published by descendant views. Attach once at each window or
+    /// sheet root so scroll views don't clip overlays.
     func floatingHost() -> some View {
-        // A card can open a menu, and that can ask a question.
+        // Three nested layers support a card opening a menu that presents a confirmation dialog.
         overlayPreferenceValue(FloatingKey.self) { items in
             FloatingLayer(items: items)
                 .overlayPreferenceValue(FloatingKey.self) { items in
@@ -103,8 +105,8 @@ extension View {
         }
     }
 
-    /// Asks something over the dimmed window. Its buttons are `CommandButton`s. `presenting` says
-    /// what it is about, and it shows while that isn't nil.
+    /// Presents a modal confirmation dialog over a dimmed backdrop while `subject` is non-nil.
+    /// Use `CommandButton` for dialog actions.
     func question<Subject>(
         _ title: @escaping (Subject) -> Text, presenting subject: Binding<Subject?>,
         @ViewBuilder actions: @escaping (Subject) -> some View,
@@ -143,7 +145,7 @@ private struct FloatingModifier<Card: View>: ViewModifier {
     @ViewBuilder let card: () -> Card
 
     func body(content: Content) -> some View {
-        // Transformed, not set, so that what the content floats itself isn't lost.
+        // Append rather than overwrite so nested floating overlays from `content` are preserved.
         content.transformAnchorPreference(key: FloatingKey.self, value: .bounds) { items, anchor in
             guard isPresented else { return }
             items.append(
@@ -165,7 +167,7 @@ private struct FloatingLayer: View {
                 ForEach(items) { item in
                     Group {
                         if item.placement != .side {
-                            // Catches the click that closes it.
+                            // Dismiss backdrop on outside click or tap.
                             Rectangle()
                                 .fill(.black.opacity(item.placement == .center ? 0.3 : 0.0001))
                                 .ignoresSafeArea()
@@ -190,7 +192,7 @@ private struct FloatingLayer: View {
     }
 }
 
-/// Puts its content where a `FloatingPlacement` says.
+/// Positions a floating overlay according to its `FloatingPlacement`.
 nonisolated struct FloatingPlace: Layout {
     let anchor: CGRect
     let placement: FloatingPlacement
@@ -267,12 +269,14 @@ private struct QuestionButtonStyle: ButtonStyle {
 // MARK: - Commands
 
 extension EnvironmentValues {
-    /// Closes the menu or question that a view is in.
+    /// Dismisses the enclosing floating menu or dialog.
     @Entry var closeFloating: (() -> Void)?
 }
 
-/// A button in a menu or question. It closes that first, because its action may open the next
-/// one. A style can't do this for ordinary buttons: VoiceOver runs their actions past the style.
+/// Button for floating menus and dialogs that dismisses the enclosing overlay before running
+/// `action` (so `action` can present another overlay). Implemented as a view rather than a
+/// `ButtonStyle` because VoiceOver triggers button actions directly, bypassing custom
+/// `ButtonStyle` tap handlers.
 struct CommandButton<Label: View>: View {
     @Environment(\.closeFloating) private var close
 

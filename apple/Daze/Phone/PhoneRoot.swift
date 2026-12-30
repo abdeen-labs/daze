@@ -2,8 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// The iPhone app's one screen: the calendar under its title, with the dock floating over it.
-    /// Everything else comes up in front.
+    /// Root iOS container managing navigation state, sheets, full-screen editor, and error alerts.
     struct PhoneRoot: View {
         @Environment(\.scenePhase) private var scenePhase
         @State private var phone: PhoneCalendar
@@ -21,7 +20,7 @@
                     phone.setWide($0)
                 }
                 .editScopePrompt(model.scopePrompter)
-                // A question can't appear beneath a sheet, so it waits, or the sheet asks it.
+                // Defer root alerts while a sheet or editor covers the screen.
                 .noticeCard(model, isEnabled: phone.sheet == nil && model.editorRequest == nil)
                 .floatingHost()
                 .background { Rectangle().fill(.dazeWindow).ignoresSafeArea() }
@@ -43,21 +42,21 @@
                 .onChange(of: model.clock.today) { phone.todayChanged(from: $0, to: $1) }
                 .onChange(of: model.clock.context) { phone.datesChanged() }
                 .onChange(of: model.occurrences) { phone.eventsReloaded() }
-                // A failure is said on the screen beneath the event's card.
+                // Dismiss the event sheet when an error notice appears so the alert is visible.
                 .onChange(of: model.notice?.title) { if model.notice != nil { phone.closeEvent() } }
-                // From the start, because a tap on a notification can be what launched Daze.
+                // Run immediately on appear to handle cold launches from a tapped notification.
                 .onChange(of: model.pushes?.opening, initial: true) { _, opening in
                     guard let opening else { return }
                     if !model.sync.isAsking { phone.sheet = nil }
                     model.pushes?.opened(opening)
                     phone.show(opening.alert)
                 }
-                // Last, so that the sheets have them too.
+                // Inject environment values outermost so presented sheets inherit them.
                 .environment(phone)
                 .environment(model)
         }
 
-        /// One at a time: a sheet can't open while another is still there.
+        /// Unified sheet binding (SwiftUI presents only one sheet per view at a time).
         private var front: Binding<PhoneFront.Kind?> {
             Binding {
                 if phone.openEvent != nil { return .event }
@@ -70,7 +69,7 @@
     }
 
     extension View {
-        /// Shows the model's last failure on this view.
+        /// Presents `model.notice` as an alert dialog when enabled.
         func noticeCard(_ model: AppModel, isEnabled: Bool = true) -> some View {
             question(
                 { Text($0.title) },
@@ -87,7 +86,7 @@
         }
     }
 
-    /// What is in front of the calendar.
+    /// Modal sheet content router for iOS.
     private struct PhoneFront: View {
         enum Kind: Identifiable, Hashable {
             case event

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The color Daze uses for buttons, today, and the current time. The user picks it in settings.
+/// User-selectable accent color used for primary controls, today indicators, and the current-time
+/// line.
 nonisolated enum DazeAccent: String, CaseIterable, Identifiable, Sendable {
     case forest, ink, cobalt, plum, berry, tomato
 
@@ -17,7 +18,7 @@ nonisolated enum DazeAccent: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Behind white text in light mode, and the text itself.
+    /// Light-mode accent color (used as background for white text and as accent foreground).
     var light: RGB {
         switch self {
         case .forest: RGB(hex: "#23523A")
@@ -29,7 +30,7 @@ nonisolated enum DazeAccent: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The same in dark mode, where dark text goes on it.
+    /// Dark-mode accent color (paired with dark foreground text).
     var dark: RGB {
         switch self {
         case .forest: RGB(hex: "#A9DCB0")
@@ -41,7 +42,7 @@ nonisolated enum DazeAccent: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The light shade of today's column, the agenda, and tinted windows.
+    /// Soft tint used for today's column, the agenda sidebar, and tinted window backgrounds.
     var tint: RGB {
         switch self {
         case .forest: RGB(hex: "#DBE5C9")
@@ -54,10 +55,10 @@ nonisolated enum DazeAccent: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// How the user wants Daze to look, beyond light and dark. Every Daze color is worked out from it.
+/// Active appearance configuration from which semantic `DazePalette` colors are derived.
 nonisolated struct DazeLook: Equatable, Sendable {
     var accent = DazeAccent.forest
-    /// The window has a light shade of the accent instead of white.
+    /// Tints the window background with the accent shade instead of a neutral surface.
     var isTinted = false
 }
 
@@ -65,7 +66,7 @@ nonisolated extension EnvironmentValues {
     @Entry var dazeLook = DazeLook()
 }
 
-/// The appearance settings, kept on this device.
+/// Persisted device-local appearance preferences.
 @Observable
 final class AppearanceSettings {
     enum Theme: String, CaseIterable, Sendable {
@@ -108,8 +109,8 @@ final class AppearanceSettings {
 
     var look: DazeLook { DazeLook(accent: accent, isTinted: isTinted) }
 
-    /// On the Mac this covers every window at once, menus and alerts included. The iPhone gets
-    /// `preferredColorScheme` instead.
+    /// Applies the color scheme app-wide on macOS (including menus and alerts); iOS uses
+    /// `preferredColorScheme` via `LookModifier`.
     func applyTheme() {
         #if os(macOS)
             NSApplication.shared.appearance =
@@ -127,8 +128,8 @@ final class AppearanceSettings {
 }
 
 extension View {
-    /// Puts Daze's font, colors, and text styles on everything inside. Each window, sheet, and
-    /// panel needs it once, at its root.
+    /// Applies Daze typography, semantic foreground styles, tint, and `dazeLook` environment.
+    /// Attach once at each window, sheet, or panel root.
     func dazeLook(_ settings: AppearanceSettings) -> some View {
         modifier(LookModifier(settings: settings))
     }

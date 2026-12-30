@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// A field and what it finds as it is typed in: what is coming up first, then the past.
+/// Live event search field and results list (upcoming events first, then past events).
 struct EventSearch: View {
     @Environment(AppModel.self) private var model
     #if os(iOS)
@@ -9,7 +9,7 @@ struct EventSearch: View {
     #endif
     @FocusState private var isFocused: Bool
     @State private var query = ""
-    /// Nil until the first search is done.
+    /// Nil before a search completes.
     @State private var found: [OccurrenceView]?
     @State private var pointedID: String?
     @State private var listHeight: CGFloat = 0
@@ -70,10 +70,10 @@ struct EventSearch: View {
         HStack(spacing: Theme.Space.m) {
             Icon(.search).foregroundStyle(.dazeMuted)
             TextField(
-                "Find an event", text: $query, prompt: Text("Title, place, person, or note"))
+                "Search events", text: $query, prompt: Text("Title, location, guest, or notes"))
                 .textFieldStyle(.plain)
                 .font(Theme.Typeface.text(15, .medium))
-                .accessibilityLabel("Find an event")
+                .accessibilityLabel("Search events")
                 .focused($isFocused)
                 .onSubmit { if let occurrence = pointed { open(occurrence) } }
                 .onKeyPress(keys: [.upArrow, .downArrow]) { press in
@@ -180,6 +180,6 @@ private struct SearchRow: View {
         let isThisYear = day.components.year == model.clock.today.components.year
         let date = context.format(day, isThisYear ? style : style.year())
         guard occurrence.allDay == nil else { return date }
-        return String(localized: "\(date), \(occurrence.timeOfDay(in: context))", comment: "An event's date, then its time.")
+        return String(localized: "\(date), \(occurrence.timeOfDay(in: context))", comment: "Event date followed by time.")
     }
 }

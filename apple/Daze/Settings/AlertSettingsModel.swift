@@ -2,7 +2,7 @@ import DazeFFI
 import Foundation
 import SwiftUI
 
-/// The alerts page: the app defaults and the rules, highest priority first.
+/// Alerts settings state: app defaults and priority-ordered rules.
 @Observable
 final class AlertSettingsModel {
     /// Nil until the settings have loaded.
@@ -63,7 +63,7 @@ final class AlertSettingsModel {
         }
     }
 
-    /// Puts rules in front of another one, or last when `next` is nil.
+    /// Moves `ruleIDs` before `next`, or to the end when `next` is nil.
     func move(_ ruleIDs: [String], before next: String?) async {
         guard var changed = settings.value else { return }
         let order = ListOrder.moving(ruleIDs, before: next, in: changed.rules.map(\.id))
@@ -84,7 +84,7 @@ final class AlertSettingsModel {
 }
 
 extension ReorderDifference where ItemID == String {
-    /// The item the dragged ones go in front of, or nil for the end.
+    /// Destination item ID the dragged items precede, or nil for the end.
     nonisolated var next: String? {
         switch destination.position {
         case .before(let id): id
@@ -93,12 +93,12 @@ extension ReorderDifference where ItemID == String {
     }
 }
 
-/// Reordering as plain list math.
+/// Pure list reordering helpers.
 nonisolated enum ListOrder {
-    /// `ids` with `moved` taken out and put back, in the order given, in front of `next`, or
-    /// at the end when `next` is nil or gone.
+    /// Returns `ids` with `moved` relocated in order before `next`, or at the end when `next` is
+    /// nil or absent.
     static func moving(_ moved: [String], before next: String?, in ids: [String]) -> [String] {
-        // Dropping an item in front of itself means in front of whatever follows it.
+        // Dropping an item before itself targets the first non-moved item following it.
         var next = next
         if let first = next, moved.contains(first), let index = ids.firstIndex(of: first) {
             next = ids[index...].first { !moved.contains($0) }
@@ -110,7 +110,7 @@ nonisolated enum ListOrder {
         return result
     }
 
-    /// `ids` with one of them moved by `offset` places, or nil when there is no such place.
+    /// Returns `ids` with `id` shifted by `offset`, or nil when the target index is out of bounds.
     static func moving(_ id: String, by offset: Int, in ids: [String]) -> [String]? {
         guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else {
             return nil
@@ -121,8 +121,8 @@ nonisolated enum ListOrder {
         return result
     }
 
-    /// The full order after the items of one group were put in a new order. Everything else
-    /// keeps its place, even when groups are mixed together in the full order.
+    /// Replaces the positions of items in `group` within `ids` using `group`'s new order,
+    /// leaving all other items in place.
     static func applying(_ group: [String], to ids: [String]) -> [String] {
         let members = Set(group)
         var next = group.makeIterator()

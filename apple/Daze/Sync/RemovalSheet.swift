@@ -264,7 +264,7 @@ private struct RecoveryAdviceSection: View {
                 .fixedSize(horizontal: false, vertical: true)
                 Toggle("I replaced the recovery key", isOn: $model.ownsChange)
                 if let suspect = model.suspect {
-                    Button("Not me, remove device") {
+                    Button("Not me — remove device") {
                         Task { await model.alsoRemove(suspect.id) }
                     }
                     .buttonStyle(.dazeSecondary)

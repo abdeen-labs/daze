@@ -1,19 +1,19 @@
 # Daze interface
 
-This describes the interface as built. The direction it follows, with mockups, is in [`design/directions`](../directions/README.md).
+This documents the current interface implementation. The design specification and mockups are in [`design/directions`](../directions/README.md).
 
-The images in this folder show the previous interface, from before that direction. `before-after.png` and `before-after-2.png` compare its two versions.
+The images in this folder show the previous interface before the redesign. `before-after.png` and `before-after-2.png` compare its two earlier versions.
 
-## Principles
+## Design rules
 
-- **Native to the Mac without looking like an Apple app.** Window controls, the menu bar, keyboard shortcuts, text editing, right-click menus, VoiceOver, Increase Contrast, Reduce Motion, and Dynamic Type are the system's. Everything else on screen is drawn by Daze.
-- **Events are the strongest color.** The window is white with soft gray day columns. The accent is kept for today, the current time, selection, and main buttons.
-- **Flat and rounded.** No outlines around cards, no grid lines, and no boxes around groups. Only something floating over the window has a shadow.
-- **One meaning per treatment.** Filled is confirmed, outlined still needs a reply, pale is free time, struck through is declined, and faded is past.
+- **Platform integration vs. custom UI:** Window controls, the menu bar, keyboard shortcuts, text editing, context menus, VoiceOver, Increase Contrast, Reduce Motion, and Dynamic Type remain system-native. All other controls and surfaces are custom-rendered by Daze.
+- **Color hierarchy:** The window background is white with soft gray day columns, leaving event colors as the highest-saturation elements. The accent color is reserved for today, the current-time indicator, selection, and primary buttons.
+- **Surfaces and elevation:** Controls and cards use flat, rounded geometry with no card borders, no grid lines, and no group boxes. Only floating overlays cast a shadow.
+- **Event state styling:** Each visual treatment maps to one state: filled for confirmed, outlined for awaiting reply, pale for free time, struck through for declined, and faded for past events.
 
 ## Color
 
-`DazePalette` works out every color from the user's accent, light or dark mode, the window's background (plain or tinted), and Increase Contrast. Views use the `.daze…` styles.
+`DazePalette` computes every UI color from the selected accent, light/dark mode, window background mode (plain or tinted), and Increase Contrast. Views consume these colors through the `.daze…` shape styles.
 
 | Accent | Light | Dark | Tint |
 | --- | --- | --- | --- |
@@ -24,33 +24,33 @@ The images in this folder show the previous interface, from before that directio
 | Berry | `#AB2553` | `#FFB0C6` | `#F6DBE2` |
 | Tomato | `#B63616` | `#FFB199` | `#F9DDD1` |
 
-Today's column and the agenda use the tint. `AccentColor` in the asset catalog is Forest, for the few controls the system draws.
+Today's column and the agenda use the tint color. `AccentColor` in the asset catalog is set to Forest for the few system-rendered controls.
 
-The engine stores each calendar's original color. `CalendarTone` turns it into the one Daze draws, light enough for near-black text: the 11 colors Daze offers have a chosen tone, and any other keeps its hue at the same lightness. `EventPalette` then gives the fill, outline, and text for each state of an event.
+The engine stores each calendar's original color. `CalendarTone` maps it to a rendered color light enough for near-black text: the 11 preset colors use fixed tones, and any custom color preserves its hue at the same lightness. `EventPalette` derives the fill, outline, and text colors for each event state.
 
 ## Type and icons
 
-Headings are in Gabarito and everything else in Figtree. Both are bundled in `apple/Daze/Fonts` with their licenses (SIL Open Font License). `Theme.Typeface` has the text styles, which follow Dynamic Type on iPhone.
+Headings use Gabarito and body/UI text uses Figtree. Both fonts are bundled in `apple/Daze/Fonts` with their licenses (SIL Open Font License). `Theme.Typeface` defines the text styles and scales with Dynamic Type on iPhone.
 
-Icons are Tabler Icons, with `settings` from Phosphor's bold weight. `DazeIcon` lists them, and their licenses are in `apple/Daze/Licenses`.
+Icons come from Tabler Icons, with `settings` from Phosphor's bold weight. `DazeIcon` lists them, and their licenses are in `apple/Daze/Licenses`.
 
 ## Controls
 
-All in `apple/Daze/Support/Theme`:
+All controls live in `apple/Daze/Support/Theme`:
 
-- **Buttons** (`DazeButtonStyle`): primary is filled with the accent, secondary is soft gray, and quiet has no fill until the pointer is over it.
-- **Menus** (`ChoiceMenu` for picking a value, `ActionMenu` for commands), **pickers** (`DayPicker`, `TimeField`), **cards**, and **questions** float inside their window. See `Floating.swift`.
-- **Choices**: `ChoicePills` shows a few options at once, and `SegmentedChoice` switches views.
+- **Buttons** (`DazeButtonStyle`): primary uses the accent fill, secondary uses soft gray, and quiet has no background fill until hovered.
+- **Menus** (`ChoiceMenu` for value selection, `ActionMenu` for commands), **pickers** (`DayPicker`, `TimeField`), **cards**, and **confirmation dialogs** (`.question`) float inside their host window. See `Floating.swift`.
+- **Choices:** `ChoicePills` presents a small set of options inline, and `SegmentedChoice` switches views.
 - **Switches and checkboxes** (`DazeToggles`), **fields** (`fieldSurface(_:)`), and **forms** (`.formStyle(.daze)`).
 
-`Theme.Control` has their sizes, which are larger on iPhone.
+`Theme.Control` defines control dimensions, using larger touch targets on iPhone.
 
 ## Mac
 
-The agenda for today is at the side, and an event there opens in place. In the calendar an event opens as a card in its own color beside it. A new event opens as a card beside its place in the calendar, and a button enlarges the card to a panel in front of the calendar with that day's schedule. Daze remembers the size used last.
+Today's agenda sits in a side column, where selecting an event expands it inline. Selecting an event in the calendar opens a detail card in that event's color adjacent to it. Creating an event opens an editor card next to its slot in the calendar; an expand button enlarges the card into a centered panel over the calendar alongside that day's schedule, and Daze persists the last-used editor size.
 
-In a narrow window the day names, the title, and the view switcher change to shorter forms.
+In narrow windows, day names, the header title, and the view switcher collapse to compact forms.
 
 ## iPhone
 
-The date is the title, with search and settings beside it. The views and the button for a new event float over the bottom of the screen, or move into the header when the phone is on its side. Events open on a card from the bottom, and the day view shows the edge of the next day.
+The date appears as the header title with search and settings buttons next to it. The view switcher and new-event button float at the bottom of the screen, moving into the header in landscape / on short screens. Events open in a bottom card, and the day view peeks the edge of the next day.

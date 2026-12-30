@@ -2,8 +2,8 @@
     import DazeFFI
     import SwiftUI
 
-    /// Everything on one day, for the panel behind "3 more". An event opens in place, as it does in
-    /// the agenda.
+    /// Popover listing all events on a day (opened from "+N more"), with inline expansion like the
+    /// agenda.
     struct DayEventsList: View {
         @Environment(AppModel.self) private var model
         @State private var contentHeight: CGFloat = 100

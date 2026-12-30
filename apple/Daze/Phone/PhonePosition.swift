@@ -1,9 +1,9 @@
 import Foundation
 
-/// The ways to look at the calendar on iPhone, in the order the dock has them.
+/// iOS calendar view modes in dock display order.
 nonisolated enum PhoneViewMode: String, CaseIterable, Identifiable, Sendable {
     case day
-    /// Three days side by side, or a whole week where there is room for one.
+    /// Three-day grid on compact widths, or seven-day week grid on wide widths.
     case days
     case month
     case agenda
@@ -15,7 +15,7 @@ nonisolated enum PhoneViewMode: String, CaseIterable, Identifiable, Sendable {
         case .day: "Day"
         case .days: isWide ? "Week" : "3 days"
         case .month: "Month"
-        case .agenda: LocalizedStringResource("List", comment: "The view that lists events by day.")
+        case .agenda: LocalizedStringResource("List", comment: "Agenda list view label.")
         }
     }
 
@@ -33,14 +33,14 @@ nonisolated enum PhoneViewMode: String, CaseIterable, Identifiable, Sendable {
 /// In month view `day` is the selected day; elsewhere it is the first day of the page.
 /// Rotation or switching views preserves `day`.
 nonisolated struct PhonePosition: Equatable, Sendable {
-    /// Wide enough for seven columns of events.
+    /// Width threshold for switching to 7-column layouts.
     static let wideWidth: CGFloat = 600
 
     var mode: PhoneViewMode
     var day: Day
     var isWide = false
 
-    /// The columns of the time grid. Nil where there is none.
+    /// Number of time-grid columns, or nil for month/agenda modes.
     var columnCount: Int? {
         switch mode {
         case .day: 1
@@ -49,7 +49,7 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         }
     }
 
-    /// The days of the page on screen: a month's own days, or the grid's columns.
+    /// Day range for the active page.
     func page(in context: DateContext) -> Range<Day> {
         switch mode {
         case .month:
@@ -63,7 +63,7 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         }
     }
 
-    /// The first days of the pages from `count` before this one to `count` after it.
+    /// Start days for `count` pages before through `count` pages after the current page.
     func pages(around count: Int, in context: DateContext) -> [Day] {
         let first = page(in: context).lowerBound
         return (-count...count).map { offset in
@@ -72,8 +72,8 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         }
     }
 
-    /// The position once the page that starts on `first` was swiped to. A month opens on
-    /// today or its first day; a week keeps the weekday.
+    /// Computes the updated position after swiping to the page starting on `first`; month pages
+    /// select today (if contained) or the 1st, while grid pages preserve the column offset.
     func turned(to first: Day, today: Day, in context: DateContext) -> PhonePosition {
         let current = page(in: context)
         guard first != current.lowerBound else { return self }
@@ -87,8 +87,7 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         return turned
     }
 
-    /// The days to have loaded, so that the pages on both sides are ready to swipe to.
-    /// The agenda keeps its own range.
+    /// Preload range covering adjacent swipe pages (agenda manages its own range).
     func daysToLoad(in context: DateContext) -> Range<Day> {
         let page = page(in: context)
         guard mode == .month else {
@@ -96,7 +95,7 @@ nonisolated struct PhonePosition: Equatable, Sendable {
             return page.lowerBound - 2 * count..<page.upperBound + 2 * count
         }
         let before = MonthGrid(containing: page.lowerBound - 1, in: context).days
-        // Every month is drawn with six weeks.
+        // Month pages always render 6 weeks.
         return before.lowerBound..<PhoneMonth(containing: page.upperBound, in: context).days.upperBound
     }
 
@@ -105,7 +104,7 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         mode != .month && page(in: context).contains(today) ? today : day
     }
 
-    /// The heading of the screen. The year is left out when it is this one.
+    /// Header title for the current mode and day, omitting the current year.
     func title(today: Day, in context: DateContext) -> String {
         switch mode {
         case .day, .agenda:
@@ -132,7 +131,7 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         }
     }
 
-    /// The month under a title that names only a day.
+    /// Month subtitle shown beneath single-day titles.
     func subtitle(today: Day, in context: DateContext) -> String {
         Self.month(day, today, in: context)
     }
@@ -148,10 +147,10 @@ nonisolated extension DateContext {
     /// "Wednesday 13"
     func shortName(of day: Day) -> String {
         let (weekday, number) = (format(day, style.weekday(.wide)), format(day, style.day()))
-        return String(localized: "\(weekday) \(number)", comment: "A heading: the weekday, then the day of the month.")
+        return String(localized: "\(weekday) \(number)", comment: "Heading with weekday and day of month.")
     }
 
-    /// The same, with the month for a day in another month, and the year in another year.
+    /// Formats `day` relative to `other`, adding month and year only when they differ.
     func name(of day: Day, near other: Day) -> String {
         if day.firstOfMonth == other.firstOfMonth { return shortName(of: day) }
         let style = style.weekday(.wide).month(.wide).day()
@@ -159,7 +158,7 @@ nonisolated extension DateContext {
     }
 }
 
-/// A month as the iPhone draws it: always six weeks, so the page keeps its height.
+/// Fixed six-week month grid for consistent page height on iOS.
 nonisolated struct PhoneMonth: Equatable, Sendable {
     let month: Range<Day>
     let days: Range<Day>

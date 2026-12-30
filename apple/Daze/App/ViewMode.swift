@@ -1,6 +1,6 @@
 import Foundation
 
-/// The three ways to look at the calendar, and what each one's period is.
+/// macOS calendar view modes and their period calculations.
 nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
     case day, week, month
 
@@ -14,7 +14,7 @@ nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The days that make up the period around `day`: the day, its week, or its month.
+    /// Returns the day, week, or month range containing `day`.
     func period(containing day: Day, in context: DateContext) -> Range<Day> {
         switch self {
         case .day:
@@ -28,14 +28,14 @@ nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The days on screen, which for a month include the ends of its neighbors.
+    /// Visible day range, including leading/trailing week padding for month view.
     func visibleDays(containing day: Day, in context: DateContext) -> Range<Day> {
         self == .month
             ? MonthGrid(containing: day, in: context).days
             : period(containing: day, in: context)
     }
 
-    /// The same place in the period `offset` periods away.
+    /// Shifts `day` forward or backward by `offset` periods.
     func moving(_ day: Day, by offset: Int) -> Day {
         switch self {
         case .day: day + offset
@@ -44,8 +44,8 @@ nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The period in words: "Wednesday, January 13", "January 10 – 16", or "January 2027". Only a
-    /// month always has its year; the others leave out the current one.
+    /// Formatted period title (e.g., "Wednesday, January 13", "January 10 – 16", "January 2027").
+    /// Month titles always include the year; day and week titles omit the current year.
     func title(for day: Day, today: Day, in context: DateContext) -> String {
         let days = period(containing: day, in: context)
         let isThisYear = [days.lowerBound, days.upperBound - 1].allSatisfy {
@@ -90,7 +90,7 @@ nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
             guard first.components.year != last.components.year else {
                 return Self.interval(days, in: context, month: .abbreviated)
             }
-            // An interval across two years always has both.
+            // DateIntervalFormatStyle always includes both years across a year boundary; format manually to stay compact.
             let style = context.style.month(.abbreviated).day()
             return "\(context.format(first, style)) – \(context.format(last, style))"
         }

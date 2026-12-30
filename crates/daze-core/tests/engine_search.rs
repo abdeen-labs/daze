@@ -1,4 +1,4 @@
-//! Searching for events through the engine.
+//! Integration tests for `Engine::search_events`.
 
 mod engine_support;
 
@@ -26,7 +26,7 @@ fn search(bench: &Bench, query: &str) -> Vec<String> {
     listed(&search_at(bench, query, NOW))
 }
 
-/// An hour from 9:00 on this day.
+/// Timed 09:00–10:00 event on `day`.
 fn morning(day: &str) -> EventTime {
     timed(&format!("{day}T09:00"), &format!("{day}T10:00"))
 }
@@ -74,7 +74,7 @@ fn every_word_has_to_be_somewhere_in_the_event() {
             ..attendee("Projector 7", "p7@example.com")
         },
     ];
-    // What a provider sent, which the app doesn't show.
+    // Raw provider payload not exposed in the UI.
     event.raw = Some(r#"{"summary":"hidden"}"#.to_string());
     store.upsert_event(&event).unwrap();
     let bench = Bench::with_store(store);
@@ -95,7 +95,7 @@ fn every_word_has_to_be_somewhere_in_the_event() {
         "",
         " \n",
         "review budget",
-        // Only next to each other across two fields.
+        // Must not match across field boundaries.
         "reviewharbor",
         "family",
         "robin",
@@ -111,7 +111,7 @@ fn accents_and_case_make_no_difference_in_either_direction() {
     let bench = Bench::new();
     bench.add("Café with ZOË", morning("2027-03-12"));
     bench.add("Cafe solo", morning("2027-03-13"));
-    // The same accent as a character of its own.
+    // Same accent encoded as a combining mark.
     bench.add("CAFE\u{301} noir", morning("2027-03-14"));
     bench.add("Ёлка", morning("2027-03-15"));
     bench.add("ガス", morning("2027-03-16"));
@@ -123,7 +123,7 @@ fn accents_and_case_make_no_difference_in_either_direction() {
         ["2027-03-12T09:00 Café with ZOË"]
     );
     assert_eq!(search(&bench, "елка"), ["2027-03-15T09:00 Ёлка"]);
-    // Without its mark this is another word.
+    // Without the dakuten voicing mark, this is a different word.
     assert_eq!(search(&bench, "カス"), [] as [&str; 0]);
 }
 
@@ -152,7 +152,7 @@ fn upcoming_events_come_soonest_first_and_then_past_ones_latest_first() {
         "2026-03-12T09:00 Trip last year",
     ];
     assert_eq!(search(&bench, "trip"), expected);
-    // The limit keeps the first of them, not the first that are read.
+    // Truncation applies after sorting, not in scan order.
     for limit in [0, 1, 5] {
         let found = bench.engine.search_events("trip", ny(NOW), limit).unwrap();
         assert_eq!(listed(&found), expected[..limit]);
@@ -176,7 +176,7 @@ fn a_repeating_event_is_found_once_at_its_next_occurrence_or_else_its_last() {
     assert_eq!(at("2027-03-08T10:00"), ["2027-03-15T09:00 Class"]);
     assert_eq!(at("2027-09-01T00:00"), ["2027-03-15T09:00 Class"]);
 
-    // The result names the occurrence, so it can be opened.
+    // Returned event ID and occurrence key resolve to the matching occurrence.
     let found = &search_at(&bench, "class", NOW)[0];
     let detail = bench.engine.event_detail(&found.event_id, &found.key);
     assert_eq!(detail.unwrap().start, ny("2027-03-15T09:00"));
@@ -190,7 +190,7 @@ fn occurrences_changed_on_their_own_are_found_by_their_own_text() {
     rename(&bench, "2027-03-22T09:00", "Standup and demo");
     rename(&bench, "2027-04-05T09:00", "Retro with Ana");
 
-    // Not the renamed one, though it comes first. The other counts as part of the series.
+    // Skip the renamed override even though it is earlier; the matching override represents the series.
     assert_eq!(
         search(&bench, "standup"),
         ["2027-03-22T09:00 Standup and demo"]
@@ -265,7 +265,7 @@ fn icloud_events_are_found_by_the_same_rules() {
         ]
     );
 
-    // Typing on must not ask the system again.
+    // Continued typing must not re-query EventKit.
     let reads = system.reads();
     search_at(&bench, "offsite d", "2027-03-10T12:05");
     assert_eq!(system.reads(), reads);

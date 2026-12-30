@@ -1,18 +1,17 @@
 import DazeFFI
 import Foundation
 
-/// Where an open detail popover hangs from.
+/// Anchor identifying which view presents the open detail popover.
 nonisolated struct DetailPresentation: Equatable, Sendable {
     enum Anchor: Equatable, Sendable {
-        /// The event's chip in the calendar. An event that crosses weeks has a chip in each,
-        /// so this names the week by its first day. A chip in the all-day section goes by the
-        /// first day on screen.
+        /// Month chip (identified by the week's first day) or all-day bar (identified by the first
+        /// visible day).
         case chip(week: Day)
-        /// Its block in the time grid on one day.
+        /// Time-grid event block on a specific day.
         case block(day: Day)
-        /// Its row in the "+N more" list of a day.
+        /// Row inside a day's "+N more" overflow popover.
         case list(day: Day)
-        /// Its row in today's agenda, where it opens in place.
+        /// Row in today's agenda panel, expanded inline.
         case agenda
     }
 
@@ -20,22 +19,22 @@ nonisolated struct DetailPresentation: Equatable, Sendable {
     var anchor: Anchor
 }
 
-/// A request to show the event editor.
+/// Payload for opening the event editor.
 nonisolated struct EditorRequest: Identifiable, Sendable {
     let id = UUID()
-    /// What the editor starts from. `draft.eventId` is nil for a new event.
+    /// Initial draft values; `draft.eventId` is nil for a new event.
     var draft: EventDraft
-    /// What an existing event has beyond the draft, such as guests.
+    /// Additional existing-event metadata not stored on `EventDraft`, such as attendees.
     var existing: EventForm.Existing?
-    /// The event already repeats, so saving has to ask for a scope.
+    /// Whether the event is recurring and requires an edit-scope prompt on save.
     var isRecurring = false
 }
 
-/// Commands on events. Anything that touches a repeating event asks for a scope first.
+/// Event mutations and selection actions. Recurring mutations prompt for an edit scope first.
 extension AppModel {
     // MARK: Creating
 
-    /// Opens the editor on a new event. With no day it uses the selected day, then today.
+    /// Opens the editor for a new event, defaulting to `selectedDay`, then today, then `focusedDay`.
     func createEvent(on day: Day? = nil, allDay: Bool = false) {
         let context = clock.context
         let day = day ?? selectedDay ?? (visibleDays.contains(clock.today) ? clock.today : focusedDay)
@@ -43,7 +42,7 @@ extension AppModel {
             createEvent(from: context.start(of: day), to: context.start(of: day + 1), allDay: true)
             return
         }
-        // Today starts at the next full hour, any other day at 9:00.
+        // Default to the next whole hour for today, or 9:00 AM for other days.
         let nextHour = context.calendar.component(.hour, from: clock.now()) + 1
         let hour = day == clock.today ? min(nextHour, 23) : 9
         createEvent(from: context.date(on: day, hour: hour), to: nil, allDay: false)
@@ -72,9 +71,8 @@ extension AppModel {
         selectedDay = day ?? occurrence.days(in: clock.context).lowerBound
     }
 
-    /// Handles a click on an event's chip or list row: the first click selects it and opens
-    /// its details, a double-click opens the editor. The details wait a moment so that a
-    /// double-click doesn't flash them.
+    /// Handles a click on an event: single-click selects and opens details (delayed to avoid
+    /// flashing on double-click); double-click opens the editor.
     func click(
         _ occurrence: OccurrenceView, count: Int, on day: Day, anchor: DetailPresentation.Anchor
     ) {
@@ -85,7 +83,7 @@ extension AppModel {
             return
         }
         let id = occurrence.id
-        // A click on the event that is open closes it.
+        // Clicking the already-open event toggles it closed.
         if openDetail == DetailPresentation(occurrenceID: id, anchor: anchor) {
             openDetail = nil
             return
@@ -105,8 +103,8 @@ extension AppModel {
         if count > 1 { createEvent(on: day, allDay: true) }
     }
 
-    /// Handles a click on empty space in the time grid. A double-click makes an event of the
-    /// default length, from the quarter hour under the pointer.
+    /// Handles a click on empty space in the time grid; double-click creates an event starting at
+    /// the snapped 15-minute slot.
     func click(_ point: GridPoint, count: Int) {
         click(day: point.day, count: 1)
         guard count > 1 else { return }
@@ -115,12 +113,12 @@ extension AppModel {
         createEvent(from: clock.context.instants(of: span).lowerBound, to: nil, allDay: false)
     }
 
-    /// Opens the detail popover on the selected event, wherever the current view draws it.
+    /// Opens the detail popover anchored to the selected event in the current view.
     func openSelectedEvent() {
         guard let occurrence = selectedOccurrence else { return }
         let context = clock.context
         let item = LayoutItem(occurrence, in: context)
-        // An event can start before the first day on screen.
+        // Clamp to the first visible day for events that started earlier.
         let first = max(item.days.lowerBound, visibleDays.lowerBound)
         let anchor: DetailPresentation.Anchor
         if viewMode == .month {
@@ -134,8 +132,8 @@ extension AppModel {
         openDetail = DetailPresentation(occurrenceID: occurrence.id, anchor: anchor)
     }
 
-    /// The keyboard can open an event that didn't fit in its row of chips. Its popover then
-    /// hangs from the day's full list, which has to open first.
+    /// If keyboard navigation opens an event hidden behind "+N more", open that day's overflow
+    /// list first and anchor the detail popover there.
     func openInListIfHidden(in row: WeekLayout, showing fitted: WeekLayout.Fitted) {
         guard let detail = openDetail, detail.anchor == .chip(week: row.start),
             !fitted.segments.contains(where: { $0.id == detail.occurrenceID }),
@@ -153,7 +151,7 @@ extension AppModel {
         }
     }
 
-    /// Opens the editor on an existing event. Does nothing when it can't be edited.
+    /// Opens the editor for an existing editable event.
     func edit(_ occurrence: OccurrenceView) {
         guard occurrence.canEdit else { return }
         closePopovers()
@@ -172,7 +170,7 @@ extension AppModel {
         }
     }
 
-    /// Closes the editor, after a question when something was typed in it.
+    /// Closes the editor, prompting to discard if there are unsaved changes.
     func cancelEditing() {
         guard let form = editorForm, !form.isSaving else { return }
         if form.isChanged { asksToDiscard = true } else { editorRequest = nil }
@@ -180,8 +178,7 @@ extension AppModel {
 
     // MARK: Changing
 
-    /// Asks which occurrences to delete, or for confirmation when the event doesn't repeat,
-    /// then deletes.
+    /// Prompts for confirmation or recurrence scope, then deletes the event.
     func delete(_ occurrence: OccurrenceView) {
         guard occurrence.canEdit else { return }
         closePopovers()
@@ -198,11 +195,11 @@ extension AppModel {
         }
     }
 
-    /// Answers an invitation. For a repeating event it asks whether that is for one event or
-    /// all of them; Google has no answer for this and the following ones.
+    /// Sends an RSVP reply. Recurring events prompt for this event or all events (Google Calendar
+    /// does not support "this and following" RSVPs).
     func reply(_ reply: RsvpView, to occurrence: OccurrenceView) async {
         guard occurrence.canEdit else { return }
-        // The question appears on the window, beneath an open popover.
+        // Close popovers so the scope dialog isn't obscured beneath them.
         if occurrence.isRecurring { closePopovers() }
         guard
             let scope = await scopePrompter.scope(
@@ -216,8 +213,7 @@ extension AppModel {
         }
     }
 
-    /// Moves or resizes an occurrence, asking for a scope when it repeats. Returns whether
-    /// the change was made, so a drag can put the event back when it wasn't.
+    /// Shifts an occurrence's start/end times, prompting for scope if recurring. Returns true if saved.
     @discardableResult
     func shift(
         _ occurrence: OccurrenceView, startBy startMinutes: Int, endBy endMinutes: Int

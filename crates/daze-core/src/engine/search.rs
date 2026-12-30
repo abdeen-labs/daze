@@ -1,4 +1,4 @@
-//! Finding events by what they say.
+//! Full-text event search.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -17,14 +17,15 @@ const YEARS_BACK: i32 = 1;
 const YEARS_AHEAD: i32 = 2;
 
 impl Engine {
-    /// Finds events in visible calendars from a year before `now` to two years after it.
-    /// Every word of `query` has to be part of the title, location, notes, or a guest's name
-    /// or email. Case and accents make no difference. A query without words finds nothing.
+    /// Searches visible calendars from one year before `now` to two years after `now`.
+    /// Every token in `query` must appear in the title, location, notes, or a guest's name or
+    /// email (case- and diacritic-insensitive). A blank query returns no results.
     ///
-    /// A repeating event is found once, as its next matching occurrence or, when none is left,
-    /// its latest one. An occurrence changed on its own is found by itself when only its own
-    /// text matches. Events that aren't over come first, soonest first, followed by past ones,
-    /// latest first.
+    /// Each recurring series appears at most once: as its next matching occurrence, or as its
+    /// latest matching occurrence if no upcoming occurrence remains. A modified occurrence is
+    /// returned separately when only its override text matches. Ongoing and upcoming events
+    /// come first (earliest start first), followed by past events (most recent start first),
+    /// up to `limit`.
     pub fn search_events(
         &self,
         query: &str,
@@ -39,7 +40,7 @@ impl Engine {
         let mut calendars = core.calendars()?;
         calendars.retain(|calendar| calendar.visible);
 
-        // Each occurrence of a series has the same text, so it is looked at once.
+        // Cache per-event match results so shared series text is evaluated once.
         let mut checked: HashMap<EventId, bool> = HashMap::new();
         let mut matches = |event: &Event| match checked.get(&event.id) {
             Some(known) => *known,
@@ -49,9 +50,9 @@ impl Engine {
                 matches
             }
         };
-        // The best occurrence of each single event and of each series that itself matches.
+        // Best matching occurrence per standalone event or matching series.
         let mut best: HashMap<EventId, OccurrenceItem> = HashMap::new();
-        // Changed occurrences of series not known to match.
+        // Matching overrides whose parent series has not been seen to match.
         let mut changed = Vec::new();
         core.each_matching(
             &calendars,
@@ -63,8 +64,8 @@ impl Engine {
                 }
                 let group = match &occurrence.series_id {
                     Some(series_id) if occurrence.is_override => {
-                        // iCloud describes the series of a changed occurrence with that
-                        // occurrence's own text, which says nothing about the series.
+                        // iCloud returns the override's own text on its parent series record, so
+                        // `series` does not reflect whether the base series matches.
                         let series_matches = calendar.source != SourceKind::ICloud
                             && series.is_some_and(&mut matches);
                         if !series_matches {
@@ -92,7 +93,7 @@ impl Engine {
             }
         }
         results.extend(best.into_values());
-        // Ties are broken as in `Engine::occurrences`.
+        // Match `Engine::occurrences` tie-breaking order.
         results.sort_by(|a, b| {
             let order = |item: &OccurrenceItem| (place_of(item, now), item.all_day.is_none());
             (order(a), Reverse(a.end), &a.id).cmp(&(order(b), Reverse(b.end), &b.id))
@@ -112,7 +113,7 @@ fn window_around(now: Timestamp, zone: &TimeZone) -> Window {
     )
 }
 
-/// Sorts what isn't over first, soonest first, and then what is, latest first.
+/// Sort key: ongoing and upcoming events first (ascending start), then past events (descending start).
 fn place(start: Timestamp, end: Timestamp, now: Timestamp) -> (bool, i64) {
     let is_past = end <= now && start < now;
     let start = start.as_microsecond();
@@ -161,8 +162,7 @@ impl Query {
         notes: Option<&str>,
         attendees: &[Attendee],
     ) -> bool {
-        // As in `Event::has_guests`: the user is on the list of every meeting they have, and
-        // a room isn't a guest.
+        // Match `Event::has_guests`: exclude self and room/resource attendees.
         let guests = attendees
             .iter()
             .filter(|attendee| !attendee.is_self && !attendee.is_resource)
@@ -175,21 +175,22 @@ impl Query {
             .chain(guests)
         {
             fold_into(&mut text, part);
-            // No word contains a line break, so none can match across two parts.
+            // Delimit fields with newlines so tokens cannot match across field boundaries.
             text.push('\n');
         }
         self.words.iter().all(|word| text.contains(word))
     }
 }
 
-/// Appends `text` in lowercase and without accents.
+/// Appends case- and diacritic-folded `text` to `folded`.
 fn fold_into(folded: &mut String, text: &str) {
     if text.is_ascii() {
         folded.extend(text.chars().map(|c| c.to_ascii_lowercase()));
         return;
     }
-    // Only the accents of Latin, Greek and Cyrillic letters. The marks of other scripts, such
-    // as Japanese voicing or Hindi vowels, make a different word.
+    // Strip combining diacritical marks (U+0300..=U+036F) for Latin, Greek, and Cyrillic.
+    // Combining marks in other scripts (such as Japanese voicing marks or Hindi vowel signs)
+    // change word meaning and are preserved.
     folded.extend(
         DecomposingNormalizerBorrowed::new_nfkd()
             .normalize_iter(text.chars())

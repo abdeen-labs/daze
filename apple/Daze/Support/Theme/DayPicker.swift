@@ -1,17 +1,17 @@
 import SwiftUI
 
-/// A month to pick a day from. The arrow keys move through it and Return picks.
+/// Monthly calendar grid for picking a day, with arrow-key navigation and Return to confirm.
 struct DayPicker: View {
     let context: DateContext
     let today: Day
-    /// The day that is chosen now.
+    /// Currently selected day.
     let selection: Day?
-    /// Days with a band behind them, such as the week on screen.
+    /// Optional highlighted day range (e.g., the currently visible week).
     var band: Range<Day>?
     let pick: (Day) -> Void
 
     @FocusState private var isFocused: Bool
-    /// The day the keyboard is on, which also decides the month.
+    /// Focused day for keyboard navigation; also determines the displayed month.
     @State private var cursor: Day?
     @State private var showsCursor = false
 
@@ -43,7 +43,7 @@ struct DayPicker: View {
                     }
                 }
                 .accessibilityHidden(true)
-                // Always six rows, so the picker keeps its size from month to month.
+                // Always render six rows so the picker height stays constant across months.
                 ForEach(0..<6) { row in
                     GridRow {
                         ForEach(0..<7) { column in
@@ -131,7 +131,7 @@ struct DayPicker: View {
     }
 }
 
-/// A date as a pill that opens a `DayPicker`.
+/// Pill button displaying a formatted date that opens a floating `DayPicker`.
 struct DateButton: View {
     @State private var isOpen = false
 

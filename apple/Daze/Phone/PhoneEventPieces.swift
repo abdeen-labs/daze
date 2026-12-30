@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// An event as a bar in its color, its time at the end: the list under a month.
+    /// Tinted event bar row used in the selected-day list under compact month view.
     struct PhoneEventBar: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
@@ -50,27 +50,27 @@
         }
     }
 
-    /// An event as a bar or a line, in the wide month and above the time grid.
+    /// Event chip wrapper used in wide month view and the iOS time-grid all-day row.
     struct PhoneEventChip: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
-        /// Only above the time grid, where a chip can be dragged.
+        /// Present in the all-day row to suppress tap navigation during a drag.
         @Environment(GridDragSession.self) private var session: GridDragSession?
 
         let occurrence: OccurrenceView
         let segment: WeekLayout.Segment
-        /// Without its words, where only the beginning of its day shows.
+        /// Suppresses title text when rendered inside a narrow peek column.
         var isPeek = false
 
         var body: some View {
-            // A narrow column has no room for a time next to the title.
+            // Omit inline time label in narrow mobile columns.
             EventChip(
                 title: isPeek ? "" : occurrence.displayTitle, hex: occurrence.color,
                 treatment: occurrence.treatment, time: nil, isBar: segment.isBar,
                 isSelected: false, isPast: occurrence.isPast(nowMs: model.clock.now().ms),
                 continuesBefore: segment.continuesBefore, continuesAfter: segment.continuesAfter)
                 .onTapGesture {
-                    // The finger that let go of an event isn't tapping it.
+                    // Ignore tap if a drag gesture is active.
                     if session?.drag == nil { phone.open(occurrence) }
                 }
                 .phoneEventAccessibility(occurrence)
@@ -96,7 +96,7 @@
         }
     }
 
-    /// Days in VoiceOver's words.
+    /// Accessibility formatting helpers for day cells.
     enum PhoneDayWording {
         static func name(of day: Day, isToday: Bool, in context: DateContext) -> Text {
             let date = context.format(
@@ -107,12 +107,12 @@
         static func count(_ events: Int) -> Text {
             Text(
                 "^[\(events) event](inflect: true)",
-                comment: "VoiceOver: how many events a day has.")
+                comment: "VoiceOver: number of events on a day.")
         }
     }
 
     extension View {
-        /// What VoiceOver says about an event, and what can be done with it.
+        /// Attaches combined VoiceOver label, tap action, and edit/delete actions for an iOS event view.
         func phoneEventAccessibility(_ occurrence: OccurrenceView) -> some View {
             modifier(PhoneEventAccessibility(occurrence: occurrence))
         }

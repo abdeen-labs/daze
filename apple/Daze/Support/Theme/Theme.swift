@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Measurements and type. Colors are in `ThemeColors.swift`, `CalendarTone`, and `EventPalette`.
+/// Shared layout measurements, motion curves, and typography. Colors live in `ThemeColors.swift`,
+/// `CalendarTone`, and `EventPalette`.
 nonisolated enum Theme {
     enum Space {
         static let xxs: CGFloat = 2
@@ -13,13 +14,13 @@ nonisolated enum Theme {
     }
 
     enum Radius {
-        /// Events in the time grid.
+        /// Timed event blocks in the day/week grid.
         #if os(macOS)
             static let block: CGFloat = 10
         #else
             static let block: CGFloat = 13
         #endif
-        /// Text fields and the time ribbon's track.
+        /// Text fields and the time-ribbon track.
         static let field: CGFloat = 12
         /// Day columns and month cells.
         #if os(macOS)
@@ -27,7 +28,7 @@ nonisolated enum Theme {
         #else
             static let lane: CGFloat = 14
         #endif
-        /// The top of a day in the time grid.
+        /// Top corners of day columns in the time grid.
         #if os(macOS)
             static let laneTop: CGFloat = 16
         #else
@@ -37,7 +38,7 @@ nonisolated enum Theme {
         static let menu: CGFloat = 16
         static let menuRow: CGFloat = 11
         static let panel: CGFloat = 18
-        /// Cards that float over the calendar.
+        /// Floating event and editor cards.
         static let card: CGFloat = 22
         static let window: CGFloat = 26
     }
@@ -62,7 +63,7 @@ nonisolated enum Theme {
             static let menuRow: CGFloat = 46
             static let pill: CGFloat = 40
         #endif
-        /// Space between pills that belong together.
+        /// Spacing between grouped pills.
         static let pillSpacing: CGFloat = 6
     }
 
@@ -73,7 +74,7 @@ nonisolated enum Theme {
         static let line: CGFloat = 2
     }
 
-    /// An event as drawn in any view.
+    /// Event rendering metrics.
     enum Event {
         static let outline: CGFloat = 2
         #if os(macOS)
@@ -81,7 +82,7 @@ nonisolated enum Theme {
         #else
             static let dot: CGFloat = 12
         #endif
-        /// One line of `Typeface.event`.
+        /// Single-line height for `Typeface.event`.
         #if os(macOS)
             static let textLine: CGFloat = 15
             static let inset = CGSize(width: 9, height: 6)
@@ -89,7 +90,7 @@ nonisolated enum Theme {
             static let textLine: CGFloat = 18
             static let inset = CGSize(width: 11, height: 7)
         #endif
-        /// Below this width, titles are cut off at the edge instead of getting an ellipsis.
+        /// Below this width, clip titles without an ellipsis to preserve readable characters.
         static let legibleWidth: CGFloat = 44
         /// Opacity of the source event while dragging.
         static let draggedOpacity = 0.35
@@ -104,15 +105,15 @@ nonisolated enum Theme {
         #else
             static let row: CGFloat = 44
         #endif
-        /// Keeps the window's own buttons clear of the date.
+        /// Top clearance below macOS window traffic-light controls.
         static let topSpace: CGFloat = 56
     }
 
     enum Toolbar {
         static let height: CGFloat = 64
-        /// Minimum calendar width to show the words on the button for a new event.
+        /// Minimum calendar width to show the title label on the New Event button.
         static let wordsWidth: CGFloat = 780
-        /// Minimum calendar width to show every view's name instead of a menu of them.
+        /// Minimum calendar width to show the segmented view switcher instead of a dropdown menu.
         static let switcherWidth: CGFloat = 720
     }
 
@@ -130,7 +131,7 @@ nonisolated enum Theme {
         #if os(macOS)
             static let hourHeight: CGFloat = 53
             static let labelWidth: CGFloat = 55
-            /// Space between the hours and the days.
+            /// Gap between hour labels and day columns.
             static let labelGap: CGFloat = 12
             static let headerHeight: CGFloat = 38
         #else
@@ -141,7 +142,7 @@ nonisolated enum Theme {
         #endif
         /// Space between day columns.
         static let gap: CGFloat = 6
-        /// How much wider today is than the other days of a week.
+        /// Width multiplier for today's column relative to other days in week view.
         static let todayWidth: CGFloat = 1.9
         #if os(macOS)
             static let bar: CGFloat = 24
@@ -157,9 +158,9 @@ nonisolated enum Theme {
         static let width: CGFloat = 326
         static let padding: CGFloat = 20
         static let maxHeight: CGFloat = 520
-        /// Space between a card and the event it belongs to.
+        /// Gap between a floating card and its anchor event.
         static let gap: CGFloat = 10
-        /// Space between a card and the window's edges.
+        /// Minimum inset between a floating card and the window edges.
         static let margin: CGFloat = 12
         static let icon: CGFloat = 16
     }
@@ -172,35 +173,35 @@ nonisolated enum Theme {
         static let largePadding: CGFloat = 28
         static let sectionSpacing: CGFloat = 15
         static let trackHeight: CGFloat = 52
-        /// How near an end of the event on the ribbon a drag still takes hold of it.
+        /// Hit-target reach near an event edge on the time ribbon for resize drags.
         #if os(macOS)
             static let gripReach: CGFloat = 12
         #else
             static let gripReach: CGFloat = 22
         #endif
-        /// The large editor's schedule.
+        /// Hour row height in the expanded editor's schedule column.
         static let scheduleHour: CGFloat = 42
-        /// More calendars than this are in a menu instead of pills.
+        /// Calendar count threshold above which the calendar picker switches from pills to a menu.
         static let mostPills = 8
     }
 
     enum Phone {
         static let margin: CGFloat = 20
-        /// How much of the next day shows beside a day.
+        /// Visible peek width of the adjacent day column on iPhone.
         static let peek: CGFloat = 46
         static let dock: CGFloat = 60
-        /// The window's color around the dock, which keeps it apart from what is under it.
+        /// Window-colored halo separating the floating dock from scrolled content beneath it.
         static let dockRing: CGFloat = 5
-        /// The widest the dock gets, on a phone on its side.
+        /// Maximum floating dock width in landscape orientation.
         static let dockWidth: CGFloat = 400
-        /// In the header of a short screen.
+        /// Compact dock height used inside the header on landscape/short screens.
         static let shortDock: CGFloat = 40
         static let shortDockWidth: CGFloat = 280
         static let monthTile: CGFloat = 58
         static let monthGap: CGFloat = 4
     }
 
-    /// Figtree for reading and Gabarito for headings. Both are open fonts that come with the app.
+    /// Bundled Figtree (body) and Gabarito (heading) typography.
     enum Typeface {
         #if os(macOS)
             private static let step: CGFloat = 0
@@ -233,7 +234,7 @@ nonisolated enum Theme {
         static let section = heading(16, relativeTo: .headline)
         static let page = heading(22, relativeTo: .title2)
 
-        /// Codes and keys, where every character has to be told apart.
+        /// Monospaced styles for pairing codes and recovery keys.
         static let code = Font.system(size: 13, design: .monospaced)
         static let largeCode = Font.system(size: 18, weight: .semibold, design: .monospaced)
 
@@ -250,8 +251,8 @@ nonisolated enum Theme {
 }
 
 extension View {
-    /// The soft shadow of a card that floats over the calendar. Cards have no outline, except when
-    /// the user asks for more contrast.
+    /// Clips content to a rounded card with drop shadows, adding a 1.5pt border under Increase
+    /// Contrast.
     func floatingCard(cornerRadius: CGFloat = Theme.Radius.card) -> some View {
         modifier(FloatingCard(cornerRadius: cornerRadius))
     }
@@ -282,7 +283,8 @@ private struct FloatingCard: ViewModifier {
     }
 }
 
-/// Daze's round-ended shape. Its ends are true half circles, unlike the system capsule's.
+/// Circular-ended stadium shape using `.circular` corners rather than SwiftUI's continuous
+/// `Capsule`.
 nonisolated struct Pill: InsettableShape {
     var inset: CGFloat = 0
 

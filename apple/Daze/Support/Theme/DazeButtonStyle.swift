@@ -8,12 +8,12 @@ nonisolated struct ControlState: Equatable {
 }
 
 nonisolated enum ControlKind {
-    /// The one main action of a window, card, or page.
+    /// Primary call to action for a window, card, or page.
     case primary
     case secondary
-    /// No background until the pointer is on it.
+    /// Borderless button with background fill only on hover or press.
     case quiet
-    /// Deletes something.
+    /// Destructive action styling.
     case danger
 }
 
@@ -24,15 +24,15 @@ nonisolated enum ControlExtent {
     var padding: CGFloat { self == .small ? 12 : 16 }
 }
 
-/// Daze's buttons: pills in the accent, in gray, or in words alone.
+/// Standard pill button style for primary, secondary, quiet, and destructive actions.
 struct DazeButtonStyle: ButtonStyle {
     let kind: ControlKind
     var size = ControlExtent.regular
-    /// Round, with only the label's icon.
+    /// Circular icon-only button.
     var isIcon = false
-    /// Adds an arrow, for buttons that open a menu or picker.
+    /// Appends a trailing chevron for menu and picker triggers.
     var opensChoices = false
-    /// As wide as the space it is given.
+    /// Expands horizontally to fill available width.
     var fillsWidth = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -125,7 +125,7 @@ private struct ControlBackground: View {
     }
 }
 
-/// An icon and words, closer together than the system puts them.
+/// Compact horizontal icon-and-title label layout for pill controls.
 struct PillLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 7) {
@@ -141,14 +141,15 @@ extension ButtonStyle where Self == DazeButtonStyle {
     static var dazeQuiet: DazeButtonStyle { .init(kind: .quiet) }
     static var dazeIcon: DazeButtonStyle { .init(kind: .quiet, isIcon: true) }
     static var dazeSmall: DazeButtonStyle { .init(kind: .secondary, size: .small) }
-    /// As wide as the space it is given.
+    /// Full-width secondary button style.
     static var dazeWide: DazeButtonStyle { .init(kind: .secondary, fillsWidth: true) }
     static var dazeSmallIcon: DazeButtonStyle { .init(kind: .quiet, size: .small, isIcon: true) }
-    /// Shows the current choice and an arrow.
+    /// Secondary button style with a trailing chevron for picker menus.
     static var dazeChoice: DazeButtonStyle { .init(kind: .secondary, opensChoices: true) }
 }
 
-/// Buttons on something in an event's color: dark for the main one, see-through for the rest.
+/// Button style for controls on an event-colored surface: high-contrast fill for primary or
+/// selected actions, and a raised tint for secondary ones.
 struct EventButtonStyle: ButtonStyle {
     let palette: EventPalette
     var isMain = false
@@ -207,7 +208,7 @@ struct EventButtonStyle: ButtonStyle {
 }
 
 extension View {
-    /// Gives the keyboard focus ring the control's shape on the Mac.
+    /// Matches the macOS keyboard focus ring to `shape`; no-op on iOS.
     func focusRing(_ shape: some Shape) -> some View {
         #if os(macOS)
             contentShape(.focusEffect, shape)
@@ -216,7 +217,7 @@ extension View {
         #endif
     }
 
-    /// Labels stay on one line on the Mac. The iPhone wraps them, for large text sizes.
+    /// Keeps labels single-line on macOS while allowing wrapping on iOS for large text sizes.
     @ViewBuilder func onMacOneLine() -> some View {
         #if os(macOS)
             lineLimit(1).fixedSize(horizontal: true, vertical: false)

@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// The settings: a list of pages, in a sheet of their own.
+    /// iOS settings navigation stack presented in a sheet.
     struct PhoneSettings: View {
         @Environment(\.dismiss) private var dismiss
         @State private var commands: SettingsCommands
@@ -44,7 +44,7 @@
             } message: {
                 Text($0.message)
             }
-            // Failures of the app itself, while this covers it.
+            // Surface app-level error notices while the settings sheet covers the root view.
             .noticeCard(model, isEnabled: commands.notice == nil)
             .floatingHost()
             .presentationBackground(.dazeWindow)
@@ -67,8 +67,8 @@
     }
 
     nonisolated extension SettingsDestination {
-        /// The pages to go through to reach this one, itself last. Adding a calendar is a
-        /// sheet over whatever is open.
+        /// NavigationStack path required to reach this destination; `.addCalendar` opens as a modal
+        /// sheet instead.
         var phonePath: [SettingsDestination] {
             switch self {
             case .general, .appearance, .alerts, .sync, .calendars(id: nil), .accounts(id: nil):
@@ -81,7 +81,7 @@
     }
 
     extension View {
-        /// A page in Daze's own frame, without the system's bar.
+        /// Applies Daze background styling, hides the system navigation bar, and restores swipe-back.
         fileprivate func phonePage() -> some View {
             frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background { Rectangle().fill(.dazeWindow).ignoresSafeArea() }
@@ -93,7 +93,7 @@
             modifier(SettingsTitle(title: title))
         }
 
-        /// The pages a settings stack can show, and the sheet that adds a calendar.
+        /// Registers settings navigation destinations and handles deep-link routing.
         fileprivate func phoneSettingsPages(
             commands: SettingsCommands, path: Binding<[SettingsDestination]>
         ) -> some View {
@@ -115,7 +115,8 @@
         }
     }
 
-    /// Keeps the swipe from the edge that goes back, which hiding the system's bar turns off.
+    /// Re-enables the interactive edge-swipe back gesture disabled when hiding the system
+    /// navigation bar.
     private struct SwipeBack: UIViewControllerRepresentable {
         func makeUIViewController(context: Context) -> Controller { Controller() }
         func updateUIViewController(_ controller: Controller, context: Context) {}
@@ -149,7 +150,7 @@
                             offersICloud: model.iCloud.state == .connected),
                         onFinish: { _ in })
                 }
-                // The views shared with the Mac ask for a page this way.
+                // Consume deep-link destinations set by shared cross-platform views.
                 .onChange(of: model.settingsDestination, initial: true) { _, destination in
                     guard destination != .general else { return }
                     if destination == .addCalendar {
@@ -207,7 +208,7 @@
         }
     }
 
-    /// A small heading over rows.
+    /// Muted section header for iOS settings lists.
     private struct PhoneHeading: View {
         let title: String
 
@@ -313,7 +314,7 @@
         var body: some View {
             let removal = model.google.rights(to: calendar).removal
             CalendarDetailView(calendar: calendar, commands: commands) { asksToDelete = true }
-                // Each calendar gets its own state, so nothing typed for one can reach another.
+                // Key by calendar ID so per-calendar editing state resets cleanly.
                 .id(calendar.id)
                 .settingsTitle("Calendar")
                 .question(

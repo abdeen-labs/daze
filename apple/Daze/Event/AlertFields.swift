@@ -1,14 +1,14 @@
 import DazeFFI
 import SwiftUI
 
-/// The event's own alerts, or the choice to follow the rules and defaults.
+/// Editor controls for event alerts (calendar default, none, presets, or custom list).
 struct AlertFields: View {
     private enum Choice: Hashable {
         case standard, none, custom
         case only(AlertSpecView)
     }
 
-    /// Set when "Custom" is chosen, though the alert may be one that has a pill.
+    /// Tracks explicit selection of "Custom" even when the single configured alert matches a preset pill.
     @State private var isCustom = false
 
     let form: EventForm
@@ -58,7 +58,7 @@ struct AlertFields: View {
 
     private var choices: [ChoicePills<Choice>.Choice] {
         [
-            .init(value: .standard, title: String(localized: "Default", comment: "Alerts as the calendar's settings say.")),
+            .init(value: .standard, title: String(localized: "Default", comment: "Use the calendar’s default alerts.")),
             .init(value: .none, title: String(localized: "None", comment: "No alerts.")),
         ] + common.map { .init(value: .only($0.spec), title: $0.title) }
             + [.init(value: .custom, title: String(localized: "Custom"))]
@@ -115,12 +115,12 @@ struct AlertRowFields: View {
             Spacer(minLength: 0)
             Button("Remove alert", icon: .close, action: remove)
                 .buttonStyle(DazeButtonStyle(kind: .quiet, size: .small, isIcon: true))
-                .help("Remove this alert")
+                .help("Remove alert")
         }
     }
 }
 
-/// A length of time before the start: common ones in a menu, any other as a number.
+/// Relative lead-time picker with common presets and a custom numeric duration mode.
 private struct MinutesBeforeFields: View {
     private enum Unit: Int, CaseIterable {
         case minutes = 1
@@ -137,7 +137,7 @@ private struct MinutesBeforeFields: View {
             }
         }
 
-        /// The largest unit that needs no fraction.
+        /// Largest whole unit that evenly divides `minutes`.
         init(for minutes: Int) {
             self = Self.allCases.last { minutes > 0 && minutes % $0.rawValue == 0 } ?? .minutes
         }
@@ -146,7 +146,7 @@ private struct MinutesBeforeFields: View {
     private static let common = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080]
     private static let customTag = -1
 
-    /// Set while entering a custom amount.
+    /// Non-nil when editing a custom numeric offset.
     @State private var unit: Unit?
 
     let minutes: Int
@@ -167,7 +167,7 @@ private struct MinutesBeforeFields: View {
                 selection: Binding {
                     unit
                 } set: { new in
-                    // Keep the number and change what it counts.
+                    // Preserve the numeric count while switching units.
                     change(min(minutes / unit.rawValue, new.maximum) * new.rawValue)
                     self.unit = new
                 }, current: Text(unit.label(minutes / unit.rawValue))
@@ -189,7 +189,7 @@ private struct MinutesBeforeFields: View {
                     Text(AlertSpecView.before(minutes: choice, in: context)).tag(choice)
                 }
                 Divider()
-                Text("Another time…").tag(Self.customTag)
+                Text("Custom…").tag(Self.customTag)
             }
         }
     }
@@ -199,7 +199,7 @@ private struct MinutesBeforeFields: View {
     }
 }
 
-/// A time of day some days before.
+/// All-day alert picker specifying days before and time of day.
 private struct DayAndTimeFields: View {
     private static let common = Array(0...7) + [14, 21, AlertSpecView.maxDaysBefore]
 

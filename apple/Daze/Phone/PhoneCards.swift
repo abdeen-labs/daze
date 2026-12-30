@@ -2,12 +2,12 @@
     import DazeFFI
     import SwiftUI
 
-    /// An event on a card over the bottom of the screen.
+    /// iOS bottom sheet displaying `EventCard`.
     struct PhoneEventCard: View {
         @Environment(PhoneCalendar.self) private var phone
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.colorSchemeContrast) private var contrast
-        /// Stays on the card while it slides away.
+        /// Retains the last occurrence during sheet dismissal animation.
         @State private var last: OccurrenceView?
 
         var body: some View {
@@ -24,7 +24,7 @@
         }
     }
 
-    /// Every calendar as a pill that shows or hides it, and the way to the settings.
+    /// iOS bottom sheet with calendar visibility pills, sync alerts, and settings shortcuts.
     struct PhoneCalendarsCard: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
@@ -45,7 +45,7 @@
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint("Opens the sync settings")
+                        .accessibilityHint("Opens sync settings")
                     }
                     CalendarPills { phone.openSettings($0) }
                     ICloudStatusView(connection: model.iCloud).buttonStyle(.dazeSecondary)
@@ -66,7 +66,7 @@
         }
     }
 
-    /// The search over the whole screen, so that the keyboard leaves room for what it finds.
+    /// Full-height search sheet keeping results visible above the software keyboard.
     struct PhoneSearch: View {
         var body: some View {
             EventSearch()

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The rounded gray box around a text field, with an outline in the accent while typing.
+/// Rounded surface modifier for text fields with accent focus and danger validation rings.
 struct FieldSurface: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var isFocused: Bool
@@ -13,7 +13,7 @@ struct FieldSurface: ViewModifier {
         content
             .textFieldStyle(.plain)
             .focused($isFocused)
-            // A plain field has only its placeholder otherwise.
+            // Plain text fields expose only their prompt to VoiceOver without an explicit label.
             .accessibilityLabel(label)
             .padding(.horizontal, 13)
             .padding(.vertical, 8)
@@ -28,14 +28,14 @@ struct FieldSurface: ViewModifier {
                     shape.strokeBorder(.dazeMuted, lineWidth: 1.5)
                 }
             }
-            // The padding around the words is part of the field.
+            // Make the entire padded surface focus the field on tap.
             .contentShape(.rect)
             .onTapGesture { isFocused = true }
     }
 }
 
 extension View {
-    /// Styles a text field. `label` is for VoiceOver.
+    /// Applies standard Daze field styling and sets `label` for VoiceOver.
     func fieldSurface(_ label: LocalizedStringKey, isInvalid: Bool = false) -> some View {
         modifier(FieldSurface(label: label, isInvalid: isInvalid))
     }

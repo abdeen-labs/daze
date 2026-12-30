@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Reads a time of day the way people type one: "9", "930", "9:30 pm", "21.15".
+/// Parses flexible time-of-day input such as "9", "930", "9:30 pm", or "21.15".
 nonisolated enum TimeText {
-    /// Minutes after midnight, or nil when it isn't a time. Without AM or PM, an hour that could be
-    /// either is the one closer to `current` where the clock has 12 hours.
+    /// Returns minutes after midnight, or nil if unparseable. In 12-hour locales without an AM/PM
+    /// suffix, ambiguous hours resolve to whichever of AM or PM is nearest `current`.
     static func minute(from text: String, near current: Int, in context: DateContext) -> Int? {
         let text = text.lowercased(with: context.calendar.locale)
         let digits = text.filter(\.isNumber).compactMap(\.wholeNumberValue)
@@ -43,7 +43,7 @@ nonisolated enum TimeText {
         return digits.isEmpty ? nil : digits.reduce(0) { $0 * 10 + $1 }
     }
 
-    /// One letter is enough: "9p".
+    /// Matches single-letter or prefix abbreviations (e.g., "9p").
     private static func matches(_ letters: String, _ symbol: String, _ short: String) -> Bool {
         let symbol = symbol.lowercased().filter(\.isLetter)
         return !symbol.isEmpty && symbol.hasPrefix(letters) || short.hasPrefix(letters)
@@ -55,7 +55,7 @@ nonisolated enum TimeText {
     }
 }
 
-/// A time that is typed over. Up and Down change it by five minutes.
+/// Inline editable time-of-day field; Up/Down arrow keys adjust by 5 minutes.
 struct TimeField: View {
     @FocusState private var isFocused: Bool
     @State private var text = ""
@@ -67,7 +67,7 @@ struct TimeField: View {
     let change: (Int) -> Void
 
     var body: some View {
-        // As wide as what it says, so the times of a range stay together.
+        // Hidden text sizes the field to its displayed value so time ranges stay compact.
         Text(verbatim: isFocused ? text + "  " : shown)
             .opacity(0)
             .accessibilityHidden(true)
@@ -106,7 +106,7 @@ struct TimeField: View {
     }
 }
 
-/// A `TimeField` that looks like the other controls around it.
+/// Pill-styled `TimeField` matching surrounding form controls.
 struct TimeButton: View {
     let label: LocalizedStringKey
     let minute: Int

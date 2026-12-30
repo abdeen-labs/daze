@@ -270,7 +270,7 @@ struct TimeGridGeometryTests {
             week.frame(of: .init(piece: piece, column: 0, width: 1, columnCount: 2)),
             week.frame(of: .init(piece: piece, column: 1, width: 1, columnCount: 2))
         )
-        // Side by side with a gap, inside their own day and hour.
+        // Positioned side by side with an inter-column gap inside the event's day and hour bounds.
         #expect(left.maxX < right.minX)
         #expect(week.day(atX: left.minX) == day + 1 && week.day(atX: right.maxX) == day + 1)
         #expect(left.minY >= week.y(minute: 600) && left.maxY < week.y(minute: 660))

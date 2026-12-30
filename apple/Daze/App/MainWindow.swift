@@ -1,8 +1,7 @@
 #if os(macOS)
     import SwiftUI
 
-    /// The main window: today's agenda at the side, and the calendar under its toolbar. Everything
-    /// that opens over them is drawn here.
+    /// Main macOS window hosting the agenda sidebar, toolbar, calendar content, and floating overlays.
     struct MainWindow: View {
         static let id = "main"
 

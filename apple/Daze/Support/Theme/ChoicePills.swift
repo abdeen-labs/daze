@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Every choice on show as a pill, on as many lines as it takes.
+/// Wrapping group of single-select pill buttons.
 struct ChoicePills<Value: Hashable>: View {
     struct Choice {
         let value: Value
         let title: String
-        /// A calendar's color, which the pill takes when chosen.
+        /// Optional calendar color hex used for the indicator dot and selected fill.
         var hex: String?
     }
 
@@ -40,7 +40,8 @@ struct ChoicePills<Value: Hashable>: View {
     }
 }
 
-/// A small pill: gray at rest and in the accent, or a calendar's color, when chosen.
+/// Compact pill button style using neutral fill at rest and the accent or calendar color when
+/// selected.
 struct PillStyle: ButtonStyle {
     var isSelected = false
     var hex: String?

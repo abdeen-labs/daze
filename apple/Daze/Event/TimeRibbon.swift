@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// The part of a day the ribbon shows, and the math for dragging on it. In minutes after midnight.
+/// Horizontal time-range scale and drag math (in minutes since midnight) for `TimeRibbon`.
 nonisolated struct RibbonScale: Equatable, Sendable {
     enum Part: Equatable, Sendable { case start, end, whole }
 
@@ -10,8 +10,7 @@ nonisolated struct RibbonScale: Equatable, Sendable {
 
     let minutes: Range<Int>
 
-    /// The usual hours, and more when the event is outside them, with an hour to spare for dragging
-    /// it further.
+    /// Covers `usual` hours, expanding by at least one hour past an event outside that range.
     init(showing event: Range<Int>) {
         var (first, last) = (Self.usual.lowerBound, Self.usual.upperBound)
         if event.lowerBound < first { first = max(0, event.lowerBound / 60 * 60 - 60) }
@@ -28,8 +27,8 @@ nonisolated struct RibbonScale: Equatable, Sendable {
         return minutes.lowerBound + Int((x / width * CGFloat(minutes.count)).rounded())
     }
 
-    /// What a drag that begins at `x` changes, or nil beside the event. `reach` is how near an end
-    /// counts as on it; a short event keeps its middle for moving.
+    /// Hit-tests `x` against the event's start/end handles or body (returns nil outside); short
+    /// events reserve the middle third for dragging.
     func part(at x: CGFloat, of event: Range<Int>, width: CGFloat, reach: CGFloat) -> Part? {
         let (left, right) = (self.x(event.lowerBound, width: width), self.x(event.upperBound, width: width))
         guard x > left - reach, x < right + reach else { return nil }
@@ -39,7 +38,7 @@ nonisolated struct RibbonScale: Equatable, Sendable {
         return .whole
     }
 
-    /// The event after dragging one part of it by some minutes.
+    /// Computes the 15-minute-snapped event range after dragging `part` by `offset` minutes.
     func dragging(_ part: Part, of event: Range<Int>, by offset: Int) -> Range<Int> {
         func snapped(_ minute: Int) -> Int {
             Int((Double(minute) / Double(Self.step)).rounded()) * Self.step
@@ -60,23 +59,22 @@ nonisolated struct RibbonScale: Equatable, Sendable {
         }
     }
 
-    /// The hours named below the ribbon: every third, or fewer when more of the day shows.
+    /// Hour tick marks below the ribbon (every 3 hours, or 4 hours when spanning > 16 hours).
     var ticks: [Int] {
         let step = minutes.count > 16 * 60 ? 240 : 180
         return Array(stride(from: minutes.lowerBound, through: minutes.upperBound - 60, by: step))
     }
 }
 
-/// The event's times, which can be typed, and the day as a track to drag it along, between the
-/// other events of the day.
+/// Combined time inputs and draggable horizontal day track showing surrounding events.
 struct TimeRibbon: View {
     @Environment(AppModel.self) private var model
     @ScaledMetric(relativeTo: .body) private var trackHeight = Theme.Editor.trackHeight
-    /// Set while dragging, so the hours don't change under the pointer.
+    /// Active drag state; locks the ribbon scale until release.
     @State private var drag: Drag?
 
     let form: EventForm
-    /// The day's other events.
+    /// Peer timed events rendered as context marks on the track.
     let others: [OccurrenceView]
 
     private struct Drag {
@@ -131,7 +129,7 @@ struct TimeRibbon: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in dragged(value, event, scale, width) }
                     .onEnded { value in
-                        // A click beside the event brings it there.
+                        // Clicking outside the block centers the event at that time.
                         if drag == nil { move(to: scale.minute(x: value.location.x, width: width), scale) }
                         drag = nil
                     }
@@ -140,7 +138,7 @@ struct TimeRibbon: View {
                 .pointerStyle(.grabIdle)
             #endif
         }
-        // The times above say and do the same.
+        // Redundant for VoiceOver; covered by `TimeRangeFields` above.
         .accessibilityHidden(true)
     }
 
@@ -179,7 +177,7 @@ struct TimeRibbon: View {
                 let x = scale.x(tick, width: proxy.size.width)
                 Text(form.context.hourName(tick / 60))
                     .fixedSize()
-                    // The first one starts with the track, and the others are under their hour.
+                    // Left-align the first tick with the track edge; center subsequent ticks under their hour.
                     .alignmentGuide(.leading) { tick == scale.minutes.lowerBound ? 0 : $0.width / 2 }
                     .frame(width: 0, alignment: .leading)
                     .offset(x: x)
@@ -225,7 +223,7 @@ private struct RibbonBlock: View {
     }
 }
 
-/// "10:30 – 12:00" with how long that is. Both times can be typed over.
+/// Editable start and end time inputs with an optional duration readout.
 struct TimeRangeFields: View {
     let form: EventForm
 

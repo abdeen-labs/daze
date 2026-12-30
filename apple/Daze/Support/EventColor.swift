@@ -16,7 +16,7 @@ nonisolated struct RGB: Equatable, Sendable {
         self.blue = blue
     }
 
-    /// Parses the engine's `#RRGGBB`. Anything else becomes gray.
+    /// Parses `#RRGGBB`, falling back to `.gray` for invalid input.
     init(hex: String) {
         guard hex.count == 7, hex.first == "#", let value = UInt32(hex.dropFirst(), radix: 16)
         else {
@@ -32,7 +32,7 @@ nonisolated struct RGB: Equatable, Sendable {
         Color(.sRGB, red: red, green: green, blue: blue)
     }
 
-    /// Mixes in `amount` (0 to 1) of another color.
+    /// Linearly interpolates toward `other` by `amount` (0...1).
     func mixed(with other: RGB, _ amount: Double) -> RGB {
         RGB(
             red: red + (other.red - red) * amount,
@@ -64,25 +64,25 @@ nonisolated struct RGB: Equatable, Sendable {
     }
 }
 
-/// The colors of one event. `CalendarTone` picks the main one, and the rest are worked out here so
-/// that text stays readable in light mode, dark mode, and Increase Contrast.
+/// Resolved colors for rendering an event. `CalendarTone` normalizes the base fill; derived tones
+/// maintain text contrast across light mode, dark mode, and Increase Contrast.
 nonisolated struct EventPalette: Equatable, Sendable {
-    /// The event's color at full strength, behind a confirmed or selected event and on cards.
+    /// Primary fill for confirmed events, selected events, and event cards.
     let fill: RGB
-    /// Text on `fill`.
+    /// Text color on `fill`.
     let text: RGB
-    /// A panel or button on `fill`.
+    /// Raised surface color for controls placed on `fill`.
     let raised: RGB
-    /// Behind an event that doesn't take up time.
+    /// Background fill for free (transparent) events.
     let pale: RGB
     let onPale: RGB
-    /// Behind an event that is over.
+    /// Background fill for past events.
     let past: RGB
     let onPast: RGB
-    /// Behind an event that is waiting for a reply, inside its outline.
+    /// Interior fill for outlined events awaiting an RSVP.
     let open: RGB
     let onOpen: RGB
-    /// Dots and outlines.
+    /// Accent color for dots, borders, and marks.
     let mark: RGB
 
     init(hex: String, dark: Bool, increasedContrast: Bool) {

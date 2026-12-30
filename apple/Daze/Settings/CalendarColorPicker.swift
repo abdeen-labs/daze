@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A row of good calendar colors, and a color well for any other.
+/// Preset calendar color swatches paired with a custom color picker.
 struct CalendarColorPicker: View {
     let hex: String
     let onChange: (String) -> Void
@@ -62,8 +62,7 @@ private struct ColorSwatch: View {
     }
 }
 
-/// The system color panel reports every step of a drag, so this waits for a pause before
-/// passing a color on.
+/// Debounces color changes from the system color panel, which emits continuously while dragging.
 private struct CustomColorWell: View {
     @Environment(\.self) private var environment
     @State private var picked: Color?
@@ -77,7 +76,7 @@ private struct CustomColorWell: View {
             .frame(width: 28, height: 28)
             .background(.dazeLane, in: .circle)
             .accessibilityHidden(true)
-            // The system's own well opens its color panel. It is there, but not to be seen.
+            // Invisible system ColorPicker overlay that triggers the native color panel on tap.
             .overlay { well.opacity(0.02).clipShape(.circle) }
     }
 

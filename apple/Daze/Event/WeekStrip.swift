@@ -1,7 +1,7 @@
 #if os(iOS)
     import SwiftUI
 
-    /// The week around a day, to move the day within it with one tap.
+    /// Seven-day horizontal date strip for quick day selection in the iOS editor.
     struct WeekStrip: View {
         @Binding var day: Day
         let context: DateContext

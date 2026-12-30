@@ -1,7 +1,7 @@
 #if os(iOS)
     import SwiftUI
 
-    /// A sheet that asks for something: Cancel, the button that does it, and a title below them.
+    /// Standard iOS form sheet with optional Cancel, confirm action, title, and body.
     struct PhoneSheet<Content: View>: View {
         private let title: LocalizedStringKey
         private let confirm: LocalizedStringKey
@@ -11,7 +11,7 @@
         private let action: () -> Void
         private let content: Content
 
-        /// Without `cancel` there is nothing to take back, only the button that closes it.
+        /// Omit `cancel` for informational sheets that only have a single close/confirm button.
         init(
             _ title: LocalizedStringKey, confirm: LocalizedStringKey, isWorking: Bool = false,
             canConfirm: Bool = true, cancel: (() -> Void)? = nil, action: @escaping () -> Void,
@@ -55,7 +55,7 @@
     }
 
     extension View {
-        /// Makes a sheet as tall as what is in it, over the bottom of the screen.
+        /// Sizes a bottom sheet detent to fit its content height.
         func fitsSheet() -> some View { modifier(FittedSheet()) }
     }
 
@@ -63,7 +63,7 @@
         @State private var height: CGFloat = 320
 
         func body(content: Content) -> some View {
-            // Scrolls where the screen is too short for it.
+            // Allows vertical scrolling when content exceeds available screen height.
             ScrollView {
                 content.onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
             }
@@ -73,12 +73,12 @@
         }
     }
 
-    /// The title at the top of a card or page, with a round button to leave it.
+    /// Header bar for iOS cards and settings pages with optional back and close buttons.
     struct PhoneTitle: View {
         let title: LocalizedStringKey
-        /// Goes back a page, on the left.
+        /// Leading back action.
         var back: (() -> Void)? = nil
-        /// Closes everything, on the right.
+        /// Trailing dismiss action.
         var close: (() -> Void)? = nil
 
         var body: some View {

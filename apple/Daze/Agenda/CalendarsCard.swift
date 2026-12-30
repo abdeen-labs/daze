@@ -2,7 +2,7 @@ import DazeFFI
 import SwiftUI
 
 #if os(macOS)
-    /// Every calendar as a pill in its color. A click shows or hides it.
+    /// Popover card listing calendars as toggleable color pills.
     struct CalendarsCard: View {
         @Environment(AppModel.self) private var model
         @Environment(\.openWindow) private var openWindow
@@ -46,11 +46,11 @@ import SwiftUI
     }
 #endif
 
-/// The calendars of every account, as pills that show and hide them.
+/// Grouped calendar visibility toggles.
 struct CalendarPills: View {
     @Environment(AppModel.self) private var model
 
-    /// Goes to a page of the settings.
+    /// Navigates to a settings destination.
     let open: (SettingsDestination) -> Void
 
     var body: some View {
@@ -80,7 +80,7 @@ struct CalendarPills: View {
     #endif
 }
 
-/// The account the calendars belong to, and what is wrong with it.
+/// Group title and any account-level status or sync errors.
 private struct CalendarGroupHeader: View {
     @Environment(AppModel.self) private var model
 
@@ -92,7 +92,7 @@ private struct CalendarGroupHeader: View {
         let account = group.accountID.flatMap(model.google.account(id:))
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             #if os(macOS)
-                // One group needs no name of its own.
+                // Omit the source name when only one group exists.
                 Text(isOnlyGroup ? String(localized: "Calendars") : group.title)
                     .font(Theme.Typeface.section)
                     .lineLimit(1)
@@ -183,8 +183,8 @@ private struct CalendarPill: View {
     private func openSettings() { open(.calendars(id: calendar.id)) }
 }
 
-/// What keeps a calendar from being refreshed. An account that needs its sign-in says so
-/// once, for all of its calendars.
+/// Returns the refresh error for a calendar, suppressing per-calendar errors when the parent
+/// Google account requires sign-in.
 enum CalendarProblem {
     static func message(for calendar: CalendarView, in model: AppModel) -> String? {
         if let error = calendar.link?.lastError { return error }

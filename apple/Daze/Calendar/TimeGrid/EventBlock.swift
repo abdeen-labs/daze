@@ -1,8 +1,8 @@
 import DazeFFI
 import SwiftUI
 
-/// A timed event in the day and week views. Drawing only, like `EventChip`. A short block
-/// shows its title; a taller one adds the time and then the location.
+/// Purely visual timed event block for day/week grids. Scales content by height: title only,
+/// title + time, or title + time + location.
 struct EventBlock: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -15,11 +15,11 @@ struct EventBlock: View {
     let isSelected: Bool
     var isPast = false
     let height: CGFloat
-    /// The event runs on past this edge, so that end stays square.
+    /// Keeps the top or bottom edge square when the event continues past midnight.
     var continuesBefore = false
     var continuesAfter = false
 
-    /// Whether a block this tall has a line for the time below its title.
+    /// True when `height` fits at least two lines (title + time).
     static func hasTimeLine(height: CGFloat) -> Bool { lines(height: height) >= 2 }
 
     private static func lines(height: CGFloat) -> Int {
@@ -47,8 +47,8 @@ struct EventBlock: View {
         .contentShape(.rect)
     }
 
-    /// The time goes first when there isn't the width for all of it, then the title
-    /// fades out at the edge of the block instead of shrinking to an ellipsis.
+    /// Responsive width fallback: drops time/location first, then fades clipped title text instead
+    /// of truncating with an ellipsis.
     private func tall(lines: Int) -> some View {
         let place = lines >= 3 ? location.flatMap { $0.isEmpty ? nil : $0 } : nil
         return ViewThatFits(in: .horizontal) {
@@ -56,7 +56,7 @@ struct EventBlock: View {
                 widestWord
                 titleText
                     .lineLimit(max(1, min(lines - (place == nil ? 1 : 2), 3)))
-                    // The time and the widest word decide whether this fits.
+                    // Let the time label and widest word drive ViewThatFits width measurement.
                     .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
                 Text(time)
                     .monospacedDigit()
@@ -74,7 +74,7 @@ struct EventBlock: View {
                         minWidth: 0, idealWidth: Theme.Event.legibleWidth, maxWidth: .infinity,
                         alignment: .leading)
             }
-            // Too narrow to wrap without breaking words apart: one word a line.
+            // Too narrow to wrap cleanly without mid-word breaks: stack one word per line.
             cut(oneWordPerLine.fixedSize(), lines: lines)
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .fadesOut()
@@ -83,7 +83,7 @@ struct EventBlock: View {
 
     private var oneWordPerLine: some View { titleText(title.replacing(" ", with: "\n")) }
 
-    /// As wide as the title's widest word, and nothing to see.
+    /// Zero-height width probe matching the title's widest word.
     private var widestWord: some View {
         oneWordPerLine
             .fixedSize()
@@ -91,7 +91,7 @@ struct EventBlock: View {
             .frame(height: 0)
     }
 
-    /// As many whole lines as fit, with no ellipsis.
+    /// Clips to `lines` whole lines without ellipsis.
     private func cut(_ text: some View, lines: Int) -> some View {
         text
             .fixedSize(horizontal: false, vertical: true)
@@ -139,7 +139,7 @@ struct EventBlock: View {
 }
 
 extension View {
-    /// Fades text that runs past the end of its space.
+    /// Applies a trailing horizontal fade mask for overflowing text.
     fileprivate func fadesOut() -> some View {
         mask {
             HStack(spacing: 0) {

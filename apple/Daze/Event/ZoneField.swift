@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// A time zone as a button with its city, which opens a list to search.
+/// Time zone picker button that presents a searchable zone popover.
 struct ZoneField: View {
     @State private var showsList = false
 
     let label: LocalizedStringKey
-    /// Nil is a floating time.
+    /// IANA identifier, or nil for floating local time.
     let zone: String?
-    /// Zones' offsets are shown as they are on this date.
+    /// Reference date used to compute DST-accurate GMT offsets.
     let date: Date
     let context: DateContext
     let choose: (String?) -> Void
@@ -48,12 +48,12 @@ struct ZoneField: View {
         guard let timeZone = TimeZone(identifier: zone) else { return Text(zone) }
         let offset = ZoneName.offset(
             timeZone, at: date, locale: context.calendar.locale ?? .current)
-        return Text("\(ZoneName.city(zone)) (\(offset))", comment: "A city, then its time zone’s offset, such as “GMT-5”.")
+        return Text("\(ZoneName.city(zone)) (\(offset))", comment: "City name followed by time zone offset, e.g., “GMT-5”.")
     }
 }
 
-/// Every time zone, with the device's own and “Floating” first. Typing filters the list,
-/// arrow keys navigate, and Return selects.
+/// Searchable time zone list with "Floating" and the device zone first, supporting keyboard
+/// navigation.
 private struct ZoneChooser: View {
     @FocusState private var searchIsFocused: Bool
     @State private var search = ""

@@ -67,7 +67,7 @@
                         "Camera access is turned off. Allow camera access in Settings, or enter the code below."
                     )
                     .fixedSize(horizontal: false, vertical: true)
-                    Button("Open settings") {
+                    Button("Open Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             openURL(url)
                         }

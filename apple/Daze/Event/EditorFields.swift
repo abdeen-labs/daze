@@ -1,13 +1,13 @@
 import DazeFFI
 import SwiftUI
 
-/// Everything in the editor below its title: when, the choices most events need, and chips that
-/// open the rest.
+/// Editor form body below the title: date/time, calendar, recurrence, alerts, and expandable
+/// extra fields.
 struct EditorFields: View {
     @State private var opened: Set<ExtraField> = []
 
     @Bindable var form: EventForm
-    /// The other events on the day it starts.
+    /// Other events on the start day, shown on the time ribbon.
     let others: [OccurrenceView]
 
     var body: some View {
@@ -24,7 +24,7 @@ struct EditorFields: View {
     }
 }
 
-/// A small heading over choices that need one.
+/// Section container with a muted header label.
 struct EditorSection<Content: View>: View {
     let title: LocalizedStringKey
     @ViewBuilder let content: Content
@@ -46,7 +46,7 @@ struct EditorSection<Content: View>: View {
     }
 }
 
-/// A problem, under the field it is about.
+/// Inline validation error shown beneath a field.
 struct ProblemText: View {
     let text: String
 
@@ -113,7 +113,7 @@ private struct WhenFields: View {
     @ViewBuilder private var dates: some View {
         let today = model.clock.today
         let last = form.isAllDay ? form.lastDay : form.end.day
-        // All-day events always offer a last day, because nothing else would make them longer.
+        // Always show the end date picker for all-day events so users can make them multi-day.
         let showsLast = form.isAllDay || !form.isWithinOneDay
         HStack(spacing: Theme.Space.s) {
             DateButton(
@@ -135,7 +135,7 @@ private struct WhenFields: View {
     }
 }
 
-/// Two views at the ends of a line, or one above the other when they don't fit.
+/// Horizontal split row that stacks vertically when width is insufficient.
 struct WrappingEnds<Leading: View, Trailing: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
@@ -192,14 +192,14 @@ private struct CalendarChoice: View {
     }
 }
 
-// MARK: - The rest
+// MARK: - Extra fields
 
 enum ExtraField: CaseIterable {
     case place, guests, meeting, notes, link, zone, kind, availability, visibility
 
     var name: LocalizedStringKey {
         switch self {
-        case .place: "Add place"
+        case .place: "Add location"
         case .guests: "Add guests"
         case .meeting: "Google Meet"
         case .notes: "Add notes"
@@ -225,10 +225,10 @@ enum ExtraField: CaseIterable {
         }
     }
 
-    /// The chips that are always on show. The others wait behind "More".
+    /// Extra-field chips shown by default; remaining fields appear under "More".
     static let common: Set<ExtraField> = [.place, .guests, .meeting, .notes]
 
-    /// Whether the event can have this at all.
+    /// Whether this field is supported for the current event and calendar.
     @MainActor func isOffered(by form: EventForm) -> Bool {
         switch self {
         case .place, .notes, .link: true
@@ -241,7 +241,7 @@ enum ExtraField: CaseIterable {
         }
     }
 
-    /// Whether there is something in it already. These need no chip.
+    /// True when the field already has a non-default value and should render expanded.
     @MainActor func isFilled(in form: EventForm) -> Bool {
         switch self {
         case .place: !form.location.isEmpty
@@ -252,7 +252,7 @@ enum ExtraField: CaseIterable {
             form.hasTwoZones || form.startZone != form.context.calendar.timeZone.identifier
         case .kind: form.kind != .default
         case .visibility: form.visibility != .default
-        // Their chips are switches, which show it themselves.
+        // Rendered as toggle chips rather than expanded rows.
         case .meeting, .availability: false
         }
     }
@@ -260,7 +260,7 @@ enum ExtraField: CaseIterable {
 
 private struct ExtraFields: View {
     @State private var showsAll = false
-    /// What had something in it when the editor opened, which stays when it is emptied.
+    /// Fields that were populated on appear, kept visible even if cleared.
     @State private var kept: Set<ExtraField> = []
 
     @Bindable var form: EventForm
@@ -301,7 +301,7 @@ private struct ExtraFields: View {
                 }
             }
             if form.showsMeeting, form.isMeetingNew {
-                Text("The video link is created when you save.")
+                Text("Link created on save.")
                     .font(Theme.Typeface.note)
                     .foregroundStyle(.dazeMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -347,8 +347,8 @@ private struct ExtraFields: View {
         let isNew = opened.contains(field)
         switch field {
         case .place:
-            TextField("Place", text: $form.location, prompt: Text("Place"))
-                .fieldSurface("Place")
+            TextField("Location", text: $form.location, prompt: Text("Location"))
+                .fieldSurface("Location")
                 .focusedWhenOpened(isNew)
         case .guests: GuestFields(form: form)
         case .notes:
@@ -396,7 +396,7 @@ private struct ExtraFields: View {
     }
 }
 
-/// A field behind its icon. The control in it has the label for VoiceOver.
+/// Leading-icon row for an extra field; accessibility labeling is provided by the child control.
 private struct ExtraRow<Content: View>: View {
     let icon: DazeIcon
     @ViewBuilder let content: Content
@@ -412,7 +412,7 @@ private struct ExtraRow<Content: View>: View {
 }
 
 extension View {
-    /// Puts the cursor in a field that was just asked for.
+    /// Focuses the field on appear when newly revealed by the user.
     fileprivate func focusedWhenOpened(_ isNew: Bool) -> some View {
         modifier(FocusedWhenOpened(isNew: isNew))
     }

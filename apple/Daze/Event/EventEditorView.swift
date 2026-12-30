@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// The event editor, around one form. The Mac draws it over the window and iPhone in a sheet.
+/// Root event editor container: macOS floating overlay or iOS full-screen sheet.
 struct EventEditorForm: View {
     @Environment(AppModel.self) private var model
     @State private var prompter = EditScopePrompter()
@@ -42,7 +42,7 @@ struct EventEditorForm: View {
         .task(id: form.startDay) { await loadDay() }
     }
 
-    /// Everything else on the day the event starts, on the clock it starts on.
+    /// Loads non-declined peer occurrences on the event's start day in the event's time zone.
     private func loadDay() async {
         let day = form.startDay
         let instants = form.clock.instants(in: day..<day + 1)
@@ -94,7 +94,7 @@ struct EventEditorForm: View {
     }
 }
 
-/// The title, as large as a heading.
+/// Multiline-wrapping title input field.
 private struct TitleField: View {
     @FocusState private var isFocused: Bool
 
@@ -111,7 +111,7 @@ private struct TitleField: View {
             .font(font)
             .focused($isFocused)
             .accessibilityLabel("Title")
-            // Return would only add a line, which a title can't have.
+            // Strip newlines since event titles are single-paragraph.
             .onChange(of: form.title) {
                 if form.title.contains("\n") { form.title = form.title.replacing("\n", with: "") }
             }
@@ -119,7 +119,7 @@ private struct TitleField: View {
                 #if os(macOS)
                     isFocused = true
                 #else
-                    // The keyboard would cover half of an existing event.
+                    // Auto-focus only for new events on iOS so the keyboard doesn't obscure existing details.
                     isFocused = form.isNew
                 #endif
             }
@@ -127,7 +127,7 @@ private struct TitleField: View {
 }
 
 #if os(macOS)
-    /// Where on the window the event being edited is, for the card beside it.
+    /// Preference key reporting the edited event's bounds for side-card anchoring.
     struct EditorAnchorKey: PreferenceKey {
         static var defaultValue: Anchor<CGRect>? { nil }
         static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
@@ -135,7 +135,7 @@ private struct TitleField: View {
         }
     }
 
-    /// The open editor over the window: beside its event, or in the middle when it is large.
+    /// macOS window overlay presenting the event editor beside its anchor or centered when expanded.
     struct EditorLayer: View {
         @Environment(AppModel.self) private var model
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -148,7 +148,7 @@ private struct TitleField: View {
             GeometryReader { proxy in
                 ZStack {
                     if let form {
-                        // A click beside the editor means Cancel.
+                        // Clicking outside the editor cancels editing.
                         Rectangle()
                             .fill(.black.opacity(isLarge ? 0.3 : 0.0001))
                             .onTapGesture { model.cancelEditing() }
@@ -175,7 +175,7 @@ private struct TitleField: View {
                 model.cancelEditing()
                 return .handled
             }
-            // Picking another date turns the calendar to it.
+            // Navigate the calendar when the user moves the event to an off-screen date.
             .onChange(of: form?.startDay) { _, day in
                 if let day, !model.visibleDays.contains(day) { model.go(to: day) }
             }
@@ -196,7 +196,7 @@ private struct TitleField: View {
                     TitleField(form: form, font: Theme.Typeface.editorTitle)
                     Button("Enlarge", icon: .grow) { model.editorIsLarge = true }
                         .buttonStyle(.dazeIcon)
-                        .help("Open in front of the calendar")
+                        .help("Expand editor")
                         .padding(.trailing, -8)
                 }
                 .padding(.horizontal, Theme.Editor.padding)
@@ -212,7 +212,7 @@ private struct TitleField: View {
         }
     }
 
-    /// The form on the left, and the day it is on beside it.
+    /// Expanded macOS editor layout with the form beside a live day schedule.
     private struct LargeEditor: View {
         @Environment(AppModel.self) private var model
         @State private var contentHeight: CGFloat = 0
@@ -284,13 +284,13 @@ private struct TitleField: View {
                 Button(form.isNew ? "Add event" : "Save", action: save)
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.dazePrimary)
-                    .help("Save the event (⌘Return)")
+                    .help("Save event (⌘Return)")
             }
             .disabled(form.isSaving)
         }
     }
 
-    /// The day the event starts on, with the event in its place. A click moves it there.
+    /// Single-day schedule preview beside the expanded editor; clicking moves the event's start time.
     private struct DaySchedule: View {
         @Environment(AppModel.self) private var model
         @State private var position = ScrollPosition()
@@ -316,7 +316,7 @@ private struct TitleField: View {
                     Spacer(minLength: 0)
                     Button("Shrink", icon: .shrink, action: shrink)
                         .buttonStyle(.dazeIcon)
-                        .help("Open beside the event")
+                        .help("Collapse editor")
                 }
                 .padding(.leading, Theme.Editor.padding)
                 .padding(.trailing, Theme.Space.l)
@@ -389,7 +389,7 @@ private struct TitleField: View {
         }
     }
 #else
-    /// The editor in a sheet. It keeps showing its form while the sheet closes.
+    /// iOS full-screen editor sheet; retains the last form during dismissal animation.
     struct EventEditorSheet: View {
         @Environment(AppModel.self) private var model
         @State private var kept: EventForm?
@@ -398,7 +398,7 @@ private struct TitleField: View {
             if let form = model.editorForm ?? kept {
                 EventEditorForm(form: form)
                     .onAppear { kept = form }
-                    // A swipe would throw away what was typed without asking.
+                    // Block swipe-to-dismiss while dirty or saving to prevent accidental data loss.
                     .interactiveDismissDisabled(form.isChanged || form.isSaving)
             }
         }

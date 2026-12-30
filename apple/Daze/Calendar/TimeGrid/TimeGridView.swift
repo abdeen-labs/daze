@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// The week and day views: day names, the all-day section, and 24 hours that scroll.
+    /// macOS day and week view: day headers, all-day section, and scrollable 24-hour grid.
     struct TimeGridView: View {
         @Environment(AppModel.self) private var model
         @Environment(\.layoutDirection) private var layoutDirection
@@ -11,11 +11,11 @@
             .hourHeight
         @State private var session: GridDragSession
         @State private var position = ScrollPosition()
-        /// Written while scrolling, so it must not be something views observe.
+        /// Non-observable box updated during scroll to avoid triggering view invalidation.
         @State private var visible = VisibleRange()
-        /// Larger than the base only where a tall window has room for more than 24 hours.
+        /// Effective hour height; expands beyond `baseHourHeight` to fill tall windows.
         @State private var hourHeight = Theme.Grid.hourHeight
-        /// The room a scroll bar that is always visible takes from the grid.
+        /// Width reserved for a persistent classic scroll bar, if shown.
         @State private var scrollBarWidth: CGFloat = 0
 
         /// Previews and tests pass their own session to show a drag without a pointer.
@@ -30,7 +30,7 @@
                 model.occurrences.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let bars = model.occurrences.map { LayoutItem($0, in: context) }.filter(\.isBar)
             let today = model.clock.today
-            // Today is wide only among other days.
+            // Widen today's column only in multi-day week view.
             let wideDay = model.viewMode == .week ? today : nil
             let columns = TimeGridGeometry(
                 days: days, width: 0, hourHeight: hourHeight, wideDay: wideDay
@@ -73,7 +73,7 @@
                     hourHeight = $0
                     session.geometry.hourHeight = $0
                 }
-                // The days keep their round tops while what is on them scrolls.
+                // Mask top corners of day columns during vertical scrolling.
                 .mask {
                     LaneTops(columns: columns, leading: labelWidth, trailing: scrollBarWidth)
                         .flipsForRightToLeftLayoutDirection(true)
@@ -90,8 +90,8 @@
             }
             .onChange(of: wideDay, initial: true) { session.geometry.wideDay = wideDay }
             .onChange(of: model.openDetail) { _, detail in
-                // Something outside the grid, such as the menu bar, can open an event that is
-                // scrolled away. A block that was clicked stays where it is.
+                // Scroll to events opened externally (e.g., menu bar or search); leave clicked
+                // visible blocks in place.
                 if detail != nil { revealSelection(onlyIfHidden: true) }
             }
             .onChange(of: model.editorRequest?.id) { revealEdited() }
@@ -116,8 +116,8 @@
                 y: CGFloat(TimeGridGeometry.openingMinute(now: now)) / 60 * hourHeight)
         }
 
-        /// Scrolls just enough to show the selected event. `onlyIfHidden` leaves one that is
-        /// partly in view alone.
+        /// Scrolls to reveal the selected timed event; skips scrolling if `onlyIfHidden` and
+        /// already partially visible.
         private func revealSelection(onlyIfHidden: Bool = false) {
             let context = model.clock.context
             guard let occurrence = model.selectedOccurrence,
@@ -128,7 +128,7 @@
             reveal(piece, onlyIfHidden: onlyIfHidden)
         }
 
-        /// The editor's card is beside its event, so that has to be on screen.
+        /// Scrolls the edited event into view so the side-anchored editor card has an on-screen anchor.
         private func revealEdited() {
             let piece = model.editorForm?.gridSpan(in: model.clock.context)?
                 .pieces(of: "edited", in: model.visibleDays).first
@@ -150,9 +150,9 @@
         var range: Range<CGFloat> = 0..<0
     }
 
-    // MARK: Around the grid
+    // MARK: Headers
 
-    /// The names of the days. A click selects a day and a double-click opens it.
+    /// Day header row; single-click selects a day, double-click switches to day view.
     private struct DayHeaders: View {
         @Environment(AppModel.self) private var model
         @ScaledMetric(relativeTo: .title3) private var height = Theme.Grid.headerHeight
@@ -245,7 +245,7 @@
         }
     }
 
-    // MARK: The grid
+    // MARK: Grid
 
     private struct TimeGridDays: View {
         @Environment(AppModel.self) private var model
@@ -301,14 +301,13 @@
             }
         }
 
-        /// Reads day by day, and each day from the top. Higher goes first.
+        /// VoiceOver sort priority: left-to-right by day, then top-to-bottom by start minute.
         private func priority(_ piece: WallSpan.Piece) -> Double {
             Double(piece.day.distance(to: days.upperBound) * 10_000 - piece.start)
         }
     }
 
-    /// The empty space of one day: a drag draws a new event and a double-click makes one of
-    /// the default length.
+    /// Background column for a day supporting drag-to-create and double-click event creation.
     private struct TimeGridColumn: View {
         @Environment(AppModel.self) private var model
         @Environment(GridDragSession.self) private var session
@@ -329,7 +328,7 @@
                     Button("New event") { model.createEvent(on: day) }
                     Button("New all-day event") { model.createEvent(on: day, allDay: true) }
                 }
-                // The day's header stands for it.
+                // Day accessibility is handled by `DayHeader`.
                 .accessibilityHidden(true)
         }
     }
@@ -372,7 +371,7 @@
                     isSelected: isSelected, isDetailOpen: isDetailOpen)
         }
 
-        /// The strip that resizes. Short blocks keep half their height for moving.
+        /// Top/bottom resize handle; capped at a quarter of block height so short blocks remain draggable.
         private func edge(_ position: FrameResizePosition) -> some View {
             Color.clear
                 .contentShape(.rect)

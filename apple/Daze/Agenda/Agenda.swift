@@ -1,12 +1,11 @@
 import DazeFFI
 import Foundation
 
-/// Events listed by day. An event is under every day it touches, with the part of its time
-/// that matters there.
+/// Events grouped by day. Multi-day events appear under each day they span, with the relevant time
+/// portion for that day.
 nonisolated struct Agenda: Equatable, Sendable {
     enum Time: Equatable, Sendable {
-        /// The whole of this day, whether the event is an all-day one or a timed one that
-        /// began earlier and ends later.
+        /// Spans the entire day (all-day event or middle day of a multi-day timed event).
         case allDay
         /// Starts and ends on this day.
         case range(start: Int64, end: Int64)
@@ -31,7 +30,7 @@ nonisolated struct Agenda: Equatable, Sendable {
 
     let sections: [Section]
 
-    /// Days without events are left out, except those in `always`.
+    /// Empty days are omitted unless included in `always`.
     init(
         of occurrences: [OccurrenceView], on days: Range<Day>, always: Set<Day> = [],
         in context: DateContext
@@ -64,7 +63,7 @@ nonisolated struct Agenda: Equatable, Sendable {
         }
     }
 
-    /// What lasts all day, then what carries over from the day before, then the rest by start.
+    /// Sort order: all-day events, multi-day continuations from earlier days, then timed events by start.
     private static func precedes(_ a: Row, _ b: Row) -> Bool {
         let (first, second) = (rank(a.time), rank(b.time))
         if first != second { return first < second }
@@ -90,25 +89,25 @@ nonisolated extension Agenda.Time {
         case .range(let start, let end):
             context.timeRange(startMs: start, endMs: end)
         case .from(let start):
-            String(localized: "From \(context.time(ms: start))", comment: "An event that ends on a later day. The variable is a time.")
+            String(localized: "From \(context.time(ms: start))", comment: "Event ending on a later day; placeholder is the start time.")
         case .until(let end):
-            String(localized: "Until \(context.time(ms: end))", comment: "An event that began on an earlier day. The variable is a time.")
+            String(localized: "Until \(context.time(ms: end))", comment: "Event starting on an earlier day; placeholder is the end time.")
         }
     }
 }
 
 nonisolated extension Agenda.Time {
-    /// For the narrow column in front of the titles, where only the start fits.
+    /// Compact time label for the narrow leading column.
     func shortWording(in context: DateContext) -> String {
         switch self {
         case .allDay: String(localized: "All day")
         case .range(let start, _), .from(let start): context.compactTime(ms: start)
         case .until(let end):
-            String(localized: "to \(context.compactTime(ms: end))", comment: "When an event that began on an earlier day ends. Shown in a narrow column.")
+            String(localized: "to \(context.compactTime(ms: end))", comment: "End time of an event starting on an earlier day, shown in a narrow column.")
         }
     }
 
-    /// Nil for what doesn't start on this day.
+    /// Start timestamp if the event starts on this day; nil otherwise.
     var startMs: Int64? {
         switch self {
         case .range(let start, _), .from(let start): start
@@ -118,13 +117,13 @@ nonisolated extension Agenda.Time {
 }
 
 nonisolated extension Agenda.Section {
-    /// How many rows come before the current time.
+    /// Count of rows preceding `nowMs`.
     func rowsBefore(nowMs: Int64) -> Int {
         rows.prefix { $0.time.startMs.map { $0 <= nowMs } ?? true }.count
     }
 }
 
-/// The line under today's date: what is next, or what is going on.
+/// Summary status line shown below today's date.
 nonisolated enum AgendaStatus: Equatable, Sendable {
     case startsIn(minutes: Int, title: String)
     case startsAt(Int64, title: String)
@@ -137,7 +136,7 @@ nonisolated enum AgendaStatus: Equatable, Sendable {
             $0.occurrence.allDay == nil && $0.occurrence.treatment != .declined
         }.map(\.occurrence)
         if let next = timed.first(where: { $0.startMs > nowMs }) {
-            // Rounded up, so it never says 0 minutes.
+            // Round up to avoid showing "0 minutes".
             let minutes = Int((next.startMs - nowMs + 59_999) / 60_000)
             self = minutes <= 60
                 ? .startsIn(minutes: minutes, title: next.displayTitle)
@@ -153,12 +152,12 @@ nonisolated enum AgendaStatus: Equatable, Sendable {
         switch self {
         case .startsIn(let minutes, let title):
             minutes == 1
-                ? String(localized: "\(title) in 1 minute", comment: "The next event and when it starts.")
-                : String(localized: "\(title) in \(minutes) minutes", comment: "The next event and when it starts.")
+                ? String(localized: "\(title) in 1 minute", comment: "Next upcoming event and its start time.")
+                : String(localized: "\(title) in \(minutes) minutes", comment: "Next upcoming event and its start time.")
         case .startsAt(let time, let title):
-            String(localized: "\(title) at \(context.time(ms: time))", comment: "The next event and when it starts.")
+            String(localized: "\(title) at \(context.time(ms: time))", comment: "Next upcoming event and its start time.")
         case .until(let time, let title):
-            String(localized: "\(title) until \(context.time(ms: time))", comment: "The current event and when it ends.")
+            String(localized: "\(title) until \(context.time(ms: time))", comment: "Current event and its end time.")
         case .nothingElse: String(localized: "Nothing else today")
         case .nothing: String(localized: "Nothing today")
         }
@@ -166,7 +165,7 @@ nonisolated enum AgendaStatus: Equatable, Sendable {
 }
 
 nonisolated extension DateContext {
-    /// Two times on one day: "9:00 – 9:30 AM". An event of no length has one time.
+    /// Formats a same-day time interval (e.g., "9:00 – 9:30 AM"), or a single time for zero-duration events.
     func timeRange(startMs: Int64, endMs: Int64) -> String {
         guard endMs > startMs else { return time(ms: startMs) }
         let style = Date.IntervalFormatStyle(

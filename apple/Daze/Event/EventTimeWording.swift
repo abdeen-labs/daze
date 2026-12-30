@@ -1,15 +1,15 @@
 import DazeFFI
 import Foundation
 
-/// When an occurrence happens, in full, for the detail popover.
+/// Formatted date, time, and secondary time-zone strings for event detail headers.
 nonisolated struct EventTimeWording: Equatable, Sendable {
-    /// "Wednesday, January 13", or both ends of an event over several days.
+    /// Full date string (e.g., "Wednesday, January 13") or multi-day range.
     let date: String
-    /// The date said the short way, when it is today or a day next to it: "Today".
+    /// Relative day name ("Today", "Tomorrow", "Yesterday") for single-day adjacent events.
     let nearDate: String?
-    /// "10:00 – 11:30 AM" or "All day". Nil when `date` says it all.
+    /// Time range or "All day"; nil when `date` already includes start and end times.
     let time: String?
-    /// The same time on the event's own clock, when that differs from the device's.
+    /// Secondary time string in the event's original time zone when its offset differs from the device's.
     let elsewhere: String?
 
     init(_ occurrence: OccurrenceView, time eventTime: EventTimeView?, today: Day, in context: DateContext) {
@@ -37,7 +37,7 @@ nonisolated struct EventTimeWording: Equatable, Sendable {
             date = isOneDay ? first : Self.range(first, last)
             time = isOneDay
                 ? String(localized: "All day")
-                : String(localized: "All day, \(count) days", comment: "An event over several whole days.")
+                : String(localized: "All day, \(count) days", comment: "Multi-day all-day event duration.")
             elsewhere = nil
             return
         }
@@ -58,15 +58,15 @@ nonisolated struct EventTimeWording: Equatable, Sendable {
         elsewhere = Self.elsewhere(eventTime, from: start, to: end, in: context)
     }
 
-    /// "Today, 16:00 – 17:00", all in one.
+    /// Single-line combined date and time (e.g., "Today, 16:00 – 17:00").
     var oneLine: String {
         guard let time else { return date }
-        return String(localized: "\(nearDate ?? date), \(time)", comment: "An event's date, then its time.")
+        return String(localized: "\(nearDate ?? date), \(time)", comment: "Event date followed by time.")
     }
 
     private static func times(from start: Date, to end: Date, in context: DateContext) -> String {
         if start == end { return start.formatted(context.style.hour().minute()) }
-        // The interval style adds dates when the end is midnight, the next day.
+        // DateIntervalFormatStyle adds dates when the interval crosses midnight; format separately.
         guard context.day(at: start) == context.day(at: end) else {
             let style = context.style.hour().minute()
             return range(start.formatted(style), end.formatted(style))
@@ -79,7 +79,7 @@ nonisolated struct EventTimeWording: Equatable, Sendable {
     }
 
     private static func range(_ start: String, _ end: String) -> String {
-        String(localized: "\(start) – \(end)", comment: "A range of dates or times.")
+        String(localized: "\(start) – \(end)", comment: "Date or time range.")
     }
 
     private static func elsewhere(
@@ -89,7 +89,7 @@ nonisolated struct EventTimeWording: Equatable, Sendable {
         let device = context.calendar.timeZone
         let first = startZone.flatMap(TimeZone.init(identifier:)) ?? device
         let last = endZone.flatMap(TimeZone.init(identifier:)) ?? device
-        // Zones that show the same time right then aren't worth a line.
+        // Omit the secondary time line when offsets match the device time zone.
         guard
             first.secondsFromGMT(for: start) != device.secondsFromGMT(for: start)
                 || last.secondsFromGMT(for: end) != device.secondsFromGMT(for: end)
@@ -107,7 +107,7 @@ nonisolated struct EventTimeWording: Equatable, Sendable {
         if first.secondsFromGMT(for: end) != last.secondsFromGMT(for: end) {
             return String(
                 localized: "\(full(start, there)) in \(ZoneName.city(first)) – \(full(end, thereAtEnd)) in \(ZoneName.city(last))",
-                comment: "The start time and its city, then the end time and its city.")
+                comment: "Start time and city followed by end time and city.")
         }
         let isOneDay = there.day(at: start) == there.day(at: max(start, end - 1))
         let times =
@@ -117,11 +117,11 @@ nonisolated struct EventTimeWording: Equatable, Sendable {
                 full(start, there), isOneDay ? end.formatted(there.style.hour().minute()) : full(end, there))
         return String(
             localized: "\(times) in \(ZoneName.city(first))",
-            comment: "The event’s time in its own time zone, then a city in that zone.")
+            comment: "Event time in its original time zone followed by city name.")
     }
 }
 
-/// Names for time zones.
+/// Formatting helpers for time zone city names and GMT offsets.
 nonisolated enum ZoneName {
     /// "New York" for `America/New_York`.
     static func city(_ zone: TimeZone) -> String { city(zone.identifier) }
@@ -138,7 +138,7 @@ nonisolated enum ZoneName {
     }
 }
 
-/// A time zone in the picker's list.
+/// Searchable time zone entry for the zone picker.
 nonisolated struct ZoneChoice: Identifiable, Equatable, Sendable {
     let id: String
     let city: String
@@ -154,15 +154,14 @@ nonisolated struct ZoneChoice: Identifiable, Equatable, Sendable {
         offset = ZoneName.offset(zone, at: date, locale: locale)
     }
 
-    /// Every zone, sorted by city.
+    /// All known time zones sorted alphabetically by city.
     static func all(at date: Date, locale: Locale) -> [ZoneChoice] {
         TimeZone.knownTimeZoneIdentifiers
             .compactMap { ZoneChoice($0, at: date, locale: locale) }
             .sorted { $0.city.localizedStandardCompare($1.city) == .orderedAscending }
     }
 
-    /// What a search leaves of the full list. Without one the device's zone leads; a search
-    /// puts cities that start with the text first.
+    /// Filters `zones` by `search`, prioritizing prefix city matches; when empty, puts `device` first.
     static func matching(_ search: String, in zones: [ZoneChoice], device: String) -> [ZoneChoice] {
         guard !search.isEmpty else {
             return zones.filter { $0.id == device } + zones.filter { $0.id != device }
@@ -175,7 +174,7 @@ nonisolated struct ZoneChoice: Identifiable, Equatable, Sendable {
         return found.filter(leads) + found.filter { !leads($0) }
     }
 
-    /// Whether every word of a search is in the zone's city, name, region or offset.
+    /// True if every whitespace-separated token matches the city, localized name, identifier, or offset.
     func matches(_ search: String) -> Bool {
         let text = [city, name, id, offset].joined(separator: " ")
         return search.split(separator: " ").allSatisfy { text.localizedStandardContains($0) }

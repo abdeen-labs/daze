@@ -1,7 +1,7 @@
 import SwiftUI
 
 #if os(macOS)
-    /// A page of the settings window under its title.
+    /// Settings page container with a draggable header title.
     struct SettingsPage<Content: View>: View {
         let title: LocalizedStringKey
         @ViewBuilder let content: Content
@@ -25,13 +25,13 @@ import SwiftUI
         }
     }
 
-    /// Rows of which one is open beside them. Up and Down move between them.
+    /// Master-detail sidebar list with Up/Down arrow navigation.
     struct SideList<Value: Hashable, Rows: View>: View {
         static var width: CGFloat { 224 }
 
         let label: LocalizedStringKey
         @Binding var selection: Value?
-        /// Every row's value, from top to bottom.
+        /// Ordered row values used for keyboard navigation.
         let values: [Value]
         @ViewBuilder let rows: Rows
 
@@ -63,7 +63,7 @@ import SwiftUI
         }
     }
 
-    /// The heading above some rows of a `SideList`.
+    /// Section heading inside a `SideList`.
     struct SideHeading: View {
         let title: String
 
@@ -81,10 +81,10 @@ import SwiftUI
     }
 #endif
 
-/// A row that opens something, as a pill that is filled while it is open.
+/// Pill-shaped sidebar row button style with a filled selection state.
 struct SideRowStyle: ButtonStyle {
     var isSelected = false
-    /// On the tinted side of a window.
+    /// Uses the tinted-sidebar highlight fill when true.
     var isOnTint = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -127,7 +127,7 @@ private struct SideLabelStyle: LabelStyle {
     }
 }
 
-/// A form line that opens another page.
+/// Navigation row with a trailing chevron.
 struct LinkLine<Content: View>: View {
     @ViewBuilder let content: Content
 
@@ -142,7 +142,7 @@ struct LinkLine<Content: View>: View {
     }
 }
 
-/// Something in settings that needs attention.
+/// Inline warning banner for settings screens.
 struct SettingsWarning: View {
     let message: Text
 
@@ -155,7 +155,7 @@ struct SettingsWarning: View {
     }
 }
 
-/// What a page says when it has nothing to show.
+/// Centered empty-state view with an icon, title, optional message, and actions.
 struct EmptyPage<Actions: View>: View {
     let title: LocalizedStringKey
     let icon: DazeIcon
@@ -198,7 +198,7 @@ struct EmptyPage<Actions: View>: View {
     }
 }
 
-/// Asks for a new name.
+/// Modal card for renaming an item.
 private struct RenameCard: View {
     @FocusState private var isTyping: Bool
 
@@ -242,14 +242,14 @@ private struct RenameCard: View {
 }
 
 extension View {
-    /// Shows a card that changes a name. `cancel` puts the old one back.
+    /// Presents a modal rename card. `cancel` runs on Cancel or outside dismissal to revert edits.
     func renameCard(
         _ title: LocalizedStringKey, isPresented: Binding<Bool>, name: Binding<String>,
         note: Text? = nil, cancel: @escaping () -> Void = {}, rename: @escaping () -> Void
     ) -> some View {
         centerCard(
             isPresented: Binding(get: { isPresented.wrappedValue }) { isShown in
-                // A click outside is a cancel too.
+                // Treat outside dismissal as cancel.
                 if !isShown { cancel() }
                 isPresented.wrappedValue = isShown
             }
@@ -264,7 +264,7 @@ extension View {
         }
     }
 
-    /// What every sheet needs at its root: a place for its menus, and Daze's background.
+    /// Configures a sheet root with a `floatingHost()` for menus/dialogs and the themed card background.
     func dazeSheet() -> some View {
         floatingHost()
             .background { Rectangle().fill(.dazeCard).ignoresSafeArea() }

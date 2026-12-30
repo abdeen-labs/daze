@@ -1,27 +1,27 @@
 import DazeFFI
 import Foundation
 
-/// Where the iPhone app is, and the steps that move it. It tells `AppModel` which days to
-/// load, and remembers the view and the day for the next launch.
+/// iOS navigation state and presentation coordinator. Drives `AppModel`'s loaded day range and
+/// persists view mode and selected day across launches.
 @Observable
 final class PhoneCalendar {
-    /// What is in front of the calendar, besides an event and the editor.
+    /// Active non-event modal sheet.
     enum Sheet {
         case search, calendars, addCalendar, settings
     }
 
     let model: AppModel
     private(set) var position: PhonePosition
-    /// Days the agenda lists.
+    /// Loaded day range for agenda view.
     private(set) var agendaDays: Range<Day>
-    /// Goes up whenever a view should bring its day, or now, into view.
+    /// Incremented when views should scroll back to the anchor day or current time.
     private(set) var revealRequests = 0
     var sheet: Sheet?
-    /// The event on the card. Commands that ask something close it, as they do every popover.
+    /// Currently presented event detail sheet; dismissed automatically by prompt-producing commands.
     var openEvent: OccurrenceView? { model.openCard }
 
     @ObservationIgnored private let defaults: UserDefaults
-    /// Waits for the event of a tapped notification.
+    /// Polling task waiting for a push-notified event to finish syncing.
     @ObservationIgnored private var search: Task<Void, Never>?
 
     init(model: AppModel, defaults: UserDefaults = .standard) {
@@ -33,7 +33,7 @@ final class PhoneCalendar {
         agendaDays = Self.agendaDays(from: day ?? model.clock.today)
     }
 
-    /// Loads what the view needs. Until this is called the model loads the Mac's period.
+    /// Initializes `AppModel`'s paged day range for iOS.
     func start() {
         load()
     }
@@ -47,7 +47,7 @@ final class PhoneCalendar {
         moved()
     }
 
-    /// Goes to a day in the current view.
+    /// Navigates to `day` within the current view mode.
     func go(to day: Day) {
         position.day = day
         if position.mode == .agenda { agendaDays = Self.agendaDays(from: day) }
@@ -59,20 +59,20 @@ final class PhoneCalendar {
         go(to: model.clock.today)
     }
 
-    /// Selects a day in the month without moving anything.
+    /// Updates the selected day in month view without triggering a scroll reveal.
     func select(_ day: Day) {
         guard day != position.day else { return }
         position.day = day
         moved()
     }
 
-    /// Opens one day on its own.
+    /// Switches to single-day view for `day`.
     func openDay(_ day: Day) {
         position.mode = .day
         go(to: day)
     }
 
-    /// A swipe came to rest on the page that starts on `first`.
+    /// Commits a horizontal swipe settled on the page beginning at `first`.
     func turned(to first: Day) {
         let turned = position.turned(to: first, today: model.clock.today, in: model.clock.context)
         guard turned != position else { return }
@@ -87,13 +87,13 @@ final class PhoneCalendar {
         moved()
     }
 
-    /// Midnight passed, or the zone changed. Someone who was looking at today still is.
+    /// Advances the anchor day across midnight or time-zone changes if the user was viewing today.
     func todayChanged(from old: Day, to new: Day) {
         guard position.day == old else { return }
         go(to: new)
     }
 
-    /// The time zone, locale, or first weekday changed.
+    /// Reloads visible ranges after calendar or time-zone setting changes.
     func datesChanged() {
         load()
     }
@@ -112,7 +112,7 @@ final class PhoneCalendar {
         // Navigating elsewhere cancels any pending notification lookup.
         search?.cancel()
         defaults.set(position.mode.rawValue, forKey: Self.modeKey)
-        // With no day stored, the next launch opens on whatever is today then.
+        // Clear stored day when on today so the next launch opens on the current day.
         if position.day == model.clock.today {
             defaults.removeObject(forKey: Self.dayKey)
         } else {
@@ -145,13 +145,13 @@ final class PhoneCalendar {
         model.openCard = occurrence
     }
 
-    /// Goes to an event that isn't on screen, such as one that was searched for, and opens it.
+    /// Navigates to an occurrence's start day and opens its detail sheet.
     func show(_ occurrence: OccurrenceView) {
         go(to: occurrence.days(in: model.clock.context).lowerBound)
         open(occurrence)
     }
 
-    /// Opens a page of the settings.
+    /// Presents settings at `destination` (or the standalone add-calendar sheet).
     func openSettings(_ destination: SettingsDestination = .general) {
         model.openCard = nil
         if destination == .addCalendar {
@@ -162,9 +162,8 @@ final class PhoneCalendar {
         }
     }
 
-    /// Goes to the day of an alert whose notification was tapped, and opens its event. The
-    /// server's alert can be here before the event, which then comes with a sync. If it doesn't
-    /// come, or its calendar is hidden, the day is all there is to show.
+    /// Navigates to a tapped notification's day and polls up to `patience` for its synced
+    /// occurrence to appear before opening it.
     func show(_ alert: PushedAlertView, for patience: Duration = .seconds(10)) {
         let day =
             switch alert.time {
@@ -199,16 +198,14 @@ final class PhoneCalendar {
             on: position.dayForNewEvent(today: model.clock.today, in: model.clock.context))
     }
 
-    /// Events were loaded again. Details that are open follow their event, and close when it
-    /// is gone.
+    /// Reconciles the open detail sheet after an occurrence reload, closing it if deleted.
     func eventsReloaded() {
         guard let openEvent else { return }
         model.openCard = Self.current(openEvent, in: model.occurrences)
     }
 
-    /// The same event after a change. An edit can give an occurrence another ID, so an event
-    /// that doesn't repeat is also found by its event's. Another occurrence of a series is
-    /// never the same event.
+    /// Matches a previously open occurrence after reload by ID, or by `eventId` for non-recurring
+    /// events (which may change occurrence ID on edit).
     static func current(
         _ shown: OccurrenceView, in occurrences: [OccurrenceView]
     ) -> OccurrenceView? {

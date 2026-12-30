@@ -2,8 +2,8 @@
     import DazeFFI
     import SwiftUI
 
-    /// All-day and multi-day events above the time grid. It grows to a few lanes and then
-    /// collects the rest behind "+N more".
+    /// All-day and multi-day event strip above the time grid, capping at `mostLines` lanes with
+    /// "+N more" overflow.
     struct AllDaySection: View {
         @Environment(AppModel.self) private var model
         @ScaledMetric(relativeTo: .subheadline) private var line = Theme.Grid.bar
@@ -48,7 +48,7 @@
                 AllDayDragPreview(row: row)
                 edited
             }
-            // A strip stays when there are none, for making one.
+            // Preserve a minimal hit target when empty so users can create all-day events.
             .frame(height: metrics.header + CGFloat(lines) * (metrics.line + metrics.spacing) + Theme.Space.xs)
             .clipped()
             .coordinateSpace(.allDaySection)

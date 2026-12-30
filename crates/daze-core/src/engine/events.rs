@@ -263,9 +263,9 @@ impl Core {
         self.each_matching(calendars, window, None, visit)
     }
 
-    /// Like [`Core::each_occurrence`], without reading stored events that `filter` turns down.
-    /// It only saves work: a live source's events aren't filtered, and a series comes with all
-    /// of its occurrences when it or one of its overrides passes.
+    /// Like [`Core::each_occurrence`], skipping stored events rejected by `filter`.
+    /// This is a prefilter optimization only: live sources are not filtered, and a recurring
+    /// series yields all of its occurrences whenever the series or any override matches.
     pub(super) fn each_matching(
         &self,
         calendars: &[Calendar],

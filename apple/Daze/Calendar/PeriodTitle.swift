@@ -1,10 +1,10 @@
 #if os(macOS)
     import SwiftUI
 
-    /// The period at the top of the calendar, with the year lighter than the rest.
+    /// Period header title that renders the year in muted gray.
     struct PeriodTitle: View {
         let title: String
-        /// For when there isn't the width for all of it.
+        /// Abbreviated fallback title used when horizontal space is constrained.
         let shortTitle: String
         let days: Range<Day>
         let context: DateContext
@@ -22,8 +22,8 @@
             Text(Self.styled(title, days: days, in: context))
         }
 
-        /// Finds the years as the locale writes them, rather than building the title from
-        /// parts, so its order and punctuation stay the locale's own.
+        /// Mutes locale-formatted year substrings in place to preserve locale word order and
+        /// punctuation.
         nonisolated static func styled(
             _ title: String, days: Range<Day>, in context: DateContext
         ) -> AttributedString {

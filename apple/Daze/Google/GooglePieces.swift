@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// One of a few options, with what it means. The chosen one is tinted.
+/// Selectable option card with a radio indicator and tinted selected background.
 struct ChoiceTile<Content: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -51,7 +51,7 @@ private struct RadioMark: View {
     }
 }
 
-/// How many things need attention.
+/// Numeric badge pill.
 struct CountPill: View {
     let count: Int
 
@@ -66,7 +66,7 @@ struct CountPill: View {
 }
 
 #if os(macOS)
-    /// Cancel and the button that does it, at the end of a sheet.
+    /// Standard Cancel and confirm action row for macOS sheets.
     struct SheetActions: View {
         let confirm: LocalizedStringKey
         var role: ButtonRole?

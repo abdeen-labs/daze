@@ -1,31 +1,31 @@
 import CoreGraphics
 import Foundation
 
-/// A place in the time grid, before any snapping.
+/// Unsnapped day and minute coordinate in the time grid.
 nonisolated struct GridPoint: Equatable, Sendable {
     var day: Day
     /// Minutes after midnight, 0 to 1440.
     var minute: Double
 }
 
-/// The arithmetic between points on screen and days and minutes. The origin is the top left
-/// corner of the day columns, without the hour labels.
+/// Coordinate conversions between screen points and day/minute positions. Origin is the top-left
+/// of the day columns (excluding hour labels).
 nonisolated struct TimeGridGeometry: Equatable, Sendable {
     var days: Range<Day>
     var width: CGFloat
     var hourHeight: CGFloat
     var isRightToLeft = false
-    /// The day that gets a wider column, if it is one of `days`.
+    /// Day receiving a wider column when present in `days`.
     var wideDay: Day?
-    /// How much shows of the last day; see `DayColumns.peek`.
+    /// Trailing peek width for the last column; see `DayColumns.peek`.
     var peek: CGFloat?
 
-    /// The shortest a block is drawn: one line of text.
+    /// Minimum rendered block height (one line of text).
     static let minimumBlockHeight: CGFloat = 20
 
     var dayCount: Int { days.lowerBound.distance(to: days.upperBound) }
 
-    /// The minutes a block of the minimum height covers.
+    /// Duration in minutes corresponding to `minimumBlockHeight`.
     static func minimumMinutes(hourHeight: CGFloat) -> Int {
         Int((minimumBlockHeight / hourHeight * 60).rounded(.up))
     }
@@ -35,14 +35,14 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
         return DayColumns(count: dayCount, wide: dayCount > 1 ? wide : nil, peek: peek)
     }
 
-    /// The leading edge of a day's column, on a whole point. `index` can be `dayCount`.
+    /// Leading x-coordinate of column `index` (rounded to whole points); `index` may equal `dayCount`.
     func edge(_ index: Int) -> CGFloat { columns.edge(index, in: width) }
 
     func y(minute: Int) -> CGFloat {
         CGFloat(minute) / 60 * hourHeight
     }
 
-    /// The day and minute under a point. Points outside the grid count as its nearest edge.
+    /// Converts a point to a `GridPoint`, clamping outside coordinates to grid bounds.
     func point(at location: CGPoint) -> GridPoint {
         let minute = Double(location.y / hourHeight * 60)
         return GridPoint(day: day(atX: location.x), minute: min(max(minute, 0), 1440))
@@ -53,8 +53,7 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
         return days.lowerBound + columns.index(at: x, in: width)
     }
 
-    /// Where a block goes, from the leading edge. It leaves a strip free at the end of its
-    /// day, so there is always some empty space to click.
+    /// Computes a block's frame, leaving a trailing click gutter in each day column.
     func frame(of placed: OverlapLayout.Placed) -> CGRect {
         let index = days.lowerBound.distance(to: placed.piece.day)
         let margin = Theme.Grid.gap / 2
@@ -63,7 +62,7 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
         let minutes = OverlapLayout.drawnMinutes(
             of: placed.piece, minimum: Self.minimumMinutes(hourHeight: hourHeight))
         let isLast = placed.column + placed.width >= placed.columnCount
-        // The small gaps keep blocks that touch in time apart on screen.
+        // Inset vertically by 1 pt on each side to visually separate adjacent blocks.
         return CGRect(
             x: left + column * CGFloat(placed.column), y: y(minute: minutes.lowerBound) + 1,
             width: max(0, column * CGFloat(placed.width) - (isLast ? 0 : 3)),
@@ -78,18 +77,17 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
 
     // MARK: Scrolling
 
-    /// The minute to put at the top when the grid opens: a little before now when today is
-    /// on screen, otherwise a little before the working day.
+    /// Default initial scroll minute: 2 hours before `now` when today is visible, otherwise 7:30 AM.
     static func openingMinute(now: Int?) -> Int {
         now.map { max(0, $0 - 120) } ?? 7 * 60 + 30
     }
 
-    /// How far to scroll so that `target` shows, or nil when it already does.
+    /// Target scroll y-offset to reveal `target` within `visible`, or nil if already visible.
     static func offset(showing target: Range<CGFloat>, in visible: Range<CGFloat>) -> CGFloat? {
         let margin: CGFloat = 12
         if target.lowerBound < visible.lowerBound { return max(0, target.lowerBound - margin) }
         guard target.upperBound > visible.upperBound else { return nil }
-        // A block taller than the window shows from its top.
+        // Align blocks taller than the viewport to their top edge.
         let height = visible.upperBound - visible.lowerBound
         return max(0, min(target.lowerBound - margin, target.upperBound + margin - height))
     }

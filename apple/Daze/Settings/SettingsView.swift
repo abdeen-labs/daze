@@ -6,20 +6,20 @@ import SwiftUI
 nonisolated enum SettingsDestination: Hashable, Sendable {
     case general
     case appearance
-    /// The list of calendars, with one of them selected when `id` is set.
+    /// Calendars page, optionally selecting the calendar with `id`.
     case calendars(id: String?)
-    /// The sheet or page that adds a local calendar or subscribes to a link.
+    /// Sheet or page for adding a local or subscribed calendar.
     case addCalendar
-    /// The accounts, with one of them selected when `id` is set.
+    /// Accounts page, optionally selecting the account with `id`.
     case accounts(id: String?)
-    /// The changes that Google didn't take and that wait for a decision.
+    /// Rejected Google sync changes awaiting user resolution.
     case problems
     case alerts
-    /// The Daze account that keeps the user's devices in sync.
+    /// Device sync settings.
     case sync
 }
 
-/// The pages listed at the side of the settings window.
+/// Top-level settings sidebar tabs.
 nonisolated enum SettingsTab: Hashable, Sendable {
     case general, appearance, calendars, accounts, alerts, sync
 
@@ -49,11 +49,10 @@ nonisolated extension SettingsDestination {
 }
 
 #if os(macOS)
-    /// The settings window's content.
+    /// Settings window content.
     ///
-    /// `AppModel.settingsDestination` is where the window is, not only where it opens: moving
-    /// around in the window writes it back. Setting it from outside then always has an effect,
-    /// even if it was set to the same page before.
+    /// Navigation writes back to `AppModel.settingsDestination` so external navigation always
+    /// takes effect, even when targeting the previously selected page.
     struct SettingsView: View {
         static let id = "settings"
 
@@ -90,7 +89,7 @@ nonisolated extension SettingsDestination {
             }
             .floatingHost()
             .ignoresSafeArea()
-            // The title bar's height comes on top of this.
+            // Excludes the window title bar height.
             .frame(width: 880, height: 628)
             .dazeLook(model.appearance)
             // The main window starts the app; settings may open without it.

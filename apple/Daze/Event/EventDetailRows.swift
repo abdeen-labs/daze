@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Everything on an event's card below the time, most important first. Empty things are left out.
+/// Detail metadata rows shown below the card header, omitting empty fields.
 struct DetailRows: View {
     let detail: EventDetail
     let more: EventMoreView?
@@ -77,7 +77,7 @@ struct DetailRows: View {
         }
     }
 
-    /// The date the repeat rule counts from, on the event's own clock.
+    /// Start date in the event's own time zone, used to format the recurrence summary.
     private var startDay: Day {
         switch detail.time {
         case .allDay(let start, _): Day(start)
@@ -85,7 +85,7 @@ struct DetailRows: View {
         }
     }
 
-    /// Each wording once; two alerts can read the same on an all-day event.
+    /// Deduplicated alert descriptions (distinct all-day alerts can format identically).
     private var alerts: [String] {
         var seen = Set<String>()
         return detail.effectiveAlerts
@@ -114,11 +114,11 @@ struct DetailRows: View {
 }
 
 nonisolated extension EventDetail {
-    /// "Every Wednesday", or nil when it doesn't repeat.
+    /// Human-readable recurrence summary (e.g., "Every Wednesday"), or nil if non-recurring.
     func repeats(on start: Day, in context: DateContext) -> String? {
         switch `repeat` {
         case .none:
-            // An occurrence can know that it repeats without knowing the rule.
+            // Fallback when the occurrence is recurring but no rule metadata is present.
             isRecurring ? String(localized: "Part of a repeating event") : nil
         case .custom(_, let summary):
             RepeatView.isWorded(summary)
@@ -128,8 +128,7 @@ nonisolated extension EventDetail {
     }
 }
 
-/// Stands in for `DetailRows` while the details load, with a line for each thing the
-/// calendar knows is coming, or says that they couldn't be loaded.
+/// Loading placeholder matching the expected height of `DetailRows`, or displaying a load error.
 struct DetailPlaceholder: View {
     let occurrence: OccurrenceView
     let calendar: CalendarView?
@@ -153,13 +152,13 @@ struct DetailPlaceholder: View {
     }
 
     private var pendingLines: Int {
-        // Nearly every event has an alert, so there is always room for one.
+        // Reserve at least one line for alerts, plus lines for known metadata flags.
         1 + (occurrence.isRecurring ? 1 : 0) + (occurrence.hasConference ? 2 : 0)
             + (occurrence.hasGuests ? 4 : 0) + (occurrence.hasNotes ? 1 : 0)
     }
 }
 
-/// One line of details behind an icon. The label is for VoiceOver and the pointer.
+/// Icon-prefixed metadata row with tooltip and VoiceOver label.
 struct DetailRow<Content: View>: View {
     let label: LocalizedStringKey
     let icon: DazeIcon
@@ -183,15 +182,15 @@ struct DetailRow<Content: View>: View {
     }
 }
 
-/// Everyone invited, with their role or their reply at the end of the line.
+/// Attendee list box showing roles, RSVP statuses, and optional reply comment.
 private struct GuestBox: View {
-    /// More than this many guests are behind a button.
+    /// Maximum guests shown before collapsing behind "Show all".
     private static let limit = 6
 
     @State private var showsAll = false
 
     let guests: [AttendeeView]
-    /// What the user wrote with their reply.
+    /// Optional RSVP comment written by the user.
     let comment: String?
     let palette: EventPalette
 
@@ -213,7 +212,7 @@ private struct GuestBox: View {
         .accessibilityLabel("Guests")
     }
 
-    /// The organizer first and rooms last.
+    /// Attendees sorted with organizer first, people next, and rooms last.
     private var sorted: [AttendeeView] {
         func rank(_ guest: AttendeeView) -> Int {
             guest.isOrganizer ? 0 : guest.isResource ? 2 : 1
@@ -222,7 +221,7 @@ private struct GuestBox: View {
     }
 
     private var shown: ArraySlice<AttendeeView> {
-        // A button that hides one guest would take the guest's own line.
+        // Don't collapse a single remaining guest behind a button that takes the same vertical space.
         showsAll || sorted.count <= Self.limit + 1 ? sorted[...] : sorted.prefix(Self.limit)
     }
 }
@@ -253,19 +252,19 @@ struct GuestLine: View {
         if guest.isOrganizer { return String(localized: "Organizer") }
         if guest.isResource {
             return guest.rsvp == .declined
-                ? String(localized: "Not available", comment: "A room that declined.")
-                : String(localized: "Room", comment: "A room that is booked for an event.")
+                ? String(localized: "Not available", comment: "Conference room that declined the booking.")
+                : String(localized: "Room", comment: "Conference room booked for the event.")
         }
         let reply =
             guest.rsvp == .needsAction
             ? String(localized: "No reply") : String(localized: guest.rsvp.label)
         return guest.isOptional
-            ? String(localized: "\(reply), optional", comment: "A guest's reply, for one whose attendance is optional.") : reply
+            ? String(localized: "\(reply), optional", comment: "Attendance reply for an optional guest.") : reply
     }
 }
 
 extension RsvpView {
-    /// On the buttons that answer, and beside a guest who did.
+    /// Display label for RSVP buttons and attendee status.
     var label: LocalizedStringResource {
         switch self {
         case .needsAction: "No reply"

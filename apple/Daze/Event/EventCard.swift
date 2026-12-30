@@ -1,8 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Loads what the calendar doesn't already know about an event, and loads it again when the
-/// event is changed elsewhere, or its alerts are.
+/// Asynchronously loads full event details and reloads when the occurrence or alert settings change.
 struct EventDetailReader<Content: View>: View {
     private struct LoadID: Equatable {
         let occurrence: OccurrenceView
@@ -15,7 +14,7 @@ struct EventDetailReader<Content: View>: View {
     @State private var failure: String?
 
     let occurrence: OccurrenceView
-    /// Gets nil details until they have loaded, or the reason they couldn't be.
+    /// Receives loaded details (nil while loading) and any error message.
     @ViewBuilder let content: (EventDetail?, EventMoreView?, _ failure: String?) -> Content
 
     var body: some View {
@@ -44,8 +43,8 @@ struct EventDetailReader<Content: View>: View {
     }
 }
 
-/// An event on a card in its own color: its title and time at once, and the rest when it has
-/// loaded, in lines that were kept free for it.
+/// Event detail card tinted with the event color; displays title and time immediately while loading
+/// remaining details into reserved placeholder lines.
 struct EventCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
@@ -70,7 +69,7 @@ struct EventCard: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(maxHeight: min(contentHeight, Theme.Card.maxHeight))
                 #else
-                    // Its sheet scrolls all of it.
+                    // On iOS the enclosing sheet provides scrolling.
                     content(detail, more, failure, palette)
                 #endif
                 EventActions(occurrence: occurrence, detail: detail, more: more, palette: palette)
@@ -139,7 +138,7 @@ private struct CardHeader: View {
     }
 }
 
-/// Joining the call and answering the invitation, as buttons in the event's color.
+/// Conference join button and RSVP response buttons styled in the event palette.
 struct EventActions: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
@@ -150,7 +149,7 @@ struct EventActions: View {
     let palette: EventPalette
 
     var body: some View {
-        // An event with neither takes no room for them.
+        // Omit bottom spacing when neither action is present.
         if call != nil || reply != nil {
             buttons
                 #if os(macOS)
@@ -195,7 +194,7 @@ struct EventActions: View {
         return (conference.label ?? WebLink.displayName(url), url)
     }
 
-    /// The current answer, when the user can give one.
+    /// Current user's RSVP status if the user can reply.
     private var reply: RsvpView? {
         guard more?.canReply == true, let own = detail?.attendees.first(where: \.isSelf),
             !own.isOrganizer
@@ -204,7 +203,7 @@ struct EventActions: View {
     }
 }
 
-/// "…" with what can be done to an event.
+/// Overflow menu ("…") with edit and delete actions.
 struct EventActionsMenu: View {
     @Environment(AppModel.self) private var model
 
@@ -223,7 +222,7 @@ struct EventActionsMenu: View {
     }
 }
 
-/// The commands on an event, for its context menu.
+/// Context menu items for an event.
 struct EventMenuItems: View {
     @Environment(AppModel.self) private var model
 
@@ -241,7 +240,7 @@ struct EventMenuItems: View {
 }
 
 extension View {
-    /// Only web addresses are opened from what an event says.
+    /// Restricts event links to validated web URLs.
     func opensEventLinks() -> some View {
         environment(
             \.openURL,

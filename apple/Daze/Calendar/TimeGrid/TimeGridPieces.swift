@@ -1,9 +1,9 @@
 import DazeFFI
 import SwiftUI
 
-// What the Mac's and the iPhone's time grids draw alike.
+// Shared time-grid components used on macOS and iOS.
 
-/// What a block needs, worked out once when events load rather than with each click.
+/// Precomputed layout and display data for a timed event block.
 struct GridBlock: Identifiable {
     let placed: OverlapLayout.Placed
     let occurrence: OccurrenceView
@@ -12,7 +12,7 @@ struct GridBlock: Identifiable {
 
     var id: String { placed.id }
 
-    /// The timed events of some days, each piece in its place.
+    /// Computes overlap-resolved blocks for timed occurrences within `days`.
     static func blocks(
         of occurrences: [OccurrenceView], on days: Range<Day>, hourHeight: CGFloat,
         in context: DateContext
@@ -39,14 +39,14 @@ struct GridBlock: Identifiable {
     }
 }
 
-/// The hours beside the grid, with the current time in the accent. The hour it would run into is
-/// left out.
+/// Leading hour labels for the time grid, displaying the current time in accent color and hiding
+/// any colliding hour label.
 struct HourLabels: View {
     @Environment(AppModel.self) private var model
     @ScaledMetric(relativeTo: .caption) private var line: CGFloat = 16
 
     let hourHeight: CGFloat
-    /// Today is on screen.
+    /// Whether today is visible in the grid.
     let showsNow: Bool
 
     var body: some View {
@@ -85,7 +85,7 @@ struct HourLabels: View {
     }
 }
 
-/// What shows of the scrolling grid: everything, except the corners above each day.
+/// Clip mask giving each day column rounded top corners while its contents scroll.
 nonisolated struct LaneTops: Shape {
     let columns: DayColumns
     let leading: CGFloat
@@ -101,7 +101,7 @@ nonisolated struct LaneTops: Shape {
             CGRect(x: rect.maxX - trailing, y: rect.minY, width: trailing, height: rect.height))
         path.addRect(rect.divided(atDistance: radius, from: .minYEdge).remainder)
         for column in 0..<columns.count {
-            // A day that only peeks in goes on past the edge of the screen.
+            // Keep the trailing corner square on a peek column extending past the screen edge.
             let isCut = columns.peek != nil && column == columns.count - 1
             let left = columns.edge(column, in: width) + margin
             let right = columns.edge(column + 1, in: width) - (isCut ? 0 : margin)
@@ -118,7 +118,7 @@ nonisolated struct LaneTops: Shape {
     }
 }
 
-/// The current time across today's column, behind its events.
+/// Horizontal current-time indicator line across today's column.
 struct NowLine: View {
     @Environment(AppModel.self) private var model
 
@@ -139,13 +139,13 @@ struct NowLine: View {
 }
 
 extension SystemClock {
-    /// Minutes since midnight on the wall clock. `date` is a timeline's.
+    /// Wall-clock minutes since midnight for `date` (from a TimelineView).
     func minuteOfToday(at date: Date) -> Int {
         context.wallMinutes(at: now(date)) - WallSpan.minutes(at: today, minute: 0)
     }
 }
 
-/// The event as it would be if the drag ended now, with its times.
+/// Live overlay preview of a timed event drag or creation gesture.
 struct TimeDragPreview: View {
     @Environment(AppModel.self) private var model
     @Environment(GridDragSession.self) private var session
@@ -168,7 +168,7 @@ struct TimeDragPreview: View {
                             treatment: occurrence.treatment, time: hasTimeLine ? time : "",
                             isSelected: true, height: height, continuesBefore: piece.continuesBefore,
                             continuesAfter: piece.continuesAfter)
-                            // A short block has no line for the time, so it goes below.
+                            // Show the drag time pill below blocks too short for an inline time line.
                             .overlay(alignment: .topLeading) {
                                 if !hasTimeLine { DragTimeLabel(time: time).offset(y: height + Theme.Space.xxs) }
                             }
@@ -185,13 +185,13 @@ struct TimeDragPreview: View {
     }
 }
 
-/// The same in the all-day section: the dragged event on the days it would move to, in the
-/// lane it came from, or a new event in the first free one.
+/// Live overlay preview for all-day drag/create gestures in its original lane (or first free lane
+/// for new events).
 struct AllDayDragPreview: View {
     @Environment(GridDragSession.self) private var session
 
     let row: WeekLayout
-    /// The last lane there is room for.
+    /// Maximum allowed lane index.
     var lastLane = Int.max
 
     var body: some View {
@@ -250,7 +250,7 @@ private struct DragTimeLabel: View {
     }
 }
 
-/// An event that is being made by dragging.
+/// Placeholder block rendered while drag-creating a new event.
 private struct NewEventBlock: View {
     let title: String
 

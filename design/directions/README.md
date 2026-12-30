@@ -1,42 +1,42 @@
 # Design direction
 
-Daze should behave like a Mac app and look like Daze. The current interface borrows Apple Calendar's parts: SF Pro, a source-list sidebar, tinted events with a left bar, a red circle on today, grouped forms, and glass pills on iPhone. All of those go.
+This redesign replaces the previous Apple Calendar-style UI (SF Pro, source-list sidebar, tinted events with a left bar, red circle on today, grouped forms, and iOS glass pills) with custom-rendered controls and visual styling while keeping native platform behavior.
 
-The direction is the mix below: the look of Solid and Lanes, and the behavior of Lanes and Panel. The three earlier options it draws on are kept at the end for reference.
+The chosen direction combines the visual styling of **Solid** and **Lanes** with the interaction model of **Lanes** and **Panel**. The three earlier explorations it draws on are documented at the end for reference.
 
 ## Shared rules
 
-- **Stays native:** window controls, menu bar, keyboard shortcuts, drag and resize, text editing, VoiceOver, Increase Contrast, Reduce Motion, and Dynamic Type.
-- **Drawn by Daze:** buttons, menus, pop-ups, date and time pickers, switches, checkboxes, fields, tabs, and dialogs, on both platforms. No system pickers, wheels, grouped lists, or glass.
-- **Icons:** Tabler Icons, unchanged, with one from Phosphor bold for settings. See the [comparison](icons-compared.png). No hand-drawn icons and no SF Symbols. (The mockups predate this and show drawn ones.)
-- **Flat:** no gradients, blur, or outlines around cards. Only a card floating over the calendar has a shadow, and it is soft.
-- **Own typeface:** bundled with the app and open licensed.
-- **Today is wider:** the current day gets about twice the width of the others in week view, so overlapping events stay readable.
-- **Titles never break mid-word,** and the current-time line passes behind events, never through their text.
-- **One meaning per treatment:** filled is confirmed, outlined still needs a reply, pale is free time, struck through is declined, faded is past.
-- **Sentence case** in all interface text.
+- **System-native behavior:** Window controls, menu bar, keyboard shortcuts, drag and resize, text editing, VoiceOver, Increase Contrast, Reduce Motion, and Dynamic Type remain system-native.
+- **Custom controls:** Buttons, menus, pop-ups, date and time pickers, switches, checkboxes, fields, tabs, and dialogs are custom-rendered on both platforms. Do not use system pickers, wheels, grouped lists, or glass materials.
+- **Icons:** Tabler Icons, unchanged, plus one Phosphor bold icon for settings. See the [comparison](icons-compared.png). No hand-drawn icons and no SF Symbols. (The mockups below predate this decision and still display custom-drawn icons.)
+- **Flat surfaces:** No gradients, blur, or borders around cards. Only floating cards cast a soft shadow.
+- **Bundled typography:** Open-licensed typefaces bundled with the app.
+- **Wider today column:** The current day gets roughly twice the width of other days in week view so overlapping events remain readable.
+- **Typography and layering:** Event titles never break mid-word, and the current-time line renders behind events rather than across their text.
+- **Event state styling:** Each visual treatment maps to one state: filled for confirmed, outlined for awaiting reply, pale for free time, struck through for declined, and faded for past events.
+- **Sentence case:** All interface text uses sentence case.
 
 ## The mix
 
 ### Look
 
-- White window with soft gray, rounded day columns. Today's column and the agenda carry a pale tint of the accent.
-- Event colors are the strongest colors on screen. Buttons, the current-time line, and selection use the accent.
-- Headings in Gabarito, everything else in Figtree.
-- Rounded shapes throughout, and no grid lines or boxes around groups.
+- White window with soft gray, rounded day columns. Today's column and the agenda use a light tint of the accent color.
+- Event colors have the highest saturation on screen; buttons, the current-time line, and selection use the accent color.
+- Headings use Gabarito; all other UI text uses Figtree.
+- Rounded geometry throughout, with no grid lines or group boxes.
 
 ### Behavior
 
-- **Agenda:** today's schedule stays at the side of the Mac window. Clicking an event there opens it in place.
-- **Event details:** clicking an event in the week opens a card in its color beside it, and the agenda highlights the same event.
-- **New event:** a card opens beside the new event in the week. Common choices are pills, and "Custom" opens the rest. A button in its corner enlarges it to a window in front of the calendar, with that day's schedule beside the form. Daze remembers which size was used last.
-- **Picking a time:** drag a block along the day, around existing events, or type the time.
-- **Calendars:** a button at the foot of the agenda opens them as colored pills. Click one to show or hide it.
-- **iPhone:** a floating switcher for Day, Week, Month, and List, with a round button for new events. List is the Mac agenda, including events that open in place.
+- **Agenda:** Today's schedule stays in a side column of the Mac window. Clicking an event expands its details inline.
+- **Event details:** Clicking an event in week view opens an adjacent detail card in the event's color and highlights the corresponding event in the agenda.
+- **New event:** An editor card opens adjacent to the new event in week view. Common options appear as pills, and "Custom" reveals the remaining fields. A corner button enlarges the card into a centered panel over the calendar with that day's schedule alongside the form. Daze persists the last-used editor size.
+- **Picking a time:** Drag a block along the day around existing events, or type the time directly.
+- **Calendars:** A button at the bottom of the agenda displays calendars as colored pills. Click a pill to toggle visibility.
+- **iPhone:** A floating switcher for Day, Week, Month, and List, paired with a round button for creating events. List matches the Mac agenda, including inline event expansion.
 
 ### Accent
 
-Six accents: Forest (the default), Ink, Cobalt, Plum, Berry, and Tomato. Each has its own dark version. A separate setting, Plain or Tinted, chooses between a white window and one washed in the accent.
+Six accents: Forest (default), Ink, Cobalt, Plum, Berry, and Tomato, each with a dark-mode variant. A separate Plain/Tinted setting chooses between a white window background and an accent-tinted background.
 
 ### Mockups
 
@@ -58,14 +58,14 @@ Six accents: Forest (the default), Ink, Cobalt, Plum, Berry, and Tomato. Each ha
 
 | | Solid | Lanes | Panel |
 | --- | --- | --- | --- |
-| Look | White and black with full-strength color blocks and square corners | Pistachio and forest green, rounded, no grid lines | Maroon panel with peach highlights beside a white calendar |
+| Look | White and black with full-strength color blocks and square corners | Pistachio and forest green, rounded, no grid lines | Maroon panel with peach highlights next to a white calendar |
 | Type | Archivo, wide for headings | Gabarito and Figtree | Instrument Sans |
-| Calendars | A color strip across the top; click a color to hide it | Colored pills under a small month | One menu at the foot of the panel |
-| Event details | A docked panel headed in the event's color | A card in the event's color, beside the event | The event opens in place in the day's agenda |
-| New event | In the docked panel | A card with every choice visible as a pill | A dialog with that day's schedule beside the form |
+| Calendars | A color strip across the top; click a color to hide it | Colored pills under a small month | One menu at the bottom of the panel |
+| Event details | A docked panel with a header in the event's color | A card in the event's color, adjacent to the event | Expands inline in the day's agenda |
+| New event | In the docked panel | A card with every option visible as a pill | A dialog with that day's schedule next to the form |
 | Picking a time | A grid of hours, then minutes | Drag a block along the day, around existing events | Type it, or pick from a list that shows the duration |
 | iPhone navigation | A full-width bar at the bottom | A floating switcher and round add button | Tabs under the header; Today and New event at the bottom |
-| Trade-off | The loudest; many calendars crowd the strip | Tints the whole window, and pills take the most space | The panel always takes 300 points on the Mac |
+| Trade-off | Highest visual contrast; many calendars crowd the strip | Tints the whole window, and pills take the most space | The panel always takes 300 points on the Mac |
 
 ### Mockups
 
@@ -77,4 +77,4 @@ Six accents: Forest (the default), Ink, Cobalt, Plum, Berry, and Tomato. Each ha
 | Controls | [View](solid-controls.png) | [View](lanes-controls.png) | [View](panel-controls.png) |
 | iPhone day, month, and new event | [View](solid-phone.png) | [View](lanes-phone.png) | [View](panel-phone.png) |
 
-The mockups are HTML in `source/`. Render them again with `~/.venvs/tools/bin/python design/directions/source/shoot.py`, which needs Google Chrome and a connection for the fonts.
+The mockups are HTML files in `source/`. Regenerate them with `~/.venvs/tools/bin/python design/directions/source/shoot.py`, which requires Google Chrome and internet access to load the fonts.

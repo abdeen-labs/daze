@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// One week of the month: seven day cells with the week's events laid over them.
+    /// Single week row in month view containing seven day cells, event chips, and overflow buttons.
     struct MonthWeekRow: View {
         @Environment(AppModel.self) private var model
 
@@ -73,7 +73,7 @@
                         == DetailPresentation(occurrenceID: occurrence.id, anchor: anchor))
         }
 
-        /// Every day the event covers here belongs to a neighboring month.
+        /// True when all days covered by this segment fall outside the current month.
         private func isOutside(_ segment: WeekLayout.Segment) -> Bool {
             !segment.columns.contains { month.contains(week.start + $0) }
         }
@@ -83,7 +83,7 @@
             let shown = Set(fitted.segments.map(\.id))
             let hidesSelection =
                 model.selectedOccurrenceID.map { ids.contains($0) && !shown.contains($0) } ?? false
-            // The day gives up its last line for this; see `WeekLayout.fitted`.
+            // Placed in the reserved overflow lane; see `WeekLayout.fitted`.
             let line = (fitted.segments.filter { $0.columns.contains(column) }.map(\.lane).max() ?? -1) + 1
             return MoreEventsButton(
                 day: day, count: count, hidesSelection: hidesSelection,
@@ -93,13 +93,13 @@
                 .accessibilitySortPriority(priority(column: column, line: line))
         }
 
-        /// Reads the week day by day, and each day from the top. Higher goes first.
+        /// VoiceOver sort priority: column-major (left to right), then top to bottom within each day.
         private func priority(column: Int, line: Int) -> Double {
             Double(1000 * (7 - column) - line)
         }
     }
 
-    /// One day: a tile with its number, which takes clicks. Its events lie over it.
+    /// Background cell for a single day in month view; event chips are overlaid above it.
     private struct MonthDayCell: View {
         @Environment(AppModel.self) private var model
 
@@ -128,8 +128,8 @@
                     Button("New event") { model.createEvent(on: day) }
                     Button("New all-day event") { model.createEvent(on: day, allDay: true) }
                 }
-                // The number alone stands for the day. If the whole cell did, it would cover
-                // the day's events for anyone exploring the screen with VoiceOver.
+                // Expose only the day-number header to VoiceOver; making the full cell accessible
+                // would occlude overlaid event chips during screen exploration.
                 .accessibilityHidden(true)
                 .overlay(alignment: .top) {
                     number
@@ -151,13 +151,13 @@
                 .accessibilityValue(
                     Text(
                         "^[\(eventCount) event](inflect: true)",
-                        comment: "VoiceOver: how many events a day has."))
+                        comment: "VoiceOver: number of events on a day."))
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { model.click(day: day, count: 1) }
                 .accessibilityAction(named: "New event") { model.createEvent(on: day) }
         }
 
-        /// The first of a month names it, so the edges of the grid explain themselves.
+        /// Includes the abbreviated month name on the first day of each month.
         private var label: String {
             let style = model.clock.context.style
             return model.clock.context.format(

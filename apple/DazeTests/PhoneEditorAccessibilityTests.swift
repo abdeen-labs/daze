@@ -6,8 +6,8 @@
 
     @testable import Daze
 
-    /// Reads the iPhone's editor the way VoiceOver does. Something VoiceOver can't read is missing
-    /// from what it finds, although it looks right on screen.
+    /// Inspects the iPhone editor through the accessibility tree as VoiceOver does; controls
+    /// inaccessible to VoiceOver are omitted even when rendered visually.
     @MainActor @Suite(.serialized) struct PhoneEditorAccessibilityTests {
         private struct Control: CustomStringConvertible {
             let name: String

@@ -1,26 +1,26 @@
 import SwiftUI
 
-/// The sizes a month's week row is built from.
+/// Vertical layout metrics for a week row.
 nonisolated struct WeekRowMetrics: Equatable, Sendable {
-    /// Space at the top of a day for its number.
+    /// Top header height reserved for the day number.
     var header: CGFloat
     var line: CGFloat
     var spacing: CGFloat = 2
 
-    /// How many lines fit in a row of this height, leaving a little space at the bottom.
+    /// Maximum number of event lanes that fit within `height`.
     func lines(inHeight height: CGFloat) -> Int {
         max(1, Int(((height - header - 2) / (line + spacing)).rounded(.down)))
     }
 }
 
-/// Places a week's day cells and event chips. It works from each child's columns and line,
-/// so resizing the window moves chips without rebuilding any views.
+/// Custom layout placing day cells and event lanes by column/line slot so resizing repositions
+/// chips without rebuilding views.
 nonisolated struct WeekRowLayout: Layout {
     enum Slot: Equatable, Sendable {
-        /// The full height of one day.
+        /// Full-height day column slot.
         case day(Int)
-        /// A line across some days. `flushLeading` and `flushTrailing` reach the edge of the
-        /// day, for bars that carry on into another week.
+        /// Event lane spanning `columns`; `flushLeading`/`flushTrailing` extend to column edges
+        /// for cross-week continuations.
         case line(Int, columns: ClosedRange<Int>, flushLeading: Bool, flushTrailing: Bool)
     }
 
@@ -30,7 +30,7 @@ nonisolated struct WeekRowLayout: Layout {
 
     let metrics: WeekRowMetrics
     var columns = DayColumns(count: 7)
-    /// The space on both sides of a line that starts and ends in this row.
+    /// Horizontal inset applied to non-continuing lane edges.
     var lineInset: CGFloat = Theme.Grid.gap / 2
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

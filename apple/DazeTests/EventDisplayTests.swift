@@ -63,7 +63,7 @@ struct EventDisplayTests {
         #expect(DateContext.test(locale: "de_DE").compactTime(ms: nine) == "09:00")
     }
 
-    /// The offered colors, which have a chosen tone, and others, which are derived.
+    /// Tests both curated palette tones and arbitrary derived hex colors.
     @Test(
         arguments: CalendarColor.palette.map(\.hex) + [
             "#E67C73", "#000000", "#FFFFFF", "#808080", "#00FF00", "#0000FF", "#FFFF00", "nonsense",

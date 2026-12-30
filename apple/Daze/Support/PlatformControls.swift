@@ -1,14 +1,14 @@
 import SwiftUI
 
-/// A line of a form that opens a menu, with its label in front.
+/// Form row pairing a label with a `ChoiceMenu`.
 struct FormPicker<Value: Hashable, Choices: View>: View {
     let label: LocalizedStringKey
-    /// Shown below the label.
+    /// Optional secondary note shown below the label.
     let note: Text?
     @Binding var selection: Value
-    /// The current choice in words.
+    /// Text label for the currently selected value.
     let current: Text
-    /// The current choice's calendar color, if it has one.
+    /// Optional calendar color hex for the selected value.
     let hex: String?
     @ViewBuilder let choices: Choices
 
@@ -28,14 +28,14 @@ struct FormPicker<Value: Hashable, Choices: View>: View {
         LabeledContent {
             ChoiceMenu(label, selection: $selection, current: current, hex: hex) { choices }
         } label: {
-            // The menu says it to VoiceOver.
+            // ChoiceMenu exposes the label to VoiceOver directly.
             Text(label).accessibilityHidden(true)
             if let note { FormNote(note) }
         }
     }
 }
 
-/// Words below the label they explain.
+/// Muted secondary explanatory text for form rows.
 struct FormNote: View {
     let text: Text
 
@@ -51,7 +51,7 @@ struct FormNote: View {
     }
 }
 
-/// A control's label with a note under it.
+/// Control label stacked above a `FormNote`.
 struct LabelWithNote: View {
     let title: LocalizedStringKey
     let note: LocalizedStringKey
@@ -247,7 +247,7 @@ extension View {
     }
 }
 
-/// A line of a form with a text field after its label.
+/// Form row pairing a label with a styled `TextField`.
 struct LabeledTextField: View {
     private let label: LocalizedStringKey
     @Binding private var text: String

@@ -2,14 +2,13 @@
     import DazeFFI
     import SwiftUI
 
-    /// What every drawn event does, wherever it is drawn: a click selects it and opens its
-    /// details, a double-click edits it, a right-click offers the rest, and VoiceOver reads
-    /// it as one element.
+    /// Adds click/double-click, context menu, detail card presentation, tooltip, and combined
+    /// VoiceOver semantics to an event view.
     private struct EventInteraction: ViewModifier {
         @Environment(AppModel.self) private var model
 
         let occurrence: OccurrenceView
-        /// The day the click counts for, which the keyboard continues from.
+        /// Anchor day selected on click for subsequent keyboard navigation.
         let day: Day
         let anchor: DetailPresentation.Anchor
         let isSelected: Bool

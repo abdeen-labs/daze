@@ -1,7 +1,7 @@
 import DazeFFI
 import Foundation
 
-/// The kinds of condition a rule can have.
+/// Supported condition types for an alert rule.
 nonisolated enum ConditionKind: CaseIterable, Hashable, Sendable {
     case allDay, location, guests, videoLink, reply, eventType, title, length, timeOfDay
 
@@ -22,7 +22,7 @@ nonisolated enum ConditionKind: CaseIterable, Hashable, Sendable {
 
     var name: LocalizedStringResource {
         switch self {
-        case .allDay: "All day or timed"
+        case .allDay: "All-day or timed"
         case .location: "Location"
         case .guests: "Guests"
         case .videoLink: "Video link"
@@ -34,8 +34,8 @@ nonisolated enum ConditionKind: CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// How many conditions of this kind make sense together: a title can have to contain two
-    /// words, and a length can have a lower and an upper bound.
+    /// Maximum number of conditions of this kind allowed per rule (e.g., multiple title terms,
+    /// or lower and upper duration bounds).
     var most: Int {
         switch self {
         case .title: .max
@@ -59,17 +59,17 @@ nonisolated enum ConditionKind: CaseIterable, Hashable, Sendable {
     }
 }
 
-/// The rule being created or changed in the rule editor.
+/// Draft state for creating or editing an alert rule.
 @Observable
 final class RuleEditorModel: Identifiable {
     struct ConditionRow: Identifiable, Equatable {
         let id: Int
         var condition: ConditionView
-        /// The unit a length is being entered in.
+        /// Display unit for a duration condition.
         fileprivate(set) var unit: TimeUnit = .minutes
     }
 
-    /// What keeps the rule from being saved.
+    /// Validation errors preventing the rule from being saved.
     enum Problem: Equatable {
         case noCalendars, noReply, noEventType, noTitleText, emptyTimeSpan, noAlerts
 
@@ -90,20 +90,20 @@ final class RuleEditorModel: Identifiable {
     var enabled: Bool
     var action: RuleActionView
     var alerts: [AlertSpecView]
-    /// Nil covers every calendar.
+    /// Nil means all calendars.
     private(set) var calendarIDs: [String]?
     private(set) var conditions: [ConditionRow] = []
     private(set) var isSaving = false
-    /// Why saving failed.
+    /// Error from the last save attempt.
     private(set) var failure: UserNotice?
 
     @ObservationIgnored private let ruleID: String
-    /// The choice to come back to after “All calendars” was picked for a moment.
+    /// Restored when toggling “All calendars” back off.
     @ObservationIgnored private var lastCalendarIDs: [String]
     @ObservationIgnored private let engine: EngineClient
     @ObservationIgnored private var nextRow = 0
 
-    /// Edits `rule`, or starts a new one when it is nil.
+    /// Initializes an editor for `rule`, or a new rule when `rule` is nil.
     init(_ rule: AlertRuleView?, engine: EngineClient) {
         self.engine = engine
         isNew = rule == nil
@@ -117,7 +117,7 @@ final class RuleEditorModel: Identifiable {
         for condition in rule?.conditions ?? [] { append(condition) }
     }
 
-    /// The rule as it will be saved.
+    /// Normalized rule ready to persist.
     var rule: AlertRuleView {
         AlertRuleView(
             id: ruleID, name: name.trimmingCharacters(in: .whitespacesAndNewlines), enabled: enabled,
@@ -169,7 +169,7 @@ final class RuleEditorModel: Identifiable {
         calendarIDs = ids
     }
 
-    /// Calendars the rule names that no longer exist.
+    /// Calendar IDs referenced by the rule that no longer exist.
     func missingCalendars(among calendars: [CalendarView]) -> [String] {
         RuleWording.missingCalendars(calendarIDs ?? [], among: Set(calendars.map(\.id)))
     }
@@ -181,7 +181,7 @@ final class RuleEditorModel: Identifiable {
 
     // MARK: Conditions
 
-    /// The kinds that can still be added.
+    /// Condition kinds that haven't reached their per-rule limit.
     var kindsToAdd: [ConditionKind] {
         ConditionKind.allCases.filter { kind in
             conditions.count { ConditionKind($0.condition) == kind } < kind.most
@@ -190,7 +190,7 @@ final class RuleEditorModel: Identifiable {
 
     func addCondition(_ kind: ConditionKind) {
         var condition = kind.initial
-        // A second length is the other bound.
+        // Default a second duration condition to the opposite bound.
         if kind == .length,
             conditions.contains(where: {
                 if case .duration(.atLeast, _) = $0.condition { true } else { false }
@@ -210,7 +210,7 @@ final class RuleEditorModel: Identifiable {
         conditions[index].condition = condition
     }
 
-    /// Changes the unit of a length and keeps the number in front of it.
+    /// Updates the duration unit while preserving the numeric quantity.
     func setLengthUnit(_ unit: TimeUnit, of id: Int) {
         guard let index = conditions.firstIndex(where: { $0.id == id }),
             case .duration(let comparison, let minutes) = conditions[index].condition
@@ -230,7 +230,7 @@ final class RuleEditorModel: Identifiable {
 
     // MARK: Saving
 
-    /// Saves the rule. Returns whether the editor is done.
+    /// Persists the rule; returns `true` on success.
     func save() async -> Bool {
         guard problem == nil, !isSaving else { return false }
         isSaving = true

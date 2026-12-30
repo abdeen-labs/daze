@@ -1,16 +1,15 @@
 import DazeFFI
 import Foundation
 
-/// The calendars of one account or kind, under one sidebar heading.
+/// Calendars grouped under a single account or source heading.
 nonisolated struct CalendarGroup: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
     var calendars: [CalendarView]
-    /// The Google account these belong to.
+    /// Associated Google account ID, if any.
     var accountID: String?
 
-    /// Groups calendars while keeping the engine's order, both of the groups (by their first
-    /// calendar) and inside each one.
+    /// Groups calendars while preserving engine order for both groups and items.
     static func groups(of calendars: [CalendarView]) -> [CalendarGroup] {
         var groups: [CalendarGroup] = []
         for calendar in calendars {
@@ -25,8 +24,8 @@ nonisolated struct CalendarGroup: Identifiable, Equatable, Sendable {
         return groups
     }
 
-    /// What the sidebar shows: every Google account, even one whose calendars couldn't be
-    /// listed yet, and no calendars that were taken off the list on Google's site.
+    /// Builds sidebar groups, including Google accounts with no loaded calendars yet and excluding
+    /// calendars hidden in Google Calendar.
     @MainActor static func sidebar(
         calendars: [CalendarView], google: GoogleAccounts
     ) -> [CalendarGroup] {

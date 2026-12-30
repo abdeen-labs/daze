@@ -2,8 +2,8 @@
     import DazeFFI
     import SwiftUI
 
-    /// What the calendar shows, which opens a month to pick a day from, and the ways to search and
-    /// to the calendars and settings.
+    /// Top iOS header with the period date-picker button, search button, calendars/settings button,
+    /// and optional status subtitle.
     struct PhoneHeader: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
@@ -17,7 +17,7 @@
                     title(isShort: isShort)
                     Spacer(minLength: 0)
                     if isShort { PhoneDock(isInHeader: true) }
-                    Button("Find an event", icon: .search) { phone.sheet = .search }
+                    Button("Search events", icon: .search) { phone.sheet = .search }
                     Button("Calendars and settings", icon: .settings) { phone.sheet = .calendars }
                         .overlay(alignment: .topTrailing) { attention }
                         .accessibilityValue(
@@ -48,7 +48,7 @@
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isHeader)
-            .accessibilityHint("Goes to a date")
+            .accessibilityHint("Choose a date")
             .floating(isPresented: $picksDay) {
                 DayPicker(
                     context: context, today: model.clock.today, selection: phone.position.day
@@ -78,7 +78,7 @@
         }
     }
 
-    /// The line under a date: what is next when it is today, or else the month.
+    /// Subtitle below the day heading: live agenda status for today, or month name for other days.
     private struct PhoneStatus: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone

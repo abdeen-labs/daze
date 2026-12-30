@@ -20,7 +20,7 @@ struct DazeApp: App {
             .defaultSize(width: 1360, height: 880)
             .commands { CalendarCommands(model: model) }
 
-            // Not a `Settings` scene, which always draws the system's title bar.
+            // Use a Window scene instead of Settings so the custom hidden title bar applies.
             Window("Settings", id: SettingsView.id) {
                 SettingsView()
                     .environment(model)

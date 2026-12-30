@@ -1,13 +1,12 @@
 import DazeFFI
 import SwiftUI
 
-/// The colors of an event wherever it is drawn. Its kind of time decides them: a confirmed event is
-/// filled, one that waits for an answer is outlined, free time is pale, a declined event has only
-/// its struck-out title, and one that is over fades.
+/// Resolved fill, stroke, and text colors for an event based on selection, RSVP treatment,
+/// availability, and past state.
 nonisolated struct EventFace: Equatable, Sendable {
     let fill: RGB?
     let outline: RGB?
-    /// Nil for the muted color of the window.
+    /// Text color; nil falls back to `.dazeMuted`.
     let ink: RGB?
 
     init(
@@ -38,7 +37,6 @@ nonisolated struct EventFace: Equatable, Sendable {
     }
 }
 
-/// The fill and outline of an event.
 struct EventFaceBackground<S: InsettableShape>: View {
     @Environment(\.colorSchemeContrast) private var contrast
 

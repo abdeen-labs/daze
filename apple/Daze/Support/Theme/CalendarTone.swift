@@ -1,10 +1,10 @@
 import Foundation
 
-/// Turns a calendar's own color into the one Daze draws: light enough for near-black text, and as
-/// strong as the others beside it.
+/// Maps raw calendar colors to normalized pastel tones light enough for near-black text and
+/// visually balanced in saturation.
 nonisolated enum CalendarTone {
-    /// The colors Daze offers have a chosen tone. Any other, such as one from Google, gets the
-    /// same lightness as these and keeps its hue.
+    /// Returns the curated tone for palette colors, or derives an OKLCH-matched tone preserving
+    /// hue for external colors (such as Google calendars).
     static func tone(of hex: String) -> RGB {
         chosen[hex.uppercased()].map { RGB(hex: $0) } ?? derived(from: RGB(hex: hex))
     }
@@ -25,13 +25,13 @@ nonisolated enum CalendarTone {
         "#616161": "#C3C8CB",  // Gray
     ]
 
-    /// Works in OKLCH, where equal lightness looks equally light in every hue.
+    /// Derives a normalized tone in OKLCH so lightness is perceptually uniform across hues.
     private static func derived(from color: RGB) -> RGB {
         let (_, chroma, hue) = OKLCH.from(color)
-        // Yellows look muddy unless they are lighter than the rest.
+        // Yellows appear muddy unless lifted to a higher lightness.
         let yellow = max(0, 1 - abs(hue - 1.6) / 0.6)
         let lightness = 0.79 + 0.08 * yellow
-        // Near-gray colors stay gray; the rest are about as strong as the chosen ones.
+        // Preserve low-chroma grays; clamp chromatic colors to match the curated palette's chroma range.
         var target = chroma < 0.03 ? chroma : min(max(chroma, 0.09), 0.13 + 0.03 * yellow)
         while target > 0, !OKLCH.fits(lightness, target, hue) { target -= 0.005 }
         return OKLCH.color(lightness, max(target, 0), hue)

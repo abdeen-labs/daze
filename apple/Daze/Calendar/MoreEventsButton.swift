@@ -2,14 +2,14 @@
     import DazeFFI
     import SwiftUI
 
-    /// "3 more", and the full list of the day it opens.
+    /// Overflow button ("N more") opening the day's full event list popover.
     struct MoreEventsButton: View {
         @Environment(AppModel.self) private var model
         @State private var isHovered = false
 
         let day: Day
         let count: Int
-        /// The selected event is one of those that didn't fit.
+        /// True when the currently selected event is among the hidden occurrences.
         let hidesSelection: Bool
         let occurrences: [OccurrenceView]
 
@@ -19,7 +19,7 @@
                 model.selectedDay = day
                 model.openDayList = day
             } label: {
-                Text("\(count) more", comment: "Below a day's events when some don't fit.")
+                Text("\(count) more", comment: "Overflow indicator for hidden events on a day.")
                     .font(Theme.Typeface.event)
                     .fontWeight(.semibold)
                     .foregroundStyle(.dazeMuted)
@@ -37,7 +37,7 @@
                 DayEventsList(day: day, occurrences: occurrences)
             }
             .accessibilityLabel(
-                Text("^[\(count) more event](inflect: true)", comment: "VoiceOver: events that don't fit in a day."))
+                Text("^[\(count) more event](inflect: true)", comment: "VoiceOver: count of hidden events on a day."))
         }
 
         private var isPresented: Binding<Bool> {

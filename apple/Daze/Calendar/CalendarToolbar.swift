@@ -1,8 +1,8 @@
 #if os(macOS)
     import SwiftUI
 
-    /// Along the top of the calendar: the period, which opens a month to pick a day from, and
-    /// the controls that change what the calendar shows.
+    /// Top toolbar displaying the period picker, navigation controls, search, view switcher, and
+    /// new-event button.
     struct CalendarToolbar: View {
         @Environment(AppModel.self) private var model
         @ScaledMetric(relativeTo: .subheadline) private var labelWidth = Theme.Grid.labelWidth
@@ -23,8 +23,8 @@
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .help("Go to a date")
-                .accessibilityLabel("Go to a date")
+                .help("Go to date")
+                .accessibilityLabel("Go to date")
                 .accessibilityValue(model.periodTitle)
                 .floating(isPresented: $picksDay) {
                     DayPicker(
@@ -71,7 +71,7 @@
                     .fixedSize()
                     .help("New event")
             }
-            // Clear of the window's buttons when there is no agenda to hold them.
+            // Leave room for window traffic-light buttons when the agenda sidebar is hidden.
             .padding(.leading, model.showsAgenda ? labelWidth + Theme.Grid.gap / 2 : 88)
             .padding(.trailing, 14)
             .frame(height: Theme.Toolbar.height)
@@ -81,15 +81,14 @@
         }
     }
 
-    /// Finds events by their words, and goes to the one that is picked.
     private struct SearchButton: View {
         @Environment(AppModel.self) private var model
 
         var body: some View {
             @Bindable var model = model
-            Button("Find an event", icon: .search) { model.showsSearch = true }
+            Button("Search events", icon: .search) { model.showsSearch = true }
                 .buttonStyle(.dazeIcon)
-                .help("Find an event (⌘F)")
+                .help("Search events (⌘F)")
                 .floating(isPresented: $model.showsSearch, edge: .trailing) { EventSearch() }
         }
     }

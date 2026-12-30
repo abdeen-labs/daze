@@ -1,15 +1,15 @@
 import SwiftUI
 
-/// A pill with the current choice that opens a menu of the others. `choices` are built like a
-/// `Picker`'s: views with a `tag`, sections, and dividers.
+/// Pill button showing the current selection and opening a floating menu. `choices` uses standard
+/// `Picker`-style `.tag(_:)`, `Section`, and divider content.
 struct ChoiceMenu<Value: Hashable, Choices: View>: View {
     @State private var isOpen = false
 
     let label: LocalizedStringKey
     @Binding var selection: Value
-    /// The current choice in words.
+    /// Display text for the currently selected value.
     let current: Text
-    /// The current choice's calendar color, if it has one.
+    /// Optional calendar color hex shown as a leading dot.
     var hex: String?
     @ViewBuilder let choices: Choices
 
@@ -42,7 +42,8 @@ struct ChoiceMenu<Value: Hashable, Choices: View>: View {
     }
 }
 
-/// The menu of a `ChoiceMenu`: the pointer or the arrow keys pick a row, and Return takes it.
+/// Floating option list supporting pointer hover, Up/Down arrow navigation, and Return/Space
+/// selection.
 private struct ChoiceList<Value: Hashable, Choices: View>: View {
     @Binding var selection: Value
     let close: () -> Void
@@ -139,7 +140,7 @@ private struct ChoiceRows<Value: Hashable>: View {
     }
 }
 
-/// A button that opens a menu of commands. Its rows are `CommandButton`s.
+/// Button that presents a floating menu of `CommandButton` actions.
 struct ActionMenu<Label: View, Style: ButtonStyle, Rows: View>: View {
     @State private var isOpen = false
 
@@ -202,7 +203,7 @@ private struct CommandRowStyle: ButtonStyle {
     }
 }
 
-/// The thin line between groups in a menu.
+/// Horizontal 1pt separator between menu groups.
 struct MenuLine: View {
     var body: some View {
         Rectangle()
@@ -214,7 +215,8 @@ struct MenuLine: View {
     }
 }
 
-/// A menu's rows, as wide as the widest and scrolling when there isn't the height for all.
+/// Scroll container that sizes horizontally to its widest row and scrolls vertically when
+/// constrained.
 private struct MenuScroll<Rows: View>: View {
     @State private var height: CGFloat = 0
 

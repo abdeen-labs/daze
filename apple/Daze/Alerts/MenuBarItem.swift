@@ -19,7 +19,7 @@
         }
     }
 
-    /// A calendar and today's day of the month.
+    /// Menu bar label showing the calendar icon and today's day number.
     private struct MenuBarGlyph: View {
         @Environment(AppModel.self) private var model
         @Environment(\.openWindow) private var openWindow
@@ -39,7 +39,7 @@
             .onAppear { mainWindow.adopt(openWindow) }
         }
 
-        /// The menu bar draws an image at its own size, whatever frame it is given.
+        /// MenuBarExtra renders NSImage at its intrinsic point size regardless of SwiftUI frame modifiers.
         private static let icon: NSImage = {
             let image = NSImage(named: "Icons/\(DazeIcon.calendar.rawValue)")?.copy() as? NSImage
             image?.size = NSSize(width: 17, height: 17)

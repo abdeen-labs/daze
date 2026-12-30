@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// How Daze looks on this device.
+/// Device-local appearance preferences.
 struct AppearanceSettingsView: View {
     @Bindable var settings: AppearanceSettings
 
@@ -72,7 +72,7 @@ private struct AccentSwatch: View {
     #endif
 }
 
-/// A bit of the calendar in the look that is chosen.
+/// Live preview of the selected appearance.
 private struct LookPreview: View {
     private struct Sample {
         let title: LocalizedStringResource

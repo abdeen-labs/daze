@@ -1,14 +1,14 @@
 import DazeFFI
 import SwiftUI
 
-// The event that is open in the editor, in its place in the calendar, as it would be saved.
+// Live calendar preview of the event currently open in the editor.
 
-/// Its blocks in a time grid.
+/// Timed preview blocks rendered inside a time grid.
 struct EditedEventBlocks: View {
     let form: EventForm
     let days: Range<Day>
     let hourHeight: CGFloat
-    /// Has the clock of the grid.
+    /// Date context matching the host grid's time zone.
     let context: DateContext
 
     var body: some View {
@@ -47,15 +47,15 @@ struct EditedEventBlocks: View {
         }
     }
 
-    /// The same above the grid, for an all-day event or one of a day or longer.
+    /// Preview bar in the all-day section for all-day or 24h+ events.
     struct EditedBar: View {
         let title: String
         let hex: String
         let segment: WeekLayout.Segment
         let lane: Int
 
-        /// Nil when the event isn't a bar on these days. `own` is the event's lane before it was
-        /// opened, which it keeps.
+        /// Returns nil if the form does not produce a bar in `row`. Preserves the original lane of
+        /// `own` when editing an existing bar.
         init?(_ form: EventForm, in row: WeekLayout, own: String?, lastLane: Int, context: DateContext) {
             guard let days = form.barDays(in: context),
                 let segment = WeekLayout(

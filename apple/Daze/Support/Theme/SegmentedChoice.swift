@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A few choices side by side, with the chosen one in the accent. Arrow keys move between them.
+/// Segmented pill control with an accent selection indicator and arrow-key navigation on macOS.
 struct SegmentedChoice<Value: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
@@ -10,7 +10,7 @@ struct SegmentedChoice<Value: Hashable>: View {
     let label: LocalizedStringKey
     @Binding var selection: Value
     let choices: [Value]
-    /// Shares the width evenly instead of being as wide as its words.
+    /// Distributes width evenly across segments instead of sizing each to its label.
     var fillsWidth = false
     let name: (Value) -> Text
 

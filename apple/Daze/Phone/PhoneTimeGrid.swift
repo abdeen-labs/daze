@@ -2,13 +2,13 @@
     import DazeFFI
     import SwiftUI
 
-    /// The day view and the views of several days: pages of columns with 24 hours that scroll.
+    /// iOS paged time-grid container supporting single-day, 3-day, and 7-day views.
     struct PhoneTimeGrid: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
         @ScaledMetric(relativeTo: .caption) private var scaledHour = Theme.Grid.hourHeight
 
-        /// Stops growing where the text in the grid does.
+        /// Clamps scaled hour height to match the grid's Dynamic Type ceiling.
         private var hourHeight: CGFloat { min(scaledHour, Theme.Grid.hourHeight * 1.4) }
         @State private var state = PhoneGridState()
 
@@ -18,12 +18,12 @@
             DayPager(position: position, context: model.clock.context) { first in
                 let days = first..<first + count
                 PhoneGridPage(
-                    // A day on its own shows the beginning of the next one.
+                    // Single-day mode appends a narrow peek column for the following day.
                     days: count == 1 ? first..<first + 2 : days, hasPeek: count == 1,
                     hourHeight: hourHeight, openingOffset: openingOffset(for: days),
                     offset: state.offset)
             }
-            // Pages with another number of days are other pages.
+            // Reset pager when switching column count (e.g., 1-day vs 3-day vs 7-day).
             .id(count)
             .environment(state)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -63,7 +63,7 @@
         @State private var edges = GridEdges()
 
         let days: Range<Day>
-        /// The last day is there only to say what comes next; see `DayColumns.peek`.
+        /// True when the final column is a non-primary next-day peek; see `DayColumns.peek`.
         let hasPeek: Bool
         let hourHeight: CGFloat
         /// Initial vertical scroll offset before the user scrolls.
@@ -90,7 +90,7 @@
                     PhoneAllDayRow(days: days, columns: columns, peekDay: peekDay)
                     PhoneGridHeader(days: days, columns: columns, peekDay: peekDay)
                 }
-                // One space for both, so an event can be dragged from or drawn in either.
+                // Shared coordinate space so all-day drag gestures span both the bars and day headers.
                 .coordinateSpace(.allDaySection)
                 .padding(.leading, labelWidth)
                 ScrollView {
@@ -104,7 +104,7 @@
                             days: days, peekDay: peekDay, hourHeight: hourHeight, edges: edges
                         ) { y in
                             position.scrollTo(y: y)
-                            // The pages beside this one follow, as after any other scrolling.
+                            // Sync edge-scrolled offset to adjacent pages.
                             state.offset = y
                         }
                         .onGeometryChange(for: CGFloat.self, of: \.size.width) {
@@ -115,7 +115,7 @@
                 .scrollPosition($position)
                 .onScrollGeometryChange(for: ClosedRange<CGFloat>.self) { geometry in
                     let top = geometry.contentOffset.y
-                    // Without what the bars cover.
+                    // Exclude bottom safe-area/dock inset from visible scroll height.
                     let height = geometry.containerSize.height - geometry.contentInsets.bottom
                     return top...top + max(0, height)
                 } action: { _, visible in
@@ -125,7 +125,7 @@
                     if phase == .idle, isCurrent { state.offset = context.geometry.contentOffset.y }
                 }
                 .scrollIndicators(.hidden)
-                // The days keep their round tops while what is on them scrolls.
+                // Mask top corners of day columns during vertical scrolling.
                 .mask {
                     LaneTops(columns: columns, leading: labelWidth)
                         .flipsForRightToLeftLayoutDirection(true)
@@ -156,14 +156,14 @@
         }
     }
 
-    /// Written while scrolling and dragging, so it must not be something views observe.
+    /// Non-observable box updated during scroll/drag to avoid view invalidation.
     private final class GridEdges {
         var scroll = EdgeScroll()
     }
 
-    // MARK: - Above the hours
+    // MARK: - Headers & all-day
 
-    /// The names of the days. A tap on one among several, or on the next one, opens it on its own.
+    /// Day header row; tapping a day in multi-day view or the peek column switches to single-day view.
     private struct PhoneGridHeader: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
@@ -187,7 +187,7 @@
                             .accessibilityAddTraits([.isHeader, .isButton])
                             .accessibilityHint("Shows only this day")
                             .accessibilityAction { phone.openDay(day) }
-                            // The next page says it.
+                            // Hidden from VoiceOver because the adjacent page owns this day.
                             .accessibilityHidden(day == peekDay)
                             .weekSlot(slot)
                     }
@@ -238,8 +238,8 @@
         }
     }
 
-    /// All-day and multi-day events: a few lines, or all of them after a tap on "+N more".
-    /// Holding a finger here or on the names of the days makes a new one.
+    /// Expandable all-day/multi-day bar strip above the iOS time grid supporting touch-hold
+    /// creation and dragging.
     private struct PhoneAllDayRow: View {
         private static let fewLines = 3
 
@@ -263,14 +263,14 @@
             let fitted = row.fitted(lines: lines)
             let metrics = WeekRowMetrics(
                 header: 0, line: line, spacing: Theme.Grid.barSpacing)
-            // What is being dragged gets a line of its own when it needs one.
+            // Reserve an extra lane while dragging an all-day event.
             let room = lines + (session.dayDrag == nil ? 0 : 1)
             WeekRowLayout(metrics: metrics, columns: columns) {
                 ForEach(fitted.segments) { segment in
                     if let occurrence = occurrences[segment.id] {
                         let isPeek = row.start + segment.columns.lowerBound == peekDay
-                        // Round at the beginning even when it began earlier, because the hours
-                        // are there and not the edge of the screen.
+                        // Always round the leading edge because the hour gutter sits to the left
+                        // rather than the screen edge.
                         PhoneEventChip(
                             occurrence: occurrence, segment: segment.startingHere, isPeek: isPeek)
                             .opacity(
@@ -295,7 +295,7 @@
                 AllDayDragPreview(row: row, lastLane: lines)
             }
             .frame(height: CGFloat(room) * (metrics.line + metrics.spacing))
-            // Behind the events, so it only gets the touches they don't.
+            // Background touch-drag target for creating new all-day events on empty space.
             .background {
                 Color.clear.contentShape(.rect).touchDragsDays(of: nil)
             }
@@ -313,10 +313,10 @@
         }
     }
 
-    // MARK: - The hours
+    // MARK: - Timed grid
 
     private struct PhoneGridDays: View {
-        /// What a finger took hold of.
+        /// Active touch-drag payload.
         private struct Grip {
             let kind: TimeDrag.Kind
             let occurrence: OccurrenceView?
@@ -335,7 +335,7 @@
         let peekDay: Day?
         let hourHeight: CGFloat
         let edges: GridEdges
-        /// Puts another height of the grid at the top of the screen.
+        /// Scrolls the enclosing ScrollView to a new vertical offset during edge scrolling.
         let scroll: (CGFloat) -> Void
 
         var body: some View {
@@ -360,7 +360,7 @@
                         isSelected: block.occurrence.id == model.selectedOccurrenceID,
                         isDragged: block.occurrence.id == session.occurrence?.id
                     ) {
-                        // The finger that let go of an event isn't tapping it.
+                        // Ignore tap if a drag gesture is active.
                         guard session.drag == nil else { return }
                         if isPeek { phone.openDay(block.placed.piece.day) } else { phone.open(block.occurrence) }
                     }
@@ -401,7 +401,7 @@
                 take(.createByTouch(minutes: state.newEventMinutes), nil, at: location)
                 return
             }
-            // Too little of it shows to take hold of.
+            // Disallow dragging blocks in the narrow peek column.
             guard block.placed.piece.day != peekDay else { return }
             if block.occurrence.canEdit { take(.move(block.span), block.occurrence, at: location) }
         }
@@ -434,8 +434,7 @@
             }
         }
 
-        /// For as long as something is held. A finger that rests at an edge reports nothing, so
-        /// this goes by the clock.
+        /// Timer-driven edge auto-scroll loop while a touch drag is held near the top or bottom edge.
         private func scrollAtEdges() async {
             var last = ContinuousClock.now
             while !Task.isCancelled {
@@ -449,7 +448,7 @@
             }
         }
 
-        /// The ends of the event that was last held, to drag to another time.
+        /// Top and bottom resize handles displayed for the selected timed event.
         private func handles(for block: GridBlock) -> some View {
             let piece = block.placed.piece
             return Color.clear
@@ -471,8 +470,8 @@
                 .frame(width: 44, height: 44)
                 .contentShape(.rect)
                 .gesture(
-                    // Short, because a handle is only there to be dragged, but not zero, so
-                    // that scrolling can begin on one.
+                    // Short hold threshold (80 ms) so handles drag readily while still allowing
+                    // vertical scroll gestures.
                     TouchDrag(minimumDuration: 0.08) {
                         take(kind, block.occurrence, at: $0)
                     } moved: {
@@ -482,7 +481,7 @@
                     })
         }
 
-        /// Reads day by day, and each day from the top. Higher goes first.
+        /// VoiceOver sort priority: left-to-right by day, then top-to-bottom by start minute.
         private func priority(_ piece: WallSpan.Piece) -> Double {
             Double(piece.day.distance(to: days.upperBound) * 10_000 - piece.start)
         }
@@ -533,12 +532,12 @@
                 isSelected: isSelected && !isDragged && !isPeek,
                 isPast: occurrence.isPast(nowMs: model.clock.now().ms), height: height,
                 continuesBefore: piece.continuesBefore, continuesAfter: piece.continuesAfter)
-                // Goes on past the edge of the screen, which cuts it off.
+                // Extend past the trailing screen edge so peek blocks clip cleanly.
                 .padding(.trailing, isPeek && isLast ? -24 : 0)
                 .opacity(isDragged ? Theme.Event.draggedOpacity : 1)
                 .onTapGesture(perform: open)
                 .phoneEventAccessibility(occurrence)
-                // The next page has it.
+                // Hidden from VoiceOver because the adjacent page owns this day.
                 .accessibilityHidden(isPeek)
         }
     }

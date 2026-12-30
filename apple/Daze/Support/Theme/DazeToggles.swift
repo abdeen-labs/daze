@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// A round switch: filled in the accent when on, outlined when off.
+/// Pill-shaped switch style: accent-filled when on, outlined when off.
 struct DazeSwitchStyle: ToggleStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Shows the label in front, with the switch at the far end.
+    /// When true, renders the label leading and the switch trailing.
     var showsLabel = true
 
     func makeBody(configuration: Configuration) -> some View {
@@ -54,11 +54,11 @@ private struct SwitchFace: View {
     }
 }
 
-/// A round checkbox before its label.
+/// Circular checkbox style placed before its label.
 struct DazeCheckStyle: ToggleStyle {
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 20
 
-    /// Off for a check beside something that already says what it is for.
+    /// Set to `false` when an adjacent view already provides the visible label.
     var showsLabel = true
 
     func makeBody(configuration: Configuration) -> some View {
@@ -96,7 +96,7 @@ extension ToggleStyle where Self == DazeCheckStyle {
     static var dazeCheck: DazeCheckStyle { .init() }
 }
 
-/// A calendar as a pill: filled in its color when shown, outlined when hidden.
+/// Pill toggle style for calendars: filled when visible, outlined when hidden.
 struct CalendarPillStyle: ToggleStyle {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -133,7 +133,7 @@ struct CalendarPillStyle: ToggleStyle {
     }
 }
 
-/// The dot that stands for a calendar.
+/// Circular color indicator for a calendar.
 struct CalendarDot: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast

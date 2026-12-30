@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// How the event repeats: the common rules as pills, the pieces of a custom one, and when it ends.
+/// Recurrence editor controls: preset pills, custom frequency/weekday builder, and end condition.
 struct RepeatFields: View {
     private enum Choice: Hashable {
         case never, keep, daily, weekly, monthly, custom
@@ -28,7 +28,7 @@ struct RepeatFields: View {
             if let problem = form.problem(in: .repeats) { ProblemText(problem) }
         }
         .onAppear {
-            // Rules without a pill are shown by their pieces.
+            // Expand non-pill preset rules into the custom rule editor.
             if case .preset = form.repeatChoice, choice.wrappedValue == .custom {
                 form.repeatChoice = .custom
             }
@@ -66,7 +66,7 @@ struct RepeatFields: View {
             .init(value: .custom, title: String(localized: "Custom")),
         ]
         if form.keptRule != nil {
-            choices.insert(.init(value: .keep, title: String(localized: "As it is", comment: "Keeps the event's own repeat rule, which the editor can't show.")), at: 0)
+            choices.insert(.init(value: .keep, title: String(localized: "Current", comment: "Keep the event’s existing custom recurrence rule unchanged.")), at: 0)
         }
         return choices
     }
@@ -133,7 +133,7 @@ private struct RepeatEndField: View {
 
         var name: LocalizedStringKey {
             switch self {
-            case .never: "with no end"
+            case .never: "forever"
             case .date: "until"
             case .count: "for"
             }
@@ -184,7 +184,7 @@ private struct RepeatEndField: View {
     }
 }
 
-/// A small number between buttons that change it. What is typed is kept within `range`.
+/// Compact numeric stepper with inline text entry clamped to `range`.
 struct NumberField: View {
     @ScaledMetric private var width: CGFloat = 34
 
@@ -200,7 +200,7 @@ struct NumberField: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Button("Less", icon: .minus) { limited.wrappedValue -= 1 }
+            Button("Decrease", icon: .minus) { limited.wrappedValue -= 1 }
                 .disabled(value <= range.lowerBound)
             TextField(label, value: limited, format: .number)
                 .labelsHidden()
@@ -210,7 +210,7 @@ struct NumberField: View {
                 .multilineTextAlignment(.center)
                 .numberEntry()
                 .frame(width: width)
-            Button("More", icon: .plus) { limited.wrappedValue += 1 }
+            Button("Increase", icon: .plus) { limited.wrappedValue += 1 }
                 .disabled(value >= range.upperBound)
         }
         .buttonStyle(DazeButtonStyle(kind: .quiet, size: .small, isIcon: true))

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The icons Daze uses. Each raw value is the icon's name in Tabler Icons and in
-/// `Assets.xcassets/Icons`. To add one, copy its outline SVG from the Tabler package unchanged.
-/// Only `settings` is from Phosphor (its bold weight), because Tabler's has three lines.
+/// App icon catalog. Each raw value matches the asset name in `Assets.xcassets/Icons` and Tabler
+/// Icons (outline SVG), except `settings` which uses Phosphor bold because Tabler's icon has three
+/// sliders.
 nonisolated enum DazeIcon: String, CaseIterable, Sendable {
     case left = "chevron-left"
     case right = "chevron-right"
@@ -61,11 +61,11 @@ nonisolated enum DazeIcon: String, CaseIterable, Sendable {
 
     var image: Image { Image("Icons/\(rawValue)") }
 
-    /// Arrows that point the way text runs turn around in right-to-left languages.
+    /// Directional icons that mirror in right-to-left layouts.
     fileprivate var followsReading: Bool { self == .left || self == .right }
 }
 
-/// A `DazeIcon` in the color of the text around it, which grows with the text size.
+/// Renders a `DazeIcon` using the foreground style, scaled with Dynamic Type.
 struct Icon: View {
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
@@ -82,7 +82,7 @@ struct Icon: View {
             .resizable()
             .frame(width: size * scale, height: size * scale)
             .flipsForRightToLeftLayoutDirection(icon.followsReading)
-            // Sits on a line of text the way a letter does, a little below the baseline.
+            // Align visually with surrounding text baseline.
             .alignmentGuide(.firstTextBaseline) { $0.height * 0.78 }
             .alignmentGuide(.lastTextBaseline) { $0.height * 0.78 }
             .accessibilityHidden(true)
@@ -109,8 +109,8 @@ extension Button where Label == SwiftUI.Label<Text, Icon> {
     }
 }
 
-/// Draws only the icon and gives VoiceOver the title. The system's icon-only style takes the name
-/// from the icon, and Daze's icons have none.
+/// Displays only the icon while exposing the label title to VoiceOver. Required because SwiftUI's
+/// `.iconOnly` reads the image's accessibility label, which `Icon` hides.
 struct IconOnlyLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.icon

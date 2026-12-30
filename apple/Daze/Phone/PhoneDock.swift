@@ -1,8 +1,8 @@
 #if os(iOS)
     import SwiftUI
 
-    /// The views of the calendar and the button for a new event. They float over the bottom of the
-    /// screen, where a thumb reaches them, or stand in the header of a screen too short for that.
+    /// Floating bottom view switcher and new-event button (embedded in the header in compact
+    /// vertical height).
     struct PhoneDock: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
@@ -27,7 +27,7 @@
                     .frame(maxWidth: Theme.Phone.dockWidth)
                     .padding(.horizontal, Theme.Space.xl)
                     .padding(.top, Theme.Space.m)
-                    // Partly beside the home indicator, which has more room than it needs.
+                    // Tuck closer to the bottom home indicator.
                     .padding(.bottom, -Theme.Space.m)
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: .top) {
@@ -35,7 +35,7 @@
                     }
                 }
             }
-            // The icons have their room, and holding one shows it large.
+            // Cap Dynamic Type size and rely on Large Content Viewer for accessibility scaling.
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .sensoryFeedback(.selection, trigger: phone.position.mode)
         }
@@ -104,7 +104,7 @@
             }
         }
 
-        /// The way back, while today is somewhere else.
+        /// Floating "Today" pill shown when today is outside the visible page.
         @ViewBuilder private var today: some View {
             let clock = model.clock
             let isAway = !phone.position.page(in: clock.context).contains(clock.today)
@@ -120,7 +120,7 @@
         }
     }
 
-    /// A pill in the accent with a ring in the window's color around it.
+    /// Accent-filled pill with a window-colored outer halo.
     private struct DockBackground: View {
         var body: some View {
             Pill().inset(by: -Theme.Phone.dockRing).fill(.dazeWindow)
