@@ -6,15 +6,7 @@ use crate::error::{Error, Result};
 
 /// Append-only schema migrations, oldest first. `PRAGMA user_version` tracks how many have
 /// been applied.
-pub(super) const MIGRATIONS: &[&str] = &[
-    include_str!("migrations/001_initial.sql"),
-    include_str!("migrations/002_accounts.sql"),
-    include_str!("migrations/003_live_alerts.sql"),
-    include_str!("migrations/004_known_alerts.sql"),
-    include_str!("migrations/005_sync.sql"),
-    include_str!("migrations/006_sync_settings.sql"),
-    include_str!("migrations/007_mirroring.sql"),
-];
+pub(super) const MIGRATIONS: &[&str] = &[include_str!("migrations/001_initial.sql")];
 
 /// Runs any unapplied migrations, each in its own transaction. Leaves `foreign_keys` off for
 /// the caller to re-enable.

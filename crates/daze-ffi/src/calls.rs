@@ -48,7 +48,7 @@ impl From<m::Conference> for ConferenceView {
 }
 
 /// The call of a pushed alert: the link it carries, or else one in its location, for an alert
-/// that had no room for the link or came from an older version. A location cut to fit the
+/// that had no room for the link. A location cut to fit the
 /// alert ends in an ellipsis, and a link cut with it would lead nowhere.
 pub(crate) fn call_in_alert(call: Option<&str>, location: Option<&str>) -> Option<ConferenceView> {
     let location = location.filter(|location| !location.ends_with('…'));

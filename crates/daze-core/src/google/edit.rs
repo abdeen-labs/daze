@@ -125,7 +125,6 @@ pub struct Edit {
     pub title: String,
     /// Set for a copy that a mirroring rule made. The rule settles what goes wrong with it, so
     /// the user is never asked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<Mirror>,
 }
 

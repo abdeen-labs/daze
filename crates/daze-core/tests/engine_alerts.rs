@@ -634,33 +634,3 @@ fn an_alert_that_came_due_while_daze_was_not_running_is_shown_at_the_next_start(
         assert_eq!(titles(&started_at(database.store(), now), now), [title]);
     }
 }
-
-#[test]
-fn an_overdue_alert_survives_the_update_that_brought_this_rule() {
-    let database = Database::new("update");
-    let bench = Bench::with_store(database.store());
-    bench.add("Call", timed("2027-01-05T09:00", "2027-01-05T10:00"));
-    drop(bench);
-    let old = rusqlite::Connection::open(database.path()).unwrap();
-    // Everything that came with this rule or later, the triggers before what they use.
-    let added: String = old
-        .prepare(
-            "SELECT type, name FROM sqlite_schema
-             WHERE type != 'index' AND (name GLOB 'sync_*' OR name GLOB 'known_alert*'
-                 OR name GLOB 'mirroring_*')
-             ORDER BY type = 'table', type = 'view'",
-        )
-        .unwrap()
-        .query_map([], |row| {
-            let (kind, name): (String, String) = (row.get(0)?, row.get(1)?);
-            Ok(format!("DROP {kind} {name};"))
-        })
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    old.execute_batch(&format!("{added} PRAGMA user_version = 3;"))
-        .unwrap();
-    drop(old);
-    let now = "2027-01-05T14:30:00Z";
-    assert_eq!(titles(&started_at(database.store(), now), now), ["Call"]);
-}

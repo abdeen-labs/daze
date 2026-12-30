@@ -36,7 +36,6 @@ pub struct Calendar {
     /// Set for [`SourceKind::Link`] calendars.
     pub link: Option<LinkState>,
     /// Set for [`SourceKind::Google`] calendars.
-    #[serde(default)]
     pub google: Option<GoogleState>,
     pub capabilities: Capabilities,
 }

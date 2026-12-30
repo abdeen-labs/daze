@@ -43,8 +43,7 @@ pub struct Event {
     pub availability: Availability,
     pub visibility: Visibility,
     pub event_type: EventType,
-    /// What only events of this type have. Absent in rows from before it existed.
-    #[serde(default)]
+    /// What only events of this type have.
     pub type_details: Option<TypeDetails>,
     /// A color for this event alone, as `#RRGGBB`. `None` uses the calendar's color.
     pub color: Option<String>,
@@ -58,7 +57,6 @@ pub struct Event {
 
     /// Set on a copy that a mirroring rule made. This is a claim that anyone can make, except
     /// that such an event is never copied again; see [`crate::mirroring`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<Mirror>,
 
     pub created_at: Option<Timestamp>,

@@ -49,7 +49,13 @@ pub trait SyncRecord: Serialize + DeserializeOwned {
     fn key(&self) -> String;
 
     fn encode(&self) -> Result<Value> {
-        encode(self)
+        match serde_json::to_value(self) {
+            Ok(Value::Object(mut fields)) => {
+                fields.insert("v".into(), Self::VERSION.into());
+                Ok(Value::Object(fields))
+            }
+            _ => Err(Error::Damaged),
+        }
     }
 
     fn decode(body: &Value) -> Result<Self> {
@@ -57,16 +63,6 @@ pub trait SyncRecord: Serialize + DeserializeOwned {
             return Err(Error::NeedsUpdate);
         }
         Self::deserialize(body).map_err(|_| Error::Damaged)
-    }
-}
-
-fn encode<T: SyncRecord>(record: &T) -> Result<Value> {
-    match serde_json::to_value(record) {
-        Ok(Value::Object(mut fields)) => {
-            fields.insert("v".into(), T::VERSION.into());
-            Ok(Value::Object(fields))
-        }
-        _ => Err(Error::Damaged),
     }
 }
 
@@ -195,14 +191,6 @@ impl SyncRecord for LocalEvent {
 
     fn key(&self) -> String {
         self.0.id.0.clone()
-    }
-
-    fn encode(&self) -> Result<Value> {
-        let mut body = encode(self)?;
-        // `Event` leaves it out when there is none. Left out here, a copy that its rule let go of
-        // would get the mark back from the record before.
-        body["mirror"] = serde_json::to_value(&self.0.mirror).map_err(|_| Error::Damaged)?;
-        Ok(body)
     }
 }
 

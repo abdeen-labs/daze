@@ -7,7 +7,8 @@ use std::sync::Mutex;
 use daze_core::Error;
 use daze_core::model::*;
 use daze_core::store::{
-    DEFAULT_EVENT_MINUTES, EventsInRange, Mark, MarkKind, OneOffAlert, Store, StoredSeries,
+    Batch, EditState, EventsInRange, NewEdit, OneOffAlert, OutboxId, QueuedEdit, Store,
+    StoredSeries,
 };
 use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
@@ -133,6 +134,37 @@ fn snoozes(store: &Store) -> Vec<OneOffAlert> {
     store.one_off_alerts(year).unwrap()
 }
 
+fn new_edit(calendar: &str, payload: serde_json::Value) -> NewEdit {
+    NewEdit {
+        calendar_id: calendar.into(),
+        event_key: "event".to_string(),
+        payload,
+    }
+}
+
+fn enqueue(store: &Store, edits: Vec<NewEdit>) -> Vec<OutboxId> {
+    let batch = Batch {
+        enqueue: edits,
+        ..Batch::default()
+    };
+    store.commit(&batch).unwrap()
+}
+
+/// Stores the changes and queues an edit about them, as an offline edit does.
+fn commit_edit(store: &Store, changes: &Changes, calendar: &CalendarId) -> Result<(), Error> {
+    let batch = Batch {
+        changes: vec![(calendar.clone(), changes.clone())],
+        enqueue: vec![new_edit(calendar.as_str(), json!({}))],
+        ..Batch::default()
+    };
+    store.commit(&batch).map(drop)
+}
+
+/// The queued edits of the calendars that these tests use.
+fn queued(store: &Store) -> Vec<QueuedEdit> {
+    store.queued_edits(&["a".into(), "b".into()]).unwrap()
+}
+
 fn ids(events: &[Event]) -> Vec<&str> {
     let mut ids: Vec<_> = events.iter().map(|event| event.id.as_str()).collect();
     ids.sort();
@@ -190,7 +222,7 @@ fn reopening_a_file_keeps_everything() {
     store.upsert_event(&event).unwrap();
     store.set_setting("theme", "dark").unwrap();
     store.upsert_one_off_alert(&snooze("s", "one")).unwrap();
-    store.enqueue_outbox(&"a".into(), &json!({"n": 1})).unwrap();
+    enqueue(&store, vec![new_edit("a", json!({"n": 1}))]);
     let count = store.change_count().unwrap();
     drop(store);
 
@@ -200,7 +232,7 @@ fn reopening_a_file_keeps_everything() {
     let theme: Option<String> = store.setting("theme").unwrap();
     assert_eq!(theme.as_deref(), Some("dark"));
     assert_eq!(snoozes(&store), [snooze("s", "one")]);
-    assert_eq!(store.outbox_count(None).unwrap(), 1);
+    assert_eq!(queued(&store)[0].payload, json!({"n": 1}));
     assert_eq!(store.change_count().unwrap(), count);
 }
 
@@ -301,7 +333,7 @@ fn deleting_a_calendar_removes_everything_keyed_to_it_and_nothing_else() {
         store
             .set_calendar_setting(&id.into(), "cursor", "abc")
             .unwrap();
-        store.enqueue_outbox(&id.into(), &json!(null)).unwrap();
+        enqueue(&store, vec![new_edit(id, json!(null))]);
     }
 
     assert!(store.delete_calendar(&"a".into()).unwrap());
@@ -311,7 +343,9 @@ fn deleting_a_calendar_removes_everything_keyed_to_it_and_nothing_else() {
     assert_eq!(series_ids(&found), ["b-series"]);
     assert_eq!(found.orphan_overrides, []);
     assert_eq!(snoozes(&store), [snooze("b", "b-moved")]);
-    assert_eq!(store.outbox_count(None).unwrap(), 1);
+    let left = queued(&store);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].calendar_id, "b".into());
     // Added back, the calendar starts over instead of resuming from the old cursor.
     store.upsert_calendar(&calendar("a", 0)).unwrap();
     let cursor =
@@ -465,9 +499,7 @@ fn a_write_that_fails_midway_leaves_nothing_half_applied() {
         store.upsert_events(&incoming),
         store.apply_changes(&changes, &a),
         store.replace_calendar_events(&a, &incoming),
-        store
-            .apply_changes_and_enqueue(&changes, &a, &json!({}))
-            .map(drop),
+        commit_edit(&store, &changes, &a),
     ];
     for result in results {
         let error = result.unwrap_err().to_string();
@@ -483,12 +515,12 @@ fn a_write_that_fails_midway_leaves_nothing_half_applied() {
         "CREATE TRIGGER reject_edit BEFORE INSERT ON outbox
          BEGIN SELECT RAISE(ABORT, 'queue failure'); END;",
     );
-    let result = store.apply_changes_and_enqueue(&changes, &a, &json!({}));
+    let result = commit_edit(&store, &changes, &a);
     let error = result.unwrap_err().to_string();
     assert!(error.contains("queue failure"), "{error}");
 
     assert_eq!((everything(&store), store.change_count().unwrap()), before);
-    assert_eq!(store.outbox_count(None).unwrap(), 0);
+    assert_eq!(queued(&store), []);
 }
 
 #[test]
@@ -540,7 +572,7 @@ fn snapshot(store: &Store) -> (EventsInRange, u64, usize) {
     (
         everything(store),
         store.change_count().unwrap(),
-        store.outbox_count(None).unwrap(),
+        queued(store).len(),
     )
 }
 
@@ -559,9 +591,7 @@ fn assert_refused(store: &Store, events: &[Event]) {
             .try_for_each(|event| store.upsert_event(event)),
         store.upsert_events(events),
         store.apply_changes(&changes, calendar),
-        store
-            .apply_changes_and_enqueue(&changes, calendar, &json!({}))
-            .map(drop),
+        commit_edit(store, &changes, calendar),
         store.replace_calendar_events(calendar, events),
     ];
     for (n, result) in results.into_iter().enumerate() {
@@ -636,9 +666,7 @@ fn deleting_an_event_through_the_wrong_calendar_is_refused_and_changes_nothing()
         let results = [
             store.delete_event(&b, &id.into()).map(drop),
             store.apply_changes(&changes, &b),
-            store
-                .apply_changes_and_enqueue(&changes, &b, &json!({}))
-                .map(drop),
+            commit_edit(&store, &changes, &b),
         ];
         for result in results {
             assert!(matches!(result, Err(Error::InvalidData(_))), "{result:?}");
@@ -661,9 +689,7 @@ fn a_change_set_may_only_store_events_of_its_own_calendar() {
     let b: CalendarId = "b".into();
     let results = [
         store.apply_changes(&changes, &b),
-        store
-            .apply_changes_and_enqueue(&changes, &b, &json!({}))
-            .map(drop),
+        commit_edit(&store, &changes, &b),
     ];
     for result in results {
         assert!(matches!(result, Err(Error::InvalidData(_))), "{result:?}");
@@ -960,13 +986,16 @@ fn a_damaged_row_is_skipped_in_lists_and_named_when_asked_for() {
         .upsert_events(&[weekly, change, good.clone(), bad])
         .unwrap();
     store.set_alert_defaults(&AlertDefaults::default()).unwrap();
-    let sent = store.enqueue_outbox(&"a".into(), &json!(1)).unwrap();
+    let sent = enqueue(
+        &store,
+        vec![new_edit("a", json!(1)), new_edit("a", json!(2))],
+    );
     db.sql(
         "UPDATE events SET json = '{\"id\":' WHERE id = 'bad';
          UPDATE events SET json = CAST(x'ff' AS TEXT) WHERE id = 'weekly';
          UPDATE calendars SET json = '[]' WHERE id = 'b';
          UPDATE settings SET json = '7';
-         UPDATE outbox SET payload = '{';",
+         UPDATE outbox SET payload = '{' WHERE payload = '1';",
     );
 
     // The damaged series' override isn't mistaken for an orphan.
@@ -988,14 +1017,12 @@ fn a_damaged_row_is_skipped_in_lists_and_named_when_asked_for() {
     let defaults = store.alert_defaults().unwrap();
     assert_eq!(defaults.timed, [AlertSpec::Before { minutes: 10 }]);
 
-    // A damaged edit holds up the queue until it is discarded.
-    let error = store.next_outbox_entry(None).unwrap_err().to_string();
-    assert!(
-        error.contains(&format!("outbox entry {}", sent.0)),
-        "{error}"
-    );
-    assert!(store.complete_outbox(sent).unwrap());
-    assert_eq!(store.next_outbox_entry(None).unwrap(), None);
+    // A damaged edit keeps its place, so that nothing overtakes it.
+    let edits: Vec<_> = queued(&store)
+        .into_iter()
+        .map(|edit| (edit.id, edit.payload))
+        .collect();
+    assert_eq!(edits, [(sent[0], json!(null)), (sent[1], json!(2))]);
 }
 
 /// Collects what the store logs. Tests in this file share it, since a process has one logger.
@@ -1190,30 +1217,35 @@ fn settings_keep_their_type() {
 #[test]
 fn the_outbox_returns_edits_in_the_order_they_were_made() {
     let store = store_with(&["a", "b"]);
-    let (a, b): (CalendarId, CalendarId) = ("a".into(), "b".into());
-    let first = store.enqueue_outbox(&a, &json!({"n": 1})).unwrap();
-    let second = store.enqueue_outbox(&b, &json!({"n": 2})).unwrap();
-    let third = store.enqueue_outbox(&a, &json!({"n": 3})).unwrap();
-    let next = |calendar| store.next_outbox_entry(calendar).unwrap();
+    let edits = ["a", "b", "a"].map(|calendar| new_edit(calendar, json!(calendar)));
+    let sent = enqueue(&store, edits.to_vec());
+    let order = |edits: &[QueuedEdit]| -> Vec<OutboxId> { edits.iter().map(|e| e.id).collect() };
+    assert_eq!(order(&queued(&store)), sent);
+    let only_b = store.queued_edits(&["b".into()]).unwrap();
+    assert_eq!(order(&only_b), [sent[1]]);
 
-    // A failure doesn't lose its place in line.
-    store.record_outbox_failure(first, "offline").unwrap();
-    store.record_outbox_failure(first, "timed out").unwrap();
-    let entry = next(None).unwrap();
-    assert_eq!((entry.id, entry.attempts), (first, 2));
-    assert_eq!(entry.last_error.as_deref(), Some("timed out"));
-    assert_eq!(entry.payload, json!({"n": 1}));
-    assert_eq!(next(Some(&b)).unwrap().id, second);
-    assert_eq!(store.outbox_count(None).unwrap(), 3);
-    assert_eq!(store.outbox_count(Some(&a)).unwrap(), 2);
+    // A failure is remembered and doesn't lose its place in line.
+    let mut failed = queued(&store).remove(0);
+    failed.attempts = 2;
+    failed.last_error = Some("timed out".to_string());
+    failed.state = EditState::Failed;
+    failed.retry_at = Some(at("2027-01-08T09:05:00.5Z"));
+    let update = Batch {
+        update: vec![failed.clone()],
+        ..Batch::default()
+    };
+    store.commit(&update).unwrap();
+    assert_eq!(order(&queued(&store)), sent);
+    assert_eq!(queued(&store)[0], failed);
 
-    assert!(store.complete_outbox(first).unwrap());
-    assert!(!store.complete_outbox(first).unwrap());
-    assert!(store.record_outbox_failure(first, "late").is_err());
-    assert_eq!(next(Some(&a)).unwrap().id, third);
     // Numbers aren't reused even when the newest entry is gone.
-    store.complete_outbox(third).unwrap();
-    assert!(store.enqueue_outbox(&a, &json!(null)).unwrap() > third);
+    let complete = Batch {
+        complete: vec![sent[0], sent[2]],
+        ..Batch::default()
+    };
+    store.commit(&complete).unwrap();
+    assert_eq!(order(&queued(&store)), [sent[1]]);
+    assert!(enqueue(&store, vec![new_edit("a", json!(null))])[0] > sent[2]);
 }
 
 #[test]
@@ -1224,10 +1256,8 @@ fn an_offline_edit_is_stored_and_queued_together() {
         upsert: vec![event.clone()],
         delete: vec![],
     };
-    let id = store
-        .apply_changes_and_enqueue(&changes, &"a".into(), &json!("create"))
-        .unwrap();
-    assert_eq!(store.next_outbox_entry(None).unwrap().unwrap().id, id);
+    commit_edit(&store, &changes, &"a".into()).unwrap();
+    assert_eq!(queued(&store).len(), 1);
     assert_eq!(store.event(&event.id).unwrap(), Some(event));
 }
 
@@ -1314,69 +1344,4 @@ fn a_forgotten_alert_can_fire_again() {
     assert_eq!(store.forget_alert_states(&["x", "unknown"]).unwrap(), 1);
     assert!(store.record_alert_fired("x", now).unwrap());
     assert!(!store.record_alert_fired("y", now).unwrap());
-}
-
-#[test]
-fn a_database_from_before_accounts_opens_with_its_calendars_and_events() {
-    let path = std::env::temp_dir().join(format!("daze-before-accounts-{}", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    let old = rusqlite::Connection::open(&path).unwrap();
-    old.execute_batch(include_str!("../src/store/migrations/001_initial.sql"))
-        .unwrap();
-    old.pragma_update(None, "user_version", 1).unwrap();
-    // As the version before wrote them, without the fields that came with accounts.
-    let mut row = serde_json::to_value(calendar("home", 0)).unwrap();
-    row.as_object_mut().unwrap().remove("google").unwrap();
-    old.execute(
-        "INSERT INTO calendars (id, sort_order, json) VALUES ('home', 0, ?1)",
-        [row.to_string()],
-    )
-    .unwrap();
-    let event = single("home", "dentist", date(2027, 1, 5));
-    let mut row = serde_json::to_value(&event).unwrap();
-    row.as_object_mut().unwrap().remove("type_details").unwrap();
-    old.execute(
-        "INSERT INTO events (id, calendar_id, uid, kind, lower_bound, upper_bound, json)
-         VALUES (?1, 'home', ?2, 'single', 0, 0, ?3)",
-        [event.id.as_str(), event.uid.as_str(), &row.to_string()],
-    )
-    .unwrap();
-    drop(old);
-
-    let store = Store::open(&path).unwrap();
-    assert_eq!(store.calendars().unwrap(), [calendar("home", 0)]);
-    assert_eq!(store.event(&event.id).unwrap(), Some(event));
-    assert!(store.accounts().unwrap().is_empty());
-    drop(store);
-    std::fs::remove_file(&path).unwrap();
-}
-
-#[test]
-fn settings_made_before_they_synced_are_noted_on_a_device_that_syncs() {
-    let database = TempDb::new();
-    let store = database.store();
-    let on: Result<(), Error> = store.transaction(|tx| tx.put_state("app", "on", b""));
-    on.unwrap();
-    store.set_setting(DEFAULT_EVENT_MINUTES, &45).unwrap();
-    drop(store);
-    database.sql(
-        "DROP TRIGGER sync_setting_set; DROP TRIGGER sync_setting_changed;
-         DROP TRIGGER sync_setting_deleted;
-         DROP TABLE mirroring_rules; DROP TABLE mirroring_copies; DROP TABLE mirroring_spent;
-         DROP TABLE mirroring_ended; DROP TABLE mirroring_confirmed;
-         DELETE FROM sync_marks; INSERT INTO sync_marks VALUES ('rule', 'r1', 1);
-         PRAGMA user_version = 5;",
-    );
-
-    let marks: Result<Vec<Mark>, Error> = database.store().transaction(|tx| tx.marks());
-    let mark = |kind, key: &str, fresh| Mark {
-        kind,
-        key: key.into(),
-        fresh,
-    };
-    let expected = [
-        mark(MarkKind::Rule, "r1", true),
-        mark(MarkKind::Setting, DEFAULT_EVENT_MINUTES, false),
-    ];
-    assert_eq!(marks.unwrap(), expected);
 }

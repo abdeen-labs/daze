@@ -52,7 +52,6 @@ pub struct Activity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub(crate) struct Settings {
     pub enabled: bool,
     pub port: u16,

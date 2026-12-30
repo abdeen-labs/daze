@@ -2,10 +2,8 @@ use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, Row, ffi, params};
 use serde::Deserialize;
-use serde_json::Value;
 
 use super::bounds::Bounds;
-use super::outbox::{self, OutboxId};
 use super::{Store, from_json, skip_damaged, to_json};
 use crate::error::{Error, Result};
 use crate::model::{Attendee, CalendarId, Changes, Event, EventId, Window};
@@ -389,21 +387,6 @@ impl Store {
     /// into a single event must delete the overrides itself.
     pub fn apply_changes(&self, changes: &Changes, calendar_id: &CalendarId) -> Result<()> {
         self.write(|tx| apply(tx, changes, calendar_id))
-    }
-
-    /// Applies an offline edit and queues it for sending in one transaction, so the edit
-    /// can't show up here and never reach the provider, or the reverse. `calendar_id` limits
-    /// the changes as in [`Store::apply_changes`].
-    pub fn apply_changes_and_enqueue(
-        &self,
-        changes: &Changes,
-        calendar_id: &CalendarId,
-        payload: &Value,
-    ) -> Result<OutboxId> {
-        self.write(|tx| {
-            apply(tx, changes, calendar_id)?;
-            outbox::enqueue(tx, calendar_id, payload)
-        })
     }
 
     /// Makes `events` the calendar's entire contents, all or nothing. On failure the old

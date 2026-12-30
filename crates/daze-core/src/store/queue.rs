@@ -5,11 +5,13 @@ use rusqlite::{Connection, Row, params};
 use serde_json::Value;
 
 use super::events::{self, missing_calendar};
-use super::{
-    MirrorNote, OutboxId, Store, from_json, from_micros, mirroring, skip_damaged, to_json,
-};
+use super::{MirrorNote, Store, from_json, from_micros, mirroring, skip_damaged, to_json};
 use crate::error::Result;
 use crate::model::{Calendar, CalendarId, Changes, Event, EventId};
+
+/// An outbox entry's number. Later entries have higher ones, and none is ever reused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OutboxId(pub i64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditState {

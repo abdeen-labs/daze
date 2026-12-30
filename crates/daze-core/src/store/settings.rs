@@ -7,7 +7,7 @@ use super::{Store, from_json, to_json};
 use crate::error::Result;
 use crate::model::CalendarId;
 
-/// Settings that sync, so migration 6 knows their names too. The user's choice of a
+/// Settings that sync, so the triggers in `migrations/001_initial.sql` know their names too. The user's choice of a
 /// [`CalendarId`], whether or not that calendar is here. It is one of Daze's own or a Google
 /// calendar, whose ID is the same on every device.
 pub const DEFAULT_CALENDAR: &str = "default_calendar";

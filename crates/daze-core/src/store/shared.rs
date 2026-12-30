@@ -2,8 +2,7 @@
 //! rows changed, and those rows themselves, all within one transaction.
 //!
 //! The database doesn't know what sync does. It only makes sure that a change and the note
-//! about it are stored together, with triggers (migrations 5 to 7), so that no part of the engine has
-//! to think of it.
+//! about it are stored together, with triggers, so that no part of the engine has to think of it.
 
 use std::collections::HashMap;
 
