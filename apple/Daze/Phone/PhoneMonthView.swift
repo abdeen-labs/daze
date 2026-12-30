@@ -2,41 +2,36 @@
     import DazeFFI
     import SwiftUI
 
-    /// iOS month view: compact day tiles with a selected-day event list (beside or below), or
-    /// full-sized event cells on wide screens.
+    /// The month on iPhone, which scrolls without end: compact day tiles with the selected day's
+    /// events beside or below them, or full-sized event cells on wide screens.
     struct PhoneMonthView: View {
-        @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
         @Environment(\.verticalSizeClass) private var height
         @ScaledMetric(relativeTo: .headline) private var tile = Theme.Phone.monthTile
-        @State private var shortHeight: CGFloat = 0
 
         var body: some View {
             let position = phone.position
-            let context = model.clock.context
             Group {
                 if height == .compact {
                     HStack(alignment: .top, spacing: 0) {
                         VStack(spacing: 0) {
                             WeekdayNames(isWide: false)
-                            tiles(height: shortHeight / 6 - Theme.Phone.monthGap)
-                                .frame(maxHeight: .infinity, alignment: .top)
-                                .onGeometryChange(for: CGFloat.self, of: \.size.height) {
-                                    shortHeight = $0
-                                }
+                            CompactMonth()
                         }
                         SelectedDayEvents()
                     }
                 } else if position.isWide {
                     VStack(spacing: 0) {
                         WeekdayNames(isWide: true)
-                        DayPager(position: position, context: context) { WideMonthPage(first: $0) }
+                        WideMonth()
                     }
                 } else {
                     let tile = min(tile, 72)
                     VStack(spacing: 0) {
                         WeekdayNames(isWide: false)
-                        tiles(height: tile).frame(height: 6 * (tile + Theme.Phone.monthGap))
+                        CompactMonth()
+                            .frame(
+                                height: CGFloat(MonthScroll.rows) * (tile + Theme.Phone.monthGap))
                         SelectedDayEvents()
                     }
                 }
@@ -44,13 +39,6 @@
             .id(position.isWide)
         }
 
-        private func tiles(height: CGFloat) -> some View {
-            DayPager(position: phone.position, context: model.clock.context) {
-                CompactMonthPage(first: $0, tile: max(0, height))
-            }
-            // Cap Dynamic Type at the pager level so 7-column cell measurements stay consistent.
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        }
     }
 
     private struct WeekdayNames: View {
@@ -73,7 +61,7 @@
             .font(Theme.Typeface.text(10, .semibold, relativeTo: .caption))
             .foregroundStyle(.dazeMuted)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .padding(.horizontal, CompactMonthPage.margin)
+            .padding(.horizontal, CompactMonth.margin)
             .padding(.bottom, Theme.Space.s)
             .accessibilityHidden(true)
         }
@@ -81,38 +69,38 @@
 
     // MARK: - Compact tiles
 
-    private struct CompactMonthPage: View {
+    private struct CompactMonth: View {
         static let margin: CGFloat = 12
 
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
 
-        let first: Day
-        let tile: CGFloat
-
         var body: some View {
             let context = model.clock.context
-            let month = PhoneMonth(containing: first, in: context)
             let events = Dictionary(
-                uniqueKeysWithValues: Agenda(of: model.occurrences, on: month.days, in: context)
+                uniqueKeysWithValues: Agenda(of: model.occurrences, on: model.loadedDays, in: context)
                     .sections.map { ($0.day, $0.rows) })
             let reminders = Dictionary(grouping: model.reminderEntries, by: \.day)
-            VStack(spacing: Theme.Phone.monthGap) {
-                ForEach(month.weekStarts) { week in
-                    HStack(spacing: Theme.Phone.monthGap) {
-                        ForEach(week..<week + 7) { day in
-                            DayTile(
-                                day: day, events: events[day] ?? [],
-                                reminders: reminders[day] ?? [],
-                                isInMonth: month.month.contains(day),
-                                isToday: day == model.clock.today,
-                                isSelected: day == phone.position.day, isLow: tile < 52)
-                        }
+            let month = MonthScroll.month(at: phone.monthTop)
+            WeekScroller(
+                top: phone.monthTop, requests: phone.revealRequests, onScroll: phone.scrolled
+            ) { week, height in
+                let tile = max(0, height - Theme.Phone.monthGap)
+                HStack(spacing: Theme.Phone.monthGap) {
+                    ForEach(week..<week + 7) { day in
+                        DayTile(
+                            day: day, events: events[day] ?? [], reminders: reminders[day] ?? [],
+                            isInMonth: day.firstOfMonth == month,
+                            isToday: day == model.clock.today,
+                            isSelected: day == phone.position.day, isLow: tile < 52)
                     }
-                    .frame(height: tile)
                 }
+                .frame(height: tile)
+                .padding(.horizontal, Self.margin)
+                .animation(Theme.Motion.slide, value: month)
             }
-            .padding(.horizontal, Self.margin)
+            // Cap the text size for the whole month so that every column measures the same.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
     }
 
@@ -132,10 +120,8 @@
         var body: some View {
             let context = model.clock.context
             let number = context.format(day, context.style.day())
-            // Avoid highlighting overflow days shared with adjacent month pages.
-            let isSelected = isSelected && isInMonth
             Button {
-                // Tapping a leading/trailing month day navigates to its page.
+                // Tapping a day of a neighboring month scrolls to that month.
                 isInMonth ? phone.select(day) : phone.go(to: day)
             } label: {
                 VStack(spacing: isLow ? 0 : Theme.Space.xs) {
@@ -143,11 +129,10 @@
                         .font(Theme.Typeface.heading(14, relativeTo: .headline))
                         .foregroundStyle(
                             isSelected ? .dazeOnAccent : isInMonth ? .dazeInk : .dazeFaint)
-                    if isInMonth {
-                        EventMarks(
-                            events: events, reminders: reminders.filter { !$0.reminder.isCompleted },
-                            limit: isLow ? 2 : 3)
-                    }
+                    EventMarks(
+                        events: events, reminders: reminders.filter { !$0.reminder.isCompleted },
+                        limit: isLow ? 2 : 3)
+                        .opacity(isInMonth ? 1 : Theme.Month.outsideOpacity)
                 }
                 .padding(.top, isLow ? 2 : 7)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -155,8 +140,9 @@
                     let shape = RoundedRectangle(cornerRadius: Theme.Radius.lane)
                     if isSelected {
                         shape.fill(.dazeAccent)
-                    } else if isInMonth {
+                    } else {
                         shape.fill(isToday ? .dazeToday : .dazeLane)
+                            .opacity(isInMonth || isToday ? 1 : 0.5)
                         if isToday { shape.strokeBorder(.dazeAccent, lineWidth: 2) }
                     }
                 }
@@ -255,16 +241,13 @@
 
     // MARK: - Wide tiles
 
-    private struct WideMonthPage: View {
+    private struct WideMonth: View {
         @Environment(AppModel.self) private var model
+        @Environment(PhoneCalendar.self) private var phone
         @ScaledMetric(relativeTo: .subheadline) private var line = Theme.Month.line
-        @State private var height: CGFloat = 0
-
-        let first: Day
 
         var body: some View {
             let context = model.clock.context
-            let grid = MonthGrid(containing: first, in: context)
             let entries = model.reminderEntries
             let items =
                 model.occurrences.map { LayoutItem($0, in: context) }
@@ -275,17 +258,17 @@
                 entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let metrics = WeekRowMetrics(
                 header: 26, line: line, spacing: Theme.Month.lineSpacing)
-            VStack(spacing: 0) {
-                ForEach(grid.weekStarts) { start in
-                    WideWeekRow(
-                        week: WeekLayout(start: start, items: items), month: grid.month,
-                        metrics: metrics,
-                        lines: metrics.lines(inHeight: height / CGFloat(grid.weekStarts.count)),
-                        occurrences: occurrences, reminders: reminders)
-                }
+            let month = MonthScroll.month(at: phone.monthTop)
+            WeekScroller(
+                top: phone.monthTop, requests: phone.revealRequests, onScroll: phone.scrolled
+            ) { start, height in
+                WideWeekRow(
+                    week: WeekLayout(start: start, items: items),
+                    month: month..<month.adding(months: 1), metrics: metrics,
+                    lines: metrics.lines(inHeight: height), occurrences: occurrences,
+                    reminders: reminders)
+                    .padding(.horizontal, CompactMonth.margin)
             }
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
-            .padding(.horizontal, CompactMonthPage.margin)
             // Cap Dynamic Type in wide month cells; day and agenda views support larger text.
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
@@ -335,6 +318,7 @@
                 }
             }
             .clipped()
+            .animation(Theme.Motion.slide, value: month)
             .accessibilityElement(children: .contain)
         }
 
@@ -365,7 +349,11 @@
                 }
                 .padding(Theme.Phone.monthGap / 2)
                 .overlay(alignment: .topLeading) {
-                    Text(context.format(day, context.style.day()))
+                    Text(
+                        context.format(
+                            day,
+                            day == day.firstOfMonth
+                                ? context.style.month(.abbreviated).day() : context.style.day()))
                         .font(Theme.Typeface.heading(13, relativeTo: .headline))
                         .foregroundStyle(isToday ? .dazeAccent : isInMonth ? .dazeInk : .dazeFaint)
                         .padding(.leading, 11)

@@ -33,14 +33,54 @@ struct AppModelTests {
         #expect(model.selectedDay == Day(year: 2027, month: 1, day: 13))
     }
 
-    @Test func arrowKeysTurnThePageAtTheEdge() async {
+    @Test func arrowKeysScrollNoFartherThanTheSelectedDay() async {
         let model = await AppModel.started()
+        let top = model.visibleDays.lowerBound
         model.go(to: Day(year: 2027, month: 1, day: 29))
-        model.moveSelectedDay(by: 1)
-        #expect(model.periodTitle == "January 2027")
-        model.moveSelectedDay(by: 7)
+        model.moveSelectedDay(by: 8)
+        // The first week of February shows below January already.
         #expect(model.selectedDay == Day(year: 2027, month: 2, day: 6))
-        #expect(model.periodTitle == "February 2027")
+        #expect(model.visibleDays.lowerBound == top)
+        model.moveSelectedDay(by: 1)
+        #expect(model.visibleDays == top + 7..<top + 49)
+        model.go(to: Day(year: 2027, month: 1, day: 1))
+        model.moveSelectedDay(by: -7)
+        #expect(model.visibleDays.lowerBound == top - 7)
+    }
+
+    @Test func scrollingTheMonthChangesTheTitleAndLoadsAhead() async {
+        let model = await AppModel.started()
+        model.go(to: Day(year: 2027, month: 1, day: 13))
+        let top = model.visibleDays.lowerBound
+        model.scrollMonth(to: top + 7)
+        #expect(model.periodTitle == "January 2027")
+        #expect(model.selectedDay == Day(year: 2027, month: 1, day: 13))
+        for week in 2...20 {
+            let loaded = model.loadedDays
+            model.scrollMonth(to: top + 7 * week)
+            // Whatever scrolls into view was asked for before.
+            #expect(loaded.contains(model.visibleDays.lowerBound))
+            #expect(loaded.contains(model.visibleDays.upperBound - 1))
+        }
+        #expect(model.periodTitle == "June 2027")
+        #expect(await model.wait { model in
+            model.occurrences.contains { $0.days(in: model.clock.context).overlaps(model.visibleDays) }
+        })
+        // A new event goes on a day the user sees, not where they came from.
+        #expect(model.selectedDay == nil)
+        #expect(model.visibleDays.contains(model.focusedDay))
+        model.goToToday()
+        #expect(model.visibleDays.lowerBound == top)
+    }
+
+    @Test func steppingThroughEventsStaysOnScreen() async {
+        let model = await AppModel.started()
+        var count = 0
+        while model.selectNextOccurrence(backward: false), count < 1000 {
+            count += 1
+            #expect(model.visibleDays.contains(model.selectedDay!))
+        }
+        #expect(count > 0 && count < 1000)
     }
 
     @Test func newEventsOpenTheEditor() async {

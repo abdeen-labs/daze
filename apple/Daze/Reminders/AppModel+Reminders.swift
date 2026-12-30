@@ -3,9 +3,9 @@ import Foundation
 
 /// Selecting, opening, and changing reminders in the calendar.
 extension AppModel {
-    /// What shows in the visible days.
+    /// What shows in the loaded days.
     var reminderEntries: [ReminderEntry] {
-        reminders.entries(in: visibleDays, today: clock.today)
+        reminders.entries(in: loadedDays, today: clock.today)
     }
 
     var selectedReminder: ReminderEntry? {
@@ -88,7 +88,7 @@ extension AppModel {
         let entry = ReminderEntry(reminder, on: day)
         // Canceled by a click, or by turning to other days.
         pendingClick = Task {
-            await reminders.reload(visibleDays)
+            await reminders.reload(loadedDays)
             guard !Task.isCancelled, reminders.isLoaded(reminder) else { return }
             select(entry)
             openSelectedReminder()
@@ -129,8 +129,10 @@ extension AppModel {
     /// false at the end, so the focus can move on to the next control.
     func selectNextOccurrence(backward: Bool) -> Bool {
         let context = clock.context
-        var items = occurrences.map { (item: Item.event($0), place: LayoutItem($0, in: context)) }
-        let entries = reminderEntries
+        // The month has more loaded than it shows.
+        var items = occurrences.filter { $0.days(in: context).overlaps(visibleDays) }
+            .map { (item: Item.event($0), place: LayoutItem($0, in: context)) }
+        let entries = reminderEntries.filter { visibleDays.contains($0.day) }
         if !entries.isEmpty {
             items += entries.map { (.reminder($0), LayoutItem($0, in: context)) }
             // Events are in order already, and stay before a reminder at the same time.

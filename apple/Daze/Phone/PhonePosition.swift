@@ -49,16 +49,13 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         }
     }
 
-    /// Day range for the active page.
+    /// Day range for the active page of a time grid.
     func page(in context: DateContext) -> Range<Day> {
         switch mode {
-        case .month:
-            let first = day.firstOfMonth
-            return first..<first.adding(months: 1)
         case .days where isWide:
             let first = context.startOfWeek(containing: day)
             return first..<first + 7
-        case .day, .days, .agenda:
+        case .day, .days, .month, .agenda:
             return day..<day + (columnCount ?? 1)
         }
     }
@@ -66,37 +63,24 @@ nonisolated struct PhonePosition: Equatable, Sendable {
     /// Start days for `count` pages before through `count` pages after the current page.
     func pages(around count: Int, in context: DateContext) -> [Day] {
         let first = page(in: context).lowerBound
-        return (-count...count).map { offset in
-            mode == .month
-                ? first.adding(months: offset) : first + offset * (columnCount ?? 1)
-        }
+        return (-count...count).map { first + $0 * (columnCount ?? 1) }
     }
 
-    /// Computes the updated position after swiping to the page starting on `first`; month pages
-    /// select today (if contained) or the 1st, while grid pages preserve the column offset.
-    func turned(to first: Day, today: Day, in context: DateContext) -> PhonePosition {
+    /// Computes the updated position after swiping to the page starting on `first`,
+    /// which keeps the column.
+    func turned(to first: Day, in context: DateContext) -> PhonePosition {
         let current = page(in: context)
         guard first != current.lowerBound else { return self }
         var turned = self
-        if mode == .month {
-            turned.day = first
-            if turned.page(in: context).contains(today) { turned.day = today }
-        } else {
-            turned.day = day + current.lowerBound.distance(to: first)
-        }
+        turned.day = day + current.lowerBound.distance(to: first)
         return turned
     }
 
-    /// Preload range covering adjacent swipe pages (agenda manages its own range).
+    /// Preload range covering adjacent swipe pages (month and agenda manage their own range).
     func daysToLoad(in context: DateContext) -> Range<Day> {
         let page = page(in: context)
-        guard mode == .month else {
-            let count = page.lowerBound.distance(to: page.upperBound)
-            return page.lowerBound - 2 * count..<page.upperBound + 2 * count
-        }
-        let before = MonthGrid(containing: page.lowerBound - 1, in: context).days
-        // Month pages always render 6 weeks.
-        return before.lowerBound..<PhoneMonth(containing: page.upperBound, in: context).days.upperBound
+        let count = page.lowerBound.distance(to: page.upperBound)
+        return page.lowerBound - 2 * count..<page.upperBound + 2 * count
     }
 
     /// Default day for a new event: today when visible, except in month view where a day is selected.
@@ -156,18 +140,4 @@ nonisolated extension DateContext {
         let style = style.weekday(.wide).month(.wide).day()
         return format(day, day.components.year == other.components.year ? style : style.year())
     }
-}
-
-/// Fixed six-week month grid for consistent page height on iOS.
-nonisolated struct PhoneMonth: Equatable, Sendable {
-    let month: Range<Day>
-    let days: Range<Day>
-
-    init(containing day: Day, in context: DateContext) {
-        let grid = MonthGrid(containing: day, in: context)
-        month = grid.month
-        days = grid.weekStarts[0]..<grid.weekStarts[0] + 42
-    }
-
-    var weekStarts: [Day] { (0..<6).map { days.lowerBound + $0 * 7 } }
 }

@@ -7,19 +7,35 @@
         /// Abbreviated fallback title used when horizontal space is constrained.
         let shortTitle: String
         let days: Range<Day>
+        /// Days whose months the title has room for, so that the buttons after it stay in place
+        /// while the month scrolls.
+        var months: [Day] = []
         let context: DateContext
 
         var body: some View {
             ViewThatFits(in: .horizontal) {
-                text(title).fixedSize()
-                text(shortTitle).minimumScaleFactor(0.65)
+                row(title, .wide).fixedSize()
+                row(shortTitle, .abbreviated).minimumScaleFactor(0.65)
             }
             .font(Theme.Typeface.windowTitle)
             .lineLimit(1)
         }
 
-        private func text(_ title: String) -> Text {
-            Text(Self.styled(title, days: days, in: context))
+        private func row(_ title: String, _ month: Date.FormatStyle.Symbol.Month) -> some View {
+            ZStack(alignment: .leading) {
+                ForEach(months, id: \.self) { day in
+                    row(Text(context.format(day, context.style.month(month).year())))
+                }
+                .hidden()
+                row(Text(Self.styled(title, days: days, in: context)))
+            }
+        }
+
+        private func row(_ title: Text) -> some View {
+            HStack(spacing: 9) {
+                title
+                Icon(.down).foregroundStyle(.dazeMuted)
+            }
         }
 
         /// Mutes locale-formatted year substrings in place to preserve locale word order and

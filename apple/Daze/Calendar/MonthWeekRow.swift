@@ -55,6 +55,7 @@
                 }
             }
             .clipped()
+            .animation(Theme.Motion.slide, value: month)
             .accessibilityElement(children: .contain)
             .onChange(of: model.openDetail) {
                 model.openInListIfHidden(in: week, showing: fitted)

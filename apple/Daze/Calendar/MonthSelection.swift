@@ -2,19 +2,22 @@ import DazeFFI
 
 /// Moving the selection with the keyboard.
 extension AppModel {
-    /// Moves the selected day. Leaving the period turns to the one the day is in.
+    /// Moves the selected day. A month scrolls no more than it takes to show it, and the other
+    /// views turn to the day or week it is in.
     func moveSelectedDay(by days: Int) {
         guard let selectedDay else {
-            go(to: periodDays.contains(clock.today) ? clock.today : periodDays.lowerBound)
+            closePopovers()
+            self.selectedDay =
+                visibleDays.contains(clock.today)
+                ? clock.today : max(periodDays.lowerBound, visibleDays.lowerBound)
             return
         }
         let day = selectedDay + days
-        if periodDays.contains(day) {
-            closePopovers()
-            selectedOccurrenceID = nil
-            self.selectedDay = day
-        } else {
-            go(to: day)
-        }
+        guard viewMode == .month || visibleDays.contains(day) else { return go(to: day) }
+        closePopovers()
+        selectedOccurrenceID = nil
+        self.selectedDay = day
+        scrollMonth(
+            to: MonthScroll.top(revealing: day, from: visibleDays.lowerBound, in: clock.context))
     }
 }

@@ -28,10 +28,10 @@ nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Visible day range, including leading/trailing week padding for month view.
+    /// The days on screen when the view opens on `day`. A month shows whole weeks.
     func visibleDays(containing day: Day, in context: DateContext) -> Range<Day> {
         self == .month
-            ? MonthGrid(containing: day, in: context).days
+            ? MonthScroll.visibleDays(from: MonthScroll.top(for: day, in: context))
             : period(containing: day, in: context)
     }
 

@@ -1,7 +1,7 @@
 #if os(iOS)
     import SwiftUI
 
-    /// Horizontal swipe pager for day/week/month pages, keyed by each page's first day.
+    /// Horizontal swipe pager for day and week pages, keyed by each page's first day.
     struct DayPager<Page: View>: View {
         let position: PhonePosition
         let context: DateContext

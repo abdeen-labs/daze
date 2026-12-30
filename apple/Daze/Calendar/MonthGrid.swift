@@ -1,6 +1,6 @@
 import Foundation
 
-/// The dates a month view shows: whole weeks, as many as the month needs.
+/// The dates a small calendar of one month shows: whole weeks, as many as the month needs.
 nonisolated struct MonthGrid: Equatable, Sendable {
     /// The month's own days.
     let month: Range<Day>

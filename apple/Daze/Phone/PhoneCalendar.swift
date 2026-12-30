@@ -12,6 +12,8 @@ final class PhoneCalendar {
 
     let model: AppModel
     private(set) var position: PhonePosition
+    /// The first day of the top row in month view.
+    private(set) var monthTop: Day
     /// Loaded day range for agenda view.
     private(set) var agendaDays: Range<Day>
     /// Incremented when views should scroll back to the anchor day or current time.
@@ -30,6 +32,7 @@ final class PhoneCalendar {
         let mode = defaults.string(forKey: Self.modeKey).flatMap(PhoneViewMode.init) ?? .month
         let day = (defaults.object(forKey: Self.dayKey) as? Int).map(Day.init(number:))
         position = PhonePosition(mode: mode, day: day ?? model.clock.today)
+        monthTop = MonthScroll.top(for: day ?? model.clock.today, in: model.clock.context)
         agendaDays = Self.agendaDays(from: day ?? model.clock.today)
     }
 
@@ -43,14 +46,14 @@ final class PhoneCalendar {
     func setMode(_ mode: PhoneViewMode) {
         guard mode != position.mode else { return }
         position.mode = mode
-        if mode == .agenda { agendaDays = Self.agendaDays(from: position.day) }
+        arrange()
         moved()
     }
 
     /// Navigates to `day` within the current view mode.
     func go(to day: Day) {
         position.day = day
-        if position.mode == .agenda { agendaDays = Self.agendaDays(from: day) }
+        arrange()
         revealRequests += 1
         moved()
     }
@@ -66,6 +69,17 @@ final class PhoneCalendar {
         moved()
     }
 
+    /// Follows the month view to the week at its top. Another month selects today or the first of
+    /// its days on screen.
+    func scrolled(to top: Day) {
+        guard top != monthTop else { return }
+        monthTop = top
+        if position.day.firstOfMonth == MonthScroll.month(at: top) { return load() }
+        position.day = MonthScroll.focus(at: top, today: model.clock.today)
+        model.selectedOccurrenceID = nil
+        moved()
+    }
+
     /// Switches to single-day view for `day`.
     func openDay(_ day: Day) {
         position.mode = .day
@@ -74,7 +88,7 @@ final class PhoneCalendar {
 
     /// Commits a horizontal swipe settled on the page beginning at `first`.
     func turned(to first: Day) {
-        let turned = position.turned(to: first, today: model.clock.today, in: model.clock.context)
+        let turned = position.turned(to: first, in: model.clock.context)
         guard turned != position else { return }
         position = turned
         model.selectedOccurrenceID = nil
@@ -84,6 +98,7 @@ final class PhoneCalendar {
     func setWide(_ isWide: Bool) {
         guard isWide != position.isWide else { return }
         position.isWide = isWide
+        if position.mode == .month { arrange() }
         moved()
     }
 
@@ -95,6 +110,7 @@ final class PhoneCalendar {
 
     /// Reloads visible ranges after calendar or time-zone setting changes.
     func datesChanged() {
+        if position.mode == .month { arrange() }
         load()
     }
 
@@ -106,6 +122,15 @@ final class PhoneCalendar {
     func showLaterEvents() {
         agendaDays = agendaDays.lowerBound..<agendaDays.upperBound + Self.agendaStep
         load()
+    }
+
+    /// Starts the month or the list at the current day.
+    private func arrange() {
+        switch position.mode {
+        case .month: monthTop = MonthScroll.top(for: position.day, in: model.clock.context)
+        case .agenda: agendaDays = Self.agendaDays(from: position.day)
+        case .day, .days: break
+        }
     }
 
     private func moved() {
@@ -123,8 +148,11 @@ final class PhoneCalendar {
 
     private func load() {
         let days =
-            position.mode == .agenda
-            ? agendaDays : position.daysToLoad(in: model.clock.context)
+            switch position.mode {
+            case .month: MonthScroll.daysToLoad(from: monthTop, loaded: model.loadedDays)
+            case .agenda: agendaDays
+            case .day, .days: position.daysToLoad(in: model.clock.context)
+            }
         model.show(days, around: position.day)
     }
 

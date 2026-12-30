@@ -14,13 +14,11 @@
                 Button {
                     picksDay = true
                 } label: {
-                    HStack(spacing: 9) {
-                        PeriodTitle(
-                            title: model.periodTitle, shortTitle: model.shortPeriodTitle,
-                            days: model.periodDays, context: model.clock.context)
-                        Icon(.down).foregroundStyle(.dazeMuted)
-                    }
-                    .contentShape(.rect)
+                    PeriodTitle(
+                        title: model.periodTitle, shortTitle: model.shortPeriodTitle,
+                        days: model.periodDays, months: monthsOfYear,
+                        context: model.clock.context)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .help("Go to date")
@@ -78,6 +76,12 @@
             .background { Color.clear.movesWindow() }
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
             .accessibilityElement(children: .contain)
+        }
+
+        private var monthsOfYear: [Day] {
+            guard model.viewMode == .month else { return [] }
+            let january = Day(year: model.focusedDay.components.year, month: 1, day: 1)
+            return (0..<12).map { january.adding(months: $0) }
         }
     }
 

@@ -19,7 +19,7 @@ struct PhonePositionTests {
 
     private func turned(_ position: PhonePosition, by offset: Int) -> PhonePosition {
         let pages = position.pages(around: 3, in: context)
-        return position.turned(to: pages[3 + offset], today: today, in: context)
+        return position.turned(to: pages[3 + offset], in: context)
     }
 
     @Test func eachViewTurnsByItsOwnPage() {
@@ -30,25 +30,14 @@ struct PhonePositionTests {
         #expect(turned(week, by: 2).day == day(1, 27))
     }
 
-    @Test func aMonthOpensOnTodayOrOnItsFirstDay() {
-        let end = PhonePosition(mode: .month, day: day(1, 31))
-        let february = turned(end, by: 1)
-        #expect(february.day == day(2, 1))
-        #expect(turned(february, by: -1).day == today)
-        #expect(turned(end, by: -2).day == day(11, 1, 2026))
-        // Letting go of the page where it was keeps the chosen day.
-        #expect(turned(end, by: 0) == end)
-    }
-
     @Test func thePagesOnBothSidesAreLoaded() {
-        for mode in [PhoneViewMode.month, .days, .day] {
+        for mode in [PhoneViewMode.days, .day] {
             for isWide in [false, true] {
                 let position = PhonePosition(mode: mode, day: today, isWide: isWide)
                 let loaded = position.daysToLoad(in: context)
                 for offset in -1...1 {
                     let page = turned(position, by: offset).page(in: context)
-                    let drawn = mode == .month ? PhoneMonth(containing: page.lowerBound, in: context).days : page
-                    #expect(loaded.lowerBound <= drawn.lowerBound && loaded.upperBound >= drawn.upperBound)
+                    #expect(loaded.lowerBound <= page.lowerBound && loaded.upperBound >= page.upperBound)
                 }
             }
         }
@@ -107,10 +96,14 @@ struct PhoneCalendarTests {
         #expect(phone.position.day == today + 2)
     }
 
-    @Test func swipingLoadsThePageItLandsOn() async {
+    @Test func scrollingTheMonthSelectsADayOfTheNextOneAndLoadsIt() async {
         let phone = await started()
         let march = Day(year: 2027, month: 3, day: 1)
-        phone.turned(to: march)
+        phone.select(today + 2)
+        // Two weeks on, the view is still about January, so the chosen day stays.
+        phone.scrolled(to: phone.monthTop + 14)
+        #expect(phone.position.day == today + 2)
+        phone.scrolled(to: march - 1)
         #expect(phone.position.day == march)
         #expect(await phone.model.wait { model in
             model.occurrences.contains { $0.days(in: model.clock.context).contains(march + 9) }
