@@ -1,18 +1,29 @@
 import DazeFFI
 import Foundation
 
-/// Remaining events for today and early events for tomorrow displayed in the menu bar panel.
+/// Remaining events for today and early events of the following days displayed in the menu bar
+/// panel.
 nonisolated struct MenuBarAgenda: Equatable, Sendable {
+    /// Events starting on a day after today.
+    struct LaterDay: Equatable, Sendable {
+        let day: Day
+        let events: [OccurrenceView]
+        /// Number of that day's events omitted by the row cap.
+        let more: Int
+    }
+
     var today: [OccurrenceView] = []
     /// Number of remaining events today omitted by the row cap.
     var moreToday = 0
-    var tomorrow: [OccurrenceView] = []
+    /// Days after today that have events.
+    var later: [LaterDay] = []
 
     static let mostAllDay = 3
     static let mostTimed = 6
-    static let mostTomorrow = 3
+    static let mostLater = 3
 
-    init(_ occurrences: [OccurrenceView], nowMs: Int64, in context: DateContext) {
+    /// `days` counts today.
+    init(_ occurrences: [OccurrenceView], nowMs: Int64, days: Int, in context: DateContext) {
         let day = context.day(atMs: nowMs)
         let left = occurrences.filter {
             $0.days(in: context).contains(day) && $0.endMs > nowMs
@@ -20,10 +31,14 @@ nonisolated struct MenuBarAgenda: Equatable, Sendable {
         let (allDay, timed) = Self.split(left)
         today = Array(allDay.prefix(Self.mostAllDay)) + timed.prefix(Self.mostTimed)
         moreToday = left.count - today.count
-        // Exclude multi-day events that already started today.
-        let next = Self.split(
-            occurrences.filter { $0.days(in: context).lowerBound == day + 1 })
-        tomorrow = Array((next.allDay + next.timed).prefix(Self.mostTomorrow))
+        // Multi-day events are listed only on the day they start.
+        let byStart = Dictionary(grouping: occurrences) { $0.days(in: context).lowerBound }
+        later = (1..<max(days, 1)).compactMap { offset in
+            guard let starting = byStart[day + offset] else { return nil }
+            let (allDay, timed) = Self.split(starting)
+            let events = Array((allDay + timed).prefix(Self.mostLater))
+            return LaterDay(day: day + offset, events: events, more: starting.count - events.count)
+        }
     }
 
     private static func split(

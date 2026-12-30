@@ -6,6 +6,9 @@ import SwiftUI
 nonisolated enum SettingsDestination: Hashable, Sendable {
     case general
     case appearance
+    #if os(macOS)
+        case menuBar
+    #endif
     /// Calendars page, optionally selecting the calendar with `id`.
     case calendars(id: String?)
     /// Sheet or page for adding a local or subscribed calendar.
@@ -22,11 +25,17 @@ nonisolated enum SettingsDestination: Hashable, Sendable {
 /// Top-level settings sidebar tabs.
 nonisolated enum SettingsTab: Hashable, Sendable {
     case general, appearance, calendars, accounts, alerts, sync
+    #if os(macOS)
+        case menuBar
+    #endif
 
     var destination: SettingsDestination {
         switch self {
         case .general: .general
         case .appearance: .appearance
+        #if os(macOS)
+            case .menuBar: .menuBar
+        #endif
         case .calendars: .calendars(id: nil)
         case .accounts: .accounts(id: nil)
         case .alerts: .alerts
@@ -40,6 +49,9 @@ nonisolated extension SettingsDestination {
         switch self {
         case .general: .general
         case .appearance: .appearance
+        #if os(macOS)
+            case .menuBar: .menuBar
+        #endif
         case .calendars, .addCalendar: .calendars
         case .accounts, .problems: .accounts
         case .alerts: .alerts
@@ -104,6 +116,8 @@ nonisolated extension SettingsDestination {
                 }
             case .appearance:
                 SettingsPage("Appearance") { AppearanceSettingsView(settings: model.appearance) }
+            case .menuBar:
+                SettingsPage("Menu bar") { MenuBarSettingsView(settings: model.menuBar) }
             case .calendars:
                 SettingsPage("Calendars") { CalendarSettingsView(commands: commands) }
             case .accounts:
@@ -123,6 +137,7 @@ nonisolated extension SettingsDestination {
             VStack(alignment: .leading, spacing: 2) {
                 row("General", .settings, .general)
                 row("Appearance", .palette, .appearance)
+                row("Menu bar", .menuBar, .menuBar)
                 row("Calendars", .calendar, .calendars)
                 row("Accounts", .person, .accounts, count: model.google.problems.count)
                 row("Alerts", .bell, .alerts)

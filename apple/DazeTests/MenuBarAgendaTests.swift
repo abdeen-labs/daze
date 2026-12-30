@@ -8,10 +8,10 @@ import Testing
 struct MenuBarAgendaTests {
     let bench = AlertBench()
 
-    private func agenda(at now: Date) throws -> MenuBarAgenda {
+    private func agenda(at now: Date, days: Int = 2) throws -> MenuBarAgenda {
         MenuBarAgenda(
-            try bench.engine.occurrences(startMs: bench.at(0).ms, endMs: bench.at(0, day: 2).ms),
-            nowMs: now.ms, in: bench.context)
+            try bench.engine.occurrences(startMs: bench.at(0).ms, endMs: bench.at(0, day: 7).ms),
+            nowMs: now.ms, days: days, in: bench.context)
     }
 
     @Test func listsWhatIsLeft() throws {
@@ -22,7 +22,22 @@ struct MenuBarAgendaTests {
         let agenda = try agenda(at: bench.at(10, 30))
         #expect(agenda.today.map(\.title) == ["Now", "Late"])
         #expect(agenda.moreToday == 0)
-        #expect(agenda.tomorrow.map(\.title) == ["Next 0", "Next 1", "Next 2"])
+        #expect(agenda.later.map(\.day) == [bench.day + 1])
+        #expect(agenda.later.first?.events.map(\.title) == ["Next 0", "Next 1", "Next 2"])
+        #expect(agenda.later.first?.more == 2)
+    }
+
+    @Test func listsAsManyDaysAsAsked() throws {
+        for offset in [0, 1, 3, 6, 7] {
+            try bench.add("Day \(offset)", at: bench.at(12, day: offset))
+        }
+        func later(_ days: Int) throws -> [String] {
+            try agenda(at: bench.at(9), days: days).later.flatMap(\.events).map(\.title)
+        }
+        #expect(try later(1) == [])
+        #expect(try later(2) == ["Day 1"])
+        #expect(try later(3) == ["Day 1"])
+        #expect(try later(7) == ["Day 1", "Day 3", "Day 6"])
     }
 
     @Test func countsWhatDoesNotFit() throws {
@@ -43,7 +58,7 @@ struct MenuBarAgendaTests {
         #expect(time(bench.at(22)) == "Until Thu")
         #expect(time(bench.at(1, day: 1)) == "Until 2:00 AM")
         // Already under way, so it isn't one of tomorrow's events.
-        #expect(try agenda(at: bench.at(22)).tomorrow.isEmpty)
+        #expect(try agenda(at: bench.at(22)).later.isEmpty)
     }
 
     @Test func showingAnEventOpensItsDetails() async throws {

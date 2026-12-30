@@ -44,6 +44,7 @@ nonisolated enum DazeIcon: String, CaseIterable, Sendable {
     case trash
     case scan
     case palette
+    case menuBar = "layout-navbar"
     case personAdd = "user-plus"
     case devices
     case laptop = "device-laptop"

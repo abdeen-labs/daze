@@ -7,14 +7,13 @@
         @Environment(AppModel.self) private var model
         @Environment(\.appearsActive) private var appearsActive
         @Environment(\.dismiss) private var dismiss
+        @Environment(\.openURL) private var openURL
         @Environment(\.openWindow) private var openWindow
 
+        let status: MenuBarStatus
         let mainWindow: MainWindowOpener
-        /// Fixed only in previews and tests.
-        var fixedNow: Date?
 
-        @State private var occurrences: [OccurrenceView]?
-        @State private var openings = 0
+        @State private var listHeight: CGFloat = 0
 
         var body: some View {
             VStack(alignment: .leading, spacing: 0) {
@@ -25,7 +24,7 @@
                     ) {
                         Task { await model.start() }
                     }
-                } else if let occurrences {
+                } else if let occurrences = status.occurrences {
                     if model.calendars.isEmpty {
                         MenuBarNote(
                             icon: .calendar, title: String(localized: "No calendars"),
@@ -37,11 +36,25 @@
                     } else {
                         // Updates in-progress and remaining events every minute.
                         TimelineView(.everyMinute) { timeline in
-                            let now = fixedNow ?? timeline.date
-                            MenuBarEventList(
-                                agenda: MenuBarAgenda(
-                                    occurrences, nowMs: now.ms, in: model.clock.context),
-                                nowMs: now.ms, open: open, openToday: openToday)
+                            let now = model.clock.now(timeline.date)
+                            if let call = status.call {
+                                MenuBarJoinRow(call: call, nowMs: now.ms) { join(call) }
+                            }
+                            ScrollView {
+                                MenuBarEventList(
+                                    agenda: MenuBarAgenda(
+                                        occurrences, nowMs: now.ms,
+                                        days: model.menuBar.options.days,
+                                        in: model.clock.context),
+                                    nowMs: now.ms, open: open, openDay: openDay
+                                )
+                                .onGeometryChange(for: CGFloat.self, of: \.size.height) {
+                                    listHeight = $0
+                                }
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .scrollIndicatorsFlash(onAppear: true)
+                            .frame(height: min(listHeight, Self.mostListHeight))
                         }
                     }
                 }
@@ -49,52 +62,24 @@
                 MenuLine().padding(.horizontal, 6)
                 MenuBarCommands(
                     openSettings: { showSettings(model.settingsDestination) },
+                    openMenuBarSettings: { showSettings(.menuBar) },
                     newEvent: newEvent, openApp: openApp)
             }
             .padding(.vertical, Theme.Space.m)
             .frame(width: 320)
             .background(.dazeCard)
             .dazeLook(model.appearance)
-            .task(id: Reload(model, openings: openings)) { await load() }
             .onChange(of: appearsActive, initial: true) { _, isOpen in
                 guard isOpen else { return }
-                openings += 1
+                status.requests += 1
                 // The permission may have changed in System Settings.
                 model.alerts.alertsMayHaveChanged()
             }
         }
 
-        /// Dependencies that invalidate the displayed occurrence list.
-        private struct Reload: Equatable {
-            let isReady: Bool
-            let today: Day
-            let context: DateContext
-            let calendars: [CalendarView]
-            let alertsRevision: Int
-            let openings: Int
-
-            init(_ model: AppModel, openings: Int) {
-                isReady = model.phase == .ready
-                today = model.clock.today
-                context = model.clock.context
-                calendars = model.calendars
-                // The engine reports every change to events as an alert change too.
-                alertsRevision = model.alertsRevision
-                self.openings = openings
-            }
-        }
-
-        private func load() async {
-            guard model.phase == .ready else { return }
-            let today = model.clock.today
-            let instants = model.clock.context.instants(in: today..<today + 2)
-            // Keep the previous list on failure; the main window surfaces engine errors.
-            guard
-                let loaded = try? await model.engine.run({
-                    try $0.occurrences(startMs: instants.lowerBound, endMs: instants.upperBound)
-                }), !Task.isCancelled
-            else { return }
-            occurrences = loaded
+        /// Taller lists scroll, which leaves room on the screen for the rows around them.
+        private static var mostListHeight: CGFloat {
+            max(300, (NSScreen.main?.visibleFrame.height ?? 0) - 320)
         }
 
         // MARK: Actions
@@ -105,9 +90,14 @@
                 eventID: occurrence.eventId, key: occurrence.key, startMs: occurrence.startMs)
         }
 
-        private func openToday() {
+        private func openDay(_ day: Day) {
             openApp()
-            model.goToToday()
+            if day == model.clock.today { model.goToToday() } else { model.go(to: day) }
+        }
+
+        private func join(_ call: MenuBarCall) {
+            dismiss()
+            CallOpener.join(call.conference, openURL: openURL)
         }
 
         private func newEvent() {
@@ -130,13 +120,67 @@
 
     // MARK: - Events
 
+    /// The call that can be joined now, with a button to join it.
+    private struct MenuBarJoinRow: View {
+        @Environment(AppModel.self) private var model
+
+        let call: MenuBarCall
+        let nowMs: Int64
+        let join: () -> Void
+
+        var body: some View {
+            let occurrence = call.occurrence
+            HStack(spacing: Theme.Space.m) {
+                CalendarDot(hex: occurrence.color, size: 9)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(occurrence.displayTitle)
+                        .font(Theme.Typeface.strong)
+                        .lineLimit(1)
+                    Text(detail)
+                        .font(Theme.Typeface.note)
+                        .foregroundStyle(.dazeMuted)
+                        .lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                Button("Join", icon: .video, action: join)
+                    .buttonStyle(DazeButtonStyle(kind: .primary, size: .small))
+                    .accessibilityLabel("Join \(occurrence.displayTitle)")
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 12)
+            .padding(.vertical, Theme.Space.xs)
+            .padding(.bottom, Theme.Space.s)
+        }
+
+        /// "Starts in 4 min · Google Meet".
+        private var detail: String {
+            let occurrence = call.occurrence
+            let context = model.clock.context
+            guard occurrence.startMs > nowMs else {
+                return joined(MenuBarAgenda.time(of: occurrence, nowMs: nowMs, in: context))
+            }
+            let left = MenuBarNextEvent.timeLeft(
+                startMs: occurrence.startMs, nowMs: nowMs, width: .abbreviated,
+                locale: context.calendar.locale ?? .current)
+            return joined(
+                String(
+                    localized: "Starts \(left)",
+                    comment: "An event’s call can be joined early: Starts in 4 min"))
+        }
+
+        private func joined(_ time: String) -> String {
+            [time, call.conference.label].compactMap(\.self).joined(separator: " · ")
+        }
+    }
+
     private struct MenuBarEventList: View {
         @Environment(AppModel.self) private var model
 
         let agenda: MenuBarAgenda
         let nowMs: Int64
         let open: (OccurrenceView) -> Void
-        let openToday: () -> Void
+        let openDay: (Day) -> Void
 
         var body: some View {
             let context = model.clock.context
@@ -151,16 +195,30 @@
                 }
                 rows(agenda.today)
                 if agenda.moreToday > 0 {
-                    Button("\(agenda.moreToday) more", action: openToday)
-                        .buttonStyle(MenuBarRowStyle(inset: 28))
-                        .foregroundStyle(.dazeMuted)
+                    more(agenda.moreToday, on: today)
                 }
-                if !agenda.tomorrow.isEmpty {
-                    MenuBarHeading(title: "Tomorrow", detail: dayName(today + 1, context))
-                        .padding(.top, 6)
-                    rows(agenda.tomorrow)
+                ForEach(agenda.later, id: \.day) { later in
+                    Group {
+                        if later.day == today + 1 {
+                            MenuBarHeading(title: "Tomorrow", detail: dayName(later.day, context))
+                        } else {
+                            MenuBarHeading(
+                                title: "\(context.format(later.day, context.style.weekday(.wide)))",
+                                detail: context.format(
+                                    later.day, context.style.month(.abbreviated).day()))
+                        }
+                    }
+                    .padding(.top, 6)
+                    rows(later.events)
+                    if later.more > 0 { more(later.more, on: later.day) }
                 }
             }
+        }
+
+        private func more(_ count: Int, on day: Day) -> some View {
+            Button("\(count) more") { openDay(day) }
+                .buttonStyle(MenuBarRowStyle(inset: 28))
+                .foregroundStyle(.dazeMuted)
         }
 
         private func rows(_ occurrences: [OccurrenceView]) -> some View {
@@ -293,7 +351,9 @@
             let context = model.clock.context
             let time = context.time(ms: alert.fireAtMs)
             let day = context.day(atMs: alert.fireAtMs)
-            if day == today { return String(localized: "at \(time)", comment: "Next alert at 9:00 AM") }
+            if day == today {
+                return String(localized: "at \(time)", comment: "Next alert at 9:00 AM")
+            }
             if day == today + 1 { return String(localized: "tomorrow at \(time)") }
             let name = context.format(day, context.style.weekday(.wide))
             return String(localized: "\(name) at \(time)", comment: "Next alert Friday at 9:00 AM")
@@ -301,7 +361,9 @@
 
         /// Daze's page in the Notifications settings.
         private static let settingsURL = Bundle.main.bundleIdentifier.flatMap {
-            URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\($0)")
+            URL(
+                string:
+                    "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\($0)")
         }
     }
 
@@ -309,6 +371,7 @@
 
     private struct MenuBarCommands: View {
         let openSettings: () -> Void
+        let openMenuBarSettings: () -> Void
         let newEvent: () -> Void
         let openApp: () -> Void
 
@@ -319,6 +382,7 @@
                 command("Open Daze", nil, action: openApp)
                 command("Settings", "⌘,", action: openSettings)
                     .keyboardShortcut(",")
+                command("Menu bar settings", nil, action: openMenuBarSettings)
                 command("Quit Daze", "⌘Q") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
                     .help("Alerts pause until Daze is reopened")
@@ -403,9 +467,18 @@
     }
 
     #if DEBUG
+        private struct MenuBarPanelPreview: View {
+            @Environment(AppModel.self) private var model
+            @State private var status = MenuBarStatus()
+
+            var body: some View {
+                MenuBarPanel(status: status, mainWindow: MainWindowOpener())
+                    .task(id: MenuBarStatus.Reload(model, status)) { await status.follow(model) }
+            }
+        }
+
         #Preview("Menu bar panel") {
-            MenuBarPanel(mainWindow: MainWindowOpener())
-                .sampleModel()
+            MenuBarPanelPreview().sampleModel()
         }
     #endif
 #endif

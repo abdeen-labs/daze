@@ -4,6 +4,7 @@ import SwiftUI
 struct DazeApp: App {
     #if os(macOS)
         @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+        @Environment(\.openWindow) private var openWindow
         private var model: AppModel { delegate.model }
     #else
         @UIApplicationDelegateAdaptor private var delegate: PhoneAppDelegate
@@ -19,6 +20,13 @@ struct DazeApp: App {
             .windowStyle(.hiddenTitleBar)
             .defaultSize(width: 1360, height: 880)
             .commands { CalendarCommands(model: model) }
+            // Runs at launch even when no window opens.
+            .onChange(of: 0, initial: true) {
+                delegate.mainWindow.adopt { [openWindow] in
+                    openWindow(id: MainWindow.id)
+                    NSApp.activate()
+                }
+            }
 
             // Use a Window scene instead of Settings so the custom hidden title bar applies.
             Window("Settings", id: SettingsView.id) {

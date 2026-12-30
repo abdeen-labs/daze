@@ -25,6 +25,9 @@ final class AppModel {
     /// Push-delivered alert handler on iOS; nil on macOS, which schedules local notifications via `alerts`.
     let pushes: PushedAlerts?
     let appearance: AppearanceSettings
+    #if os(macOS)
+        let menuBar: MenuBarSettings
+    #endif
     /// Main-window recurrence scope prompter. Sheets must own a separate `EditScopePrompter`.
     let scopePrompter = EditScopePrompter()
 
@@ -116,6 +119,9 @@ final class AppModel {
         self.sync = sync ?? SyncModel()
         self.pushes = pushes
         appearance = AppearanceSettings(defaults: defaults)
+        #if os(macOS)
+            menuBar = MenuBarSettings(defaults: defaults)
+        #endif
         editorIsLarge = defaults.bool(forKey: Self.largeEditorKey)
         showsAgenda = !defaults.bool(forKey: Self.hiddenAgendaKey)
         let mode = defaults.string(forKey: Self.viewModeKey).flatMap(ViewMode.init) ?? .month

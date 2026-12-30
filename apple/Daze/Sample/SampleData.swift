@@ -153,7 +153,9 @@
 
         /// One event that already began and three with an alert at the next full minutes.
         mutating func addAlertsSoon(after now: Date) {
-            func add(_ title: String, startingIn minutes: Int, alert: UInt32, at place: String?) {
+            func add(_ title: String, startingIn minutes: Int, alert: UInt32, at place: String?,
+                call: ConferenceView? = nil
+            ) {
                 let start = now.addingTimeInterval(Double(minutes) * 60)
                 let day = context.day(at: start)
                 let time = context.calendar.dateComponents([.hour, .minute], from: start)
@@ -161,12 +163,15 @@
                     $0.id = "soon-\(minutes)"
                     $0.alerts = [.before(minutes: alert)]
                     $0.location = place
+                    $0.conference = call
                 }
             }
             add("Laundry", startingIn: -5, alert: 10, at: nil)
             add("Water the plants", startingIn: 11, alert: 10, at: nil)
             add("Coffee with Jordan", startingIn: 17, alert: 15, at: "Corner Café")
-            add("Call the plumber", startingIn: 3, alert: 0, at: nil)
+            add(
+                "Call the plumber", startingIn: 3, alert: 0, at: nil,
+                call: ConferenceView(url: "https://meet.example.com/plumber", label: "Example Meet"))
         }
 
         private static let guests: [AttendeeView] = [

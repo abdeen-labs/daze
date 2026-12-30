@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Form row pairing a label with a `ChoiceMenu`.
 struct FormPicker<Value: Hashable, Choices: View>: View {
+    @Environment(\.isEnabled) private var isEnabled
+
     let label: LocalizedStringKey
     /// Optional secondary note shown below the label.
     let note: Text?
@@ -29,7 +31,9 @@ struct FormPicker<Value: Hashable, Choices: View>: View {
             ChoiceMenu(label, selection: $selection, current: current, hex: hex) { choices }
         } label: {
             // ChoiceMenu exposes the label to VoiceOver directly.
-            Text(label).accessibilityHidden(true)
+            Text(label)
+                .opacity(isEnabled ? 1 : 0.5)
+                .accessibilityHidden(true)
             if let note { FormNote(note) }
         }
     }

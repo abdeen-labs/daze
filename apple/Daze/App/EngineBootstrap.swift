@@ -19,6 +19,17 @@ nonisolated enum EngineBootstrap {
         return EngineClient { try openEngine() }
     }
 
+    /// Where this launch keeps its preferences. Tests, previews, and sample data never change the
+    /// user's own.
+    static var defaults: UserDefaults {
+        #if DEBUG
+            if isAutomated || UserDefaults.standard.bool(forKey: "DazeSampleData") {
+                return UserDefaults(suiteName: "dev.abdeen.calendar.sample") ?? .standard
+            }
+        #endif
+        return .standard
+    }
+
     /// EventKit calendar bridge. Nil in tests and sample data so they never access user calendars.
     static let systemCalendars: SystemCalendarBridge? = {
         #if DEBUG

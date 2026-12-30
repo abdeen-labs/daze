@@ -97,7 +97,7 @@ Google popup alerts sync bidirectionally when Google can represent them. Google 
 
 ### Delivery
 
-**Mac:** Daze runs as a login item and stays in the menu bar when its window closes. It delivers its own alerts locally so they work offline. Quitting the app stops alerts.
+**Mac:** Daze runs as a login item and keeps running when its window closes. It delivers its own alerts locally so they work offline. Quitting the app stops alerts.
 
 **iPhone:**
 
@@ -123,6 +123,15 @@ An alert whose trigger time had already passed when Daze first computed it never
 - The server cannot read new events, so a device must process them first. If the Mac is asleep, iOS controls when the iPhone wakes. Apple does not guarantee background push delivery and recommends no more than two or three per hour ([Apple's guide](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)).
 - iCloud sends no server change notifications, so iCloud updates depend on the Mac running or iOS background refresh.
 - An offline iPhone receives pending alerts once it reconnects (if the event has not ended).
+
+## Menu bar
+
+On the Mac, a menu bar item shows an icon, the day, both, or a short date, and optionally the next event with the time left. It can be turned off; alerts keep working without it.
+
+- The next event skips all-day, declined, canceled, and free events. Its title is shortened and can be hidden.
+- From 10 minutes before an event with a call until it ends, the item shows a video icon and the panel offers Join.
+- The panel lists 1, 2, 3, or 7 days. Calendars can be left out of it; new ones are included.
+- These settings stay on the Mac.
 
 ## Encryption, pairing, and recovery
 
