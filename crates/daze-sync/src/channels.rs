@@ -1,37 +1,35 @@
-//! Google's change notices, which the server receives for all of an account's devices.
+//! Google Calendar push watch channels registered on the sync server.
 //!
-//! Google calls the server, which knows a calendar only by an opaque ID and tells the devices
-//! to look. These calls keep the server's list of which channel is for which calendar; asking
-//! Google for a channel is up to the Google source, through `daze_core`'s `NoticeServer`.
+//! Google delivers webhooks to the sync server, which maps opaque calendar IDs and wakes
+//! account devices. Actual Google API channel creation is handled by `daze_core`'s
+//! `NoticeServer`:
 //!
-//! 1. Ask [`SyncClient::needs_channel`]. One channel per calendar is enough for all devices.
-//! 2. [`SyncClient::register_channel`] without an end, before asking Google, because its first
-//!    notice can come before its answer.
-//! 3. [`SyncClient::register_channel`] again, with the end Google chose.
+//! 1. Call [`SyncClient::needs_channel`] (one channel per calendar serves all devices).
+//! 2. Call [`SyncClient::register_channel`] with `expires_at: None` before calling Google,
+//!    because Google's initial sync webhook can arrive before its HTTP response.
+//! 3. Call [`SyncClient::register_channel`] again with Google's returned expiration.
 //!
-//! Ask again now and then, and after [`crate::SyncReport::key_changed`]. The channels of a
-//! device go when it is removed, and after a removal calendars have new opaque IDs, so that the
-//! earlier channels are for none. The server forgets every channel after 31 days at most.
+//! Re-check periodically and after [`crate::SyncReport::key_changed`], since device removal
+//! drops channels and rotates opaque calendar IDs. The server expires channels after at most
+//! 31 days.
 
 use daze_proto::{Channel, ChannelId, ChannelsResponse, ErrorCode, PutChannelRequest, Sensitive};
 
 use crate::client::Session;
 use crate::{Error, Result, SyncClient};
 
-/// A channel is replaced this long before its end.
+/// Lead time before channel expiry to renew.
 const RENEW_BEFORE_SECONDS: i64 = 24 * 60 * 60;
-/// How long a channel counts that Google hasn't confirmed. If it never does, the calendar soon
-/// needs one again.
+/// Provisional TTL for a channel before Google confirms its expiration.
 const UNCONFIRMED_SECONDS: i64 = 60 * 60;
 
 impl SyncClient {
-    /// Where Google has to send its notices.
+    /// Webhook callback URL registered with Google Calendar.
     pub fn notice_address(&self) -> String {
         format!("https://{}/v1/google/notifications", self.transport.host())
     }
 
-    /// Which of these calendars, given by their stable keys, have no channel that lasts at
-    /// least another day.
+    /// Returns stable keys of calendars lacking a channel valid for at least another day.
     pub async fn needs_channel(&self, calendars: &[String]) -> Result<Vec<String>> {
         let turn = self.turn.lock().await;
         let session = self.refresh(&turn).await?;
@@ -59,12 +57,10 @@ impl SyncClient {
         Ok(answer.channels)
     }
 
-    /// Tells the server which calendar a channel is for. `id` must be 32 lowercase hexadecimal
-    /// digits, and Google must be given the same text: the server looks for exactly that.
-    /// `expires_at` is `None` until Google has said it.
-    ///
-    /// [`Error::Refused`] with [`ErrorCode::AlreadyExists`] means that another device made this
-    /// channel.
+    /// Registers or updates a watch channel mapping on the server. `id` must be 32 lowercase
+    /// hex digits matching the ID sent to Google. Pass `expires_at: None` before Google
+    /// confirms the channel. Fails with `Error::Refused(ErrorCode::AlreadyExists)` if another
+    /// device already created this channel ID.
     pub async fn register_channel(
         &self,
         id: &str,
@@ -89,8 +85,7 @@ impl SyncClient {
             .await?)
     }
 
-    /// Makes the server ignore a calendar's channels, whoever made them. Do this when the user
-    /// disconnects the calendar; Google is told separately.
+    /// Removes all server-side watch channels for `calendar` (Google channel stop is separate).
     pub async fn remove_channels(&self, calendar: &str) -> Result<()> {
         let turn = self.turn.lock().await;
         let session = self.refresh(&turn).await?;

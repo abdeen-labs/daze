@@ -120,9 +120,9 @@ pub trait CalendarProvider: Send + Sync {
         false
     }
 
-    /// Brings the calendar up to date with its source. The engine never runs two of these at
-    /// once for one calendar, and runs them on its own multi-thread tokio runtime. Records a
-    /// failure on the calendar itself, for the app to show, as well as returning it.
+    /// Synchronizes the calendar with its remote source. The engine serializes refreshes per
+    /// calendar on its multi-thread tokio runtime. Implementations also persist failure state
+    /// on the calendar for UI display.
     fn refresh<'a>(
         &'a self,
         calendar: &'a Calendar,
@@ -211,8 +211,8 @@ pub struct SaveTarget<'a> {
     pub located: &'a Located,
     /// Means nothing for an event that doesn't repeat.
     pub scope: EditScope,
-    /// Only the time changed, as in a drag. `event` then has the series' content for the
-    /// wider scopes, and an occurrence with content of its own keeps it.
+    /// True when only the event time changed (e.g., drag/resize). `event` then carries the
+    /// series' content for wider scopes, and detached occurrences preserve their own content.
     pub only_time: bool,
 }
 

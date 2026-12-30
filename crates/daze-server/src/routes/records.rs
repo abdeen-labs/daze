@@ -1,4 +1,4 @@
-//! Encrypted records, and what changed.
+//! Encrypted record storage and incremental change feed.
 
 use std::collections::HashMap;
 
@@ -16,8 +16,8 @@ use crate::auth::Member;
 use crate::error::{ApiError, Result};
 use crate::store::{self, Write, from_db, record_from_row, to_db};
 
-/// About how many bytes of records one response may have. 500 records of the largest
-/// size would be over 100 MB, more than an iPhone in the background can take.
+/// Approximate byte budget for record payloads in a single response (500 max-size records
+/// would exceed 100 MB, which exceeds iOS background memory limits).
 const MAX_PAGE_BYTES: i64 = 4 * 1024 * 1024;
 
 pub async fn put(State(app): State<App>, member: Member) -> Result<Json<PutRecordsResponse>> {
@@ -27,7 +27,7 @@ pub async fn put(State(app): State<App>, member: Member) -> Result<Json<PutRecor
     write.refuse_if_frozen()?;
     write.check_generation(request.generation)?;
 
-    // Only what decides the outcomes. The contents would be up to 128 MB for a small request.
+    // Fetch only metadata first; loading full sealed blobs upfront could pull up to 128 MB.
     type Row = ([u8; 16], i64, bool, i64);
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT record_id, r.version, r.sealed = new.sealed, octet_length(r.sealed)::bigint
@@ -90,7 +90,7 @@ pub async fn put(State(app): State<App>, member: Member) -> Result<Json<PutRecor
     if stale_bytes > MAX_PAGE_BYTES {
         return Err(ApiError::new(
             ErrorCode::TooLarge,
-            "too many of these records are stale; send fewer at once",
+            "stale record response exceeds size limit; send fewer records",
         ));
     }
     if !stale.is_empty() {

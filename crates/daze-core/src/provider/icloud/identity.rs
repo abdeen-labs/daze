@@ -1,45 +1,37 @@
-//! What an iCloud event is called.
+//! Stable identity mapping for iCloud (EventKit) events.
 //!
-//! # The event
+//! # Event UID
 //!
-//! `Event::uid` is EventKit's external identifier. The server hands it out, so it is the same
-//! on every device and for every occurrence of a series, which is what alert IDs need. Its
-//! documented weaknesses, and what happens here:
+//! `Event::uid` maps to EventKit's `calendarItemExternalIdentifier`, which is server-assigned
+//! and shared across devices and occurrences (required for cross-device alert deduplication).
+//! Known edge cases:
 //!
-//! - **Several events can share it**: one file imported into two calendars, or an event in a
-//!   shared calendar that the person is also invited to. Those are copies of one event, so
-//!   they share a `uid`, and so also their alerts. They differ in row ID, which names the
-//!   calendar too. Two different events in *one* calendar aren't a documented case. Should it
-//!   happen, their row IDs also carry the local identifier, so that both can be shown and
-//!   edited. A row ID made before the other event was seen doesn't have it. What it means is
-//!   decided by asking for every event with the identifier, whatever was on screen, and when
-//!   the key doesn't settle it either, the call fails.
-//! - **It can be missing** until a new event has been synced. The local identifier stands in
-//!   for it, marked as local. When the real one appears, Daze's data moves over to it. Until
-//!   then the alert IDs of that event don't match those of another device, which doesn't have
-//!   the event yet either.
-//! - **A changed occurrence can have a suffix**, `/RID=` and a number. It isn't documented,
-//!   but it is what a changed occurrence of a synced series looks like. It is cut off, because
-//!   which occurrence it is comes from the key.
-//! - **Someone else can choose it**: whoever sends an invitation or writes to a shared
-//!   calendar. So text that looks like one of Daze's own marks is escaped, and an event is
-//!   only ever changed when the calendar, the identifier and the key single it out.
+//! - **Shared external IDs**: importing an ICS file into two calendars or appearing in both a
+//!   shared calendar and an invite gives multiple events the same `uid`. Across calendars, the
+//!   row ID disambiguates by including `calendar_id`. If two distinct events share a `uid`
+//!   within the same calendar, their row IDs also embed `local_id`. If a stale row ID without
+//!   `local_id` is ambiguous even after matching by occurrence key, the operation fails.
+//! - **Missing external ID**: newly created local events may lack one until iCloud syncs.
+//!   `local_id` stands in (tagged `local:`) and migrates once the external ID appears.
+//! - **Detached occurrence suffix**: synced detached occurrences may carry an undocumented
+//!   `/RID=<num>` suffix, which is stripped because the occurrence key identifies the slot.
+//! - **Untrusted values**: remote invitees/sharers can choose arbitrary external IDs, so
+//!   values colliding with internal prefixes are escaped with `external:`.
 //!
-//! `eventIdentifier` and `calendarItemIdentifier` aren't used to name anything for longer than
-//! that: they differ between devices, and a full sync replaces them.
+//! `eventIdentifier` and `calendarItemIdentifier` are device-local and volatile across full
+//! syncs, so they are only used transiently.
 //!
-//! # The occurrence
+//! # Occurrence key
 //!
-//! The key is made from `occurrenceDate`, where the repeat rule put the occurrence. EventKit
-//! keeps it when the occurrence is moved. An all-day key is a date and a floating one a clock
-//! time, so neither depends on the zone a device is in.
+//! Derived from `occurrenceDate` (the rule-scheduled slot), which EventKit preserves across
+//! moves. All-day keys use a date and floating keys use civil time, keeping keys independent
+//! of device time zone.
 //!
-//! # The row ID
+//! # Row ID
 //!
-//! It spells out the calendar's ID in Daze, the key if the occurrence was changed on its own,
-//! and the `uid`. An event can then be found again from its ID alone, after a relaunch and
-//! without a table of every event that was ever seen. The fixed start and Daze's own calendar
-//! ID keep it apart from every other source's IDs, whatever the server put in the `uid`.
+//! Encodes `calendar_id`, optional detached occurrence key, optional `local_id`, and `uid`.
+//! This allows re-resolving an event across restarts without storing a mapping table, while
+//! staying disjoint from other providers' IDs.
 
 use crate::model::{CalendarId, EventId, OccurrenceKey};
 use crate::platform::SystemEvent;
@@ -53,7 +45,7 @@ const EXTERNAL: &str = "external:";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct EventName {
     pub calendar: CalendarId,
-    /// Set for an occurrence that was changed on its own.
+    /// Set for detached occurrences.
     pub key: Option<OccurrenceKey>,
     /// Set only to tell apart events of one calendar that share a `uid`.
     pub local_id: Option<String>,

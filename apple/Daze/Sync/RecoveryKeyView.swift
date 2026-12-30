@@ -1,8 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Shows a new recovery key and asks for two of its groups. The surrounding sheet has the
-/// buttons.
+/// Displays a new recovery key and prompts the user to confirm two groups.
 struct RecoveryKeyView: View {
     @Bindable var model: RecoveryKeyModel
 
@@ -17,25 +16,15 @@ struct RecoveryKeyView: View {
         case .showing(let groups):
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 Text(
-                    "This is your recovery key. Write it down on paper and keep it somewhere safe, apart from your devices."
+                    "Save this recovery key somewhere safe. It’s only shown once and is required to recover your account if you lose all devices."
                 )
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 RecoveryKeyGrid(groups: groups)
-                VStack(alignment: .leading, spacing: Theme.Space.s) {
-                    Text(
-                        "Daze can’t show it again. If you lose every device, it’s the only way back into your account."
-                    )
-                    .fontWeight(.medium)
-                    Text(
-                        "Anyone who has it can get into your account, so don’t keep it in a photo or a message."
-                    )
-                    .foregroundStyle(.secondary)
-                }
-                .fixedSize(horizontal: false, vertical: true)
             }
         case .asking:
             VStack(alignment: .leading, spacing: Theme.Space.l) {
-                Text("To make sure it’s written down right, type these two groups from your paper.")
+                Text("Enter these two groups to confirm:")
                     .fixedSize(horizontal: false, vertical: true)
                 ControlRow(spacing: Theme.Space.xl) {
                     if model.positions.count == 2 {
@@ -48,15 +37,14 @@ struct RecoveryKeyView: View {
                         .foregroundStyle(.dazeAccentInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Button("Show the Key Again") { model.show() }
+                Button("Show Key Again") { model.show() }
                     .formButtonStyle()
             }
         }
     }
 }
 
-/// The key's groups with their numbers. They can't be selected, so that the key doesn't end up
-/// on the clipboard, which other devices and apps can read.
+/// Numbered recovery key groups. Non-selectable to avoid accidental clipboard exposure.
 private struct RecoveryKeyGrid: View {
     @ScaledMetric(relativeTo: .title2) private var groupWidth: CGFloat = 96
 
@@ -72,7 +60,7 @@ private struct RecoveryKeyGrid: View {
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: Theme.Space.l) {
-            // A group's place is what it is: the same letters can come twice.
+            // Key by index since the same group can appear more than once.
             ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
                     Text(index + 1, format: .number)

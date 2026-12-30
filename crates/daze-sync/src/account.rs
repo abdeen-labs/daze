@@ -1,4 +1,4 @@
-//! Creating an account, recovering one, and leaving it.
+//! Account creation, recovery, sign-out, and deletion.
 
 use daze_crypto::{
     AccountId, AccountKey, DeviceKeys, RECOVERY_GROUPS, RecoveryKey, VerifiedRoster,
@@ -16,32 +16,32 @@ use crate::custody::{Identity, Setup};
 use crate::transport::{Call, parse, to_json};
 use crate::{Error, Result, SyncClient};
 
-/// A new recovery key, to show to the user exactly once. It isn't stored anywhere.
+/// Newly generated recovery key shown to the user once and never persisted.
 ///
-/// Show [`RecoveryKeyDraft::text`], have the user write it down, hide it, ask for the groups in
-/// [`RecoveryKeyDraft::groups_to_confirm`], and pass what they type to
+/// Display [`RecoveryKeyDraft::text`], have the user record it offline, hide it, prompt
+/// for the group indices in [`RecoveryKeyDraft::groups_to_confirm`], and verify them via
 /// [`RecoveryKeyDraft::confirm`].
 pub struct RecoveryKeyDraft {
     key: RecoveryKey,
     asked: [usize; 2],
 }
 
-/// A recovery key that the user has shown to have written down. Nothing that depends on one
-/// takes any other.
+/// Confirmed recovery key proving the user verified the required groups. Required by
+/// all operations that establish or replace a recovery key.
 pub struct ConfirmedRecoveryKey(pub(crate) RecoveryKey);
 
 impl RecoveryKeyDraft {
-    /// Nine groups of four characters. Never log it.
+    /// Nine four-character groups. Never log this value.
     pub fn text(&self) -> Zeroizing<String> {
         self.key.to_text()
     }
 
-    /// Which two groups to ask for, counted from 0.
+    /// Zero-based indices of the two groups to confirm.
     pub fn groups_to_confirm(&self) -> [usize; 2] {
         self.asked
     }
 
-    /// Fails with [`Error::RecoveryKeyMismatch`]; the user can try again or look again.
+    /// Fails with [`Error::RecoveryKeyMismatch`] if either group does not match.
     pub fn confirm(&self, typed: [&str; 2]) -> Result<ConfirmedRecoveryKey> {
         let matches = |at: usize| self.key.confirms(self.asked[at], typed[at]);
         if matches(0) && matches(1) {
@@ -54,7 +54,7 @@ impl RecoveryKeyDraft {
     }
 }
 
-// So that neither can end up in a log.
+// Redact Debug output so key material cannot leak into logs.
 impl std::fmt::Debug for RecoveryKeyDraft {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "RecoveryKeyDraft({RECOVERY_GROUPS} groups)")
@@ -68,8 +68,8 @@ impl std::fmt::Debug for ConfirmedRecoveryKey {
 }
 
 impl SyncClient {
-    /// Makes a recovery key: before creating an account, to replace the present one, or for a
-    /// removal that needs a new one. It takes effect only with one of those.
+    /// Generates a draft recovery key for account creation, replacement, or key rotation.
+    /// Has no effect until passed to one of those operations.
     pub fn draft_recovery_key(&self) -> RecoveryKeyDraft {
         let mut rng = self.runtime.rng();
         RecoveryKeyDraft {
@@ -78,12 +78,11 @@ impl SyncClient {
         }
     }
 
-    /// Creates an account with this device in it. `name` is what the other devices will call
-    /// this one.
+    /// Creates a new sync account with this device (`name` is shown to other devices).
     ///
-    /// If it fails with a [temporary](Error::is_temporary) error, the account may exist:
-    /// [`SyncClient::membership`] is then [`crate::Membership::Unfinished`], also after a
-    /// restart, and [`SyncClient::finish_setup`] goes on.
+    /// On a [temporary](Error::is_temporary) error, the account may already exist on the
+    /// server: [`SyncClient::membership`] reports [`crate::Membership::Unfinished`] across
+    /// restarts, and [`SyncClient::finish_setup`] completes registration.
     pub async fn create_account(
         &self,
         invite_code: Option<&str>,
@@ -122,7 +121,7 @@ impl SyncClient {
         self.complete_setup().await
     }
 
-    /// Goes on with creating an account that was interrupted.
+    /// Resumes an interrupted [`SyncClient::create_account`] call.
     pub async fn finish_setup(&self) -> Result<()> {
         let _turn = self.turn.lock().await;
         if Identity::load(&*self.secrets)?.is_some() {
@@ -148,12 +147,12 @@ impl SyncClient {
             .await;
         if let Err(failure) = sent {
             if !failure.error.is_temporary() {
-                // It never will be, so nothing is left to finish.
+                // Non-retryable failure; clear persisted setup state.
                 self.erase()?;
             }
             return Err(failure.error);
         }
-        // The roster is in the request, sealed.
+        // Open the sealed initial roster embedded in the creation request.
         let request: CreateAccountRequest = parse(&request)?;
         let content = identity.key.record_key().open(
             record_in(request.roster.id),
@@ -165,17 +164,17 @@ impl SyncClient {
         self.join(&identity, &roster, 1, &name)
     }
 
-    /// Gets back into the account with nothing but the recovery key, on a device that isn't in
-    /// it. `name` is what the other devices will call this one.
+    /// Joins an existing account using only the recovery key (`name` is shown to other devices).
     ///
-    /// If it fails, the user can try again. Afterward, show the list of devices and offer to
-    /// remove the lost ones. All others count as new until [`SyncClient::mark_reviewed`], and
-    /// removing one before that takes every device with it that it ever brought in. The alerts of the calendars come back once they are published.
+    /// Safe to retry on failure. Afterward, display the device list so the user can remove
+    /// lost devices. All other devices appear as new until [`SyncClient::mark_reviewed`], and
+    /// removing one beforehand cascades to every device it admitted. Calendar alerts are
+    /// restored as calendars re-publish.
     pub async fn recover(&self, recovery_key: &str, name: &str) -> Result<()> {
         let _turn = self.turn.lock().await;
         self.refuse_if_member()?;
         let recovery = RecoveryKey::from_text(recovery_key)?;
-        // The same device at every attempt, or the server would have one more after each.
+        // Reuse the same device keypair across retries to avoid registering duplicate server devices.
         let mut device = match Setup::load(&*self.secrets)? {
             Some(Setup::Recover { device }) => device,
             _ => self.new_recovering_device()?,
@@ -201,9 +200,8 @@ impl SyncClient {
             )?;
             let now = self.runtime.now();
             let (key, roster) = match recovered.finish(&content, &recovery, &device, now) {
-                // This device is in the roster already: an earlier attempt broke off after the
-                // upload. Its keys can't join twice, so it comes in as another device, and the
-                // first one can be removed from the list.
+                // Previous attempt uploaded this device before crashing; rotate to a fresh
+                // device keypair so recovery can proceed (the orphaned entry can be removed later).
                 Err(daze_crypto::Error::InvalidRoster) => {
                     device = self.new_recovering_device()?;
                     continue;
@@ -211,7 +209,7 @@ impl SyncClient {
                 done => done?,
             };
             let roster = match roster.with_name(&device, name, now) {
-                // Getting in matters more than the name.
+                // Proceed unnamed if the roster has no space left for a rename entry.
                 Err(daze_crypto::Error::RosterFull) => roster,
                 named => named?,
             };
@@ -255,7 +253,7 @@ impl SyncClient {
                 login_signature: Bytes(recovery.sign_login(request)),
                 device: new,
             };
-            // A struct of fixed bytes always becomes JSON.
+            // Fixed-size byte struct serialization is infallible.
             serde_json::to_vec(&login).unwrap_or_default()
         };
         let answer = self
@@ -265,8 +263,8 @@ impl SyncClient {
         parse(&answer)
     }
 
-    /// Takes this device out of the account and erases what it knows of it. Another device then
-    /// has to finish: it sees the device as [`crate::DeviceInfo::has_left`].
+    /// Removes this device from the server and erases local sync state. Another device must
+    /// still complete key rotation (this device will show [`crate::DeviceInfo::has_left`]).
     pub async fn leave(&self) -> Result<()> {
         let _turn = self.turn.lock().await;
         let identity = self.identity()?;
@@ -275,9 +273,9 @@ impl SyncClient {
         self.erase()
     }
 
-    /// Deletes everything the server has, for all devices, and erases what this device knows of
-    /// the account. **There is no way back**; ask the user first. Events, rules and settings
-    /// stay in the app on every device.
+    /// Permanently deletes the account and all server data for every device, and erases local
+    /// sync state. **Irreversible; confirm with the user first.** Local events, rules, and
+    /// settings remain intact on every device.
     pub async fn delete_account(&self) -> Result<()> {
         let _turn = self.turn.lock().await;
         let identity = self.identity()?;
@@ -285,8 +283,7 @@ impl SyncClient {
         self.erase()
     }
 
-    /// If the answer to the first attempt was lost, the next one comes from a device that the
-    /// server doesn't know anymore.
+    /// Treats `BadSignature`/`DeviceRemoved` after an uncertain retry as already completed.
     fn gone(&self, answer: Call<()>) -> Result<()> {
         match answer {
             Err(failure)

@@ -1,10 +1,10 @@
 import DazeFFI
 import Foundation
 
-/// What the menu bar item lists: the rest of today and the start of tomorrow.
+/// Remaining events for today and early events for tomorrow displayed in the menu bar panel.
 nonisolated struct MenuBarAgenda: Equatable, Sendable {
     var today: [OccurrenceView] = []
-    /// How many of today's events didn't fit.
+    /// Number of remaining events today omitted by the row cap.
     var moreToday = 0
     var tomorrow: [OccurrenceView] = []
 
@@ -20,7 +20,7 @@ nonisolated struct MenuBarAgenda: Equatable, Sendable {
         let (allDay, timed) = Self.split(left)
         today = Array(allDay.prefix(Self.mostAllDay)) + timed.prefix(Self.mostTimed)
         moreToday = left.count - today.count
-        // What already began today is listed there.
+        // Exclude multi-day events that already started today.
         let next = Self.split(
             occurrences.filter { $0.days(in: context).lowerBound == day + 1 })
         tomorrow = Array((next.allDay + next.timed).prefix(Self.mostTomorrow))
@@ -32,7 +32,7 @@ nonisolated struct MenuBarAgenda: Equatable, Sendable {
         (occurrences.filter { $0.allDay != nil }, occurrences.filter { $0.allDay == nil })
     }
 
-    /// The time beside a title: "9:00 AM", "Until 10:00 AM" once it began, or "All day".
+    /// Compact time label: "9:00 AM", "Until 10:00 AM" if in progress, or "All day".
     static func time(
         of occurrence: OccurrenceView, nowMs: Int64, in context: DateContext
     ) -> String {

@@ -1,9 +1,8 @@
-//! The outbox in memory, and what an edit in Daze puts there.
+//! In-memory Google outbox queue and edit planning.
 //!
-//! Edits of one event share a key and are sent strictly in order, and so do those of a series
-//! and its occurrences. Edits of different events don't wait for each other. An edit that
-//! hasn't been sent takes in a later one of the same event, so that a title typed in three
-//! goes offline is one request.
+//! Edits for the same event (or series and its overrides) share an `event_key` and flush in
+//! strict order. Edits for different events are independent. Consecutive unsent edits to the
+//! same event are coalesced into a single request.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -304,7 +303,7 @@ fn raw(event: &Event) -> Option<Value> {
     serde_json::from_str(event.raw.as_deref()?).ok()
 }
 
-/// What Google shows for an occurrence that nobody changed on its own.
+/// Synthesizes Google's representation of an unmodified occurrence from its parent series.
 fn plain_occurrence(series: &Value, google_id: &str, key: &OccurrenceKey, at: &Event) -> Value {
     let mut resource = series.clone();
     let time = super::event::write::time(&json!({}), &at.time, at);
@@ -415,13 +414,15 @@ impl<'a> Writer<'a> {
         );
     }
 
-    /// The row as the edited resource gives it, with what only Daze knows.
+    /// Converts an edited Google resource back into a stored [`Event`], preserving local fields.
     fn finish(&self, resource: &Value, wanted: &Event, etag: Option<String>) -> Result<Event> {
         let row = self
             .queue
             .reader(&self.calendar.id)?
             .event(resource, None)
-            .ok_or_else(|| Error::InvalidData("the event has no usable time".to_string()))?;
+            .ok_or_else(|| {
+                Error::InvalidData("event has no usable start or end time".to_string())
+            })?;
         Ok(Event {
             alerts: wanted.alerts.clone(),
             sequence: wanted.sequence,
@@ -672,12 +673,12 @@ impl<'a> Writer<'a> {
             .ok_or_else(|| Error::NotFound(format!("event {id}")))?;
         let google_id = event.remote_id.clone().unwrap_or_default();
         let key = self.key(&google_id);
-        // "Only default events can be moved."
+        // Google Calendar API only allows moving default-type events.
         // https://developers.google.com/workspace/calendar/api/v3/reference/events/move
         if event.event_type != crate::model::EventType::Default {
             return Err(Error::InvalidDraft {
                 field: DraftField::Calendar,
-                message: "only ordinary events can move to another calendar".to_string(),
+                message: "only standard events can be moved to another calendar".to_string(),
             });
         }
         for row in &rows {
@@ -786,7 +787,7 @@ pub(super) fn delete(
     context: &WriteContext<'_>,
 ) -> Result<()> {
     let changes = match &target.series {
-        // Google keeps a deleted occurrence as a cancelled one, not as a date in the rule.
+        // Google represents a deleted occurrence as a canceled instance rather than an EXDATE.
         Some(series) if scope == EditScope::ThisEvent => Changes {
             upsert: vec![Event {
                 id: if target.event.is_override() {
@@ -853,7 +854,8 @@ pub(super) fn reply(
     }
     if scope == EditScope::ThisAndFollowing {
         return Err(Error::InvalidData(
-            "reply to this event or to all events; Google has no reply for some of them"
+            "Google Calendar only supports replying to this event or all events, not this and \
+             following"
                 .to_string(),
         ));
     }
@@ -1087,7 +1089,8 @@ impl GoogleProvider {
         } = &mut entry.edit.op
         else {
             return Err(Error::InvalidData(
-                "this event was deleted; choose whether to keep it".to_string(),
+                "this event was deleted remotely; choose whether to restore or discard it"
+                    .to_string(),
             ));
         };
         for (field, change) in changes.iter_mut() {
@@ -1095,7 +1098,7 @@ impl GoogleProvider {
                 continue;
             };
             let keep = keep_mine.get(field).ok_or_else(|| {
-                Error::InvalidData("choose a version for every field that differs".to_string())
+                Error::InvalidData("choose a resolution for every conflicting field".to_string())
             })?;
             match (keep, field) {
                 (true, _) => change.base = theirs,
@@ -1136,7 +1139,9 @@ impl GoogleProvider {
             gone: Some(gone), ..
         } = &entry.edit.op
         else {
-            return Err(Error::InvalidData("this event still exists".to_string()));
+            return Err(Error::InvalidData(
+                "this event has not been deleted".to_string(),
+            ));
         };
         let gone = gone.clone();
         let calendar = entry.row.calendar_id.clone();
@@ -1147,14 +1152,16 @@ impl GoogleProvider {
             let reader = queue.reader(&home)?;
             let mut event = reader
                 .event(&kept, self.store.event(&row_id)?.as_ref())
-                .ok_or_else(|| Error::InvalidData("the event has no usable time".to_string()))?;
+                .ok_or_else(|| {
+                    Error::InvalidData("event has no usable start or end time".to_string())
+                })?;
             event.override_of = None;
             event.status = EventStatus::Confirmed;
             let new_id = event::new_event_id();
             let body = edit::new_resource(&reader, &new_id, &event, Some(&kept))?;
-            let row = reader
-                .event(&body, None)
-                .ok_or_else(|| Error::InvalidData("the event has no usable time".to_string()))?;
+            let row = reader.event(&body, None).ok_or_else(|| {
+                Error::InvalidData("event has no usable start or end time".to_string())
+            })?;
             let row = Event {
                 alerts: event.alerts,
                 ..row
@@ -1177,7 +1184,7 @@ impl GoogleProvider {
                 },
             );
         }
-        // A deleted occurrence is a cancelled row, so that its series doesn't show it.
+        // Keep a canceled override row for deleted occurrences so the series skips that slot.
         queue.write_row(self, &home, Some(&gone), &google_id)?;
         queue.commit(self)
     }
@@ -1221,7 +1228,7 @@ impl GoogleProvider {
             .any(|entry| entry.row.state == EditState::Sending)
         {
             return Err(Error::Other(
-                "this change is being sent; try again in a moment".to_string(),
+                "this change is currently syncing; try again in a moment".to_string(),
             ));
         }
         let mut moved_back: Vec<(String, CalendarId, CalendarId)> = Vec::new();

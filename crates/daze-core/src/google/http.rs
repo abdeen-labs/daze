@@ -1,9 +1,8 @@
-//! Requests to Google, and what their answers mean.
+//! Google Calendar HTTP client and error mapping.
 //!
-//! Request addresses contain calendar IDs, which are often email addresses, and requests
-//! carry tokens. So an error here is only ever one of a few kinds with a fixed sentence:
-//! never Google's own message, which can quote what was sent, nor the HTTP library's, which
-//! names the address.
+//! Request URLs contain calendar IDs (often email addresses) and requests carry OAuth tokens.
+//! Errors are mapped to fixed user-facing sentences so neither Google's raw error messages
+//! (which may echo request data) nor reqwest errors (which include URLs) leak sensitive data.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -14,14 +13,14 @@ use serde_json::Value;
 
 use crate::error::Error;
 
-/// Where Google's servers are. Tests put a server of their own here.
+/// Google OAuth and Calendar API endpoints. Tests override these with a local server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoints {
-    /// The page the user signs in on.
+    /// OAuth authorization endpoint opened in the browser.
     pub authorize: String,
     pub token: String,
     pub revoke: String,
-    /// The Calendar API, up to its version.
+    /// Calendar API base URL including version.
     pub api: String,
 }
 
@@ -41,22 +40,22 @@ const TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// One page of 2,500 events with long descriptions stays well below this.
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
 
-/// Everything that is ever said about a request that failed. The app shows these as they are.
+/// Fixed user-facing error messages for failed Google requests.
 pub mod failure {
-    pub const OFFLINE: &str = "Google couldn't be reached.";
-    pub const TIMED_OUT: &str = "Google took too long to answer.";
-    pub const BUSY: &str = "Google is getting too many requests. Daze will try again later.";
-    pub const SERVER_PROBLEM: &str = "Google is having problems. Daze will try again later.";
+    pub const OFFLINE: &str = "Couldn't reach Google.";
+    pub const TIMED_OUT: &str = "Google timed out.";
+    pub const BUSY: &str = "Google is rate-limiting requests. Retrying later.";
+    pub const SERVER_PROBLEM: &str = "Google Calendar is having issues. Retrying later.";
     pub const SIGN_IN: &str = "Sign in to this Google account again.";
-    pub const CHANGED: &str = "This was changed somewhere else at the same time. Try again.";
+    pub const CHANGED: &str = "Modified elsewhere at the same time. Try again.";
     pub const MISSING: &str = "This no longer exists on Google.";
     pub const REFUSED: &str = "Google didn't allow this change.";
-    pub const INVALID: &str = "Google couldn't use this change.";
-    pub const DUPLICATE: &str = "Google already has this.";
-    pub const UNEXPECTED: &str = "Google gave an unexpected answer.";
-    pub const CLIENT: &str = "Google doesn't accept this version of Daze.";
-    pub const NOT_SAVED: &str = "The changes from Google couldn't be saved.";
-    pub const KEYCHAIN: &str = "The Google login couldn't be read from the Keychain.";
+    pub const INVALID: &str = "Google rejected this change.";
+    pub const DUPLICATE: &str = "This already exists on Google.";
+    pub const UNEXPECTED: &str = "Unexpected response from Google.";
+    pub const CLIENT: &str = "Google rejected this version of Daze.";
+    pub const NOT_SAVED: &str = "Couldn't save changes from Google.";
+    pub const KEYCHAIN: &str = "Couldn't read the Google login from the Keychain.";
 
     pub const ALL: [&str; 14] = [
         OFFLINE,
@@ -76,31 +75,31 @@ pub mod failure {
     ];
 }
 
-/// Why a request didn't work, by what to do about it.
+/// Categorized Google API request failures.
 #[derive(Debug)]
 pub enum ApiError {
-    /// No answer. The request may have arrived all the same.
+    /// No response received; the request may still have reached Google.
     Offline(&'static str),
-    /// Too many requests. Google may say how long to wait.
+    /// Rate-limited. Includes the `Retry-After` duration if provided.
     Busy(Option<Duration>),
-    /// A passing problem on Google's side.
+    /// Transient server error on Google's side.
     Server,
-    /// The login is no longer good.
+    /// Credentials are invalid or revoked; user must sign in again.
     SignIn,
-    /// The resource is no longer the version named in `If-Match`.
+    /// Resource ETag no longer matches `If-Match`.
     Changed,
-    /// It isn't there, or was deleted.
+    /// Resource not found or deleted.
     Missing,
-    /// The sync token is too old, and everything has to be read again.
+    /// Sync token expired; a full sync is required.
     FullSyncRequired,
-    /// The ID chosen for a new resource is taken.
+    /// Resource ID already exists.
     Duplicate,
     Refused,
     Invalid,
-    /// The client ID isn't accepted.
+    /// OAuth client ID was rejected.
     Client,
     Unexpected,
-    /// The database or the secret store failed, or the request made no sense.
+    /// Local database, secret store, or request construction failure.
     Local(Error),
 }
 
@@ -111,7 +110,7 @@ impl From<Error> for ApiError {
 }
 
 impl ApiError {
-    /// Worth trying again without anyone doing anything.
+    /// Returns true if the request can be retried automatically.
     pub fn is_temporary(&self) -> bool {
         matches!(
             self,
@@ -159,7 +158,7 @@ pub enum Body<'a> {
     Form(&'a [(&'a str, &'a str)]),
 }
 
-/// Google's answer, whatever its status.
+/// Parsed HTTP response from Google.
 pub struct Answer {
     pub status: u16,
     pub json: Value,
@@ -167,7 +166,7 @@ pub struct Answer {
 }
 
 impl Answer {
-    /// The reason in the shape every Calendar API error has.
+    /// Extracts the Calendar API error reason.
     /// https://developers.google.com/workspace/calendar/api/guides/errors
     fn reason(&self) -> &str {
         self.json["error"]["errors"][0]["reason"]
@@ -179,7 +178,7 @@ impl Answer {
         let error = match (self.status, self.reason()) {
             (200..=299, _) => return Ok(self.json),
             (401, _) => ApiError::SignIn,
-            // The same limits are reported with either status.
+            // Rate limits are reported as either 403 or 429.
             (
                 403,
                 "rateLimitExceeded" | "userRateLimitExceeded" | "quotaExceeded" | "usageLimits",
@@ -189,7 +188,7 @@ impl Answer {
             (404, _) => ApiError::Missing,
             (410, "fullSyncRequired" | "updatedMinTooLongAgo") => ApiError::FullSyncRequired,
             (410, _) => ApiError::Missing,
-            // Not about an ID that exists, but about two writes at once.
+            // Transient concurrent-write conflict, distinct from a duplicate ID.
             (409, "conflict") => ApiError::Server,
             (409, _) => ApiError::Duplicate,
             (412, _) => ApiError::Changed,
@@ -204,7 +203,7 @@ impl Answer {
 type BuildClient = Box<dyn FnOnce() -> Option<Client> + Send>;
 
 pub struct Http {
-    /// Built on first use, so that a problem with it can't keep the app from opening.
+    /// Lazily initialized so TLS/client setup errors do not block app startup.
     client: LazyLock<Option<Client>, BuildClient>,
     pub endpoints: Endpoints,
 }
@@ -212,7 +211,7 @@ pub struct Http {
 impl Http {
     pub fn new(endpoints: Endpoints) -> Self {
         let addresses = [&endpoints.token, &endpoints.revoke, &endpoints.api];
-        // Only a test's own server is asked without encryption.
+        // Allow plain HTTP only for local test servers on 127.0.0.1.
         let https_only = !addresses
             .iter()
             .all(|address| address.starts_with("http://127.0.0.1:"));
@@ -223,7 +222,7 @@ impl Http {
                     .user_agent(concat!("Daze/", env!("CARGO_PKG_VERSION")))
                     .connect_timeout(CONNECT_TIMEOUT)
                     .timeout(TOTAL_TIMEOUT)
-                    // The API doesn't redirect, and a token must not follow one elsewhere.
+                    // Google APIs do not redirect; never forward bearer tokens across redirects.
                     .redirect(redirect::Policy::none())
                     .referer(false)
                     .gzip(true)
@@ -255,7 +254,7 @@ impl Http {
         if let Some(token) = bearer {
             let mut value =
                 HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| ApiError::SignIn)?;
-            // Keeps it out of the library's own debug output.
+            // Exclude the token from reqwest debug output.
             value.set_sensitive(true);
             request = request.header(AUTHORIZATION, value);
         }
@@ -263,7 +262,7 @@ impl Http {
             request = request.header(IF_MATCH, etag);
         }
         request = match body {
-            // A POST without a body still has to say so.
+            // Explicitly send an empty body so POST sets Content-Length: 0.
             Body::None => request.body(Vec::new()),
             Body::Json(json) => request
                 .header(CONTENT_TYPE, "application/json")
@@ -292,7 +291,7 @@ impl Http {
         }
         let json = match serde_json::from_slice(&bytes) {
             Ok(json) => json,
-            // Deleting answers with nothing, and errors can come from a proxy in HTML.
+            // DELETE returns an empty body, and proxy errors may return HTML.
             Err(_) if bytes.is_empty() || status >= 300 => Value::Null,
             Err(_) => return Err(ApiError::Unexpected),
         };

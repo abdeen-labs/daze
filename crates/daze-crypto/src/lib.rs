@@ -1,41 +1,40 @@
-//! Daze's end-to-end encryption: pure functions with no I/O and no async.
+//! End-to-end encryption for Daze: pure synchronous functions with no I/O.
 //!
-//! The server stores and forwards what this crate produces and must be able to read none of
-//! it. The server is treated as hostile: it may read, swap, replay, reorder, withhold or
-//! invent anything it handles. It can always refuse service; it must not learn event text,
-//! rules or settings, and must not get a device to accept data that a device of the account
-//! didn't write.
+//! The server stores and relays outputs of this crate without being able to read them. The
+//! server is modeled as active and malicious: it may read, swap, replay, reorder, withhold, or
+//! fabricate any message it handles. While it can deny service, it must not learn event text,
+//! rules, or settings, nor trick a device into accepting data not authored by a member device.
 //!
 //! # Keys
 //!
-//! | Key | Made from | Used for |
+//! | Key | Derived from | Purpose |
 //! | --- | --- | --- |
-//! | Account key | 32 random bytes | parent of the next three |
-//! | Alert key | HKDF, `daze alert key v1` | [`AlertKey`]: alert text |
-//! | Record key | HKDF, `daze record key v1` | [`RecordKey`]: rules, settings, local calendars, the roster |
-//! | ID key | HKDF, `daze id key v1` | [`IdKey`]: opaque alert, calendar and record IDs |
-//! | Device keys | 2 × 32 random bytes | [`DeviceKeys`]: Ed25519 to sign, X25519 to receive |
-//! | Recovery key | 20 random bytes | parent of the next three |
-//! | Recovery sealing key | HKDF, `daze recovery sealing key v1` | X25519: receives the backup copy |
-//! | Recovery login key | HKDF, `daze recovery login key v1` | Ed25519: signs in with no device left |
-//! | Recovery PSK | HKDF, `daze recovery psk v1` | proves the backup copy came from a device |
-//! | Pairing secret | 32 random bytes, only in the QR code | parent of the next two |
-//! | Claim key | HKDF, `daze pairing claim key v1` | HMAC with which a new iPhone vouches for its keys |
-//! | Grant PSK | HKDF, `daze pairing grant psk v1` | proves the account key came from whoever saw the code |
+//! | Account key | 32 random bytes | root key for the next three |
+//! | Alert key | HKDF, `daze alert key v1` | [`AlertKey`]: alert payloads |
+//! | Record key | HKDF, `daze record key v1` | [`RecordKey`]: rules, settings, local calendars, roster |
+//! | ID key | HKDF, `daze id key v1` | [`IdKey`]: opaque alert, calendar, and record IDs |
+//! | Device keys | 2 × 32 random bytes | [`DeviceKeys`]: Ed25519 signing, X25519 sealing |
+//! | Recovery key | 20 random bytes | root key for the next three |
+//! | Recovery sealing key | HKDF, `daze recovery sealing key v1` | X25519 recipient for backup copy |
+//! | Recovery login key | HKDF, `daze recovery login key v1` | Ed25519 key for recovery login |
+//! | Recovery PSK | HKDF, `daze recovery psk v1` | authenticates the backup copy as device-originated |
+//! | Pairing secret | 32 random bytes, QR code only | root key for the next two |
+//! | Claim key | HKDF, `daze pairing claim key v1` | HMAC binding a new iPhone's keys to the QR secret |
+//! | Grant PSK | HKDF, `daze pairing grant psk v1` | proves the account key came from the QR code holder |
 //!
-//! HKDF is HKDF-SHA256 with the label as `info` and 32 bytes of output. The salt is empty,
-//! except for the two pairing keys, where it is the session ID.
+//! HKDF uses HKDF-SHA256 with the label as `info` and 32-byte output. Salt is empty except for
+//! the two pairing keys, which use the session ID as salt.
 //!
-//! An account key has a generation number, starting at 1. Removing a device makes the next
-//! generation ([`Rotation`]). Which devices get it is decided by the [`roster`], a log that
-//! devices sign and the server can't change.
+//! Each account key carries a generation number starting at 1. Removing a device advances the
+//! generation ([`Rotation`]). Key recipients are determined by the [`roster`], a device-signed
+//! log that the server cannot forge or modify.
 //!
 //! # Encodings
 //!
-//! Everything hashed, signed, MACed or used as associated data is a *field list*: every
-//! field is preceded by its length in bytes as a big-endian `u64`, and the first field is a
-//! label unique to the purpose. Two different lists can therefore never encode to the same
-//! bytes. It is the encoding `daze_core::alerts::alert_id` uses. All integers are big-endian.
+//! Every value that is hashed, signed, MACed, or passed as associated data is encoded as a
+//! *field list*: each field is prefixed by its byte length as big-endian `u64`, and the first
+//! field is a domain-separation label unique to the operation, making encodings injective.
+//! `daze_core::alerts::alert_id` uses the same encoding. All integers are big-endian.
 //!
 //! | Sealed blob | Layout |
 //! | --- | --- |
@@ -48,12 +47,13 @@
 //! | Record | `daze record v1`, account ID 16, record ID 16, version `u64`, generation `u32` |
 //! | Alert | `daze alert v1`, account ID 16, calendar ID 16, alert ID 16, version `u64`, generation `u32` |
 //!
-//! # What binding a version does and doesn't do
+//! # Version binding guarantees and limits
 //!
-//! The server can't relabel an old ciphertext as a newer version. It can still serve an old
-//! ciphertext with its true, old version, so clients must remember the highest version they
-//! have seen for each record and refuse to go back. A device that has just joined has
-//! nothing to compare with, so it can't detect that.
+//! Binding the version in associated data prevents the server from relabeling an old
+//! ciphertext as a newer version. However, the server can still serve an older ciphertext with
+//! its original version, so clients must record the highest version seen per record and reject
+//! rollbacks. A newly joined device has no prior state to compare against and cannot detect
+//! initial rollbacks.
 
 #![forbid(unsafe_code)]
 
@@ -98,59 +98,60 @@ pub use share::{ReceivedKey, SEALED_ACCOUNT_KEY_LEN, SealedAccountKey};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Why something was refused. No variant carries secret data, and failures to open don't say
-/// which check failed.
+/// Cryptographic error. No variant embeds secret material, and decryption errors do not
+/// distinguish which authentication check failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    #[error("the data is malformed")]
+    #[error("malformed data")]
     Malformed,
-    #[error("format version {0} is not supported")]
+    #[error("unsupported format version {0}")]
     UnsupportedVersion(u8),
-    /// The blob belongs to another generation of the account key. Fetch the current key, or
-    /// open it with the key of that generation.
+    /// The blob was encrypted under a different account key generation. Fetch the current key
+    /// or decrypt with the matching generation's key.
     #[error("sealed under key generation {found}, not {expected}")]
     WrongGeneration { expected: u32, found: u32 },
-    /// Wrong key, altered data, or data that belongs somewhere else.
-    #[error("the data could not be opened")]
+    /// Wrong key, tampered ciphertext, or mismatched associated data.
+    #[error("decryption failed")]
     CannotOpen,
-    #[error("the signature or proof is not valid")]
+    #[error("invalid signature or proof")]
     BadSignature,
-    /// The account key was sent by a device this one doesn't know.
-    #[error("the sender is not a known device")]
+    /// Account key was sent by a device not present in the trusted roster.
+    #[error("unknown sender device")]
     UnknownSender,
-    /// The roster breaks its own rules: an entry out of place or by someone who wasn't allowed.
-    #[error("the device roster is not valid")]
+    /// Roster violated structural or authorization invariants.
+    #[error("invalid device roster")]
     InvalidRoster,
-    /// The roster is sound but lacks what this device already trusts: it is an old one, or
-    /// another history. Keep the one in use and warn the user.
-    #[error("the device roster is not a continuation of the trusted one")]
+    /// Roster is internally valid but does not descend from this device's pinned history
+    /// (rollback or fork). Keep the current roster and warn the user.
+    #[error("device roster does not descend from trusted roster")]
     RosterNotTrusted,
-    #[error("the device is not in the roster, or the list is not the one to confirm")]
+    #[error("device not in roster or confirmation list mismatch")]
     NotInRoster,
-    #[error("the public key is not valid")]
+    #[error("invalid public key")]
     InvalidPublicKey,
-    #[error("the pairing code has expired")]
+    #[error("pairing code expired")]
     CodeExpired,
-    /// The code starts the other pairing flow, or was scanned by the device that made it.
-    #[error("the pairing code is for something else")]
+    /// Code is for the opposite pairing flow or was scanned by the device that generated it.
+    #[error("pairing code type mismatch")]
     WrongCode,
-    /// The timestamp is too far from this device's clock.
-    #[error("the clocks differ by too much")]
+    /// Timestamp differs too far from this device's clock.
+    #[error("clock skew exceeds limit")]
     ClockSkew,
-    /// A recovery key with a missing, extra or impossible character.
-    #[error("the recovery key is incomplete or has an invalid character")]
+    /// Recovery key text has missing, extra, or invalid characters.
+    #[error("invalid recovery key format")]
     RecoveryKeyFormat,
-    #[error("the recovery key has a typo")]
+    #[error("recovery key checksum mismatch")]
     RecoveryKeyChecksum,
-    /// The roster has no room for this kind of entry anymore. Removing devices still works.
-    #[error("the device roster is full")]
+    /// Roster has reached its size or member limit for this entry type. Device removals remain
+    /// permitted.
+    #[error("device roster full")]
     RosterFull,
-    /// The content is genuine but belongs under another ID. Someone with the key put it here,
-    /// perhaps to have it take the place of the real one: leave it out and go on.
-    #[error("the data is stored under an ID that isn't its own")]
+    /// Content decrypted cleanly but its embedded ID does not match the storage ID. A member
+    /// with the key may have placed it there to shadow the legitimate item; skip it.
+    #[error("record ID mismatch")]
     Misplaced,
-    #[error("a value is too long")]
+    #[error("value exceeds maximum length")]
     TooLong,
-    #[error("no more key generations are available")]
+    #[error("key generation limit exhausted")]
     GenerationExhausted,
 }

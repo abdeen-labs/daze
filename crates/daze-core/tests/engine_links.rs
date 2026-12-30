@@ -196,11 +196,11 @@ fn a_failed_refresh_keeps_the_events_and_shows_why_without_the_address() {
     for (answer, reason) in [
         (
             Error::Network(failure::TIMED_OUT.to_string()),
-            "The calendar's server took too long to answer.",
+            "The calendar server timed out.",
         ),
         (
             Error::Network(format!("404 for /ical/{TOKEN}/basic.ics")),
-            "The calendar couldn't be loaded.",
+            "Couldn't load the calendar.",
         ),
     ] {
         bench.fetcher.answer(Err(answer));
@@ -221,7 +221,7 @@ fn a_failed_refresh_keeps_the_events_and_shows_why_without_the_address() {
     assert!(matches!(refresh(), Err(Error::InvalidData(_))));
     assert_eq!(
         link(&bench.calendar(&calendar.id)).last_error.as_deref(),
-        Some("This link didn't return a calendar.")
+        Some("This URL didn't return a calendar.")
     );
     bench.fetcher.feed(&two_events());
     refresh().unwrap();

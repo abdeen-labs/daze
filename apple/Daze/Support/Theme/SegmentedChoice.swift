@@ -1,9 +1,7 @@
 #if os(macOS)
     import SwiftUI
 
-    /// A row of choices in words, with a soft fill behind the chosen one that slides to the
-    /// next. The keyboard treats it as one control, as it does the system's: Tab reaches it
-    /// and the arrow keys choose.
+    /// Custom macOS segmented control with sliding selection highlight and arrow-key navigation.
     struct SegmentedChoice<Value: Hashable>: View {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.layoutDirection) private var layoutDirection

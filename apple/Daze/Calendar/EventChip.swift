@@ -1,9 +1,8 @@
 import DazeFFI
 import SwiftUI
 
-/// An event in the month grid or a day's list: a bar for all-day and multi-day events, a
-/// line with a dot, a title and a time for the rest. Drawing only; `EventInteraction` adds
-/// what clicking does.
+/// An event chip in the month grid or day list: a bar for all-day and multi-day events, or
+/// a dot, title, and time for timed events. Rendering only; `EventInteraction` adds gestures.
 struct EventChip: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -89,7 +88,7 @@ struct EventChip: View {
     }
 }
 
-/// The fill, stripes or outline that show an event's treatment, for chips and blocks.
+/// The fill, stripes, or outline showing an event's treatment, for chips and blocks.
 struct EventChipBackground: View {
     let palette: EventPalette
     let treatment: EventTreatment

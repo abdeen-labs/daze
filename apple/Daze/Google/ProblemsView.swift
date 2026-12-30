@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Every change that waits for the person, each with what it takes to settle it.
+/// Lists unresolved sync issues with controls to resolve each one.
 struct ProblemsView: View {
     @Environment(AppModel.self) private var model
 
@@ -37,10 +37,10 @@ struct ProblemsView: View {
 private struct ProblemsHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            Text("Changes That Need You")
+            Text("Sync Issues")
                 .font(Theme.Typeface.detailTitle)
                 .accessibilityAddTraits(.isHeader)
-            Text("Your version stays in Daze until you decide. Everything else keeps syncing.")
+            Text("Resolve conflicts below to finish syncing.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -49,11 +49,8 @@ private struct ProblemsHeader: View {
 
 private struct NothingToSettle: View {
     var body: some View {
-        ContentUnavailableView(
-            "Nothing Needs You", systemImage: "checkmark.circle",
-            description: Text("All your changes have been settled.")
-        )
-        .frame(maxWidth: .infinity, minHeight: 360)
+        ContentUnavailableView("No Sync Issues", systemImage: "checkmark.circle")
+            .frame(maxWidth: .infinity, minHeight: 360)
     }
 }
 
@@ -118,7 +115,7 @@ private struct ProblemTitle: View {
     }
 }
 
-/// The buttons of a card: at both ends of a line on the Mac, one after another on iPhone.
+/// Card action row: split across leading/trailing on macOS, wrapping on iOS.
 private struct ProblemActions<Leading: View, Trailing: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
@@ -162,7 +159,7 @@ private struct ConflictBody: View {
     }
 
     var body: some View {
-        Text("This was changed in Daze and on Google at the same time. Choose which to keep.")
+        Text("Changed in both Daze and Google. Choose which version to keep.")
             .fixedSize(horizontal: false, vertical: true)
         ForEach(fields, id: \.field) { field in
             ConflictField(
@@ -186,8 +183,7 @@ private struct ConflictBody: View {
             .mainButtonStyle()
             .disabled(choices.decision == nil)
         }
-        // The problem can change while it is on screen, and an old choice might then be
-        // about something the person hasn't seen.
+        // Reset selections if the conflict fields update while on screen.
         .onChange(of: fields) { choices = ConflictChoices(fields: fields) }
     }
 }
@@ -204,7 +200,7 @@ private struct ConflictField: View {
         let sides = wording.sides(of: field)
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             Text(ProblemWording.label(field.field)).font(.subheadline.weight(.medium))
-            // Side by side while both have room for their words.
+            // Display side by side unless accessibility text sizes require stacking.
             let sideBySide =
                 typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: Theme.Space.m))
@@ -257,7 +253,7 @@ private struct DeletedBody: View {
     let settle: (@escaping ProblemDecision) -> Void
 
     var body: some View {
-        Text("This event was deleted somewhere else after you changed it in Daze.")
+        Text("Deleted on Google after you edited it in Daze.")
             .fixedSize(horizontal: false, vertical: true)
         if !fields.isEmpty {
             Grid(alignment: .topLeading, horizontalSpacing: Theme.Space.l, verticalSpacing: Theme.Space.s) {
@@ -271,16 +267,16 @@ private struct DeletedBody: View {
         }
         ProblemActions {
         } trailing: {
-            Button("Let It Go") {
+            Button("Keep Deleted") {
                 settle { [id] in try $0.resolveDeletedEvent(id: id, restore: false) }
             }
             .formButtonStyle()
-            .help("The event stays deleted")
+            .help("Keep the event deleted")
             Button("Restore Event") {
                 settle { [id] in try $0.resolveDeletedEvent(id: id, restore: true) }
             }
             .formButtonStyle()
-            .help("Creates the event again with your version")
+            .help("Recreate the event using your version")
         }
     }
 }
@@ -294,7 +290,7 @@ private struct RefusedBody: View {
     let settle: (@escaping ProblemDecision) -> Void
 
     var body: some View {
-        Text("Your change didn’t go through. \(GoogleSentence.shown(reason))")
+        Text("Sync failed. \(GoogleSentence.shown(reason))")
             .fixedSize(horizontal: false, vertical: true)
         ProblemActions {
         } trailing: {
@@ -303,15 +299,15 @@ private struct RefusedBody: View {
             Button("Try Again") { settle { [id] in try $0.retryChange(id: id) } }
                 .formButtonStyle()
         }
-        .confirmationDialog("Discard your change?", isPresented: $asksToDiscard) {
+        .confirmationDialog("Discard Change?", isPresented: $asksToDiscard) {
             Button("Discard", role: .destructive) {
                 settle { [id] in try $0.discardChange(id: id) }
             }
         } message: {
             Text(
                 isEvent
-                    ? "Everything you changed in this event that Google doesn’t have yet will be lost, for its whole series if it repeats."
-                    : "What you changed about this calendar that Google doesn’t have yet will be lost."
+                    ? "Unsynced changes to this event will be lost."
+                    : "Unsynced changes to this calendar will be lost."
             )
         }
     }

@@ -19,7 +19,7 @@
                 List {
                     if search.isEmpty {
                         ZoneRow(
-                            title: Text("Floating"), note: Text("The same time wherever you are"),
+                            title: Text("Floating"), note: Text("Local time in any time zone"),
                             isCurrent: current == nil
                         ) { choose(nil) }
                     }

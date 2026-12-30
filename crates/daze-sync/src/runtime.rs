@@ -1,4 +1,4 @@
-//! Time, randomness and waiting, which tests replace.
+//! Injectable clock, CSPRNG, and sleep primitives for deterministic testing.
 
 use std::convert::Infallible;
 use std::pin::Pin;
@@ -13,16 +13,16 @@ type FillRandom = Arc<dyn Fn(&mut [u8]) + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Runtime {
-    /// Unix seconds.
+    /// Returns current Unix seconds.
     pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
-    /// Fills a buffer with bytes nobody can predict. Every key and nonce comes from here.
+    /// Cryptographically secure RNG used for all keys and nonces.
     pub random: FillRandom,
-    /// Waits between two attempts at a request.
+    /// Sleeps between request retries.
     pub pause: Arc<dyn Fn(Duration) -> BoxFuture<'static, ()> + Send + Sync>,
 }
 
 impl Runtime {
-    /// The real ones. Waiting needs a Tokio runtime.
+    /// Production runtime backed by system clock, OS CSPRNG, and `tokio::time::sleep`.
     pub fn system() -> Self {
         Self {
             clock: Arc::new(|| {
@@ -50,7 +50,7 @@ impl Runtime {
     }
 }
 
-/// The form in which `daze_crypto` takes randomness.
+/// Adapts `FillRandom` to `rand_core::TryCryptoRng` for `daze_crypto`.
 pub(crate) struct Random(FillRandom);
 
 impl TryRng for Random {

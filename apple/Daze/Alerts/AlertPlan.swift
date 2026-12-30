@@ -1,12 +1,12 @@
 import DazeFFI
 import Foundation
 
-/// Which event a notification is about, and the alert it came from.
+/// Identifies the event occurrence and alert associated with a notification.
 nonisolated struct AlertTarget: Hashable, Sendable {
     var alertID: String
     var eventID: String
     var key: String
-    /// When the event started as of the moment the alert was shown.
+    /// Event start timestamp when the alert was posted.
     var startMs: Int64
 }
 
@@ -17,34 +17,32 @@ nonisolated extension AlertTarget {
     }
 }
 
-/// What to do right now about the alerts the engine lists, and when to look again. Plain
-/// data from plain data: `AlertScheduler` carries it out.
+/// Pure scheduling plan computed from current engine alerts and executed by `AlertScheduler`.
 nonisolated struct AlertPlan: Equatable, Sendable {
-    /// Alerts that get a notification each, in the order to post them.
+    /// Alerts to post individually, in posting order.
     var show: [AlertView] = []
-    /// Overdue alerts that share one notification.
+    /// Overdue alerts collapsed into a single summary notification.
     var summarize: [AlertView] = []
-    /// Due alerts a newer one for the same event makes pointless. Marked delivered, not shown.
+    /// Superseded due alerts for the same occurrence; marked delivered without posting.
     var skip: [AlertView] = []
-    /// Notifications on screen that are wrong now, because their event was deleted or moved.
+    /// Delivered notification IDs to withdraw because their event moved or was deleted.
     var withdraw: [String] = []
-    /// The next alert to come.
+    /// Next upcoming alert, if any.
     var next: AlertView?
-    /// When to plan again if nothing changes before then.
+    /// Wall-clock timestamp for the next scheduled replan.
     var wakeMs: Int64
 
-    /// An alert this far past its time is overdue: the Mac couldn't show it when it was due.
+    /// Grace window before a missed alert is classified as overdue (e.g., after sleep).
     static let lateAfterMs: Int64 = 60_000
-    /// Overdue alerts shown one by one. With more, the rest go into a summary.
+    /// Maximum number of overdue alerts shown individually before summarizing the remainder.
     static let mostLateShown = 3
 
     /// - Parameters:
-    ///   - pending: What the engine lists up to `horizonMs`, overdue alerts included.
-    ///   - displayed: The notifications still on screen or in Notification Center.
-    ///   - starts: When the events of `displayed` start now, by alert ID. An event that no
-    ///     longer exists is missing.
-    ///   - canShow: Whether notifications are allowed. While they aren't, due alerts stay
-    ///     pending, so allowing them later still shows those whose event isn't over.
+    ///   - pending: Engine alerts up to `horizonMs`, including overdue alerts.
+    ///   - displayed: Notifications currently on screen or in Notification Center.
+    ///   - starts: Current event start timestamps keyed by alert ID; deleted events are omitted.
+    ///   - canShow: Whether notification delivery is permitted. When false, due alerts remain
+    ///     pending so enabling notifications later still delivers alerts for ongoing/upcoming events.
     init(
         nowMs: Int64, horizonMs: Int64, pending: [AlertView], displayed: [AlertTarget],
         starts: [String: Int64], canShow: Bool
@@ -93,8 +91,8 @@ nonisolated struct AlertPlan: Equatable, Sendable {
         }
     }
 
-    /// Sorts what the person can still be on time for first, then what began most recently,
-    /// then all-day events.
+    /// Prioritizes events the user can still make on time, then recently started events, then
+    /// all-day events.
     private static func urgency(_ alert: AlertView, _ nowMs: Int64) -> (Int, Int64, String) {
         if alert.allDay != nil { return (2, alert.startMs, alert.id) }
         return alert.startMs >= nowMs

@@ -48,7 +48,7 @@ struct ConditionRowView: View {
             }
         case .eventType(let types):
             ChoicesCondition(
-                label: "The event type is", choices: EventTypeView.choices, chosen: types,
+                label: "Event type is", choices: EventTypeView.choices, chosen: types,
                 name: \.name
             ) {
                 set(.eventType(types: $0))
@@ -146,8 +146,8 @@ private struct TitleCondition: View {
     @Binding var text: String
 
     var body: some View {
-        Text("The title contains").accessibilityHidden(true)
-        TextField("The title contains", text: $text, prompt: Text("Text"))
+        Text("Title contains").accessibilityHidden(true)
+        TextField("Title contains", text: $text, prompt: Text("Text"))
             .labelsHidden()
             .textFieldStyle(.roundedBorder)
             .fillsControlRow()

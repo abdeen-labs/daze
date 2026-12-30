@@ -5,36 +5,34 @@ import Foundation
     import AppKit
 #endif
 
-/// Shows the engine's pending alerts as notifications, each once and on time, and carries
-/// the person's answers back.
+/// Delivers engine alerts on macOS at their exact fire times and forwards user notification actions
+/// back to the engine.
 ///
-/// **Design.** Daze posts every notification itself at the moment it is due. Nothing is handed
-/// to the system ahead of time. So quitting Daze stops its alerts, as the spec asks, and a
-/// crash or a force quit can't leave behind notifications for events that were since edited
-/// or deleted. There is no limit of 64 to manage, and the engine learns that an alert was
-/// shown as it happens. The price is that alerts depend on Daze running: after a crash they
-/// wait for the next launch, which shows those whose event isn't over.
+/// **Design.** Daze posts each notification on demand instead of pre-scheduling with the system.
+/// Quitting Daze stops alerts cleanly, crashes cannot leave stale scheduled notifications for edited
+/// or deleted events, there is no 64-notification system limit, and the engine tracks delivery
+/// directly. After a crash, remaining alerts for events still in progress or upcoming fire on next
+/// launch.
 ///
-/// - One loop does all the work (`plan()`), so plans never overlap. It asks the engine what is
-///   pending, lets `AlertPlan` decide, posts what is due, and sets one wall-clock timer for
-///   the next alert. Between those moments nothing runs.
-/// - It plans again on every engine change, wake from sleep, clock, date or zone change, and
-///   when Daze becomes active. Requests in quick succession become one plan.
-/// - An alert is claimed in the engine before it is posted, so a crash in between loses that
-///   one alert rather than showing it twice.
+/// - A single serialized loop (`plan()`) avoids overlapping plans: it queries pending alerts, builds
+///   an `AlertPlan`, posts due notices, and schedules one wall-clock timer for the next fire time.
+/// - Replans on engine changes, system wake, clock/date/time zone changes, and app activation,
+///   coalescing bursts into a single pass.
+/// - Alerts are claimed in the engine before posting so a crash between claiming and posting never
+///   causes duplicate delivery.
 @Observable
 final class AlertScheduler {
-    /// Whether the system lets Daze show notifications.
+    /// Current notification authorization state.
     private(set) var permission = AlertPermission.unavailable
-    /// The next alert to come, within a week.
+    /// Next scheduled alert within the lookahead horizon.
     private(set) var next: AlertView?
-    /// The last thing that went wrong, until the same kind of thing works again.
+    /// Most recent delivery or response error, cleared once the operation succeeds.
     var lastError: UserNotice? { answerError ?? showError }
 
     private var showError: UserNotice?
     private var answerError: UserNotice?
 
-    /// Opens an event the person clicked in a notification, or just the app for a summary.
+    /// Opens the event tapped in a notification, or activates the app for a summary notification.
     @ObservationIgnored var onOpen: (AlertTarget?) -> Void = { _ in }
 
     @ObservationIgnored private let engine: EngineClient
@@ -44,28 +42,28 @@ final class AlertScheduler {
     @ObservationIgnored private var planning: Task<Void, Never>?
     @ObservationIgnored private var observers: [Task<Void, Never>] = []
     @ObservationIgnored private var hasAskedPermission = false
-    /// Claimed notifications the system refused, with the number of tries so far.
+    /// Claimed notifications that failed to post, paired with retry counts.
     @ObservationIgnored private var unsent: [(notice: AlertNotice, tries: Int)] = []
     @ObservationIgnored private var failures = 0
 
-    /// What the scheduler needs from the world. Tests replace all of it.
+    /// Injectable dependencies replaced in unit tests.
     struct Environment {
         var center: any AlertCenter
         var clock: any AlertClock
         var dates: () -> DateContext = { .current }
         var isAppActive: () -> Bool = { false }
-        /// Whether this launch may show the system's permission request.
+        /// Whether this launch is allowed to prompt for notification authorization.
         var mayAskPermission = false
-        /// How long to wait for more changes before planning.
+        /// Coalescing delay before replanning after changes.
         var coalescing = Duration.milliseconds(150)
-        /// Moments, besides engine changes, that call for a new plan.
+        /// System notifications that trigger a replan.
         var systemEvents: [(NotificationCenter, Notification.Name)] = []
     }
 
     init(engine: EngineClient, environment: Environment = .forThisLaunch()) {
         self.engine = engine
         self.environment = environment
-        // From the start, not from `start()`: an answer can be what launched Daze.
+        // Register immediately rather than in `start()` because a notification action may launch Daze.
         environment.center.onResponse = { [weak self] response, target in
             await self?.respond(response, to: target)
         }
@@ -90,19 +88,19 @@ final class AlertScheduler {
         requestPlan(after: .zero)
     }
 
-    /// Called when the engine reports an alert change and when the clock, date or time zone
-    /// changes. Calls in quick succession lead to one new plan.
+    /// Called on engine alert changes and clock, date, or time zone updates. Rapid calls coalesce
+    /// into a single replan.
     func alertsMayHaveChanged() {
         requestPlan(after: environment.coalescing)
     }
 
-    /// Takes notifications away whose alerts were dismissed on another device.
+    /// Withdraws delivered notifications whose alerts were dismissed on another device.
     func withdraw(_ alertIDs: [String]) {
         environment.center.withdraw(alertIDs)
         unsent.removeAll { alertIDs.contains($0.notice.id) }
     }
 
-    /// Waits until no plan is running or requested.
+    /// Waits until all queued planning passes complete.
     func settle() async {
         while let planning { await planning.value }
     }
@@ -123,7 +121,7 @@ final class AlertScheduler {
         }
     }
 
-    /// How far ahead one plan looks. A week is enough to show the next alert in the menu.
+    /// Lookahead window (7 days) so the menu bar can show the next upcoming alert.
     nonisolated private static let horizonMs: Int64 = 7 * 86_400_000
     nonisolated private static let batch: UInt32 = 200
 
@@ -156,7 +154,7 @@ final class AlertScheduler {
             wake(atMs: unsent.isEmpty ? plan.wakeMs : min(plan.wakeMs, nowMs + 5_000))
             askPermissionIfSensible(pending, nowMs: nowMs)
         } catch {
-            // The engine's error is already in the log. Try again soon, then less often.
+            // Engine errors are already logged; back off exponentially on repeated failures.
             showError = UserNotice(error, during: .showAlerts)
             failures += 1
             wake(atMs: environment.clock.now.ms + Int64(min(300, 5 << min(failures, 6))) * 1_000)
@@ -171,8 +169,8 @@ final class AlertScheduler {
 
     // MARK: Delivering
 
-    /// Claims everything due in the engine and posts what this claim won. Returns whether it
-    /// won anything.
+    /// Claims due alerts in the engine and posts the claimed notifications. Returns true if any
+    /// alerts were claimed.
     private func deliver(_ plan: AlertPlan) async throws -> Bool {
         let due = plan.show + plan.summarize + plan.skip
         guard !due.isEmpty else { return false }
@@ -190,11 +188,10 @@ final class AlertScheduler {
         return !claimed.isEmpty
     }
 
-    /// Marks alerts delivered and returns the ones that weren't before. An alert that was
-    /// edited away or handled elsewhere since the plan was made isn't among them.
+    /// Marks pending alerts as delivered, returning the IDs newly claimed.
     ///
-    /// The engine decides who won an alert. Checking that it is still pending is for the
-    /// edited ones: marking an alert whose event has moved would silence it at its new time.
+    /// Verifying each ID is still pending prevents silencing an alert whose event was rescheduled
+    /// since the plan was built.
     nonisolated private static func claim(
         _ ids: [String], nowMs: Int64, _ engine: EngineClient.Engine
     ) throws -> Set<String> {
@@ -228,7 +225,7 @@ final class AlertScheduler {
         for (notice, tries) in waiting { await send(notice, tries: tries) }
     }
 
-    /// When the events behind these notifications start now. Leaves out deleted ones.
+    /// Current start times for displayed notifications, omitting deleted or canceled events.
     nonisolated private static func starts(
         of targets: [AlertTarget], _ engine: EngineClient.Engine
     ) -> [String: Int64] {
@@ -240,7 +237,7 @@ final class AlertScheduler {
             } catch DazeError.NotFound {
                 continue
             } catch {
-                // Not knowing is no reason to take a notification away.
+                // Preserve the notification on transient read errors.
                 starts[target.alertID] = target.startMs
             }
         }
@@ -249,15 +246,15 @@ final class AlertScheduler {
 
     // MARK: Permission
 
-    /// Asks when there is something to alert about and the person is using Daze, or at the
-    /// latest when the first alert is due. Never at a bare first launch.
+    /// Requests notification permission once pending alerts exist and the app is active (or an
+    /// alert is due), avoiding prompts on an empty first launch.
     private func askPermissionIfSensible(_ pending: [AlertView], nowMs: Int64) {
         guard permission == .notAsked, environment.mayAskPermission, !hasAskedPermission,
             !pending.isEmpty,
             environment.isAppActive() || pending.contains(where: { $0.fireAtMs <= nowMs })
         else { return }
         hasAskedPermission = true
-        // Not part of the plan: the person can take as long as they like to answer.
+        // Prompt asynchronously so planning does not block on the user's response.
         Task { [weak self, center = environment.center] in
             do {
                 try await center.requestPermission()
@@ -304,18 +301,18 @@ final class AlertScheduler {
         } catch {
             answerError = UserNotice(error, during: .answerAlert)
         }
-        // The engine reports the change, but nobody listens yet when this is a launch.
+        // Engine notifications aren't observed yet if a notification action launched the app.
         alertsMayHaveChanged()
     }
 }
 
 extension AlertScheduler.Environment {
-    /// The real thing on the Mac. Tests, previews, sample runs and the iPhone deliver nothing;
-    /// the iPhone's alerts are in `PushedAlerts`.
+    /// Live macOS environment. Tests, previews, sample runs, and iOS use `SilentAlertCenter`
+    /// (iOS alerts are handled by `PushedAlerts`).
     static func forThisLaunch() -> Self {
         #if os(macOS)
-            // A notification about a made-up event outlives the sample run, and closing it
-            // makes the system start Daze on the person's own calendars.
+            // Avoid posting sample notifications that outlive the sample run and could relaunch Daze
+            // against the user's real calendars when dismissed.
             let isSampleRun = UserDefaults.standard.bool(forKey: "DazeSampleData")
             guard !EngineBootstrap.isAutomated, !isSampleRun else {
                 return Self(center: SilentAlertCenter(), clock: WallClock())

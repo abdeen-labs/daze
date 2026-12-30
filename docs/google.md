@@ -1,60 +1,47 @@
 # Google sign-in
 
-Daze talks to Google Calendar directly from each device, with an OAuth client that belongs to
-whoever builds the app. Until a build has a client ID it works as usual and says in Settings >
-Accounts that Google sign-in isn't set up.
+Daze connects to Google Calendar directly from each device using an OAuth client configured at build time. When no client ID is configured, the app runs normally and reports in Settings > Accounts that Google sign-in is not set up.
 
-## The client ID
+## Client ID
 
-The build reads the OAuth client's ID from the build setting `DAZE_GOOGLE_CLIENT_ID`. Put yours
-in `apple/Config/Local.xcconfig`, which git ignores:
+The build reads the OAuth client ID from the `DAZE_GOOGLE_CLIENT_ID` build setting. Add it to `apple/Config/Local.xcconfig` (git-ignored):
 
 ```
 DAZE_GOOGLE_CLIENT_ID = 1234567890-abcdef.apps.googleusercontent.com
 ```
 
-The client has to be of Google's type **iOS**, made for the app's bundle ID, in a project with
-the Google Calendar API enabled. The same client serves the Mac app. It has no secret, and
-there is no URL scheme to register: Daze derives the redirect from the client ID.
+Create an **iOS**-type OAuth client for the app's bundle ID in a Google Cloud project with the Google Calendar API enabled. The same client ID works for the macOS app. It requires no client secret and no custom URL scheme registration; Daze derives the redirect URI directly from the client ID.
 
-## What Daze asks for
+## Scopes
 
-Scopes, all under `https://www.googleapis.com/auth/`:
+Requested OAuth scopes (all under `https://www.googleapis.com/auth/`):
 
-| Scope | Without it |
+| Scope | Effect if omitted |
 | --- | --- |
-| `calendar.calendarlist` | Signing in fails: Daze can't see which calendars there are. |
-| `calendar.events` | Signing in fails: Daze can't read or change events. |
-| `calendar.calendars` | You can't create calendars, or rename or delete your own. |
-| `calendar.acls` | You can't see or change who a calendar is shared with. |
+| `calendar.calendarlist` | Sign-in fails: Daze cannot list calendars. |
+| `calendar.events` | Sign-in fails: Daze cannot read or modify events. |
+| `calendar.calendars` | Cannot create, rename, or delete calendars. |
+| `calendar.acls` | Cannot view or modify calendar sharing permissions. |
 
-An account's page in Settings lists what was left out and offers to ask again.
+The account page in Settings lists any declined scopes and offers to re-request them.
 
-## How signing in works
+## Sign-in flow
 
-The engine makes the address of Google's page and checks what comes back; `SystemSignInBrowser`
-shows the page with `ASWebAuthenticationSession`. On the Mac that is the default browser, or
-Safari if the default one doesn't support it, and on iPhone a secure browser sheet. The reasons for it over
-opening the browser and registering a URL scheme:
+The Rust core builds the authorization URL and validates the callback; `SystemSignInBrowser` presents the page using `ASWebAuthenticationSession`. On macOS this opens the default browser (or Safari if the default browser does not support it), and on iPhone it opens a secure browser sheet. Using `ASWebAuthenticationSession` rather than launching an external browser with a registered URL scheme has three advantages:
 
-- The system gives the redirect only to the session that asked. Another app that claims the same
-  scheme never sees it.
-- The app learns when the page was closed, so a sign-in never hangs.
-- One implementation serves the Mac and iPhone, and it is a real browser. Google refuses web
-  views inside apps.
+- The OS delivers the redirect only to the requesting session; other apps claiming the same scheme cannot intercept it.
+- The app is notified if the user cancels or closes the page, preventing hung sign-in flows.
+- A single implementation covers macOS and iPhone and uses a real browser (Google rejects embedded web views).
 
-Google documents this redirect for its own sign-in library on both platforms. It doesn't
-describe a hand-written flow with the same redirect, but it works: a real sign-in on the Mac with an iOS-type client succeeded. The iPhone app
-hasn't been tried with a real account yet.
+Google documents this redirect for its own sign-in library on both platforms rather than for custom flows, though it works in practice: a real sign-in on macOS with an iOS-type client succeeded. The iPhone app has not yet been tested with a live account.
 
-The login is kept in the Keychain. "Sign out on this Mac" forgets it here; "Everywhere" also has
-Google end Daze's access, which signs out every device that uses the same project.
+Credentials are stored in the Keychain. "Sign out on this Mac" removes the local credentials; "Everywhere" also revokes Daze's OAuth grant with Google, signing out every device using the same project.
 
-## If Google shows an error
+## Error reference
 
-| Google says | Cause |
+| Google error | Cause |
 | --- | --- |
-| `access_denied`, "has not completed the Google verification process" | The project is still in Testing and this account isn't on its test-user list. |
-| `redirect_uri_mismatch` or `invalid_request` | The client isn't of type iOS. |
-| `org_internal` | The project only allows accounts of its own organization. |
-| `admin_policy_enforced` | A Workspace administrator blocks the app. |
+| `access_denied`, "has not completed the Google verification process" | The project is still in Testing mode and the account is not listed as a test user. |
+| `redirect_uri_mismatch` or `invalid_request` | The OAuth client is not of type iOS. |
+| `org_internal` | The project only allows accounts within its own organization. |
+| `admin_policy_enforced` | A Google Workspace administrator blocks the app. |

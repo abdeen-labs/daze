@@ -38,7 +38,7 @@
         var body: some View {
             Section("Calendars") {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("No calendars yet.")
+                    Text("No calendars.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Add Calendar…") {

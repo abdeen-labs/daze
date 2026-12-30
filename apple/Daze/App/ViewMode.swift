@@ -44,7 +44,7 @@ nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The window title: "Tuesday, December 29, 2026", "Dec 27, 2026 – Jan 2, 2027" or
+    /// Window title, e.g. "Tuesday, December 29, 2026", "Dec 27, 2026 – Jan 2, 2027", or
     /// "January 2027".
     func title(for day: Day, in context: DateContext) -> String {
         switch self {

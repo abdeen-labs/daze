@@ -37,7 +37,7 @@ nonisolated struct WallSpan: Equatable, Sendable {
         /// Minutes after midnight, 0 to 1440.
         let start: Int
         let end: Int
-        /// The event began on an earlier day, or goes on into a later one.
+        /// Whether the event extends into an earlier or later day.
         let continuesBefore: Bool
         let continuesAfter: Bool
     }

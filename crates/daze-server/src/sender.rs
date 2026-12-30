@@ -1,70 +1,67 @@
-//! Sends alerts when they are due, and background pushes.
+//! Background scheduler for due alert pushes and sync/dismissal notifications.
 //!
-//! # From an alert to a push
+//! # Alert delivery pipeline
 //!
-//! Every second, each running instance does this:
+//! Every second, each running instance executes:
 //!
-//! 1. **Come due** ([`come_due`]). An alert whose time has come becomes one row in `due_alerts`
-//!    and one *delivery* for each iPhone in the account. This happens under the account's lock
-//!    and once for each (alert, time): the primary keys see to it, however often the alert is
-//!    uploaded again and whichever instance gets there first. A delivery's primary key is the
-//!    device, the alert and the time, so a second one can't exist.
-//! 2. **Claim.** One statement marks pending deliveries with a *lease*: a random ID and an end,
-//!    [`LEASE_SECONDS`] away. `FOR UPDATE SKIP LOCKED` keeps two instances from claiming the
-//!    same one, and neither waits for the other. No transaction stays open while Apple is
-//!    asked.
-//!    Accounts take turns, and each has at most [`ALERTS_AT_ONCE_PER_ACCOUNT`] requests under
-//!    way. This step is also repeated whenever a request has finished.
-//! 3. **Begin.** Right before the request, a second statement checks that the lease is still
-//!    this instance's, renews it, notes that an attempt has started, and reads the alert as it
-//!    is now. An instance that was slow or suspended finds out here that another one has taken
-//!    over, and doesn't send. So does one whose alert was dismissed or removed meanwhile.
-//! 4. **Send**, with a timeout of 10 seconds, far within the lease.
-//! 5. **Finish.** A third statement records the outcome, again only under the same lease.
+//! 1. **Materialize due alerts** ([`come_due`]). Alerts whose `send_at` has arrived are
+//!    recorded in `due_alerts` and expanded into one `deliveries` row per iOS device in the
+//!    account. This runs under the account row lock and at most once per `(alert_id, send_at)`
+//!    (enforced by primary keys regardless of duplicate uploads or concurrent instances). The
+//!    `(account_id, device_id, alert_id, send_at)` primary key guarantees at most one delivery
+//!    row per device and occurrence.
+//! 2. **Claim.** A single statement assigns a random `lease_id` and expiration (`now +
+//!    LEASE_SECONDS`) to pending deliveries using `FOR UPDATE SKIP LOCKED` so instances never
+//!    double-claim or block each other, without holding transactions open across APNs calls.
+//!    Claims are fair-queued across accounts with at most [`ALERTS_AT_ONCE_PER_ACCOUNT`]
+//!    in-flight per account, and re-run whenever an in-flight push completes.
+//! 3. **Begin.** Immediately before calling APNs, a second statement validates the lease,
+//!    renews it, sets `attempt_started_at`, and reads the current alert payload. A stalled
+//!    instance whose lease expired—or whose alert was dismissed or removed—aborts without
+//!    sending.
+//! 4. **Send**, with a 10-second HTTP timeout well inside the lease duration.
+//! 5. **Finish.** A third statement records the delivery outcome, conditioned on still holding
+//!    the same lease.
 //!
-//! # When the process dies
+//! # Crash recovery and delivery semantics
 //!
-//! Apple doesn't recognize a push it has seen before, by `apns-id` or otherwise, so no design
-//! can make delivery happen exactly once. Where the outcome is unknown there are two choices:
-//! send again and risk a duplicate, or don't and risk that nothing was ever shown. For a
-//! calendar alert, silence is worse. A missed meeting can't be undone, while a duplicate
-//! carries the same `apns-collapse-id`, which iOS uses as the notification's identifier: it
-//! **replaces** the first in place and doesn't stack. At worst the phone makes its sound twice.
+//! APNs does not deduplicate pushes by `apns-id`, so exact-once delivery is impossible across
+//! crashes or timeouts. When delivery status is unknown, retrying is preferable to silent
+//! loss: a missed calendar alert cannot be recovered, whereas a duplicate carries the same
+//! `apns-collapse-id`, causing iOS to replace the earlier notification in place rather than
+//! stacking it (at worst chiming twice).
 //!
-//! | The process dies… | In the database | What happens next | Duplicate? |
+//! | Crash point | Database state | Recovery behavior | Duplicate? |
 //! | --- | --- | --- | --- |
-//! | before a claim | delivery pending, no lease | any instance claims it within a second | No |
-//! | after the claim, before *begin* | leased, `attempt_started_at` empty | claimed again when the lease ends | No: nothing was sent |
-//! | after *begin*, before the request is written | `attempt_started_at` set | the same | No, though nobody can tell it from the next case |
-//! | while the request is on its way | the same | the same | Only if Apple had received it all. It replaces the first |
-//! | after Apple accepted, before *finish* | the same | the same | **Yes.** It replaces the first |
-//! | after *finish* | `sent` | nothing, ever | No |
+//! | before claim | pending, no lease | another instance claims within 1 s | No |
+//! | after claim, before *begin* | leased, `attempt_started_at` null | reclaimed on lease expiry | No (never sent) |
+//! | after *begin*, before write | `attempt_started_at` set | reclaimed on lease expiry | No (indistinguishable from in-flight) |
+//! | while request in flight | `attempt_started_at` set | reclaimed on lease expiry | Only if APNs received it; replaces first |
+//! | after APNs 200, before *finish* | `attempt_started_at` set | reclaimed on lease expiry | **Yes**; replaces first |
+//! | after *finish* | `sent` | none | No |
 //!
-//! A timeout or broken connection leaves the process alive but just as ignorant as in the fourth
-//! and fifth case. It is retried too, but after a longer wait than a clear refusal, so that a
-//! line on which only the answers get lost doesn't ring the phone every few seconds. If the
-//! database fails in *finish* after Apple accepted, the process tries for a few seconds to
-//! record it, as it is the only one who knows.
+//! Network timeouts and dropped connections leave the delivery status similarly unknown and
+//! retry with a longer initial backoff than clear rejections so an asymmetric packet-loss link
+//! does not repeatedly chime the phone. If *finish* encounters a transient database error
+//! after APNs accepted the push, the worker retries persisting the outcome for several seconds.
 //!
-//! **At most once wins** wherever the outcome is known or sending again would be wrong:
+//! **At-most-once applies** whenever the outcome is known or retrying would be invalid:
 //!
-//! - A delivery that Apple accepted, that was dismissed, or that Apple refuses for good, is
-//!   never tried again.
-//! - Without a valid lease nothing is sent, even if that leaves a delivery to wait for its
-//!   lease to end. A normal overlap of two instances therefore never sends twice.
-//! - Nothing is sent once the event is over.
-//! - Background pushes are deleted when they are claimed, *before* sending. If the process dies
-//!   they are lost, which only means that a device finds out from `GET /v1/changes` instead.
-//!   They are tried again only when Apple clearly refused them.
+//! - Deliveries accepted by APNs, dismissed, or permanently rejected by APNs are never retried.
+//! - Nothing is sent without a valid lease, so normal multi-instance overlap never sends twice.
+//! - Expired events are never sent.
+//! - Background pushes are deleted on claim *before* sending. A crash drops them (clients
+//!   still pick up changes from `GET /v1/changes`), and they are re-queued only on explicit
+//!   retryable APNs rejections.
 //!
-//! What remains: a process that is suspended for over 40 seconds exactly between *begin* and
-//! writing the request sends although its lease ran out. The same goes for two instances whose
-//! clocks differ by that much. Both are as rare as they sound, and end in a replacement, too.
+//! Remaining edge case: a process paused for > 40 s between *begin* and socket write (or two
+//! instances with > 40 s clock skew) may send after its lease expires, resulting in a
+//! collapsed replacement notification.
 //!
-//! # During a deploy
+//! # Rolling deploys
 //!
-//! Old and new instances run side by side and share the work. The old one is told to stop with
-//! `SIGTERM`: [`Sender::run`] claims nothing more, finishes what is under way, and returns.
+//! Old and new instances share the database queue concurrently. On `SIGTERM`, [`Sender::run`]
+//! stops claiming new work, drains in-flight requests, and exits cleanly.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -153,29 +150,29 @@ impl Sender {
                 () = stop.cancelled() => break,
                 _ = second.tick() => {
                     if let Err(error) = self.start_due().await {
-                        tracing::error!(%error, "could not look for due alerts");
+                        tracing::error!(%error, "failed to poll due alerts");
                     }
                 }
                 _ = cleanup.tick() => {
                     let app = self.app.clone();
-                    // Beside the loop, so that a long cleanup doesn't delay an alert.
+                    // Run out-of-band so a slow cleanup sweep does not delay due alerts.
                     tokio::spawn(async move {
                         if let Err(error) = cleanup::run(app.pool(), app.now()).await {
-                            tracing::error!(%error, "could not clean up");
+                            tracing::error!(%error, "cleanup failed");
                         }
                     });
                 }
-                // There is room again. Under load this is always ready, so it comes last.
+                // Concurrency slot freed; listed last because it stays ready under sustained load.
                 () = self.finished.notified() => {
                     if let Err(error) = self.start_waiting().await {
-                        tracing::error!(%error, "could not look for waiting alerts");
+                        tracing::error!(%error, "failed to poll pending alerts");
                     }
                 }
             }
         }
         self.under_way.close();
         self.under_way.wait().await;
-        tracing::info!("the sender has stopped");
+        tracing::info!("sender stopped");
     }
 
     /// Sends everything that is due and waits for it, instead of running all the time. For
@@ -447,7 +444,7 @@ async fn claim(
             if unknown {
                 tracing::warn!(
                     device = %ShortId(device),
-                    "taking over an alert that may have been sent"
+                    "reclaiming alert delivery with unknown outcome"
                 );
             }
             Claimed {
@@ -597,9 +594,9 @@ async fn deliver(app: &App, claimed: Claimed) {
     let attempt = match begin(pool, &claimed, app.now()).await {
         Ok(Some(attempt)) => attempt,
         Ok(None) => return,
-        // The lease ends by itself.
+        // Lease expires automatically on error.
         Err(error) => {
-            tracing::error!(%error, "could not begin a delivery");
+            tracing::error!(%error, "failed to begin delivery");
             return;
         }
     };
@@ -613,7 +610,7 @@ async fn deliver(app: &App, claimed: Claimed) {
         &attempt.push,
     ) {
         Err(_) => {
-            tracing::error!(%device, "an alert is too large to push");
+            tracing::error!(%device, "alert exceeds payload size limit");
             Outcome::Stop("failed")
         }
         Ok(push) => match app.pusher().push(push).await {
@@ -625,7 +622,7 @@ async fn deliver(app: &App, claimed: Claimed) {
             Err(error) => refused(app, &claimed, &attempt, error).await,
         },
     };
-    // If Apple has the alert and this isn't recorded, it is sent again.
+    // Retry persisting the outcome; failing to record a successful send causes a duplicate.
     for wait in [0, 1, 2, 4] {
         tokio::time::sleep(Duration::from_secs(wait)).await;
         let outcome = match &outcome {
@@ -634,7 +631,7 @@ async fn deliver(app: &App, claimed: Claimed) {
         };
         match finish(pool, &claimed, outcome).await {
             Ok(()) => return,
-            Err(error) => tracing::error!(%error, "could not record a delivery's outcome"),
+            Err(error) => tracing::error!(%error, "failed to record delivery outcome"),
         }
     }
 }
@@ -653,38 +650,37 @@ async fn refused(app: &App, claimed: &Claimed, attempt: &Attempt, error: PushErr
                 &error,
             )
             .await;
-            // If the app registers again before the event is over, it still gets the alert. The
-            // wait matters if the token stays because it was registered again just now.
+            // Keep pending so a reregistered token before event expiration still delivers.
+            // Backoff throttles retries if a freshly registered token was retained.
             Outcome::RetryAt(now + backoff(FIRST_RETRY_SECONDS, number))
         }
         PushError::Rejected { reason } => {
-            tracing::error!(%device, %reason, "Apple refuses an alert for good");
+            tracing::error!(%device, %reason, "APNs permanently rejected alert");
             Outcome::Stop("failed")
         }
         PushError::Temporary {
             reason,
             retry_after,
         } => {
-            tracing::warn!(%device, attempt = number, %reason, "an alert will be tried again");
+            tracing::warn!(%device, attempt = number, %reason, "retrying alert delivery");
             let wait = retry_after.map_or(0, i64::from).min(MAX_SEND_AHEAD_SECONDS);
             Outcome::RetryAt(now + backoff(FIRST_RETRY_SECONDS, number).max(wait))
         }
         PushError::Misconfigured { reason } => {
-            tracing::error!(%reason, "Apple refuses the server's push key or its settings");
+            tracing::error!(%reason, "APNs rejected server push credentials or configuration");
             Outcome::RetryAt(now + backoff(FIRST_MISCONFIGURED_RETRY_SECONDS, number))
         }
         PushError::Unknown { reason } => {
             tracing::warn!(
                 %device, attempt = number, %reason,
-                "an alert may have been sent and will be tried again"
+                "alert delivery status unknown; retrying"
             );
             Outcome::RetryAt(now + backoff(FIRST_UNKNOWN_RETRY_SECONDS, number))
         }
     }
 }
 
-/// Forgets a token that doesn't work, unless the device has registered another one meanwhile, or
-/// the same one again after it stopped working.
+/// Clears an invalid push token unless the device has already registered a newer token.
 async fn drop_token(
     pool: &PgPool,
     device: DeviceId,
@@ -698,7 +694,7 @@ async fn drop_token(
     };
     let since = match error {
         PushError::Unregistered { since } => {
-            tracing::info!(device = %ShortId(device), "a push token is no longer registered");
+            tracing::info!(device = %ShortId(device), "push token unregistered");
             *since
         }
         _ => {
@@ -721,7 +717,7 @@ async fn drop_token(
     .execute(pool)
     .await;
     if let Err(error) = dropped {
-        tracing::error!(%error, "could not drop a push token");
+        tracing::error!(%error, "failed to clear push token");
     }
 }
 
@@ -907,12 +903,12 @@ async fn send_background(app: &App, background: BackgroundPush) {
         now,
         &push,
     ) else {
-        tracing::error!(%device, kind, "a background push is too large");
+        tracing::error!(%device, kind, "background push exceeds payload size limit");
         return;
     };
     let wait = match app.pusher().push(outgoing).await {
         Ok(()) => {
-            tracing::info!(%device, kind, "a background push was sent");
+            tracing::info!(%device, kind, "background push sent");
             return;
         }
         Err(error @ (PushError::Unregistered { .. } | PushError::BadToken)) => {
@@ -927,22 +923,22 @@ async fn send_background(app: &App, background: BackgroundPush) {
             return;
         }
         Err(PushError::Rejected { reason }) => {
-            tracing::error!(%device, kind, %reason, "Apple refuses a background push for good");
+            tracing::error!(%device, kind, %reason, "APNs permanently rejected background push");
             return;
         }
         Err(PushError::Unknown { reason }) => {
-            tracing::warn!(%device, kind, %reason, "a background push may be lost");
+            tracing::warn!(%device, kind, %reason, "background push delivery status unknown");
             return;
         }
         Err(PushError::Misconfigured { reason }) => {
-            tracing::error!(%reason, "Apple refuses the server's push key or its settings");
+            tracing::error!(%reason, "APNs rejected server push credentials or configuration");
             backoff(FIRST_MISCONFIGURED_RETRY_SECONDS, background.attempts + 1)
         }
         Err(PushError::Temporary {
             reason,
             retry_after,
         }) => {
-            tracing::warn!(%device, kind, %reason, "a background push will be tried again");
+            tracing::warn!(%device, kind, %reason, "retrying background push");
             backoff(FIRST_RETRY_SECONDS, background.attempts + 1)
                 .max(retry_after.map_or(0, i64::from).min(60 * 60))
         }
@@ -950,11 +946,11 @@ async fn send_background(app: &App, background: BackgroundPush) {
     if background.attempts + 1 < MAX_BACKGROUND_ATTEMPTS
         && let Err(error) = put_back(app.pool(), &background, now + wait).await
     {
-        tracing::warn!(%error, "a background push is lost");
+        tracing::warn!(%error, "failed to re-queue background push");
     }
 }
 
-/// Apple clearly refused it, so it can wait in the database again.
+/// Re-queues a background push after an explicit retryable APNs rejection.
 async fn put_back(
     pool: &PgPool,
     background: &BackgroundPush,
@@ -977,8 +973,8 @@ async fn put_back(
         .bind(attempts)
         .bind(alert_ids)
         .bind(send_ats),
-        // Urgent, because this push has waited its turn already. If newer news has come in, it
-        // is merged with that.
+        // Mark urgent because this push already waited its debounce window; merge with any
+        // newer sync updates that arrived in the meantime.
         Background::Sync { calendars, google } => sqlx::query(
             "INSERT INTO sync_pushes
                  (account_id, device_id, retry_at, attempts, calendar_ids, google, urgent)

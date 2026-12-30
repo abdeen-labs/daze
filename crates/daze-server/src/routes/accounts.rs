@@ -19,11 +19,11 @@ use crate::logging::ShortId;
 use crate::store::{self, Write, generation_from_db};
 
 fn already_exists() -> ApiError {
-    ApiError::new(ErrorCode::AlreadyExists, "that is registered already")
+    ApiError::new(ErrorCode::AlreadyExists, "already registered")
 }
 
 fn invalid_invite() -> ApiError {
-    ApiError::new(ErrorCode::InvalidInvite, "the invite code is not valid")
+    ApiError::new(ErrorCode::InvalidInvite, "invalid invite code")
 }
 
 pub async fn create(State(app): State<App>, signed: Signed) -> Result<StatusCode> {
@@ -42,7 +42,7 @@ pub async fn create(State(app): State<App>, signed: Signed) -> Result<StatusCode
     }
 
     let mut tx = app.pool().begin().await?;
-    // Before anything that could tell a stranger which accounts exist.
+    // Validate the invite before checking account uniqueness to avoid leaking existing account IDs.
     let invite = if app.config().invites_required {
         let code = request.invite_code.as_ref().ok_or_else(invalid_invite)?;
         if !invites::is_unused(&mut tx, &code.0).await? {
@@ -111,8 +111,7 @@ pub async fn account(State(app): State<App>, member: Member) -> Result<Json<Acco
 
 pub async fn delete_account(State(app): State<App>, member: Member) -> Result<StatusCode> {
     let mut write = Write::begin(&app, &member).await?;
-    // The one thing that can be about an account without naming it: a session that one of its
-    // devices opened to be paired once more.
+    // Delete any unassociated pairing sessions opened by this account's devices.
     sqlx::query(
         "DELETE FROM pairing_sessions WHERE new_device_id IN (
              SELECT device_id FROM devices WHERE account_id = $1
@@ -214,7 +213,7 @@ pub async fn remove_device(
         .bind(device.0)
         .execute(&mut *write.tx)
         .await?;
-    // It knows their tokens, and could go on posing as Google.
+    // Remove channels created by this device since it still knows their webhook tokens.
     sqlx::query("DELETE FROM channels WHERE account_id = $1 AND created_by = $2")
         .bind(member.account.0)
         .bind(device.0)
@@ -237,7 +236,7 @@ pub async fn register_push(State(app): State<App>, member: Member) -> Result<Sta
         PushEnvironment::Production => "production",
     };
     let mut tx = app.pool().begin().await?;
-    // In any account: the app was installed again and made a new device.
+    // Clear any matching token across all accounts (indicates an app reinstall on this device).
     sqlx::query(
         "UPDATE devices SET push_token = NULL, push_environment = NULL, push_registered_at = NULL
          WHERE push_token = $1 AND push_environment = $2 AND device_id <> $3",
@@ -370,7 +369,7 @@ pub async fn recovery_login(
     let mut write = Write::lock(&app, account)
         .await?
         .ok_or_else(ApiError::bad_signature)?;
-    // Again under the lock: the key may have been replaced just now, to shut out its holder.
+    // Recheck under the account lock in case the recovery key was rotated concurrently.
     let wrapped_key: Option<[u8; 125]> = sqlx::query_scalar(
         "SELECT recovery_wrapped_key FROM accounts
          WHERE account_id = $1 AND recovery_login_key = $2",

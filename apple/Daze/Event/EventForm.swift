@@ -1,10 +1,10 @@
 import DazeFFI
 import Foundation
 
-/// What the event editor edits, and the rules between its fields. It has no views in it.
+/// View model for the event editor and its cross-field rules.
 ///
-/// `draft` is what gets saved. Anything the person didn't change goes back exactly as it
-/// came, so the engine can tell an untouched repeat rule or time from an edited one.
+/// `draft` is what gets saved. Unchanged fields are returned verbatim so the engine can
+/// distinguish untouched repeat rules or times from edited ones.
 @Observable
 final class EventForm {
     /// Where a problem is shown.
@@ -35,7 +35,7 @@ final class EventForm {
         var spec: AlertSpecView
     }
 
-    /// Someone invited apart from the person and the organizer.
+    /// An attendee other than the current user and the organizer.
     struct Guest: Identifiable, Equatable, Sendable {
         /// Their address, which is how Google tells guests apart.
         var id: String
@@ -76,7 +76,7 @@ final class EventForm {
 
     var visibility: VisibilityView
 
-    /// The person and the organizer, who can't be taken off the list here.
+    /// The current user and the organizer, who cannot be removed here.
     let fixedGuests: [AttendeeView]
     private(set) var guests: [Guest]
     var newGuest = "" { didSet { if newGuest != oldValue { guestProblem = nil } } }
@@ -120,7 +120,7 @@ final class EventForm {
     @ObservationIgnored private var beforeConversion: (old: [AlertSpecView], new: [AlertSpecView])?
     @ObservationIgnored private var nextRowID = 0
 
-    /// The person has tried to save, so problems in fields they may not have finished show.
+    /// Set after a save attempt so deferred validation errors (such as URL) appear.
     private(set) var showsProblems = false
     private(set) var isSaving = false
     private var failure: (field: Field, message: String, draft: EventDraft, extras: EventExtras)?
@@ -254,12 +254,11 @@ final class EventForm {
         showsGuests && !(guests.isEmpty && originalGuests.isEmpty)
     }
 
-    /// Invites the typed address. Returns whether there was nothing wrong with it.
+    /// Invites the typed address. Returns whether it was valid.
     @discardableResult
     func addGuest() -> Bool {
         guard let address = EmailAddress.checked(newGuest) else {
-            guestProblem = String(
-                localized: "Enter a full email address, such as name@example.com.")
+            guestProblem = String(localized: "Enter a valid email address.")
             return false
         }
         let id = address.lowercased()
@@ -288,8 +287,7 @@ final class EventForm {
         guests[index].view.isOptional = isOptional
     }
 
-    /// What to save beyond the draft. What the person left alone, or the chosen calendar
-    /// doesn't have, stays nil, which the engine takes as no change.
+    /// Extra fields to save beyond the draft. Unchanged or unsupported fields remain nil.
     var extras: EventExtras {
         var extras = EventExtras()
         func invitations(_ guests: [Guest]) -> [GuestInput] {
@@ -456,8 +454,8 @@ final class EventForm {
         return startDay.adding(months: months)
     }
 
-    /// Whether the person chose another rule. A rule they left alone isn't changed by moving
-    /// the event: the engine moves the rule along where the scope calls for it.
+    /// Whether the repeat rule changed. Moving an event without changing its rule leaves this
+    /// false so the engine adjusts the rule according to the edit scope.
     var isRepeatChanged: Bool {
         guard repeats != originalRepeat else { return false }
         switch (repeats.choice, original.repeat) {
@@ -588,7 +586,7 @@ final class EventForm {
             ? [.thisAndFollowing, .allEvents] : [.thisEvent, .thisAndFollowing, .allEvents]
     }
 
-    /// What is wrong with a field, in words for the person, or nil.
+    /// Validation or save error message for `field`, or nil.
     func problem(in field: Field) -> String? {
         // A failed save stays on show until the form changes.
         if let failure, failure.field == field, failure.draft == draft,
@@ -602,13 +600,13 @@ final class EventForm {
     private func localProblem(in field: Field) -> String? {
         switch field {
         case .time where isAllDay ? lastDay < firstDay : !hasTwoZones && end < start:
-            return String(localized: "The event ends before it starts.")
+            return String(localized: "End time is before start time.")
         case .time where isNew && isAllDay:
             switch savedKind {
             case .focusTime, .outOfOffice:
-                return String(localized: "This kind of event needs a start and end time.")
+                return String(localized: "Start and end times are required for this event type.")
             case .workingLocation where lastDay != firstDay:
-                return String(localized: "An all-day working location is for one day.")
+                return String(localized: "All-day working locations can only span one day.")
             default: return nil
             }
         case .guests: return guestProblem
@@ -617,12 +615,12 @@ final class EventForm {
             guard !isRecurring, case .until(let last) = rule?.end, Day(last) < startDay else {
                 return nil
             }
-            return String(localized: "The last date is before the event starts.")
+            return String(localized: "End date is before start date.")
         case .url where showsProblems:
             guard !url.isEmpty, url != original.url, WebLink.completed(url) == nil else {
                 return nil
             }
-            return String(localized: "Enter a web address, such as https://example.com.")
+            return String(localized: "Enter a valid URL.")
         default: return nil
         }
     }
@@ -652,19 +650,19 @@ final class EventForm {
             if scope == .thisEvent, original.alerts != nil, draft.alerts == nil {
                 field = .alerts
                 message = String(
-                    localized: "This event’s series has its own alerts, so one event can’t go back to the default. Choose its alerts, or save the change to all events.")
+                    localized: "This series has custom alerts. Set alerts for this event or save to all events.")
             } else if isRepeatChanged, case .until(let last) = rule?.end, Day(last) < startDay {
                 field = .repeats
-                message = String(localized: "The last date is before the event starts.")
+                message = String(localized: "End date is before start date.")
             } else if draft.repeat != .none, scope != .thisEvent, isRecurring, !isRepeatChanged,
                 draft.time != original.time
             {
                 field = .repeats
                 message = String(
-                    localized: "This repeat rule can’t move to the new date or time. Save the change to this event only, or choose another rule.")
+                    localized: "This repeat rule can’t move to the new date. Save to this event only or choose a new rule.")
             } else if !isAllDay, hasTwoZones {
                 field = .time
-                message = String(localized: "The event ends before it starts.")
+                message = String(localized: "End time is before start time.")
             }
         }
         failure = (field, message, draft, extras)

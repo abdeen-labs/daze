@@ -1,4 +1,4 @@
-//! The byte encodings everything else is built from.
+//! Canonical binary and Base32 encodings shared across cryptographic primitives.
 
 use crate::{Error, Result};
 
@@ -47,7 +47,7 @@ impl<'a> Reader<'a> {
         self.array().map(i64::from_be_bytes)
     }
 
-    /// Fails unless the byte is the one format version this build knows.
+    /// Fails unless the next byte matches the expected format version.
     pub fn version(&mut self, expected: u8) -> Result<()> {
         match self.u8()? {
             v if v == expected => Ok(()),
@@ -112,8 +112,8 @@ pub(crate) fn base32_value(character: char) -> Option<u8> {
         .map(|index| index as u8)
 }
 
-/// Decodes what [`base32_encode`] produced. Leftover bits must be zero, so every byte string
-/// has exactly one length and value of text.
+/// Decodes [`base32_encode`] output. Trailing padding bits must be zero so every byte slice
+/// has a single canonical text representation.
 pub(crate) fn base32_decode(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() * 5 / 8);
     let (mut buffer, mut bits) = (0u32, 0);

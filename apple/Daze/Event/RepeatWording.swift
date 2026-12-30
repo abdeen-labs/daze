@@ -18,7 +18,7 @@ nonisolated extension WeekdayView {
         context.calendar.standaloneWeekdaySymbols[index]
     }
 
-    /// Every weekday, from the person's first day of the week.
+    /// Weekdays starting from the user's first day of the week.
     static func ordered(in context: DateContext) -> [WeekdayView] {
         (0..<7).map { all[(context.calendar.firstWeekday - 1 + $0) % 7] }
     }

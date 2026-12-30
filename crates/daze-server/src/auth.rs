@@ -1,4 +1,4 @@
-//! Who sent a request: the server's half of `daze_crypto::auth`.
+//! Request authentication: server-side verification for `daze_crypto::auth`.
 
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, Request};
@@ -16,8 +16,8 @@ use crate::App;
 use crate::error::{ApiError, Result};
 use crate::limits::ClientAddress;
 
-/// The most a newcomer may send. Its largest request has one record in it, and strangers
-/// shouldn't be able to make the server hold more.
+/// Maximum body size for unauthenticated newcomer requests (large enough for one record while
+/// limiting memory buffered from unauthenticated clients).
 const MAX_NEWCOMER_BODY_BYTES: usize = 1024 * 1024;
 
 pub(crate) fn device_id(id: DeviceId) -> daze_crypto::DeviceId {
@@ -30,17 +30,17 @@ pub(crate) fn proto_device_id(keys: &DevicePublicKeys) -> DeviceId {
 
 pub(crate) fn device_keys(keys: &daze_proto::DeviceKeys) -> Result<DevicePublicKeys> {
     DevicePublicKeys::new(keys.signing.0, keys.sealing.0)
-        .map_err(|_| ApiError::invalid("the device's keys are not valid"))
+        .map_err(|_| ApiError::invalid("invalid device keys"))
 }
 
-/// Refuses an Ed25519 key with which signatures could be forged.
+/// Rejects invalid or weak Ed25519 keys.
 pub(crate) fn check_login_key(key: &PublicKey) -> Result<()> {
     DevicePublicKeys::new(key.0, [0; 32])
         .map(drop)
-        .map_err(|_| ApiError::invalid("the login key is not valid"))
+        .map_err(|_| ApiError::invalid("invalid login key"))
 }
 
-/// The header holds the same text that a JSON body would.
+/// Decodes the Base64 signature header using the same format as JSON bodies.
 fn decode_signature(text: &str) -> Option<[u8; 64]> {
     let text: StrDeserializer<'_, serde::de::value::Error> = text.into_deserializer();
     daze_proto::Signature::deserialize(text)
@@ -48,7 +48,7 @@ fn decode_signature(text: &str) -> Option<[u8; 64]> {
         .map(|bytes| bytes.0)
 }
 
-/// A request with well-formed signature headers. Nothing in it is to be believed yet.
+/// Request with syntactically valid signature headers (not yet cryptographically verified).
 pub(crate) struct Signed {
     pub device: DeviceId,
     timestamp: i64,
@@ -97,15 +97,14 @@ impl Unread {
     async fn read(mut self, limit: usize) -> Result<Signed> {
         self.signed.body = axum::body::to_bytes(self.body, limit)
             .await
-            .map_err(|_| ApiError::new(ErrorCode::TooLarge, "the body is too large"))?;
+            .map_err(|_| ApiError::new(ErrorCode::TooLarge, "request body too large"))?;
         Ok(self.signed)
     }
 }
 
 pub(crate) fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
-    // serde's own message can quote the request.
-    serde_json::from_slice(body)
-        .map_err(|_| ApiError::invalid("the body is not what this request takes"))
+    // Discard serde_json's error text because it can echo request contents.
+    serde_json::from_slice(body).map_err(|_| ApiError::invalid("invalid request body"))
 }
 
 impl Signed {
@@ -121,8 +120,8 @@ impl Signed {
         }
     }
 
-    /// Checks the signature, the time and that the request is new, in the order that
-    /// `daze_crypto::auth` gives reasons for.
+    /// Verifies signature, timestamp, and nonce uniqueness in the order specified by
+    /// `daze_crypto::auth`.
     pub async fn verify(&self, app: &App, keys: &DevicePublicKeys) -> Result<()> {
         let now = app.now();
         self.request(app)
@@ -131,14 +130,14 @@ impl Signed {
                 Error::ClockSkew => ApiError::clock_skew(now),
                 _ => ApiError::bad_signature(),
             })?;
-        // Both have 16 bytes, so there is one way to split their concatenation.
+        // Both fields are fixed 16-byte arrays, so concatenation is unambiguous.
         let hash: [u8; 32] = Sha256::new()
             .chain_update(self.device.0)
             .chain_update(self.nonce)
             .finalize()
             .into();
-        // Committed on its own before the request is acted on. If that fails, the client signs
-        // again; the reverse would leave a gap for a replay.
+        // Commit the nonce before executing the handler. If the handler later fails, the client
+        // retries with a fresh nonce; committing after would leave a replay window.
         let inserted = sqlx::query(
             "INSERT INTO request_nonces (nonce_hash, expires_at) VALUES ($1, $2)
              ON CONFLICT DO NOTHING",
@@ -148,28 +147,25 @@ impl Signed {
         .execute(app.pool())
         .await?;
         if inserted.rows_affected() == 0 {
-            return Err(ApiError::new(
-                ErrorCode::Replayed,
-                "the nonce was used before",
-            ));
+            return Err(ApiError::new(ErrorCode::Replayed, "duplicate nonce"));
         }
         app.limiter().device(device_id(self.device), now)
     }
 
-    /// For a device that isn't in an account: `device` is what the body says about it.
+    /// Verifies a request from an unregistered device using the public keys in the body.
     pub async fn verify_newcomer(&self, app: &App, device: &NewDevice) -> Result<DevicePublicKeys> {
         let keys = device_keys(&device.keys)?;
         self.verify(app, &keys).await?;
-        // Devices that were removed can't come back under the same ID.
+        // Removed devices cannot reregister under the same device ID.
         match find(app, self.device).await? {
             Some(known) if known.removed => Err(ApiError::device_removed()),
             _ => Ok(keys),
         }
     }
 
-    /// For a device of an account. Looks it up now, after the whole request has arrived, and
-    /// what the handler then does checks once more that the device is still a member, in the
-    /// transaction that does it: [`crate::store::Write::begin`] and [`crate::store::read`].
+    /// Verifies a request from a registered member device. Looks up the device after reading
+    /// the body; the handler rechecks membership inside its transaction via
+    /// [`crate::store::Write::begin`] or [`crate::store::read`].
     pub async fn verify_member(self, app: &App) -> Result<Member> {
         let known = find(app, self.device)
             .await?
@@ -211,7 +207,7 @@ pub(crate) async fn find(app: &App, device: DeviceId) -> Result<Option<Known>> {
         Ok(Known {
             account: AccountId(account),
             keys: DevicePublicKeys::new(signing, sealing)
-                .map_err(|_| ApiError::new(ErrorCode::Internal, "something went wrong"))?,
+                .map_err(|_| ApiError::new(ErrorCode::Internal, "internal server error"))?,
             removed,
         })
     })
@@ -251,7 +247,7 @@ impl Member {
     pub fn query<T: DeserializeOwned>(&self) -> Result<T> {
         axum::extract::Query::try_from_uri(&self.signed.uri)
             .map(|query| query.0)
-            .map_err(|_| ApiError::invalid("the query is not what this request takes"))
+            .map_err(|_| ApiError::invalid("invalid query parameters"))
     }
 }
 
@@ -260,8 +256,8 @@ impl FromRequest<App> for Member {
 
     async fn from_request(request: Request, app: &App) -> Result<Self> {
         let unread = Unread::new(request)?;
-        // Only decides whether the body is worth reading into memory. A body can take a minute
-        // to arrive, so nothing found out here is still true afterward.
+        // Pre-check before buffering a large body into memory; membership is rechecked after
+        // reading the body since slow uploads can span device removal.
         if find(app, unread.signed.device).await?.is_none() {
             return Err(ApiError::bad_signature());
         }
@@ -269,7 +265,7 @@ impl FromRequest<App> for Member {
     }
 }
 
-/// A request that may come from a newcomer. The handler finds the keys to verify it with.
+/// Request from an unauthenticated newcomer; the handler supplies the keys for verification.
 impl FromRequest<App> for Signed {
     type Rejection = ApiError;
 

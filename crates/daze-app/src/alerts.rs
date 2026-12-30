@@ -1,9 +1,9 @@
-//! Alerts while this device is in an account.
+//! Synced alert tracking and publishing.
 //!
-//! The devices of an account name alerts the same way, so that one which was delivered or
-//! dismissed on one of them is recognized on the others. What has become of an alert is then
-//! kept by `daze_sync::handled` and not by the engine. When this device joins or leaves, that
-//! knowledge is carried over, or alerts of events under way would come a second time.
+//! Account devices derive identical alert IDs so deliveries and dismissals deduplicate
+//! across devices. While in an account, handled state lives in `daze_sync::handled` rather
+//! than the engine's local table; state is migrated in on join and back out on leave so
+//! in-progress events do not re-alert.
 
 use std::collections::{HashMap, HashSet};
 
@@ -24,33 +24,32 @@ use crate::error::Result;
 use crate::keys::Keys;
 use crate::state::{TransactionState, key, space, write};
 
-/// How far ahead alerts are published. The server takes them up to 91 days ahead. The rest is
-/// for a phone that nobody opens and a Mac that is off.
+/// Publish lookahead window in days. The server accepts up to 91 days; the remainder
+/// provides buffer for an offline Mac or unopened iPhone.
 const PUBLISH_AHEAD_DAYS: i64 = 60;
 const DAY_SECONDS: i64 = 24 * 60 * 60;
-/// An alert that came due before it could be published is still sent this much later. Any later
-/// one was either shown by this device or is no news anymore, such as all those of events under
-/// way when the account is created.
+/// Grace window for publishing alerts that became due shortly before upload. Older
+/// overdue alerts were either already shown locally or are stale (such as in-progress
+/// events during initial account setup).
 const LATE_SECONDS: i64 = 10 * 60;
 
-/// Of the alerts that were listed. Those of a few days are a few hundred.
+/// Cap for the in-memory `recent` alert cache (a few days of alerts is a few hundred).
 const MOST_REMEMBERED: usize = 10_000;
 
-/// An alert by what it is for, which no change of keys affects.
+/// Key-independent metadata identifying a recently listed alert.
 #[derive(Clone)]
 pub(crate) struct Known {
-    /// `None` for one from before this device joined that wasn't recognized.
+    /// `None` for alerts imported before joining whose event could not be matched.
     event: Option<AlertedEvent>,
     send_at: i64,
 }
 
-/// The alerts of one calendar as they were last published: when each comes, and a hash of what
-/// it says.
+/// Last published alert snapshot for one calendar: `(send_at, content_hash)` pairs.
 pub(crate) type Fingerprints = Vec<(i64, String)>;
 
-/// The alerts of all calendars that this device can read now.
+/// Planned alerts across all currently readable calendars.
 pub(crate) struct Planned {
-    /// By stable key. A calendar without alerts is there too.
+    /// Keyed by stable calendar key; includes readable calendars with zero alerts.
     pub by_key: HashMap<String, Vec<AlertToSend>>,
     pub through: i64,
     pub keys: Keys,
@@ -77,7 +76,7 @@ fn from_seconds(seconds: i64) -> Timestamp {
     Timestamp::from_second(seconds).unwrap_or(Timestamp::MAX)
 }
 
-/// The event of an alert, with the calendar's stable key or, for lack of one, its ID.
+/// Builds an `AlertedEvent` using the calendar's stable key (falling back to its local ID).
 fn event_of(alert: &DueAlert, keys: &Keys) -> AlertedEvent {
     let calendar = &alert.item.calendar_id;
     AlertedEvent {
@@ -97,8 +96,8 @@ pub(crate) fn fingerprints(alerts: &[AlertToSend]) -> Fingerprints {
     let mut prints: Fingerprints = alerts
         .iter()
         .map(|alert| {
-            // Only ever compared with one that this device made. If a later version writes it
-            // differently, every calendar is published once more, which changes nothing.
+            // Local-only comparison; if format changes in a future version, each calendar
+            // simply re-publishes once harmlessly.
             let hash = Sha256::digest(format!("{alert:?}"));
             let text = hash[..12].iter().map(|byte| format!("{byte:02x}"));
             (alert.send_at, text.collect())
@@ -108,11 +107,12 @@ pub(crate) fn fingerprints(alerts: &[AlertToSend]) -> Fingerprints {
     prints
 }
 
-/// Whether publishing `now_planned` would change something, if `published` is what is there.
+/// Returns true if publishing `now_planned` would add or remove any future alert
+/// relative to `published`.
 pub(crate) fn differ(published: &Fingerprints, now_planned: &Fingerprints, now: i64) -> bool {
     let there: HashSet<_> = published.iter().collect();
     let wanted: HashSet<_> = now_planned.iter().collect();
-    // One whose time has come stays on the server whether or not it is still planned.
+    // Alerts already at or past their fire time remain on the server regardless of plan.
     now_planned.iter().any(|alert| !there.contains(alert))
         || published
             .iter()
@@ -154,13 +154,13 @@ impl Core {
         Ok(items)
     }
 
-    /// Everything snoozed on any device that this one has the event for, under the IDs of today.
+    /// Collects all active snoozed alerts from local and synced sources under current IDs.
     fn one_offs(&self, ids: &AlertIds, keys: &Keys) -> Result<Vec<OneOffAlert>> {
         let now = self.engine.now();
         let far = from_seconds(now.as_second().saturating_add(400 * DAY_SECONDS));
         let mut all = Vec::new();
         for mut alert in self.engine.one_off_alerts(far)? {
-            // One whose event is gone keeps its ID and is left out when alerts are planned.
+            // Orphaned snoozes retain their ID and are filtered out during alert planning.
             if let Ok(occurrence) = self.engine.alerted_occurrence(&alert.event_id, &alert.key) {
                 let event = snoozed(&occurrence, keys, alert.fire_at.as_second());
                 if let Some(id) = ids.id(&event) {
@@ -194,8 +194,8 @@ impl Core {
         Ok(all)
     }
 
-    /// Which alert has this ID. It can be one that was just listed, one whose notification is
-    /// still there from before a restart, or one from before the IDs last changed.
+    /// Resolves metadata for an alert ID from the recent cache, persisted handled table
+    /// (including pre-rotation IDs), or a fresh 24-hour alert scan.
     fn recall(&self, ids: &AlertIds, id: &str) -> Result<Option<Known>> {
         if let Some(known) = self.recent.lock().get(id) {
             return Ok(Some(known.clone()));
@@ -284,7 +284,7 @@ impl Core {
         let occurrence = self.engine.alerted_occurrence(event_id, key)?;
         let known = self.recall(ids, id)?;
         let shown = known.and_then(|known| Some((id.parse().ok()?, known.send_at)));
-        // Whole seconds, or its ID would not be the one the other devices work out.
+        // Truncate to whole seconds so all devices compute the same snoozed alert ID.
         let until = until.as_second();
         let keys = self.keys()?;
         let event = snoozed(&occurrence, &keys, until);
@@ -322,12 +322,11 @@ impl Core {
 
     // ----- Publishing -----
 
-    /// Works out the coming alerts of every calendar that can be read, for the other devices.
+    /// Plans upcoming alerts for every currently readable calendar.
     pub fn plan_all(&self) -> Result<Planned> {
         let ids = self.require_ids()?;
         let now = self.engine.now().as_second();
-        // The end of a day, so that every device looks equally far ahead, and that a new day is
-        // a reason to publish and a new minute isn't.
+        // Snap horizon to end-of-day UTC so all devices agree and minute ticks do not re-publish.
         let through = (now.div_euclid(DAY_SECONDS) + PUBLISH_AHEAD_DAYS + 1) * DAY_SECONDS - 1;
         let due = self.engine.alerts_under(
             ids.key(),
@@ -391,13 +390,12 @@ impl Core {
 
     // ----- Joining and leaving -----
 
-    /// Marks this device as a member, and carries over what it knows about alerts. From here on
-    /// alerts have the account's IDs.
+    /// Enables synced membership and migrates local alert state to account-derived IDs.
     pub fn begin_membership(&self) -> Result<()> {
         let ids = self.client.alert_ids()?;
         let now = self.engine.now();
         let far = from_seconds(now.as_second() + PUBLISH_AHEAD_DAYS * DAY_SECONDS);
-        // Before the transaction, because planning reads and writes the database itself.
+        // Compute outside the transaction because alert planning manages its own DB access.
         let own_key = self.engine.own_alert_key()?;
         let planned = self.engine.alerts_under(&own_key, now, far, &[])?.alerts;
         let keys = self.keys()?;
@@ -456,8 +454,8 @@ impl Core {
         Ok(())
     }
 
-    /// Hands what is known about alerts back to the engine, before this device leaves the
-    /// account. Does no harm if it then stays.
+    /// Migrates synced alert state back to the engine before leaving the account.
+    /// Idempotent and safe if the subsequent leave call fails.
     pub fn hand_back_alerts(&self) -> Result<()> {
         let Some(ids) = self.alert_ids()? else {
             return Ok(());
@@ -486,8 +484,7 @@ impl Core {
                         None => continue,
                     },
                 };
-                // The engine remembers alerts without their time. One that comes again at another
-                // time must not be taken for this one.
+                // Engine alert state is keyed without send_at; skip alerts that shifted time.
                 if times.get(&id).is_some_and(|at| *at != alert.send_at) {
                     continue;
                 }
@@ -520,8 +517,8 @@ fn snoozed(occurrence: &AlertedOccurrence, keys: &Keys, until: i64) -> AlertedEv
     }
 }
 
-/// Whether other devices can know the event. One that was just made in iCloud has no ID yet
-/// that they would understand; its alerts are published once it has.
+/// Returns true if other devices can identify this event. Newly created iCloud events
+/// without an external UID are local-only until EventKit assigns one.
 fn is_shared(keys: &Keys, calendar: &CalendarId, uid: &str) -> bool {
     let source = keys.calendar(calendar).map(|calendar| calendar.source);
     source.is_some() && !(source == Some(SourceKind::ICloud) && ICloudProvider::is_only_here(uid))

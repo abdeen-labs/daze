@@ -421,7 +421,7 @@ impl<'a> Series<'a> {
         self.rules.iter().any(|rule| rule.freq.is_sub_daily())
     }
 
-    /// The slots of one rule on its own, start included.
+    /// Returns the slots produced by a single rule in `[lo, hi]`, including `DTSTART`.
     pub fn rule_slots(&self, rule: &Rule, lo: i64, hi: i64) -> Result<BTreeSet<i64>> {
         self.collect(rule, lo, hi, true)
     }
@@ -445,7 +445,7 @@ impl<'a> Series<'a> {
         Ok(slots)
     }
 
-    /// The first slot a rule places on its own, not counting a start it doesn't match.
+    /// Returns the first slot matching `rule` in `[lo, hi]`, excluding an unmatched `DTSTART`.
     pub fn first_match(&self, rule: &Rule, lo: i64, hi: i64) -> Result<Option<i64>> {
         Ok(self.collect(rule, lo, hi, false)?.first().copied())
     }

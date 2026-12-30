@@ -1,10 +1,10 @@
-//! The one shape every error has.
+//! Standard error response format.
 
 use serde::{Deserialize, Serialize};
 
 use crate::UnixSeconds;
 
-/// The body of every response that isn't a 2xx.
+/// Body of every non-2xx HTTP response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorResponse {
     pub error: ErrorBody,
@@ -12,21 +12,21 @@ pub struct ErrorResponse {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBody {
-    /// What a client acts on.
+    /// Machine-readable error code for client logic.
     pub code: ErrorCode,
-    /// For a developer reading a log, in English. Never shown to the user, never parsed, and
-    /// never repeats data from the request.
+    /// Developer-facing English diagnostic message. Never displayed to users, never parsed by
+    /// clients, and never echoes request data.
     pub message: String,
-    /// With `clock_skew`: the server's time.
+    /// Present with `clock_skew`: current server timestamp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_time: Option<UnixSeconds>,
-    /// With `stale_generation`: the current one.
+    /// Present with `stale_generation`: current account key generation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<u32>,
-    /// With `stale_revision` and `stale_version`: the current revision or version.
+    /// Present with `stale_revision` and `stale_version`: current revision or version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<u64>,
-    /// With `rate_limited`, `rotation_in_progress` and `unavailable`: seconds to wait.
+    /// Present with `rate_limited`, `rotation_in_progress`, and `unavailable`: seconds to wait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<u32>,
 }
@@ -46,50 +46,51 @@ impl ErrorResponse {
     }
 }
 
-/// Stable: a code never changes its meaning. New ones may be added, so a client that meets
-/// one it doesn't know goes by the HTTP status.
+/// Stable error codes whose semantics do not change. New variants may be added; clients
+/// encountering an unrecognized code should fall back to the HTTP status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
-    /// It doesn't parse or breaks a rule. A bug in the client; don't retry.
+    /// Request failed to parse or violated validation rules. Client bug; do not retry.
     InvalidRequest,
-    /// The signature headers are missing or wrong, or the device is unknown.
+    /// Signature headers are missing or invalid, or the device is unknown.
     BadSignature,
-    /// The timestamp is off by over two minutes. Sign again using `server_time`.
+    /// Request timestamp differs from server time by more than two minutes. Re-sign using
+    /// `server_time`.
     ClockSkew,
-    /// The nonce was used before. Sign again with a new one.
+    /// Nonce was previously used. Re-sign with a fresh nonce.
     Replayed,
-    /// This device was removed from its account. Stop syncing and tell the user. Don't erase
-    /// anything without asking: only the server says so, and the server isn't trusted.
+    /// Device was removed from its account. Stop syncing and notify the user. Do not erase
+    /// local data without confirmation, as this claim comes from the untrusted server.
     DeviceRemoved,
     InvalidInvite,
     NotFound,
     AlreadyExists,
-    /// The roster has changed. Verify the current one and make the change again. For ordinary
-    /// writes the answer is [`crate::PutRecordResult::Stale`] instead.
+    /// Roster has changed. Verify the current roster and reapply the change. Ordinary record
+    /// writes return [`crate::PutRecordResult::Stale`] instead.
     StaleVersion,
-    /// The alert set has changed. Start publishing over, with a new sync.
+    /// Alert set has changed. Restart publishing from a fresh calendar sync.
     StaleRevision,
-    /// The account key was replaced. Fetch the new one and seal again.
+    /// Account key was rotated. Fetch the new key and re-encrypt.
     StaleGeneration,
-    /// The account is frozen for a moment. Try again after `retry_after`.
+    /// Account writes are temporarily frozen during key rotation. Retry after `retry_after`.
     RotationInProgress,
     /// See [`crate::CommitRotationRequest`].
     DeviceSetMismatch,
     PairingExpired,
     PairingAlreadyUsed,
-    /// The body, or what it adds up to, is over a limit.
+    /// Request body or aggregate size exceeds a limit.
     TooLarge,
     RateLimited,
     Internal,
     Unavailable,
-    /// One this build doesn't know. Never sent.
+    /// Unrecognized error code from a newer server version. Never sent.
     #[serde(other)]
     Unknown,
 }
 
 impl ErrorCode {
-    /// The HTTP status that goes with it.
+    /// HTTP status code corresponding to this error.
     pub const fn status(self) -> u16 {
         match self {
             Self::InvalidRequest => 400,

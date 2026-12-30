@@ -1,37 +1,37 @@
-//! What Swift sees when a call fails.
+//! Error types exposed to Swift.
 
-/// A failed call. The messages are for logs and bug reports; the app shows its own wording
-/// for each case.
+/// A failed engine call. Error messages are for logs and diagnostics; the UI
+/// supplies its own user-facing copy per variant.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum DazeError {
-    /// The calendar, event, rule or alert no longer exists.
+    /// The calendar, event, rule, or alert no longer exists.
     #[error("not found: {message}")]
     NotFound { message: String },
-    /// The calendar doesn't allow this change.
+    /// The calendar does not allow this modification.
     #[error("read-only: {message}")]
     ReadOnly { message: String },
-    /// Something the user entered can't be used: a bad URL, an end before a start. `field` is
-    /// the part of an event's draft to correct. Everywhere else it is `General`.
+    /// Invalid user input (for example, a malformed URL or an end time before start).
+    /// `field` identifies the invalid event draft field; `General` elsewhere.
     #[error("invalid input: {message}")]
     InvalidInput { message: String, field: DraftField },
-    /// A feed or server couldn't be reached, or answered with an error.
+    /// The feed or server was unreachable or returned an error.
     #[error("network: {message}")]
     Network { message: String },
-    /// The feed or server answered with something that isn't calendar data.
+    /// The feed or server returned malformed or non-calendar data.
     #[error("invalid data: {message}")]
     InvalidData { message: String },
-    /// A bug or a damaged database.
+    /// Internal bug or corrupted database.
     #[error("internal: {message}")]
     Internal { message: String },
 }
 
-/// The parts of a draft, with its extras, that can be refused.
+/// Identifies which section of an event draft or its extras failed validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum DraftField {
-    /// None of the others, or more than one.
+    /// Unspecified or multiple fields.
     General,
     Calendar,
-    /// The start, the end and their time zones.
+    /// Start time, end time, and time zones.
     Time,
     Repeat,
     Alerts,
@@ -39,7 +39,7 @@ pub enum DraftField {
     Color,
     Guests,
     Attachments,
-    /// What makes the event focus time, time away or a working location.
+    /// Type-specific details (focus time, out of office, working location).
     Details,
 }
 
@@ -51,7 +51,7 @@ impl DazeError {
         }
     }
 
-    /// Says which part of a draft couldn't be read.
+    /// Attaches a specific `DraftField` to an `InvalidInput` error.
     pub(crate) fn about(self, field: DraftField) -> Self {
         match self {
             DazeError::InvalidInput { message, .. } => DazeError::InvalidInput { message, field },
@@ -63,7 +63,7 @@ impl DazeError {
 impl From<daze_core::Error> for DazeError {
     fn from(error: daze_core::Error) -> Self {
         use daze_core::Error as Core;
-        // The kind of error is in the case already, so the message goes without it.
+        // Strip the core error prefix since the variant already encodes the category.
         match error {
             Core::InvalidDraft { field, message } => DazeError::InvalidInput {
                 message,
@@ -81,8 +81,7 @@ impl From<daze_core::Error> for DazeError {
     }
 }
 
-/// For calls whose only data comes from the user, where data that can't be used is their
-/// input and not something a feed sent.
+/// Maps `InvalidData` to `InvalidInput` for calls whose only input is user-provided.
 pub(crate) fn bad_input(error: daze_core::Error) -> DazeError {
     match error {
         daze_core::Error::InvalidData(message) => DazeError::input(message),
@@ -90,7 +89,7 @@ pub(crate) fn bad_input(error: daze_core::Error) -> DazeError {
     }
 }
 
-/// For the calls about alerts, which go through sync when there is an account.
+/// Converts alert-layer errors when routing through sync.
 impl From<daze_app::Error> for DazeError {
     fn from(error: daze_app::Error) -> Self {
         match error {
@@ -105,14 +104,14 @@ impl From<daze_app::Error> for DazeError {
     }
 }
 
-/// A failed call about the account. `Offline`, `Busy` and `SecretsUnavailable` pass: the same
-/// call may succeed a little later.
+/// A failed sync account operation. `Offline`, `Busy`, and `SecretsUnavailable`
+/// are transient and safe to retry later.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum SyncError {
-    /// Daze was opened without a server.
-    #[error("no alert server is configured")]
+    /// Engine was opened without a sync server configuration.
+    #[error("sync server is not configured")]
     NoServer,
-    /// This device isn't in an account.
+    /// This device is not signed into a sync account.
     #[error("not in an account")]
     NoAccount,
     #[error("already in an account")]
@@ -120,65 +119,66 @@ pub enum SyncError {
 
     #[error("offline")]
     Offline,
-    /// The server has trouble or too much to do, or another device is replacing the account key.
-    #[error("the server is busy")]
+    /// Server is overloaded, unavailable, or another device is rotating the account key.
+    #[error("server is busy")]
     Busy,
-    /// The Keychain can't be read, such as before the first unlock after a restart.
+    /// Keychain is locked (for example, before first unlock after restart).
     #[error("secret storage is unavailable")]
     SecretsUnavailable,
 
-    #[error("the invite code is not valid")]
+    #[error("invalid invite code")]
     InvalidInvite,
-    /// It is incomplete, or has a character that can't be in one.
-    #[error("not a recovery key")]
+    /// Incomplete or contains invalid characters.
+    #[error("invalid recovery key format")]
     RecoveryKeyFormat,
-    #[error("the recovery key has a typo")]
+    #[error("recovery key checksum mismatch")]
     RecoveryKeyTypo,
-    /// It is well formed, but no account has it. It may have been replaced.
-    #[error("no account has this recovery key")]
+    /// Well-formed, but no account matches it (it may have been replaced).
+    #[error("unknown recovery key")]
     RecoveryKeyUnknown,
-    /// What the user typed isn't what the key that they wrote down says.
-    #[error("the recovery key does not match")]
+    /// Confirmation groups do not match the generated recovery key.
+    #[error("recovery key mismatch")]
     RecoveryKeyMismatch,
-    /// The removal can't go ahead without a new one.
-    #[error("a new recovery key is needed")]
+    /// Removal requires a new recovery key before proceeding.
+    #[error("new recovery key required")]
     NewRecoveryKeyNeeded,
 
-    /// The code is too old or has done its work. Make a new one.
-    #[error("the pairing code is over")]
+    /// Pairing code expired or has already completed; generate a new one.
+    #[error("pairing code expired")]
     PairingExpired,
-    /// Not a code of Daze, or one for the other kind of device.
-    #[error("not a code this device can use")]
+    /// Not a Daze pairing code, or intended for the other device type.
+    #[error("invalid pairing code for this device")]
     WrongCode,
-    /// The clocks of the two devices differ by over a minute.
-    #[error("the clocks of the devices disagree")]
+    /// Device clocks differ by more than one minute.
+    #[error("device clocks differ by too much")]
     ClocksDisagree,
-    /// An alarm: another device used the code first.
-    #[error("the pairing code was used by another device")]
+    /// Security alarm: another device claimed the pairing code first.
+    #[error("pairing code already used by another device")]
     PairingCodeUsed,
-    /// An alarm: the answer to the code came from a device that hasn't seen it. Nothing was
-    /// shared.
-    #[error("the answer to the pairing code is not genuine")]
+    /// Security alarm: pairing response came from a device that did not see the code.
+    /// No secrets were shared.
+    #[error("invalid pairing response")]
     PairingNotGenuine,
 
-    /// An alarm: see `SyncAttention.device_list_alarm`.
-    #[error("the device list can not be trusted")]
+    /// Security alarm: see `SyncAttention::DeviceListAlarm`.
+    #[error("device list cannot be trusted")]
     DeviceListNotTrusted,
-    #[error("the device list is full")]
+    #[error("device list is full")]
     DeviceListFull,
-    /// This device is out; `SyncState.attention` says how. Offer to forget the account here.
-    #[error("this device is not in the account anymore")]
+    /// This device is no longer in the account; see `SyncState.attention` for details
+    /// and offer to forget the account locally.
+    #[error("device was removed from the account")]
     OutOfAccount,
-    /// Another device has a newer version of Daze.
-    #[error("a newer version of Daze is needed")]
+    /// Another device uses a newer version of Daze.
+    #[error("newer version of Daze required")]
     UpdateNeeded,
     #[error("too large")]
     TooLarge,
 
-    /// Something in the engine, such as an alert whose event is gone.
+    /// Engine-level failure (for example, an alert whose event was deleted).
     #[error("engine: {message}")]
     Engine { message: String },
-    /// A bug, damaged data, or a server that doesn't keep to the rules.
+    /// Bug, corrupted state, or protocol violation by the server.
     #[error("internal: {message}")]
     Internal { message: String },
 }

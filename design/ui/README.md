@@ -1,32 +1,32 @@
 # Daze interface
 
-`before-after.png` compares the calendar before and after this design, with the same sample data at the same time. `before-after-2.png` compares the second pass, which put the week's day names on one line and replaced the system's buttons, menus and switches; its "before" is the "after" of the first. The black pill in its old toolbars is an error of rendering without a screen. The other images are the current look, one file per view and appearance. The `-google` ones show Google calendars: `editor-google` is a new event with a kind, guests and a video call, and `editor-google-focus` an existing focus time. The images in `google/` show the same screens before they took on the second pass. `sync/` has the Sync page of the settings and its sheets, with made-up devices, codes and keys. Nothing opens the `key-change` sheets until the engine reports replaced recovery keys. The capture draws gray placeholder text too dark.
+`before-after.png` compares the calendar before and after the initial redesign using the same sample data and timestamp. `before-after-2.png` compares the second pass, which put weekday names and dates on a single line and introduced custom buttons, menus, and switches; its "before" matches the "after" of the first comparison. The black pill in the older toolbars is an offscreen rendering artifact. The remaining images show the current UI, one file per view and appearance. The `-google` captures show Google calendars: `editor-google` shows a new event with an event type, guests, and a video call, and `editor-google-focus` shows an existing focus time event. Images in `google/` show the same screens before the second pass. `sync/` contains the Sync settings page and its sheets using sample devices, codes, and keys. Nothing opens the `key-change` sheets until the engine reports replaced recovery keys. Note that offscreen capture renders gray placeholder text darker than it appears on screen.
 
-## Ideas
+## Design principles
 
-- One motif: a short rounded band of full-strength color, taken from the haze bands in the app icon. It marks event blocks, all-day bars, and the title in details and the editor.
-- The app's vermilion only says "now" and "here": today's number, the current time, the selected day, primary buttons and switches that are on. Everything else in color is a calendar.
-- Titles come first. An event is a soft fill with near-black or near-white text; the time and place are quieter. When a block gets narrow the time goes first, then the title is cut at the edge.
-- The grid stays in the background: hour lines are faint, day lines fainter, and weekends and today have only a trace of shading. Increase Contrast strengthens all of them.
-- Weekday and date share one line and start where the events below them do.
+- **Accent bar:** A short, rounded vertical bar in full-strength color (derived from the haze bands in the app icon) marks event blocks, all-day bars, and titles in event details and the editor.
+- **Accent color:** Vermilion is reserved for current-time and active UI states (today's date number, the current-time indicator, the selected day, primary buttons, and enabled switches). All other colors represent calendars.
+- **Event blocks:** Events use a soft background fill with high-contrast text (near-black in light mode, near-white in dark mode) and lower-emphasis time and location labels. As a block narrows, the time drops first, then the title truncates.
+- **Calendar grid:** Hour lines are subtle, day dividers are lighter still, and weekend and today columns use minimal shading. Increase Contrast strengthens all of these.
+- **Day headers:** Weekday and date share a single line, left-aligned with the event columns below.
 
 ## Controls
 
-Daze draws its own controls, so it doesn't read as a system app. The menus they open, the sheets and alerts around them, the date fields and the sidebar toggle stay the system's.
+Daze uses custom-drawn controls for a distinct visual identity. Menus, sheets, alerts, date fields, and the sidebar toggle remain native system controls.
 
-- **Buttons** (`DazeButtonStyle`): primary is the accent with white words, for the one thing a window or sheet is for. Secondary is a soft neutral fill. Quiet is words or a symbol alone, with the fill only under the pointer. All share one shape, a rounded rectangle.
-- **Menus** (`ChoiceMenu`): the current choice and a small chevron, with the calendar's swatch where it is a calendar.
-- **View switcher** (`SegmentedChoice`): words, with a soft fill behind the chosen one that slides unless Reduce Motion is on. The keyboard reaches it as one control, and the arrow keys choose.
-- **Switch** (`DazeSwitchStyle`): square corners like the calendar swatches.
-- **Fields** (`fieldSurface(_:)`): a soft fill, outlined in the accent while typing.
+- **Buttons** (`DazeButtonStyle`): Primary uses the accent fill with white text for the main action in a window or sheet. Secondary uses a soft neutral fill. Quiet renders text or an icon alone, adding a background fill only on hover. All variants share a rounded-rectangle shape.
+- **Menus** (`ChoiceMenu`): Displays the current selection and a small chevron, plus a color swatch for calendar pickers.
+- **View switcher** (`SegmentedChoice`): Text labels with a soft highlight fill behind the active option that slides between segments unless Reduce Motion is enabled. Exposed as a single keyboard-focusable control navigable with arrow keys.
+- **Switch** (`DazeSwitchStyle`): Uses square corners matching the calendar swatches.
+- **Fields** (`fieldSurface(_:)`): Soft background fill with an accent-colored outline while focused.
 
-They are in the window's real toolbar with its glass turned off, so dragging, double-clicking, full screen and the sidebar toggle stay the system's. The system also draws the keyboard focus ring, around the control's own shape; the control strip imitates it. Increase Contrast adds an outline to filled controls.
+Controls live in the native window toolbar with glass styling disabled, so window dragging, double-click zoom, full-screen behavior, and the sidebar toggle remain native system controls. The system draws the keyboard focus ring around each control's shape; the segmented control replicates that focus ring. Increase Contrast adds an outline to filled controls.
 
-The editor is a large title, then rows in three columns: symbol, label and control. Hairlines part the groups. Settings keeps the system's grouped forms, with their own pickers, switches and checkboxes, and uses Daze's buttons in them.
+The event editor leads with a large title field followed by three-column rows (icon, label, and control), with hairlines separating groups. Settings uses native grouped forms with standard pickers, switches, and checkboxes, paired with Daze's button styles.
 
 ## Tokens
 
-In `apple/Daze/Support/Theme/`: `Theme` has spacing, corner radii, type and the sizes of each view; `ControlFace` draws every button and menu in each state; `ThemeColors` has the accent, line strengths and day shading; `CalendarSwatch` has the calendar colors. `EventPalette` in `Support/EventColor.swift` turns a stored color into what gets drawn.
+In `apple/Daze/Support/Theme/`: `Theme` defines spacing, corner radii, typography, and view dimensions; `ControlFace` renders buttons and menus across interaction states; `ThemeColors` defines accent colors, grid line opacities, and day shading; `CalendarSwatch` defines the preset calendar colors. `EventPalette` in `Support/EventColor.swift` maps a stored hex color to rendered bar, fill, and text colors.
 
 ## Accent
 
@@ -35,11 +35,11 @@ In `apple/Daze/Support/Theme/`: `Theme` has spacing, corner radii, type and the 
 | `AccentColor`, behind white text | `#C63D1C` | `#D0421F` | `#9E2D10` | `#B5371A` |
 | `AccentInk`, text and lines | `#C63D1C` | `#FF7A57` | `#9E2D10` | `#FFA48C` |
 
-The icon's own `#EE4F2E` reaches only 3.6:1 under white text, so the fill is a little deeper. In dark mode no single value works both under white text and as text, so there are two. System controls follow the accent color chosen in System Settings, which is Daze's own when it is set to Multicolor.
+The app icon's `#EE4F2E` reaches only 3.6:1 contrast behind white text, so the UI fill is darkened. In dark mode, no single value meets contrast requirements both behind white text and as foreground text, so `AccentColor` and `AccentInk` are separate tokens. Native controls follow the accent color configured in System Settings, which defaults to Daze's accent when set to Multicolor.
 
 ## Calendar colors
 
-The engine still stores the original color, which picks the row. Each has a bar, a fill and a text color. Fills and text have nearly the same lightness for every calendar (chosen in OKLCH), so none shouts over another. Titles reach at least 8:1 on their fill and times 4.5:1; tests check the 4.5:1 floor. Any other color goes through the same roles, derived in `EventPalette`.
+The engine stores the original hex color, which selects the matching row below. Each preset defines a bar, fill, and text color. Fills and text share nearly uniform lightness across calendars (selected in OKLCH) for balanced visual weight. Titles reach at least 8:1 contrast against their fill and timestamps at least 4.5:1; tests enforce the 4.5:1 floor. Arbitrary custom colors are mapped to the same three roles in `EventPalette`.
 
 | Name | Stored | Light bar | Light fill | Light text | Dark bar | Dark fill | Dark text |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -57,4 +57,4 @@ The engine still stores the original color, which picks the row. Each has a bar,
 
 ## Sync on iPhone
 
-`phone/sync/` has the account, pairing and removal screens on iPhone 18 Pro, recorded from tests with sample data, and `duo-` images from iPhone Duo's narrow outer screen. In the largest text sizes the symbol beside a notice goes away to leave its words the width, and a `-2` image is the same page scrolled.
+`phone/sync/` contains screenshots of the account, pairing, and removal screens on iPhone 18 Pro (captured from tests with sample data) and `duo-` captures from iPhone Duo's narrow outer screen. At the largest Dynamic Type sizes, notice icons are hidden to give text the full width. Files ending in `-2` show the scrolled state of the same screen.

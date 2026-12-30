@@ -1,52 +1,50 @@
-//! Removing a device: a new account key for the others, and everything encrypted again.
+//! Device removal, account key rotation, and data re-encryption.
 //!
-//! 1. [`SyncClient::plan_removal`] says what would remain. **Show the user every remaining
-//!    device** and whatever else [`Removal`] has to say.
-//! 2. If [`Removal::recovery`] is [`RecoveryAdvice::MustReplace`], have the user write down a
-//!    new recovery key ([`SyncClient::draft_recovery_key`]).
-//! 3. [`SyncClient::remove_devices`] does the rest.
+//! 1. Call [`SyncClient::plan_removal`] to compute the removal impact. **Show the user
+//!    every remaining device** and all warnings in [`Removal`].
+//! 2. If [`Removal::recovery`] requires a new key, have the user record and confirm one via
+//!    [`SyncClient::draft_recovery_key`].
+//! 3. Execute via [`SyncClient::remove_devices`].
 //!
-//! # Interruptions
+//! # Crash recovery and interruptions
 //!
-//! What the user agreed to is stored first, with the new recovery key. Until the server commits,
-//! nothing has changed except that the removed devices are locked out, and an interrupted
-//! removal starts over, with another new account key: the half-finished one on the server is
-//! replaced or forgotten. If only the answer to the commit was lost, the server has this
-//! device's own encrypted copy of the new key, and the next call of any kind fetches it, just as
-//! the other devices do. Either way [`SyncClient::resume_removal`] finishes the job, and asks
-//! the user again only if the devices that would remain aren't the ones they agreed to.
+//! Confirmation state (including any new recovery key) is persisted to Keychain first.
+//! Until the server commits the rotation, only device lockouts have taken effect, so an
+//! interrupted rotation safely restarts with a fresh account key (overwriting or abandoning
+//! the uncommitted staging state). If the commit response itself was lost, the next server
+//! call observes the new generation and fetches this device's wrapped key just like other
+//! members. [`SyncClient::resume_removal`] drives completion and only returns
+//! [`RemovalOutcome::ConfirmAgain`] if the remaining device set diverged from confirmation.
 //!
-//! # Removing nobody
+//! # Key-rotation-only removal (empty target list)
 //!
-//! An empty list of devices replaces only the account key and the recovery key, always both. It
-//! is for after [`SyncClient::remove_unlisted`]: a device that got in with the recovery key and
-//! never signed itself into the list has both. It is done once there is a new account key and
-//! the new recovery key is in force, whatever the server says about the need for it.
+//! Passing an empty device list rotates both the account key and the recovery key—used after
+//! [`SyncClient::remove_unlisted`] when an unlisted device may hold both keys. Completes once
+//! both keys advance regardless of the server's `rotation_needed` flag.
 //!
-//! # When the recovery key has to go too
+//! # When recovery key rotation is mandatory
 //!
-//! Whoever knows it gets back in. But writing down a new one is a burden on the user, so
-//! [`SyncClient::plan_removal`] demands it only on evidence, never because something can't be
-//! explained:
+//! To avoid burdening the user unnecessarily, [`SyncClient::plan_removal`] mandates a new
+//! recovery key strictly when evidence shows potential compromise:
 //!
-//! - an untrusted device replaced the key;
-//! - a device was on the server that never was in the signed list, even if it is gone by now. It
-//!   got in with the recovery key;
-//! - who goes, or was thrown out by one that goes, may have come in with a recovery key, and the
-//!   user hasn't confirmed on this device that it is theirs. `suspects.rs` states the rule;
-//! - it is a repair;
-//! - no device is to be removed: the user is asking for new keys.
+//! - an untrusted device replaced the recovery key;
+//! - an unlisted device ever authenticated on the server (even if already removed), proving
+//!   knowledge of the recovery key;
+//! - a departing device (or one removed by a departing device) has an unconfirmed recovery-key
+//!   lineage per `suspects.rs`;
+//! - this operation is a roster repair;
+//! - the target list is empty (explicit full key rotation).
 //!
-//! Removing any other device keeps the key, no matter which devices do it and in what order.
-//! Agreeing to a removal confirms every device that stays.
+//! Removing any other device preserves the recovery key. Confirming a removal also confirms
+//! every remaining device on this device.
 //!
-//! # A device list that can't be trusted
+//! # Roster repair
 //!
-//! Any device in the account can write garbage over the list, and could so prevent its own
-//! removal. A removal then *repairs* the list: it goes on from the last one this device
-//! verified. Whatever other devices changed since is lost, which [`Removal::is_repair`] and
-//! [`Removal::unlisted`] are there to tell the user. Other devices accept that only within the
-//! limits that [`daze_crypto::roster`] describes, and say which devices were dropped.
+//! Because any member can overwrite the roster record with garbage to block its own removal,
+//! planning against an untrusted server roster *repairs* from this device's last verified
+//! roster. Changes made by other devices after that point are lost (surfaced via
+//! [`Removal::is_repair`] and [`Removal::unlisted`]); peer devices validate repairs under
+//! the rules in `daze_crypto::roster` and report any dropped devices.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -72,63 +70,59 @@ use crate::sync::in_batches;
 use crate::transport::Call;
 use crate::{Error, Result, SyncClient};
 
-/// How often a set of alerts is read again if it changes on the way.
+/// Maximum retry attempts when an alert set changes while reading it during rotation.
 const READ_ATTEMPTS: usize = 3;
 
-/// What removing devices would do. The user has to see and confirm it.
+/// Planned device removal awaiting user confirmation.
 #[derive(Debug, Clone)]
 pub struct Removal {
     asked: Vec<DeviceId>,
-    /// The device list on the server can't be trusted, and this writes over it. **Tell the
-    /// user**, and that devices added recently may be lost by it: see [`Removal::unlisted`]. If
-    /// it leaves the culprit in the account, it can happen again.
+    /// True if overwriting an untrusted server roster. **Warn the user** that recently added
+    /// devices may lose access (see [`Removal::unlisted`]) and that leaving the malicious
+    /// device in the account allows repeat tampering.
     pub is_repair: bool,
-    /// Devices that only the server lists. They are locked out too. **Show them.** In a repair
-    /// they may be the user's own, and have to be paired again then.
+    /// Unlisted server devices that will also be locked out. **Display to the user**; during
+    /// a repair these may include legitimate recently added devices that must be re-paired.
     pub unlisted: Vec<UnlistedDevice>,
-    /// **Show all of these**, by name, with when and by whom each was added. Every one gets the
-    /// new account key. If the user doesn't recognize one, plan again and remove it too.
+    /// **Display every device** (name, added timestamp, and `added_by`) because each receives
+    /// the new account key. Re-plan if the user does not recognize any entry.
     pub remaining: Vec<RosterDevice>,
-    /// The devices that go: those asked for, and any they brought in since the user last looked.
+    /// Devices being removed: requested targets plus unconfirmed devices they admitted.
     pub leaving: Vec<RosterDevice>,
-    /// Those of `leaving` that go only because a device that had itself been removed, perhaps
-    /// wrongly, had brought them in. If they are the user's
-    /// own, they can be paired again; say so.
+    /// Subset of `leaving` removed only because of an untrusted or previously removed
+    /// introducer. Inform the user that legitimate devices here can be re-paired.
     pub in_doubt: Vec<RosterDevice>,
-    /// Devices that one of those leaving had thrown out. If they are the user's own, they can be
-    /// paired again; say so.
+    /// Devices previously removed by a departing device. Inform the user that legitimate
+    /// devices here can be re-paired.
     pub wrongly_removed: Vec<RosterDevice>,
-    /// Only on a device that came in with the recovery key and whose user hasn't reviewed the
-    /// devices: those that were ever thrown out by a device that isn't in the account anymore
-    /// or is leaving now. **Ask the user** if they are theirs and should be paired again. That
-    /// other device may simply have been retired later, so there needn't be anything wrong.
+    /// Populated only on unreviewed recovered devices: devices removed earlier by a device
+    /// that is already gone or departing now. **Ask the user** whether any belong to them
+    /// and should be re-paired (this can simply reflect normal device retirement).
     pub perhaps_wrongly_removed: Vec<RosterDevice>,
     pub recovery: RecoveryAdvice,
-    /// The recovery key in force, by its public login key.
+    /// Active recovery key's public login key at planning time.
     recovery_login: [u8; 32],
 }
 
-/// What the removal means for the recovery key.
+/// Recovery key guidance for a planned removal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecoveryAdvice {
-    /// It stays as it is. If the device was stolen, advise a new one all the same: the thief can
-    /// have learned what is needed to forge a backup copy.
+    /// Current recovery key remains valid. For stolen devices, still advise optional
+    /// replacement because the thief had access to the recovery recipient metadata.
     Keep,
-    /// It stays, but it was replaced since the user last looked. **Ask if that was them.** If
-    /// not, plan again and remove that device too.
+    /// Current key remains valid, but was replaced since the last review. **Ask the user to
+    /// confirm**; if unrecognized, re-plan and remove the acting device too.
     AskAboutChange { by: Option<RosterDevice>, at: i64 },
-    /// A device that isn't trusted had replaced it, so whoever has that device knows the present
-    /// one. The removal needs a new one.
+    /// An untrusted device replaced the recovery key; a new recovery key is required.
     MustReplace {
         by: Option<RosterDevice>,
         at: i64,
-        /// Why that device isn't trusted.
+        /// Reason the acting device is untrusted.
         reason: Untrusted,
     },
-    /// The removal needs a new one, because a device that is out or going may know the present one:
-    /// it came in through a recovery key, or was let in by one that did, and the user hasn't
-    /// confirmed that it is theirs, or it never was in the list. Or the list can't be read, or no
-    /// device is to be removed, only the keys replaced.
+    /// A new recovery key is required because a departing/removed device has an unconfirmed
+    /// recovery-key lineage, an unlisted device used the key, the roster is being repaired,
+    /// or this is an explicit key-rotation-only removal.
     MustReplaceAnyway,
 }
 
@@ -141,22 +135,21 @@ impl RecoveryAdvice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemovalOutcome {
     Done,
-    /// It isn't what the user agreed to anymore: a device was added meanwhile, or the recovery
-    /// key was replaced. The devices to be removed may already be locked out. Plan again and
-    /// show the user the new [`Removal`]. If the devices to be removed aren't in the list
-    /// anymore, another device removed them, but the recovery key still has to be replaced: plan
-    /// a removal of no device. A new recovery key that the user wrote down is remembered, and
-    /// used if one is still needed.
+    /// Account state changed before commit (e.g., a device joined or the recovery key changed)
+    /// so the removal no longer matches what the user confirmed. Target devices may already
+    /// be locked out; re-plan and confirm (if targets were already removed elsewhere but key
+    /// rotation is still needed, plan with an empty list). Any confirmed new recovery key is
+    /// retained across retries.
     ConfirmAgain,
 }
 
 impl SyncClient {
-    /// Works out what removing these devices leaves. This device can't remove itself; see
-    /// [`SyncClient::leave`]. With no devices, only the keys are replaced. If the device list
-    /// can't be trusted, this repairs it. See the [module documentation](self).
+    /// Plans a device removal without mutating state. A device cannot remove itself (use
+    /// [`SyncClient::leave`]). Passing an empty slice rotates keys; against an untrusted
+    /// server roster, plans a repair. See the [module documentation](self).
     ///
-    /// [`Error::RosterNotTrusted`] means that this device can't even do that: another one has to,
-    /// or this one has to be paired again.
+    /// Fails with [`Error::RosterNotTrusted`] if this device has no trusted base roster
+    /// to repair from (repair from another device or re-pair this one).
     pub async fn plan_removal(&self, devices: &[DeviceId]) -> Result<Removal> {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;
@@ -168,12 +161,12 @@ impl SyncClient {
         describe(devices, &plan, &session, &suspects, unlisted, is_repair)
     }
 
-    /// Removes the devices in `removal`. `confirmed` are the IDs of the devices that the user was
-    /// shown and agreed to keep. `new_recovery_key` is needed if the removal says so, unless an
-    /// earlier attempt already had one. If it doesn't say so, passing one fails with
-    /// [`Error::RecoveryKeyNotNeeded`], and nothing is done.
+    /// Executes a planned removal. `confirmed` must match `removal.remaining` shown to the
+    /// user. `new_recovery_key` is required when `removal.recovery.needs_new_key()` (unless
+    /// retained from an earlier interrupted attempt) and rejected with
+    /// [`Error::RecoveryKeyNotNeeded`] otherwise.
     ///
-    /// After a temporary error, or a restart, [`SyncClient::resume_removal`] goes on.
+    /// After a temporary error or restart, resume via [`SyncClient::resume_removal`].
     pub async fn remove_devices(
         &self,
         removal: &Removal,
@@ -195,7 +188,7 @@ impl SyncClient {
             return Err(Error::NewRecoveryKeyNeeded);
         }
         if !must_replace && new_recovery_key.is_some() {
-            // It would be ignored, and the user would trust in a key that opens nothing.
+            // Reject unused key so the user does not rely on a key that was never installed.
             return Err(Error::RecoveryKeyNotNeeded);
         }
         let remaining: HashSet<DeviceId> = ids(&removal.remaining);
@@ -216,8 +209,8 @@ impl SyncClient {
         self.carry_out(&turn).await
     }
 
-    /// Goes on with a removal that was interrupted. `None` if there is none. Call it when
-    /// [`crate::SyncReport::removal_unfinished`] says so.
+    /// Resumes an interrupted removal, returning `Ok(None)` if none is pending. Call when
+    /// [`crate::SyncReport::removal_unfinished`] is true.
     pub async fn resume_removal(&self) -> Result<Option<RemovalOutcome>> {
         let turn = self.turn.lock().await;
         if PendingRemoval::load(&*self.secrets)?.is_none() {
@@ -226,10 +219,10 @@ impl SyncClient {
         self.carry_out(&turn).await.map(Some)
     }
 
-    /// Gives up on a removal that isn't done. Devices that are locked out stay so.
+    /// Cancels an unfinished removal. Any devices already locked out on the server remain so.
     pub async fn abandon_removal(&self) -> Result<()> {
         let turn = self.turn.lock().await;
-        // It may have gone through after all, and then the new key must be fetched first.
+        // Refresh first in case a prior commit succeeded and rotated the account key.
         self.refresh(&turn).await?;
         Ok(self.secrets.delete(REMOVAL_SECRET)?)
     }
@@ -237,18 +230,18 @@ impl SyncClient {
     async fn carry_out(&self, turn: &Turn<'_>) -> Result<RemovalOutcome> {
         for _ in 0..ROUNDS {
             let mut session = self.refresh(turn).await?;
-            // If an earlier commit went through, getting the new key has cleared this away.
+            // `catch_up` clears `REMOVAL_SECRET` if a prior commit already succeeded.
             let Some(mut pending) = PendingRemoval::load(&*self.secrets)? else {
                 return Ok(RemovalOutcome::Done);
             };
             let on_server = self.server_devices(&mut session).await?;
             let refused = on_server.refused_roster;
             let unlisted = unlisted(&session, &on_server.devices);
-            // A repair costs more than the user agreed to.
+            // Require re-confirmation if a repair became necessary after initial planning.
             if refused.is_some() && !pending.repair {
                 return Ok(RemovalOutcome::ConfirmAgain);
             }
-            // In a repair it may be the user's own.
+            // During a repair, newly appeared unlisted devices might be legitimate user devices.
             let is_shown = |device: &UnlistedDevice| pending.unlisted.contains(&device.id);
             if refused.is_some() && !unlisted.iter().all(is_shown) {
                 return Ok(RemovalOutcome::ConfirmAgain);
@@ -260,8 +253,8 @@ impl SyncClient {
             if !is_confirmed(&plan, &session, &pending) {
                 return Ok(RemovalOutcome::ConfirmAgain);
             }
-            // Whatever the server lists beyond the devices to keep goes, also what isn't in the
-            // roster at all. It must never be given a key.
+            // Lock out every server device outside `pending.keep` (including unlisted devices)
+            // before starting rotation so none can receive the new key.
             for device in &on_server.devices {
                 if !pending.keep.contains(&device_in(device.id)) {
                     let path = format!("/v1/devices/{}", device.id);
@@ -283,8 +276,7 @@ impl SyncClient {
                 Ok(true) => return Ok(RemovalOutcome::Done),
                 Ok(false) => {}
                 Err(error) => {
-                    // Lets the others write again at once instead of in ten minutes. If this
-                    // doesn't arrive, that is what happens.
+                    // Best-effort abort so other devices unfreeze immediately instead of waiting for timeout.
                     if !matches!(error, Error::Offline) {
                         self.abandon(&session, id).await;
                     }
@@ -296,7 +288,7 @@ impl SyncClient {
         Err(Error::Busy { retry_after: None })
     }
 
-    /// The plan for what the user agreed to, as things are now. `None` if nothing is left to do.
+    /// Re-plans a pending removal against current state; returns `None` if already satisfied.
     fn plan_pending(
         &self,
         session: &Session,
@@ -309,11 +301,9 @@ impl SyncClient {
             .copied()
             .filter(|id| session.roster.find(*id).is_some())
             .collect();
-        // Another device may have done it. But a new recovery key that the user has written down
-        // has to come into force, whatever else has changed: they rely on it. Once it has, there
-        // is no pending removal.
-        // Nor is it done if whoever is out can come back with the present one, or if it was all
-        // about the account key and that is still the same. The server isn't asked about that.
+        // Do not short-circuit if a user-written recovery key has not been installed yet,
+        // if an unlisted exposure remains unresolved, or if a key-rotation-only removal has
+        // not yet advanced past `pending.generation`.
         let old_key = pending.remove.is_empty() && session.generation() <= pending.generation;
         if still_there.is_empty()
             && !old_key
@@ -331,9 +321,8 @@ impl SyncClient {
         }))
     }
 
-    /// The plan, with a new recovery key if someone who is out or going may know the present one
-    /// and isn't known to be the user, or if nobody was asked to go. The plan by itself doesn't
-    /// know the former: see [`crate::suspects`].
+    /// Plans a removal and upgrades it to require a new recovery key when suspect lineage,
+    /// unlisted exposure, or an empty target list demands it.
     fn plan_with_keys(
         &self,
         session: &Session,
@@ -356,9 +345,9 @@ impl SyncClient {
         let _ = self.transport.delete(&session.identity.device, &path).await;
     }
 
-    /// Everything between the start of a rotation and its commit. `false` if something changed
-    /// that it is based on, or if it isn't known whether it went through. `refused` is the
-    /// version of the roster to repair, if it needs that.
+    /// Runs staging and commit for a started rotation. Returns `false` if inputs changed
+    /// concurrently or commit outcome is uncertain. `refused` is the untrusted roster version
+    /// to overwrite during a repair.
     async fn rotate(
         &self,
         session: &mut Session,
@@ -366,8 +355,7 @@ impl SyncClient {
         refused: Option<u64>,
         id: RotationId,
     ) -> Result<bool> {
-        // Nobody can come in anymore, except that a device finishes a recovery. One that came in
-        // just before has to be seen now: if another device deletes it, the commit goes through.
+        // Re-check server devices after freeze; catches any device that joined right before the freeze.
         let head = session.roster.head();
         let on_server = self.server_devices(session).await?;
         if on_server.refused_roster != refused || session.roster.head() != head {
@@ -422,7 +410,7 @@ impl SyncClient {
             record_count,
             alert_count,
         };
-        // From here on the answer may be lost. This is how the roster is recognized then.
+        // Record committed roster pin before sending so `catch_up` recognizes success if the response drops.
         pending.committed = Some(remaining.head());
         pending.save(&*self.secrets)?;
         let path = format!("/v1/rotations/{id}/commit");
@@ -438,7 +426,7 @@ impl SyncClient {
             }
             Err(failure) => return Err(failure.error),
         }
-        // As the other devices do it, except that nobody has to be asked for the key.
+        // Switch directly to the newly committed key without round-tripping `/v1/devices/me/key`.
         let new = crate::custody::Identity {
             key: rotation.new_key().clone(),
             device: daze_crypto::DeviceKeys::from_bytes(&device.expose_bytes()[..])?,
@@ -490,9 +478,10 @@ impl SyncClient {
                         });
                     }
                     Ok(_) => {}
-                    // Unreadable, or under an ID that isn't its own. If that could stop a
-                    // removal, a stolen device would only have to write garbage to stay.
-                    Err(error) => log::error!("a record is left out of a rotation: {error}"),
+                    // Skip unreadable or mismatched-ID records so a compromised device cannot DoS its own removal.
+                    Err(error) => {
+                        log::error!("skipping invalid record during key rotation: {error}")
+                    }
                 }
             }
             for records in in_batches(records) {
@@ -548,11 +537,9 @@ impl SyncClient {
                 let new = match resealed {
                     Ok(Some(new)) => new,
                     Ok(None) => continue,
-                    // A removed device can have stored anything anywhere. Only an alert that is
-                    // where its content belongs goes on. So sets can't run into each other,
-                    // and no alert can take another's place.
+                    // Drop alerts whose content does not match their calendar/alert ID to prevent cross-set pollution.
                     Err(error) => {
-                        log::error!("an alert is left out of a rotation: {error}");
+                        log::error!("skipping invalid alert during key rotation: {error}");
                         continue;
                     }
                 };
@@ -571,9 +558,9 @@ impl SyncClient {
             let Some(calendar_id) = calendar_id else {
                 continue;
             };
-            // Two sets under one ID would make every commit fail.
+            // Deduplicate target calendar IDs so staging never fails commit validation.
             if !staged.insert(calendar_id) {
-                log::error!("a second set for a calendar is left out of a rotation");
+                log::error!("skipping duplicate alert set during key rotation");
                 continue;
             }
             count += moved.len() as u64;
@@ -618,12 +605,12 @@ fn thrown_out(plan: &RemovalPlan) -> Vec<RosterDevice> {
     wrongly.map(|it| it.device.clone()).collect()
 }
 
-/// Whether the plan is the one that the user saw.
+/// Returns true if `plan` still matches the devices and recovery key state the user confirmed.
 fn is_confirmed(plan: &RemovalPlan, session: &Session, pending: &PendingRemoval) -> bool {
     let recovery = if plan.needs_new_recovery_key() {
         pending.recovery_key.is_some()
     } else {
-        // One that somebody has set since is still to be asked about.
+        // Require re-confirmation if the recovery key changed after planning.
         *session.roster.recovery().login_key() == pending.recovery_shown
     };
     recovery && ids(plan.remaining()) == pending.keep.iter().copied().collect()
@@ -665,7 +652,7 @@ fn describe(
     let me = roster.find(session.me());
     let is_recovered = me.is_some_and(|me| me.added_by == AddedBy::RecoveryKey);
     let perhaps_wrongly_removed = if session.identity.never_reviewed && is_recovered {
-        // The reviewed entry is where this device's knowledge begins, which hides all before it.
+        // On unreviewed recovered devices, `reviewed_pin` sits at join time, hiding prior removals.
         let remove = [asked, &suspects.brought_in_by(asked)].concat();
         let all = roster.plan_removal(session.me(), &remove, &roster.origin())?;
         thrown_out(&all)

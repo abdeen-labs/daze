@@ -18,15 +18,15 @@ enum DeleteWording {
     {
         switch calendar.source {
         case .local:
-            "This calendar and all of its events will be deleted permanently. You can’t undo this."
+            "This calendar and all its events will be permanently deleted."
         case .link:
-            "Only the subscription is removed. The calendar itself isn’t affected, but to follow it in Daze again you’ll need its link."
+            "Removes the subscription from Daze. The remote calendar isn’t affected."
         case .google where removal == .unsubscribe:
-            "It goes from your own list of calendars, on Google too. Others keep it, and you can subscribe again while it’s shared with you."
+            "Removes this calendar from your list in Daze and Google. Other people’s access isn’t affected."
         case .google:
-            "This calendar and all of its events will be deleted from Google, for everyone it’s shared with. You can’t undo this."
+            "Permanently deletes this calendar and all its events from Google for everyone."
         case .iCloud:
-            "This calendar and all of its events will be deleted from your account, on every device. You can’t undo this."
+            "Permanently deletes this calendar and all its events from iCloud on all devices."
         }
     }
 }

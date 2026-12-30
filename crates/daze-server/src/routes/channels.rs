@@ -1,4 +1,4 @@
-//! Which opaque calendar each of Google's notification channels is about.
+//! Google Calendar notification channel registration.
 
 use axum::Json;
 use axum::extract::State;
@@ -14,12 +14,12 @@ use crate::auth::Member;
 use crate::error::{ApiError, Result};
 use crate::store::{self, Write};
 
-/// Google renews nothing by itself and gives a channel a week unless asked for more. A channel
-/// for longer than this is a mistake, and would outlive whoever knows its token.
+/// Maximum channel lifetime accepted by the server (Google defaults to 1 week and does not
+/// auto-renew; capping lifetime limits exposure of compromised channel tokens).
 const MAX_LIFETIME_SECONDS: i64 = 31 * 24 * 60 * 60;
 
-/// Only this is stored, so that a copy of the database can't be used to pose as Google. The
-/// tokens are random, which makes a plain hash enough.
+/// Only the SHA-256 hash is stored so a database leak cannot spoof Google notifications.
+/// Plain SHA-256 is sufficient because tokens are high-entropy random strings.
 pub(super) fn token_hash(token: &[u8]) -> [u8; 32] {
     Sha256::digest(token).into()
 }
@@ -56,8 +56,8 @@ pub async fn put(
     request.validate()?;
     let mut write = Write::begin(&app, &member).await?;
     write.refuse_if_frozen()?;
-    // Only for the device that made it. Then `created_by` is also the only device that knows the
-    // token, which is what removing a device goes by.
+    // Restrict updates to the creating device so `created_by` remains the sole token holder
+    // (required for safe cleanup when that device is removed).
     let stored = sqlx::query(
         "INSERT INTO channels
              (account_id, channel_id, calendar_id, token_hash, created_by, expires_at)
@@ -78,7 +78,7 @@ pub async fn put(
     if stored.rows_affected() == 0 {
         return Err(ApiError::new(
             ErrorCode::AlreadyExists,
-            "the channel ID is in use",
+            "channel ID already in use",
         ));
     }
     write.commit().await?;

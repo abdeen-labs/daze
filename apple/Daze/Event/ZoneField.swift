@@ -82,8 +82,8 @@ struct ZoneField: View {
 }
 
 #if os(macOS)
-    /// Every time zone, with the device's own and "floating" first. Typing narrows the list,
-    /// the arrow keys move through it and Return chooses.
+    /// Every time zone, with the device's own and “Floating” first. Typing filters the list,
+    /// arrow keys navigate, and Return selects.
     struct ZoneChooser: View {
         @FocusState private var searchIsFocused: Bool
         @State private var search = ""
@@ -174,7 +174,7 @@ struct ZoneField: View {
             ListRow(isCurrent: isCurrent, isHighlighted: false, choose: choose) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Floating")
-                    Text("The same time wherever you are").font(.caption).opacity(0.7)
+                    Text("Local time in any time zone").font(.caption).opacity(0.7)
                 }
                 Spacer()
             }

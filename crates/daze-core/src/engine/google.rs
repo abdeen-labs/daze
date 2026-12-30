@@ -1,4 +1,4 @@
-//! Accounts, what waits to be sent, and what the user has to decide about it.
+//! Google account management, outbox sync status, and conflict resolution.
 
 use std::collections::BTreeMap;
 
@@ -25,63 +25,63 @@ use crate::store::OutboxId;
 pub struct AccountItem {
     pub id: AccountId,
     pub source: SourceKind,
-    /// Its email address. `None` while the Keychain can't be read.
+    /// Account email address, or `None` while the Keychain is unavailable.
     pub name: Option<String>,
     pub needs_sign_in: bool,
-    /// The user can withhold these two when signing in.
+    /// Optional OAuth scopes that the user can withhold during sign-in.
     pub can_manage_calendars: bool,
     pub can_share: bool,
-    /// Why its calendar list couldn't be read, as a sentence to show.
+    /// User-facing error from the last calendar list sync.
     pub last_error: Option<String>,
-    /// Edits that Google hasn't got, which signing out would lose.
+    /// Count of pending local edits that would be lost on sign-out.
     pub unsent: u32,
 }
 
-/// How syncing one calendar goes.
+/// Sync state for a single Google calendar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncStatus {
     pub calendar: CalendarId,
     pub account: Option<AccountId>,
     pub role: AccessRole,
-    /// The account's own calendar, which can't be deleted.
+    /// Primary account calendar (cannot be deleted).
     pub is_primary: bool,
-    /// Off the list on Google's site. It isn't synced until it is made visible.
+    /// Hidden on Google Calendar; not synced until made visible.
     pub is_hidden: bool,
     pub synced_at: Option<Timestamp>,
-    /// As a sentence to show.
+    /// User-facing error from the last sync.
     pub last_error: Option<String>,
     pub unsent: u32,
 }
 
-/// What an occurrence has that its detail doesn't show.
+/// Additional Google-specific metadata for an occurrence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventMore {
     pub details: Option<TypeDetails>,
-    /// The user is a guest and can answer.
+    /// True if the signed-in user is an attendee and can RSVP.
     pub can_reply: bool,
-    /// What the user wrote with their answer.
+    /// Comment attached to the user's RSVP.
     pub reply_comment: Option<String>,
-    /// A meeting link was asked for and Google hasn't made it yet.
+    /// True while waiting for Google to provision a requested conference link.
     pub is_meeting_pending: bool,
 }
 
-/// An edit that Google won't take without a decision by the user.
+/// A queued edit that requires user resolution (rejection or conflict).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProblemItem {
     pub id: i64,
     pub calendar: CalendarId,
-    /// `None` when it is about the calendar itself.
+    /// `None` for calendar-level edits.
     pub event: Option<EventId>,
     pub title: String,
-    /// Why Google refused it, as a sentence to show. `None` for a conflict.
+    /// User-facing rejection message; `None` for conflicts.
     pub refused: Option<String>,
     pub conflict: Option<ConflictItem>,
 }
 
-/// The same thing was changed here and elsewhere.
+/// A field-level conflict between local edits and remote changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictItem {
-    /// The event was deleted elsewhere. `fields` is then what was changed here.
+    /// True if the event was deleted remotely; `fields` then lists local changes.
     pub deleted: bool,
     pub fields: Vec<ConflictItemField>,
 }
@@ -93,7 +93,8 @@ pub struct ConflictItemField {
     pub theirs: ConflictText,
 }
 
-/// One side of a conflict. A time comes as a time, for the app to write in the user's way.
+/// One side of a conflicting field. Time fields carry structured [`EventTime`] for locale
+/// formatting in the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ConflictText {
     pub text: String,
@@ -102,7 +103,7 @@ pub struct ConflictText {
 }
 
 impl Engine {
-    /// The client ID that Google gave this app. Nothing about Google works without it.
+    /// Configures the Google OAuth client ID. Must be set before any Google operation.
     pub fn set_google_client_id(&self, id: &str) -> Result<()> {
         self.core.google.auth.set_client_id(id)
     }
@@ -111,13 +112,13 @@ impl Engine {
         self.core.google.auth.begin(account)
     }
 
-    /// Finishes signing in with the address Google sent the browser to, and reads the
-    /// account's calendars. Their events follow with the next refresh.
+    /// Completes OAuth sign-in from the redirect URL and fetches the account's calendar list.
+    /// Calendar events are fetched on the next refresh.
     pub async fn complete_google_sign_in(&self, redirect: &str) -> Result<AccountItem> {
         let (core, redirect) = (self.core.clone(), redirect.to_string());
         self.run(async move {
             let account = core.google.auth.complete(&redirect).await?;
-            // The account is there whether or not this works, and shows why it didn't.
+            // Keep the account even if the initial calendar list sync fails; the error is saved on it.
             if let Err(error) = core.google.sync_account(&account.id, true).await.1 {
                 log::warn!("calendars of account {}: {}", account.id, kind(&error));
             }
@@ -138,8 +139,8 @@ impl Engine {
             .collect()
     }
 
-    /// Removes an account with its calendars, events and unsent edits from this device. With
-    /// `everywhere`, Google also ends Daze's access to it on all devices.
+    /// Removes an account and its calendars, events, and pending edits from this device.
+    /// When `everywhere` is true, also revokes the OAuth grant on Google across all devices.
     pub async fn sign_out(&self, account: &AccountId, everywhere: bool) -> Result<()> {
         let (core, account) = (self.core.clone(), account.clone());
         self.run(async move {
@@ -153,7 +154,7 @@ impl Engine {
         .await
     }
 
-    /// Sends what is unsent and reads the account's calendar list now.
+    /// Pushes pending edits and refreshes the account's calendar list.
     pub async fn refresh_account(&self, account: &AccountId) -> Result<()> {
         let (core, account) = (self.core.clone(), account.clone());
         self.run(async move { core.sync_account(&account, true).await })
@@ -184,7 +185,7 @@ impl Engine {
         .await
     }
 
-    /// The colors Google has for single events. It uses the nearest for any other.
+    /// Returns Google's event color palette. Arbitrary colors map to the nearest palette entry.
     pub fn google_event_colors(&self) -> Result<Vec<String>> {
         self.core.google.event_colors()
     }
@@ -234,7 +235,7 @@ impl Engine {
 
     // ----- Unsent edits -----
 
-    /// How syncing goes for every calendar that is synced both ways.
+    /// Returns sync status for all two-way synced Google calendars.
     pub fn sync_status(&self) -> Result<Vec<SyncStatus>> {
         let unsent = self.core.google.unsent()?;
         let calendars = self.core.calendars()?;
@@ -256,7 +257,7 @@ impl Engine {
             .collect())
     }
 
-    /// The edits that wait for a decision, oldest first.
+    /// Returns pending edits awaiting user resolution, oldest first.
     pub fn sync_problems(&self) -> Result<Vec<ProblemItem>> {
         let colors = self.core.google.palette()?;
         let problems = self.core.google.problems()?;
@@ -294,23 +295,23 @@ impl Engine {
             .collect())
     }
 
-    /// Settles a conflict: for each field that differs, whether this device's value stays.
+    /// Resolves a field-level conflict by choosing local (`true`) or remote (`false`) per field.
     pub fn resolve_conflict(&self, id: i64, keep_mine: &BTreeMap<Field, bool>) -> Result<()> {
         self.decide(|core| core.google.resolve(OutboxId(id), keep_mine))
     }
 
-    /// Settles the conflict of an event that was deleted elsewhere: restores it as a new
-    /// event with this device's version, or lets it go.
+    /// Resolves a conflict for a remotely deleted event by restoring it as a new event or
+    /// discarding local changes.
     pub fn resolve_deleted_event(&self, id: i64, restore: bool) -> Result<()> {
         self.decide(|core| core.google.resolve_deleted(OutboxId(id), restore))
     }
 
-    /// Sends an edit again that Google refused.
+    /// Retries a previously rejected outbox edit.
     pub fn retry_change(&self, id: i64) -> Result<()> {
         self.decide(|core| core.google.retry(OutboxId(id)))
     }
 
-    /// Gives up the unsent changes to an event and the rest of its series.
+    /// Discards pending edits for an event and its series, reverting to the server state.
     pub fn discard_change(&self, id: i64) -> Result<()> {
         self.decide(|core| core.google.discard(OutboxId(id)))
     }
@@ -341,13 +342,14 @@ impl Engine {
         })
     }
 
-    /// The email address of the account a calendar belongs to.
+    /// Returns the email address of the calendar's account, if available.
     pub fn account_name(&self, calendar: &Calendar) -> Option<String> {
         let account = calendar.account_id.as_ref()?;
         self.core.google.auth.email(account)
     }
 
-    /// Answers an invitation as the signed-in person. `None` leaves the comment as it is.
+    /// Replies to an invitation as the signed-in user. Passing `None` leaves any existing
+    /// comment unchanged.
     pub fn reply_to_invitation(
         &self,
         event_id: &EventId,
@@ -363,7 +365,7 @@ impl Engine {
         core.check_editable(&calendar)?;
         if calendar.source != SourceKind::Google || located.event.self_rsvp().is_none() {
             return Err(Error::InvalidData(
-                "there is no invitation to reply to".to_string(),
+                "event has no invitation to reply to".to_string(),
             ));
         }
         let zone = core.device().zone;
@@ -431,12 +433,12 @@ impl Core {
         if calendar.capabilities.sharing {
             return Ok(calendar);
         }
-        Err(Error::ReadOnly(format!("calendar {id} can't be shared")))
+        Err(Error::ReadOnly(format!("calendar {id} cannot be shared")))
     }
 
     async fn sync_account(&self, id: &AccountId, force: bool) -> Result<()> {
         let (mut refreshed, result) = self.google.sync_account(id, force).await;
-        // The account says why it failed.
+        // Ensure calendar/account views refresh to display the updated error state.
         refreshed.calendar |= result.is_err();
         self.announce_refresh(&refreshed);
         result
@@ -454,7 +456,7 @@ impl Core {
         Ok(())
     }
 
-    /// Changes a calendar's row, and on its source where that has a say.
+    /// Updates a calendar locally and queues a remote update for Google calendars.
     pub(super) fn change_calendar(
         &self,
         calendar: &Calendar,
@@ -468,7 +470,7 @@ impl Core {
     }
 }
 
-/// A value of a conflict in words.
+/// Formats a conflicting field value for display in the UI.
 fn shown(field: Field, value: &Value, colors: &event::Palette) -> ConflictText {
     let text = |text: String| ConflictText {
         text,
@@ -517,7 +519,12 @@ fn shown(field: Field, value: &Value, colors: &event::Palette) -> ConflictText {
             Some(list) => {
                 let each = list.iter().map(|one| {
                     let by_email = if one[0] == "email" { " by email" } else { "" };
-                    format!("{} minutes before{by_email}", one[1])
+                    let unit = if one[1].as_u64() == Some(1) {
+                        "minute"
+                    } else {
+                        "minutes"
+                    };
+                    format!("{} {unit} before{by_email}", one[1])
                 });
                 each.collect::<Vec<_>>().join(", ")
             }
@@ -555,7 +562,7 @@ fn shown(field: Field, value: &Value, colors: &event::Palette) -> ConflictText {
                 Some(TypeDetails::WorkingLocation(place)) => match place {
                     WorkPlace::Home => "Home".to_string(),
                     WorkPlace::Office { label } => label.unwrap_or_else(|| "Office".to_string()),
-                    WorkPlace::Custom { label } => label.unwrap_or_else(|| "Elsewhere".to_string()),
+                    WorkPlace::Custom { label } => label.unwrap_or_else(|| "Other".to_string()),
                 },
                 Some(
                     TypeDetails::FocusTime {
@@ -570,7 +577,7 @@ fn shown(field: Field, value: &Value, colors: &event::Palette) -> ConflictText {
                 ) => {
                     use crate::model::AutoDecline as D;
                     let declines = match decline {
-                        D::Nothing => "Declines nothing",
+                        D::Nothing => "Don't decline",
                         D::AllConflicts => "Declines all conflicting meetings",
                         D::NewConflicts => "Declines new conflicting meetings",
                     };

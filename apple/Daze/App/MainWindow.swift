@@ -1,8 +1,7 @@
 #if os(macOS)
     import SwiftUI
 
-    /// The app's one window: the sidebar, the calendar and the toolbar, plus the sheets and
-    /// alerts that belong to the window as a whole.
+    /// Main window containing the sidebar, calendar view, toolbar, and window-level sheets.
     struct MainWindow: View {
         static let id = "main"
 
@@ -78,10 +77,10 @@
                 HStack(spacing: 0) {
                     Button("Previous", systemImage: "chevron.left") { model.movePeriod(by: -1) }
                         .buttonStyle(Self.icon)
-                        .help("Show the previous period")
+                        .help("Previous period")
                     Button("Next", systemImage: "chevron.right") { model.movePeriod(by: 1) }
                         .buttonStyle(Self.icon)
-                        .help("Show the next period")
+                        .help("Next period")
                     Button("Today") { model.goToToday() }
                         .buttonStyle(DazeButtonStyle(kind: .quiet, size: .toolbar))
                         .help("Go to today")
@@ -109,7 +108,7 @@
                     }
                 }
                 .buttonStyle(DazeButtonStyle(kind: .primary, size: .toolbar, isIcon: !showsWords))
-                .help("Create an event")
+                .help("New event")
                 .padding(.trailing, Theme.Space.s)
             }
             .sharedBackgroundVisibility(.hidden)

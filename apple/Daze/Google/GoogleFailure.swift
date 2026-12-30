@@ -1,10 +1,9 @@
 import DazeFFI
 import Foundation
 
-/// The engine's sentences about Google are a fixed set written to be shown, without addresses
-/// or identifiers. They say more than the app could, such as that Google is busy.
+/// User-facing status sentences produced by the engine for Google operations.
 nonisolated enum GoogleSentence {
-    /// The sentence in a network failure, or nil when the message isn't in the engine's form.
+    /// Extracts the sentence from a network error, or nil if it is not a user-facing engine message.
     static func inNetworkError(_ message: String) -> String? {
         let prefix = "network error: "
         guard message.hasPrefix(prefix) else { return nil }
@@ -13,21 +12,21 @@ nonisolated enum GoogleSentence {
         return shown(String(text))
     }
 
-    /// With the apostrophes the rest of the app uses.
+    /// Replaces straight apostrophes with typographic ones.
     static func shown(_ sentence: String) -> String {
         sentence.replacing("'", with: "’")
     }
 }
 
-/// Why a sign-in didn't work.
+/// Reason a Google sign-in attempt failed.
 nonisolated enum SignInFailure: Equatable, Sendable {
     case canceled
-    /// The person left out a permission that Daze can't work without.
+    /// The user declined a required calendar permission.
     case missingPermission
     case blockedByAdministrator
-    /// The project behind the client ID doesn't let this account in.
+    /// The OAuth client restricts access for this account.
     case accountNotAllowed
-    /// The browser came back with something that isn't this sign-in, or too late.
+    /// The redirect did not match an active sign-in or expired.
     case notThisSignIn
     case browserUnavailable
     case other(String)
@@ -45,14 +44,17 @@ nonisolated enum SignInFailure: Equatable, Sendable {
         .other(UserNotice(error, during: .signIn).message)
     }
 
-    /// The engine tells these apart only by its message. `GoogleSignInTests` holds them to
-    /// what the real engine says.
+    /// Maps engine error messages to typed sign-in failures. Verified by `GoogleSignInTests`.
     private static func reason(in message: String) -> SignInFailure? {
         let reasons: [(String, SignInFailure)] = [
             ("was canceled", .canceled),
+            ("missing required", .missingPermission),
             ("needs permission", .missingPermission),
             ("administrator", .blockedByAdministrator),
+            ("not allowed to sign in", .accountNotAllowed),
             ("isn't allowed to use this copy", .accountNotAllowed),
+            ("does not match an active request", .notThisSignIn),
+            ("session expired", .notThisSignIn),
             ("isn't the end of a sign-in", .notThisSignIn),
             ("no longer valid", .notThisSignIn),
         ]
@@ -61,17 +63,17 @@ nonisolated enum SignInFailure: Equatable, Sendable {
 
     var message: String {
         switch self {
-        case .canceled: String(localized: "Signing in was canceled.")
+        case .canceled: String(localized: "Sign-in was canceled.")
         case .missingPermission:
-            String(localized: "Daze needs permission to see your calendars and to change their events. Sign in again and leave both selected.")
+            String(localized: "Daze needs permission to view and edit your calendars. Sign in again and grant both.")
         case .blockedByAdministrator:
-            String(localized: "This account’s administrator doesn’t let Daze use its calendars.")
+            String(localized: "Your account administrator has blocked access to Daze.")
         case .accountNotAllowed:
-            String(localized: "This Google account isn’t allowed to use this copy of Daze.")
+            String(localized: "This Google account isn’t allowed to sign in to Daze.")
         case .notThisSignIn:
-            String(localized: "The sign-in didn’t finish or took too long. Start again from Daze.")
+            String(localized: "The sign-in session expired or didn’t complete. Try again.")
         case .browserUnavailable:
-            String(localized: "The sign-in page couldn’t be opened in your browser. Try again.")
+            String(localized: "Couldn’t open the sign-in page in your browser. Try again.")
         case .other(let message): message
         }
     }

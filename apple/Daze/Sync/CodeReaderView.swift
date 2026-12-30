@@ -3,14 +3,14 @@
     import Vision
     import VisionKit
 
-    /// Scans the other device's code, or takes it typed. The surrounding sheet has the
-    /// instructions and Cancel.
+    /// Scans a pairing code from another device or accepts manual entry. The enclosing sheet
+    /// provides instructions and Cancel.
     struct CodeReaderView: View {
         @Environment(\.openURL) private var openURL
         @Environment(\.scenePhase) private var scenePhase
 
         @Bindable var reader: CodeReader
-        /// What has to be filled in first.
+        /// Whether prerequisites in the enclosing sheet are satisfied.
         var canRead = true
         let accept: (String) async throws -> Void
 
@@ -29,7 +29,7 @@
                     .frame(maxWidth: .infinity)
                     .aspectRatio(1, contentMode: .fit)
                     .clipShape(.rect(cornerRadius: Theme.Radius.control))
-                    .accessibilityLabel("Camera, looking for a code")
+                    .accessibilityLabel("QR code scanner")
                     failure
                     typeButton
                 case .typing:
@@ -38,7 +38,7 @@
                     Button {
                         Task { await reader.read(reader.typed, accept) }
                     } label: {
-                        Text("Use This Code").frame(maxWidth: .infinity)
+                        Text("Use Code").frame(maxWidth: .infinity)
                     }
                     .mainButtonStyle()
                     .disabled(reader.isReading || reader.typed.allSatisfy(\.isWhitespace))
@@ -63,7 +63,7 @@
 
         private var typeButton: some View {
             Button { reader.type() } label: {
-                Text("Enter the Code Instead").frame(maxWidth: .infinity)
+                Text("Enter Code Manually").frame(maxWidth: .infinity)
             }
         }
 
@@ -71,8 +71,10 @@
             switch reader.permission {
             case .denied:
                 VStack(alignment: .leading, spacing: Theme.Space.s) {
-                    Text("Daze may not use the camera. Allow it in Settings, or enter the code here.")
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "Camera access is turned off. Allow camera access in Settings, or enter the code below."
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
                     Button("Open Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             openURL(url)
@@ -80,7 +82,7 @@
                     }
                 }
             case .unsupported:
-                Text("The camera can’t be used here. Enter the code that’s shown next to the picture.")
+                Text("Camera unavailable. Enter the code shown below the QR code.")
                     .fixedSize(horizontal: false, vertical: true)
             case .notAsked, .allowed:
                 EmptyView()
@@ -92,14 +94,14 @@
                     .codeEntry()
                     .sheetField("Code")
                     .privacySensitive()
-                Text("It begins with DAZE. Spaces and line breaks don’t matter.")
+                Text("Starts with DAZE. Spaces and line breaks are ignored.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
     }
 
-    /// The system's scanner, for QR codes only.
+    /// System VisionKit scanner configured for QR codes.
     private struct QRScanner: UIViewControllerRepresentable {
         let isActive: Bool
         let onCode: (String) -> Void
@@ -126,7 +128,7 @@
             do {
                 try scanner.startScanning()
             } catch {
-                // Not while the view is being updated.
+                // Defer outside the view update pass.
                 Task { context.coordinator.onFailure() }
             }
         }

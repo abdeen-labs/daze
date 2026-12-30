@@ -1,25 +1,24 @@
-//! Working out what to tell the system's store for an edit or a deletion.
+//! Translating edits and deletions into EventKit write operations.
 //!
-//! EventKit has two spans, "this event" and "this and future events", and Daze has three
-//! scopes. They map like this:
+//! EventKit supports two spans (`ThisEvent` and `FutureEvents`), while Daze exposes three
+//! [`EditScope`] values:
 //!
-//! | Scope | Regular occurrence | Occurrence changed on its own |
+//! | Scope | Regular occurrence | Detached occurrence |
 //! |---|---|---|
-//! | This event | it, this event | it, this event |
-//! | This and following | it, future events | it, this event; then the next regular one, future events |
-//! | All events | the first one, future events | it, this event; then the first one, future events |
+//! | This event | target, `ThisEvent` | target, `ThisEvent` |
+//! | This and following | target, `FutureEvents` | target, `ThisEvent`; next regular, `FutureEvents` |
+//! | All events | first occurrence, `FutureEvents` | target, `ThisEvent`; first occurrence, `FutureEvents` |
 //!
-//! Three things follow from that:
+//! Key invariants:
 //!
-//! - **Only what the user changed is written.** An edit made on one occurrence and saved on
-//!   another must not carry the first one's date or its own title along, and fields that Daze
-//!   doesn't show (a place on the map, travel time, alarms) stay as they are.
-//! - **A changed occurrence is never saved with "future events"**, because since iOS 16 that
-//!   gives its content to all that follow.
-//! - **Times are moved, not copied.** Dragging the tenth occurrence an hour later moves the
-//!   first one an hour later on its own day. [`recur::edit_occurrence`] works that out, and
-//!   the repeat rule that goes with it: a Monday series moved to Tuesday has to repeat on
-//!   Tuesdays, and EventKit doesn't see to that.
+//! - **Write only modified fields**: edits applied to another target must not copy the edited
+//!   occurrence's date/title or overwrite fields Daze does not expose (structured location,
+//!   travel time, EventKit alarms).
+//! - **Never save a detached occurrence with `FutureEvents`**: since iOS 16, doing so copies
+//!   the detached occurrence's content onto all subsequent occurrences.
+//! - **Shift times rather than copying**: dragging occurrence N by +1 hour shifts the first
+//!   occurrence by +1 hour on its own day, and updates the repeat rule accordingly (e.g. a
+//!   Monday series moved to Tuesday must repeat on Tuesdays, which EventKit does not adjust).
 
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
@@ -131,7 +130,7 @@ impl ICloudProvider {
             return Ok(SavePlan::nothing());
         }
 
-        // Occurrences changed on their own keep their content and only take the edit.
+        // Detached occurrences preserve their custom content and receive only the changed fields.
         let mut leading = Vec::new();
         if found.is_detached {
             leading.push(edit(found, SystemSpan::ThisEvent, own_changes.clone()));
@@ -204,8 +203,8 @@ impl ICloudProvider {
     ) -> Result<(EventTime, Option<Option<Recurrence>>)> {
         let zone = request.context.device_zone;
         let (before, after) = (&target.located.time, &request.event.time);
-        // Following an occurrence that was changed on its own, the split is at the next
-        // regular one, and that is where a count has to be counted from.
+        // When splitting after a detached occurrence, the split anchors at the next regular
+        // occurrence so COUNT recalculation starts from there.
         let moved_split = found.is_detached && target.scope == EditScope::ThisAndFollowing;
         let (key, shown, edited_time, overrides) = if moved_split {
             let time = shift_like(anchor.time(), before, after)?;

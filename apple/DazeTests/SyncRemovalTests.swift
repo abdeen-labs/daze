@@ -19,11 +19,11 @@ import Testing
         let (bench, model) = await removal(of: ["old-phone"])
         #expect(model.view?.leaving.map(\.id) == ["old-phone"])
         #expect(model.view?.remaining.map(\.id) == ["this", "phone", "studio"])
-        // The person is asked about the others, not about the Mac in front of them.
+        // Prompt only covers other devices, not this Mac.
         #expect(model.others.map(\.id) == ["phone", "studio"])
 
         await model.goOn()
-        #expect(model.phase == .reviewing, "It went on without the person's word")
+        #expect(model.phase == .reviewing, "Proceeded without user confirmation")
         model.knowsAll = true
         let calls = await bench.calls { await model.goOn() }
         #expect(calls == [.remove(keeping: ["this", "phone", "studio"], withNewKey: false)])
@@ -84,7 +84,7 @@ import Testing
         #expect(bench.engine.syncCalls.last == .planRemoval(["old-phone", "studio"]))
     }
 
-    /// The person wrote a new key down. Having them write a second one would leave two papers.
+    /// Reuses the recovery key the user already wrote down instead of generating a second one.
     @Test func aChangeMeanwhileAsksAgainAndKeepsTheNewKey() async {
         let (bench, model) = await removal(of: ["old-phone"]) {
             $0.outcomes = [.confirmAgain]
@@ -112,8 +112,8 @@ import Testing
                     keeping: ["this", "phone", "studio"], withNewKey: true))
     }
 
-    /// The plan needed a new key, the person wrote one down, and the next plan needs none. The
-    /// removal then doesn't install it, so the sheet must not say it works before it does.
+    /// If the initial plan required a new recovery key that the user wrote down, but the revised
+    /// plan no longer requires one, do not report the new key as active before installing it.
     @Test func aWrittenKeyThatTheLastPlanDoesNotNeedIsPutInForceAnyway() async {
         let (bench, model) = await removal(of: ["old-phone"]) {
             $0.outcomes = [.confirmAgain]

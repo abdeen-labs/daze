@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The full-strength band of an event's color, at the leading edge of chips, blocks and the
-/// title in details and the editor. It is the same shape as the bands in the app's icon.
+/// Leading vertical color bar used on event chips, time blocks, and detail/editor titles.
 struct EventBar: View {
     let color: Color
     var width = Theme.Event.barWidth
@@ -14,7 +13,7 @@ struct EventBar: View {
     }
 }
 
-/// Which calendar something is in: the sidebar's swatch, smaller and without a checkmark.
+/// Small calendar color swatch without a checkmark.
 struct CalendarSwatchMark: View {
     let color: Color
 
@@ -22,7 +21,7 @@ struct CalendarSwatchMark: View {
         RoundedRectangle(cornerRadius: Theme.Detail.swatch * 0.3)
             .fill(color)
             .frame(width: Theme.Detail.swatch, height: Theme.Detail.swatch)
-            // Centered on the text beside it, which would otherwise sit above it.
+            // Align optically with adjacent text baseline.
             .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
     }
 }

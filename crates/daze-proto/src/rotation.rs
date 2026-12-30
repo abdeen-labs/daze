@@ -1,4 +1,4 @@
-//! Replacing the account key after a device is removed.
+//! Account key rotation after device removal.
 
 use serde::{Deserialize, Serialize};
 
@@ -9,48 +9,49 @@ use crate::{
     check,
 };
 
-/// A rotation that hears nothing for this long is dropped, and writes are allowed again.
+/// Idle timeout after which an uncommitted rotation is abandoned and account writes resume.
 pub const ROTATION_IDLE_SECONDS: i64 = 10 * 60;
 
-/// `POST /v1/rotations`: start replacing the account key.
+/// `POST /v1/rotations`: starts an account key rotation.
 ///
-/// Removing a device takes two steps, so that a crash between them leaves nothing unsafe:
+/// Device removal is split into two steps so a crash between them leaves the account safe:
 ///
-/// 1. `DELETE /v1/devices/{device_id}` refuses the device from then on (`device_removed`),
-///    deletes its push token, pairing sessions and encrypted key, and sets `rotation_needed`
-///    on the account. A device may remove itself, to sign out; another then does the rest.
-///    This is only the server's bookkeeping. What the other devices go by is the signed
-///    removal in the roster, which comes with the commit.
-/// 2. A rotation, by any remaining device, replaces everything the removed one could decrypt.
-///    `daze_crypto::rotation` says how. That includes showing the user which devices remain,
-///    before step 1. The plan may remove more devices than were asked for, namely those
-///    brought in by a device it doesn't trust: delete each of them too. It may also require
-///    a new recovery key, which goes with the commit.
+/// 1. `DELETE /v1/devices/{device_id}` revokes server access (`device_removed`), clears the
+///    device's push token, pairing sessions, and sealed key, and sets `rotation_needed` on the
+///    account. A device may delete itself to sign out; another device then completes rotation.
+///    This step is server bookkeeping only; other devices rely on the signed removal entry in
+///    the roster committed in step 2.
+/// 2. Any remaining device runs a rotation to re-encrypt all data the removed device could
+///    decrypt (see `daze_crypto::rotation`). This requires user confirmation of the remaining
+///    device list before step 1. The removal plan may remove additional devices added by an
+///    untrusted device (each must also be deleted) and may require replacing the recovery key
+///    at commit time.
 ///
-/// While a rotation is open the account is frozen. Reading works and alerts are sent, but
-/// writes to records, alert sets, channels, recovery and pairing are `rotation_in_progress`,
-/// so what the rotating device reads is complete. It reads everything, uploads it re-encrypted
-/// in any number of requests, and commits. Until then nothing changes for anyone, and
-/// `DELETE /v1/rotations/{rotation_id}` gives up.
+/// While a rotation is active, account writes are frozen: reads and alert deliveries continue,
+/// while writes to records, alert sets, channels, recovery, and pairing return
+/// `rotation_in_progress` so the rotating device observes a consistent snapshot. It reads all
+/// data, stages re-encrypted records and alerts across any number of requests, and commits.
+/// Nothing takes effect until commit; `DELETE /v1/rotations/{rotation_id}` aborts the rotation.
 ///
-/// Fails with `stale_generation`, or `rotation_in_progress` if another device has one open.
-/// Only the device that opened a rotation can use it; for others it is `not_found`.
+/// Fails with `stale_generation`, or `rotation_in_progress` if another device already holds an
+/// open rotation. Only the device that opened a rotation may access it; other devices receive
+/// `not_found`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartRotationRequest {
-    /// The generation being replaced.
+    /// Current generation being replaced.
     pub generation: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartRotationResponse {
     pub rotation_id: RotationId,
-    /// Every request to the rotation moves this [`ROTATION_IDLE_SECONDS`] ahead.
+    /// Sliding expiration timestamp extended by [`ROTATION_IDLE_SECONDS`] on every rotation request.
     pub expires_at: UnixSeconds,
 }
 
-/// `POST /v1/rotations/{rotation_id}/records`: records under the new key, with their new IDs
-/// and unchanged versions. The roster isn't one of them; it goes with the commit. Sending an
-/// ID again overwrites it.
+/// `POST /v1/rotations/{rotation_id}/records`: stages records re-encrypted under the new key
+/// with their new IDs and unchanged versions. Excludes the roster (sent in commit). Re-sending
+/// a record ID overwrites its staged entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StageRecordsRequest {
     pub records: Vec<EncryptedRecord>,
@@ -118,42 +119,47 @@ impl StageAlertsRequest {
     }
 }
 
-/// `POST /v1/rotations/{rotation_id}/commit`. In one transaction the server:
+/// `POST /v1/rotations/{rotation_id}/commit`. In a single transaction, the server:
 ///
-/// 1. checks that `keys` has exactly the account's devices, or `device_set_mismatch`: one was
-///    added by recovery or removed meanwhile. Verify the current roster, plan again, and
-///    let the user confirm again if the list differs. A device that the server lists but the
-///    roster doesn't must be deleted, and never given a key;
-/// 2. checks that the roster is one version above the current one (`stale_version`), and both
-///    counts, or `invalid_request`: a part went missing;
-/// 3. replaces all records and alert sets with the uploaded ones, the roster, the backup copy
-///    and its login key, and every device's encrypted key;
-/// 4. raises the generation by one, clears `rotation_needed`, and starts the cursor of
-///    [`crate::ChangesResponse`] over, with every record and set counted as changed;
-/// 5. tells the other devices at once with [`crate::PushBody::Sync`], iPhones included. Until
-///    an iPhone has fetched the new key, its alerts read “Upcoming event”.
+/// 1. verifies that `keys` matches the account's active device set exactly, returning
+///    `device_set_mismatch` if a device was added via recovery or removed concurrently. On
+///    mismatch, verify the current roster, re-plan, and re-confirm with the user if the
+///    remaining device list changed. Any device listed by the server but absent from the
+///    roster must be deleted and never given a key;
+/// 2. verifies that the roster version is `current + 1` (`stale_version`) and that staged
+///    record and alert counts match `record_count` and `alert_count` (`invalid_request` if
+///    part of the upload is missing);
+/// 3. replaces all records, alert sets, the roster, the wrapped recovery key and login key,
+///    and every device's sealed key with the staged data;
+/// 4. increments the key generation, clears `rotation_needed`, and resets the
+///    [`crate::ChangesResponse`] cursor so every record and alert set is returned as changed;
+/// 5. immediately queues urgent [`crate::PushBody::Sync`] pushes to all other devices,
+///    including iPhones. Until an iPhone fetches the new key, incoming alerts display
+///    “Upcoming event”.
 ///
-/// Alerts have new IDs now, so the unique constraint doesn't recognize one that was already
-/// sent. Therefore an old alert that is due by the time of the commit is kept and sent, and
-/// a new one that is due by then is ignored. The notification extension keeps the previous
-/// alert key for these.
+/// Because alerts receive new IDs under the rotated key, the delivery deduplication constraint
+/// cannot match previously sent alerts. Therefore, old alerts due by commit time are retained
+/// and sent, while newly staged alerts already due at commit time are skipped. The notification
+/// service extension retains the previous alert key for these in-flight alerts.
 ///
-/// Channels keep the calendar IDs they had. Devices register theirs again under the new IDs.
-/// Meanwhile a device that is told to sync a calendar it doesn't know syncs all of them.
+/// Channels retain their existing calendar IDs until devices re-register them under the new
+/// IDs. Until then, a device receiving a sync push for an unrecognized calendar ID syncs all
+/// calendars.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommitRotationRequest {
-    /// The new account key for each remaining device, the committing one included.
+    /// New account key sealed to each remaining device, including the committing device.
     pub keys: Vec<DeviceKey>,
-    /// The roster with the signed removal, under its new record ID, which the server remembers.
+    /// Updated roster containing the signed removal under its new record ID, which the server
+    /// records as the account's roster ID.
     pub roster: EncryptedRecord,
-    /// The recovery login key of that roster. It differs from the present one if the removal
-    /// required a new recovery key. The server then replaces the login key, and the old one
-    /// stops working with this commit. `wrapped_key` is always sealed to the key given here.
+    /// Recovery login key from the new roster. If different from the current key, the server
+    /// replaces it and invalidates the old recovery key on commit. `wrapped_key` is always
+    /// sealed to this key.
     pub recovery_login_key: PublicKey,
     pub wrapped_key: WrappedAccountKey,
-    /// How many different records were uploaded, not counting the roster.
+    /// Number of distinct staged records uploaded, excluding the roster.
     pub record_count: u64,
-    /// How many different alerts were uploaded, over all sets.
+    /// Number of distinct staged alerts uploaded across all sets.
     pub alert_count: u64,
 }
 

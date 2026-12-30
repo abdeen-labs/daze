@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// How syncing goes, in a quiet line. Nothing here needs the person.
+/// Compact status line for ongoing sync progress and transient errors.
 nonisolated enum SyncProgress: Equatable, Sendable {
     case syncing
     case trouble(SyncTrouble)
@@ -23,14 +23,13 @@ nonisolated enum SyncProgress: Equatable, Sendable {
     var wording: Text {
         switch self {
         case .syncing: Text("Syncing…")
-        case .trouble(.offline): Text("Offline. Daze syncs once the server can be reached.")
-        case .trouble(.serverBusy): Text("The sync server is busy. Daze tries again by itself.")
-        case .trouble(.secretsUnavailable):
-            Text("Waiting for the Keychain to be unlocked.")
-        case .trouble(.failed): Text("The last sync didn’t work. Daze tries again by itself.")
+        case .trouble(.offline): Text("Offline. Sync will resume when online.")
+        case .trouble(.serverBusy): Text("Sync server busy. Retrying automatically.")
+        case .trouble(.secretsUnavailable): Text("Waiting for Keychain access.")
+        case .trouble(.failed): Text("Last sync failed. Retrying automatically.")
         case .upToDate(let date):
-            Text("Up to date as of \(date, format: .relative(presentation: .named))")
-        case .notSyncedYet: Text("Not synced yet since Daze was opened")
+            Text("Synced \(date, format: .relative(presentation: .named))")
+        case .notSyncedYet: Text("Not synced yet")
         }
     }
 

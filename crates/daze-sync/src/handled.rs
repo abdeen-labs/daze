@@ -1,13 +1,10 @@
-//! Which alerts were delivered or dismissed, so that none comes twice.
+//! Tracks delivered and dismissed alerts to prevent duplicate notifications.
 //!
-//! An alert's ID changes when a device is removed, since it is computed under the account key,
-//! and once when sync is first set up. This list survives both: it keeps which event each alert
-//! was for, and gives it its new ID.
+//! Alert IDs change on initial sync setup and on every account key rotation. This table
+//! preserves event metadata so entries re-key cleanly across rotations, while mapping
+//! previous IDs to current IDs for in-flight pushes and remote dismissals.
 //!
-//! The earlier IDs stay known for a while. An alert that was due when the key was replaced is
-//! still sent under its old ID, and other devices may dismiss it under that one.
-//!
-//! An alert that moves to another time may come again, so an entry holds only for its time.
+//! Entries are scoped to their exact `send_at` timestamp so rescheduled events can alert again.
 
 use daze_proto::{AlertId, Dismissal};
 use serde::{Deserialize, Serialize};
@@ -16,56 +13,55 @@ use crate::Result;
 use crate::content::{AlertIds, AlertTiming, AlertedEvent, planned_id};
 use crate::state::{State, space};
 
-/// An alert isn't asked about again this long after its time.
+/// Retention window after `send_at` before pruning handled entries and old ID mappings.
 const KEEP_SECONDS: i64 = 100 * 24 * 60 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandledAlert {
-    /// Unix seconds, like the others.
+    /// Unix seconds (as are `delivered_at` and `dismissed_at`).
     pub send_at: i64,
     pub delivered_at: Option<i64>,
     pub dismissed_at: Option<i64>,
-    /// Needed to know the alert again after its ID changed.
+    /// Event metadata needed to re-derive alert IDs across key rotations.
     pub event: Option<AlertedEvent>,
 }
 
-/// An alert that was dismissed on another device.
+/// Alert dismissed on another device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DismissedAlert {
     pub id: AlertId,
     pub send_at: i64,
-    /// Remove notifications with any of these identifiers: the present ID and earlier ones.
+    /// Current and pre-rotation notification identifiers to withdraw.
     pub notification_ids: Vec<AlertId>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct NewId {
     pub id: AlertId,
-    /// Unix seconds. Forgotten [`KEEP_SECONDS`] later.
+    /// Unix seconds; pruned after [`KEEP_SECONDS`].
     pub send_at: i64,
 }
 
-/// What happened to an alert, or `None` if nothing did. Ask before showing one. `id` may also
-/// be an earlier ID.
+/// Returns handled state for `(id, send_at)`, or `None` if unhandled. Accepts pre-rotation IDs.
 pub fn get(state: &dyn State, id: AlertId, send_at: i64) -> Result<Option<HandledAlert>> {
     let handled: Option<HandledAlert> =
         state.read(space::HANDLED, &present_id(state, id)?.to_string())?;
     Ok(handled.filter(|alert| alert.send_at == send_at))
 }
 
-/// The same whatever its time, for a notification that only has the ID.
+/// Looks up handled state by `id` regardless of `send_at` (for notification callbacks that
+/// carry only the alert ID).
 pub fn find(state: &dyn State, id: AlertId) -> Result<Option<HandledAlert>> {
     state.read(space::HANDLED, &present_id(state, id)?.to_string())
 }
 
-/// Everything known, for the app to keep when this device leaves the account.
+/// Returns all tracked handled alerts for exporting back to the engine on leave.
 pub fn all(state: &dyn State) -> Result<Vec<HandledAlert>> {
     let alerts = state.read_all(space::HANDLED)?;
     Ok(alerts.into_iter().map(|(_, alert)| alert).collect())
 }
 
-/// Call this when this device has shown an alert, and when an iPhone finds one that the server
-/// sent among its delivered notifications.
+/// Marks an alert as delivered (either displayed locally or discovered in delivered pushes).
 pub fn delivered(
     state: &dyn State,
     id: AlertId,
@@ -114,7 +110,8 @@ fn note(
     state.write(space::HANDLED, &key, &alert)
 }
 
-/// The dismissals in a notice from the server, noted and with every ID they may be shown under.
+/// Records server dismissals and returns every notification ID (current and pre-rotation)
+/// under which each dismissed alert may be displayed.
 pub(crate) fn take_dismissals(
     state: &dyn State,
     dismissals: &[Dismissal],
@@ -138,7 +135,7 @@ fn present_id(state: &dyn State, id: AlertId) -> Result<AlertId> {
     Ok(new.map_or(id, |new| new.id))
 }
 
-/// The present ID first.
+/// Returns the current ID followed by all known pre-rotation aliases.
 pub(crate) fn all_ids(state: &dyn State, id: AlertId) -> Result<Vec<AlertId>> {
     let id = present_id(state, id)?;
     let mut ids = vec![id];
@@ -152,8 +149,7 @@ pub(crate) fn all_ids(state: &dyn State, id: AlertId) -> Result<Vec<AlertId>> {
     Ok(ids)
 }
 
-/// Gives everything its ID under a new account key. `sets` are the alerts this device knew
-/// under the old one.
+/// Re-keys handled entries and aliases for a new account key using `sets` from the prior generation.
 pub(crate) fn rename(
     state: &dyn State,
     ids: &AlertIds,
@@ -178,7 +174,7 @@ pub(crate) fn rename(
         .into_iter()
         .filter(|(old, new)| *old != new.id)
         .collect();
-    // An ID from before the last rotation now leads to the newest one.
+    // Collapse chained aliases from earlier rotations directly to the latest ID.
     for (older, new) in state.read_all::<NewId>(space::OLD_IDS)? {
         if let Some(newer) = renamed.get(&new.id) {
             state.write(space::OLD_IDS, &older, newer)?;
@@ -212,21 +208,19 @@ pub(crate) fn forget_old(state: &dyn State, now: i64) -> Result<()> {
     Ok(())
 }
 
-/// An alert the engine knew before sync was set up.
+/// Pre-sync alert state exported from `daze-core`.
 #[derive(Debug, Clone)]
 pub struct FormerAlert {
-    /// As in the engine's table.
+    /// Alert ID as stored in the engine's table.
     pub id: String,
     pub send_at: i64,
     pub delivered_at: Option<i64>,
     pub dismissed_at: Option<i64>,
 }
 
-/// Carries over what was delivered and dismissed under the ID key this device made for itself.
-///
-/// An ID can't be turned back into the event it was made from. So `candidates` are the events
-/// whose alerts might be among them: every planned alert around now, which are the only ones
-/// that could come again. Returns how many were recognized.
+/// Migrates handled alert state from a pre-sync local ID key by hashing `candidates`
+/// (currently planned alerts) under `former_key` to recover event metadata. Returns the
+/// number of matched alerts.
 pub(crate) fn import(
     state: &dyn State,
     ids: &AlertIds,
@@ -257,7 +251,7 @@ pub(crate) fn import(
             event: Some(event.clone()),
         };
         state.write(space::HANDLED, &id.to_string(), &handled)?;
-        // A notification on screen still has the former ID.
+        // Preserve old-ID alias for any notification already displayed on screen.
         let new = NewId {
             id,
             send_at: alert.send_at,

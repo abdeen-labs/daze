@@ -1,27 +1,26 @@
 import DazeFFI
 import Foundation
 
-/// Shows a new recovery key once and makes sure that the person has written it down.
+/// Displays a newly generated recovery key once and verifies the user recorded it.
 ///
-/// The key's text is read from the engine only while it is on the screen, and goes nowhere
-/// else.
+/// The key text is read from the engine only while displayed on screen.
 @Observable
 final class RecoveryKeyModel {
     enum Phase: Equatable {
         case loading
-        /// The key, in groups of four characters.
+        /// Displaying the key as groups of four characters.
         case showing([String])
-        /// It is hidden, and the person types two of its groups.
+        /// Key hidden; prompting the user to confirm two groups.
         case asking
         case failed(String)
     }
 
     private(set) var phase = Phase.loading
-    /// Which groups to ask for, counted from 1.
+    /// 1-based indices of the two groups to confirm.
     private(set) var positions: [Int] = []
     var first = "" { didSet { mismatch = nil } }
     var second = "" { didSet { mismatch = nil } }
-    /// What was typed isn't what the key says.
+    /// Validation error when the entered groups don't match.
     private(set) var mismatch: String?
 
     @ObservationIgnored private var key: RecoveryKey?
@@ -46,7 +45,7 @@ final class RecoveryKeyModel {
         }
     }
 
-    /// Shows the key, also again if the person wants to look once more.
+    /// Displays the recovery key and clears any previous confirmation input.
     func show() {
         guard let key else { return }
         (first, second) = ("", "")
@@ -60,7 +59,7 @@ final class RecoveryKeyModel {
 
     var canConfirm: Bool { phase == .asking && !first.isEmpty && !second.isEmpty }
 
-    /// The proof that the key is written down, or nil if the groups aren't right.
+    /// Returns the confirmed recovery key, or nil if validation fails.
     func confirm() -> WrittenRecoveryKey? {
         guard canConfirm, let key else { return nil }
         do {

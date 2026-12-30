@@ -1,4 +1,4 @@
-//! The client itself: who this device is, and keeping up with the account key.
+//! Core sync client, device identity, roster trust pinning, and key rotation catch-up.
 
 use std::sync::Arc;
 
@@ -26,10 +26,10 @@ use crate::state::{State, StateStore, meta, space};
 use crate::transport::{Call, HttpWire, ServerAddress, Transport, Wire};
 use crate::{Error, Result, handled};
 
-/// How often a change to the roster is tried again when other devices keep changing it.
+/// Maximum CAS retry rounds for concurrent roster mutations.
 pub(crate) const ROUNDS: usize = 6;
 
-/// Which kind of device this is.
+/// Device platform kind for pairing and registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThisDevice {
     Mac,
@@ -45,36 +45,36 @@ impl ThisDevice {
     }
 }
 
-/// How far this device is with joining an account.
+/// Local account membership state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Membership {
     None,
-    /// Creating the account was interrupted. Call [`SyncClient::finish_setup`].
+    /// Account creation was interrupted; call [`SyncClient::finish_setup`].
     Unfinished,
     Member,
 }
 
-/// The device side of the alert server. Make one and share it.
+/// Shared client for Daze's end-to-end encrypted sync server.
 ///
-/// Calls that change something take turns, so that they can be made from anywhere at any time.
+/// Mutating operations serialize on an internal mutex so methods are safe to call concurrently.
 pub struct SyncClient {
     pub(crate) device: ThisDevice,
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) state: Arc<dyn StateStore>,
     pub(crate) transport: Transport,
     pub(crate) runtime: Runtime,
-    /// Held while a call that changes something is under way, never while calling the app.
+    /// Serializes mutating operations; never held across host callbacks.
     pub(crate) turn: Mutex<()>,
 }
 
-/// Proof that no other call can replace the key or a pin meanwhile.
+/// Guard proving exclusive access to key/pin mutations.
 pub(crate) type Turn<'a> = MutexGuard<'a, ()>;
 
-/// The identity, with the roster it trusts.
+/// Active device identity paired with its verified roster snapshot.
 pub(crate) struct Session {
     pub identity: Identity,
     pub roster: VerifiedRoster,
-    /// Of the roster's record.
+    /// Roster record version on the server.
     pub roster_version: u64,
 }
 
@@ -108,24 +108,23 @@ fn roster_id(identity: &Identity) -> daze_proto::RecordId {
     record_out(identity.key.id_key().record_id(RecordKind::ROSTER, ""))
 }
 
-/// The roster names the recovery key's recipient, with a secret that would let someone make a
-/// backup copy of an account key of their own. So the database has it only encrypted, as the
-/// server does. What it is worth is decided by the pins, which are in the Keychain.
+/// Encrypted cached roster. Stored encrypted in SQLite because the roster contains the
+/// recovery key recipient (whose secret would allow forging wrapped account keys); trust
+/// is anchored solely by the pins in Keychain.
 #[derive(Serialize, Deserialize)]
 struct StoredRoster {
     version: u64,
     sealed: Blob,
 }
 
-/// A device that a repair of the roster left out.
+/// Device dropped during a roster repair.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Dropped {
     pub id: String,
     pub name: String,
 }
 
-/// One for each account key. While the key is being replaced there are two, since a crash can
-/// leave this device with either.
+/// Generation-keyed roster cache key so old and new generations coexist safely during rotation.
 fn roster_key(generation: u32) -> String {
     format!("{}{generation}", meta::ROSTER)
 }
@@ -140,12 +139,12 @@ fn load_roster(state: &dyn State, key: &AccountKey) -> Result<Option<(RecordCont
         version,
         sealed,
     };
-    // One that doesn't open is as good as none: the database is no authority.
+    // Treat an unreadable cache entry as absent; SQLite is never a trust anchor.
     Ok(open_record(key, &record).ok().map(|it| (it, version)))
 }
 
 impl SyncClient {
-    /// `wire` is an [`HttpWire`] for the same address, except in tests.
+    /// Creates a client with an injected [`Wire`] (typically [`HttpWire`] outside tests).
     pub fn new(
         address: &ServerAddress,
         device: ThisDevice,
@@ -164,7 +163,7 @@ impl SyncClient {
         }
     }
 
-    /// The client the app uses. Its calls need a Tokio runtime.
+    /// Creates a production client backed by [`HttpWire`] and the system Tokio runtime.
     pub fn connect(
         address: &ServerAddress,
         device: ThisDevice,
@@ -176,7 +175,8 @@ impl SyncClient {
         Ok(Self::new(address, device, secrets, state, wire, runtime))
     }
 
-    /// Reads only the Keychain. [`Error::SecretsUnavailable`] means that it isn't known yet.
+    /// Reads membership status from Keychain only. Fails with [`Error::SecretsUnavailable`]
+    /// if Keychain is locked.
     pub fn membership(&self) -> Result<Membership> {
         if Identity::load(&*self.secrets)?.is_some() {
             return Ok(Membership::Member);
@@ -187,7 +187,7 @@ impl SyncClient {
         })
     }
 
-    /// Computes the IDs of alerts. Ask again after [`crate::SyncReport::key_changed`].
+    /// Derives the current alert ID key. Re-fetch after [`crate::SyncReport::key_changed`].
     pub fn alert_ids(&self) -> Result<AlertIds> {
         Ok(AlertIds::new(self.identity()?.key.id_key()))
     }
@@ -196,16 +196,16 @@ impl SyncClient {
         Ok(self.identity()?.device.id())
     }
 
-    /// Erases every trace of the account from this device. The app's own events, rules and
-    /// settings stay. Doesn't tell the server or the other devices: see
-    /// [`SyncClient::leave`] and [`SyncClient::delete_account`].
+    /// Erases all local sync secrets and state while preserving local calendar data.
+    /// Does not notify the server; use [`SyncClient::leave`] or [`SyncClient::delete_account`]
+    /// for server-side removal.
     pub async fn forget(&self) -> Result<()> {
         let _turn = self.turn.lock().await;
         self.erase()
     }
 
     pub(crate) fn erase(&self) -> Result<()> {
-        // The account goes first. Whatever is left after a crash means nothing without it.
+        // Delete account identity first so any crash leaves no active membership.
         for name in [
             ACCOUNT_SECRET,
             ALERT_KEYS_SECRET,
@@ -221,8 +221,8 @@ impl SyncClient {
         Identity::load(&*self.secrets)?.ok_or(Error::NotSetUp)
     }
 
-    /// The first thing every call does that needs the server: is this device still a member,
-    /// and does it have the current key? Fetches a new one if not.
+    /// Checks server account generation and catches up on any rotated account key before
+    /// returning an active [`Session`].
     pub(crate) async fn refresh(&self, _turn: &Turn<'_>) -> Result<Session> {
         let mut identity = self.identity()?;
         let account: AccountResponse = self.transport.get(&identity.device, "/v1/account").await?;
@@ -233,13 +233,13 @@ impl SyncClient {
             self.catch_up(&identity).await?;
             identity = self.identity()?;
         } else if account.generation < identity.key.generation() {
-            // Generations only go up.
+            // Generations are strictly monotonic.
             return Err(Error::UnexpectedAnswer);
         }
         self.session(identity).await
     }
 
-    /// With the roster as this device last saw it, or from the server if the database was lost.
+    /// Loads the cached verified roster, or fetches it from the server if the cache is missing.
     async fn session(&self, identity: Identity) -> Result<Session> {
         let stored = self
             .state
@@ -268,9 +268,9 @@ impl SyncClient {
         Ok(session)
     }
 
-    /// Takes over a roster that was verified against the pins, or that this device made.
-    /// `shown` says that the user has just agreed to what changed in it. If they had confirmed the
-    /// whole list that this session has, they have now confirmed that too, but nothing else.
+    /// Persists a verified or locally constructed roster and advances pins. When `shown` is
+    /// true and the user had previously confirmed the entire prior roster, advances
+    /// `reviewed_pin` for entries authored solely by this device.
     pub(crate) fn trust(
         &self,
         session: &mut Session,
@@ -279,7 +279,7 @@ impl SyncClient {
         shown: bool,
     ) -> Result<()> {
         let identity = &mut session.identity;
-        // By the list itself. The pin can be behind it, if storing was interrupted.
+        // Compare against the loaded roster head (sync_pin may lag if a previous write crashed).
         let before = session.roster.head();
         let all_confirmed = !identity.never_reviewed && identity.reviewed_pin == before;
         let me = identity.device.id();
@@ -288,14 +288,14 @@ impl SyncClient {
             .all(|(at, entry)| at <= before.sequence() || entry.by == me);
         let confirms = shown && all_confirmed && is_mine;
         let head = roster.head();
-        // The database first: a roster ahead of the pin still contains it, but one that is
-        // behind would be refused.
+        // Write SQLite before Keychain: a roster ahead of sync_pin still verifies, whereas
+        // advancing sync_pin before persisting the roster would reject the cached roster on crash.
         self.state.within(|state| {
             store_roster(state, &identity.key, &roster, version, &self.runtime)?;
             if confirms {
                 let confirmed = reviewed(state)?;
                 let mut ids = ids_in(&roster);
-                // Whoever was there and isn't confirmed stays that way.
+                // Preserve unconfirmed status for any previously present device.
                 ids.retain(|id| {
                     session.roster.find(*id).is_none() || confirmed.contains(&id.to_string())
                 });
@@ -318,9 +318,8 @@ impl SyncClient {
         Ok(())
     }
 
-    /// Opens and checks a roster from the server. Every one goes through here. If it can't be
-    /// read or isn't a continuation of the trusted one, that is an alarm: it is stored before
-    /// this returns [`Error::RosterNotTrusted`], and stays until a roster passes again.
+    /// Decrypts and verifies a server roster against pinned heads. Persists `ROSTER_ALARM`
+    /// on failure before returning [`Error::RosterNotTrusted`].
     fn read_roster(&self, identity: &Identity, record: &EncryptedRecord) -> Result<VerifiedRoster> {
         let checked = open_record(&identity.key, record)
             .map_err(Error::from)
@@ -329,21 +328,21 @@ impl SyncClient {
         self.state
             .within(|state| state.write(space::META, meta::ROSTER_ALARM, &alarm))?;
         checked.map_err(|error| {
-            log::error!("the server's list of devices was refused: {error}");
+            log::error!("rejected untrusted device list from server: {error}");
             Error::RosterNotTrusted
         })
     }
 
-    /// Checks a roster from the server and takes it over.
+    /// Verifies and adopts a server roster record.
     pub(crate) fn accept_roster(
         &self,
         session: &mut Session,
         record: &EncryptedRecord,
     ) -> Result<()> {
-        // Also if the version is the known one: a device can encrypt two contents under it.
+        // Always verify even if version matches: a malicious device can encrypt different content at the same version.
         let roster = self.read_roster(&session.identity, record)?;
         let head = roster.head();
-        // The pin is behind if Daze was stopped between storing the list and the pin.
+        // Still advance sync_pin if a prior crash occurred between SQLite and Keychain writes.
         if record.version == session.roster_version
             && head == session.roster.head()
             && head == session.identity.sync_pin
@@ -353,7 +352,7 @@ impl SyncClient {
         self.trust(session, roster, record.version, false)
     }
 
-    /// Fetches the roster as it is now.
+    /// Fetches and verifies the latest roster from the server.
     pub(crate) async fn update_roster(&self, session: &mut Session) -> Result<()> {
         let record: EncryptedRecord = self
             .transport
@@ -362,9 +361,9 @@ impl SyncClient {
         self.accept_roster(session, &record)
     }
 
-    /// [`SyncClient::accept_roster`], but a refused roster isn't an error: returns the version of
-    /// its record, which a repair has to write over. The session then keeps the roster trusted
-    /// before.
+    /// Like [`SyncClient::accept_roster`], but returns `Ok(Some(version))` when the server
+    /// roster fails verification so a repair can overwrite that version while keeping the
+    /// prior trusted roster in `session`.
     pub(crate) fn try_accept_roster(
         &self,
         session: &mut Session,
@@ -376,7 +375,7 @@ impl SyncClient {
         }
     }
 
-    /// Seals a roster as the next version of its record.
+    /// Encrypts `roster` as the next version on top of `session.roster_version`.
     pub(crate) fn seal_roster(
         &self,
         session: &Session,
@@ -390,7 +389,7 @@ impl SyncClient {
         )
     }
 
-    /// Uploads one record and says whether it was taken.
+    /// Uploads a single roster record; returns `false` on `Stale`.
     pub(crate) async fn put_roster(&self, session: &Session, record: PutRecord) -> Result<bool> {
         let request = PutRecordsRequest {
             generation: session.generation(),
@@ -407,8 +406,8 @@ impl SyncClient {
         }
     }
 
-    /// Gets the key that another device made, or this one, if it didn't hear that its own
-    /// rotation went through.
+    /// Fetches and adopts a rotated account key sealed to this device (including recovering
+    /// from a lost response to this device's own rotation commit).
     async fn catch_up(&self, identity: &Identity) -> Result<()> {
         let answer: Call<RotatedKeyResponse> = self
             .transport
@@ -418,7 +417,7 @@ impl SyncClient {
             Err(failure) if failure.is(ErrorCode::NotFound) => return Err(Error::PairAgain),
             answer => answer?,
         };
-        // The sender has to be a device this one knew before.
+        // Require the sender to be present in our previously verified roster.
         let known = self.known_roster(identity)?;
         let sealed = SealedAccountKey::from_bytes(&rotated.sealed_key.0)?;
         let received = match sealed.open_rotated(&identity.key, &known, &identity.device) {
@@ -430,7 +429,7 @@ impl SyncClient {
             .record_key()
             .open(record_in(record.id), record.version, &record.sealed.0)
             .and_then(|content| match received.finish(&content) {
-                // The other device may have repaired the list without knowing all of it.
+                // Fall back to repair verification if the rotating device repaired a diverged roster.
                 Err(daze_crypto::Error::RosterNotTrusted) => {
                     received.finish_after_repair(&content, identity.reviewed_pin)
                 }
@@ -449,7 +448,7 @@ impl SyncClient {
         } = match opened {
             Ok(opened) => opened,
             Err(error) => {
-                log::error!("the list of devices that came with a new key was refused: {error}");
+                log::error!("rejected untrusted device list during key rotation: {error}");
                 self.state
                     .within(|state| state.write(space::META, meta::ROSTER_ALARM, &true))?;
                 return Err(Error::RosterNotTrusted);
@@ -467,7 +466,7 @@ impl SyncClient {
         });
         let new = Identity {
             sync_pin: roster.head(),
-            // The user agreed to the devices that this device's own removal left.
+            // Advance reviewed_pin if this rotation matches our own confirmed removal.
             reviewed_pin: confirmed
                 .as_ref()
                 .map_or(reviewed, |confirmed| confirmed.pin),
@@ -479,7 +478,7 @@ impl SyncClient {
             return Err(Error::RemovedFromRoster);
         }
         if !dropped.is_empty() {
-            // First, and more than once if this is interrupted, but never not at all.
+            // Persist dropped devices before switching keys so crashes cannot suppress the warning.
             self.state.within(|state| {
                 let mut all: Vec<Dropped> =
                     state.read(space::META, meta::DROPPED)?.unwrap_or_default();
@@ -498,19 +497,19 @@ impl SyncClient {
         self.change_key(identity, &new, &roster, record.version, confirmed)
     }
 
-    /// The roster stored here, for checking who sent a new key. The server can't be asked: it
-    /// has only the new one, which this device can't read yet.
+    /// Loads the locally cached roster for verifying key-rotation senders (the server only
+    /// holds the new generation's roster, which this device cannot decrypt yet).
     pub(crate) fn known_roster(&self, identity: &Identity) -> Result<VerifiedRoster> {
         let stored = self
             .state
             .within(|state| load_roster(state, &identity.key))?;
-        // Without it nobody can be recognized as a sender.
+        // Cannot authenticate a key-rotation sender without a cached trusted roster.
         let (content, _) = stored.ok_or(Error::PairAgain)?;
         verify(&content, identity)
     }
 
-    /// Moves everything on this device to a new account key. Can be repeated if interrupted: it
-    /// starts over from the old key, which is replaced last.
+    /// Transitions local state and Keychain items to a new account key. Idempotent on
+    /// crash recovery because `ACCOUNT_SECRET` is overwritten last.
     pub(crate) fn change_key(
         &self,
         old: &Identity,
@@ -520,7 +519,7 @@ impl SyncClient {
         confirmed: Option<Confirmation>,
     ) -> Result<()> {
         let ids = AlertIds::new(new.key.id_key());
-        // Of the alerts to come, only the next can already be on some screen.
+        // Only near-term upcoming alerts could already be displayed on screen under old IDs.
         let soon = self.runtime.now() + 2 * 24 * 60 * 60;
         self.state.within(|state| {
             let sets = state.read_all::<AlertSet>(space::ALERT_SETS)?;
@@ -533,7 +532,7 @@ impl SyncClient {
             for (calendar, _) in &sets {
                 state.delete(space::ALERT_SETS, calendar)?;
                 if calendar != daze_crypto::ONE_OFF_CALENDAR_KEY {
-                    // An alert that couldn't be carried over comes back this way.
+                    // Schedule re-publication to restore any alerts that could not migrate.
                     state.write(space::UNPUBLISHED, calendar, &())?;
                 }
             }
@@ -545,7 +544,7 @@ impl SyncClient {
             }
             store_roster(state, &new.key, roster, roster_version, &self.runtime)
         })?;
-        // The extension first. An alert under the new key may arrive at any moment.
+        // Update shared notification extension keys first since new-generation pushes can arrive immediately.
         let now = self.runtime.now();
         let former = FormerAlertKey::replaced(old.key.alert_key(), now);
         AlertKeys::save(&*self.secrets, &new.key, Some(&former))?;
@@ -557,8 +556,8 @@ impl SyncClient {
             .within(|state| state.delete(space::META, &roster_key(old.key.generation())))
     }
 
-    /// Stores what a device needs that has just become a member. All other devices are pointed out
-    /// to the user until they confirm them here.
+    /// Initializes local state and Keychain items upon joining an account. Marks only this
+    /// device as reviewed so all other devices are surfaced for user review.
     pub(crate) fn join(
         &self,
         identity: &Identity,
@@ -595,8 +594,7 @@ fn store_roster(
     version: u64,
     runtime: &Runtime,
 ) -> Result<()> {
-    // The server's record has the same content under the same version, or this one is about to
-    // be it.
+    // Seal under `version` matching the server record's version.
     let base = version.checked_sub(1).ok_or(Error::Damaged)?;
     let sealed = seal_record(key, &roster.to_record()?, base, &mut runtime.rng())?.sealed;
     state.write(
@@ -606,8 +604,7 @@ fn store_roster(
     )
 }
 
-/// What the user agreed to in a removal: these devices, in the roster up to this entry. It can
-/// have grown since.
+/// Snapshot of devices and roster pin explicitly confirmed during a removal.
 pub(crate) struct Confirmation {
     pub pin: RosterPin,
     pub devices: Vec<DeviceId>,
@@ -618,7 +615,7 @@ fn ids_in(roster: &VerifiedRoster) -> Vec<DeviceId> {
     devices.map(|device| device.keys.id()).collect()
 }
 
-/// The IDs of the devices that were in the list when the user last reviewed it.
+/// Returns device IDs present in the last user-reviewed device list.
 pub(crate) fn reviewed(state: &dyn State) -> Result<Vec<String>> {
     Ok(state.read(space::META, meta::REVIEWED)?.unwrap_or_default())
 }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// An sRGB color as plain numbers, for the contrast math behind event chips.
+/// Linear-friendly sRGB color used for contrast calculations on event chips.
 nonisolated struct RGB: Equatable, Sendable {
     var red: Double
     var green: Double
@@ -54,8 +54,7 @@ nonisolated struct RGB: Equatable, Sendable {
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
-    /// This color moved toward `target` only as far as it takes to reach `ratio` against
-    /// `background`.
+    /// Interpolates toward `target` until reaching `ratio` against `background`.
     func moved(toward target: RGB, untilContrast ratio: Double, on background: RGB) -> RGB {
         for step in 0...20 {
             let candidate = mixed(with: target, Double(step) / 20)
@@ -65,26 +64,25 @@ nonisolated struct RGB: Equatable, Sendable {
     }
 }
 
-/// The colors an event is drawn in. Calendar colors the app offers use the tuned values in
-/// `CalendarSwatch`; any other color is derived here, so that text stays readable in light
-/// and dark mode and with Increase Contrast on.
+/// Resolved colors for rendering an event. Offered palette colors use tuned values in
+/// `CalendarSwatch`; other colors are derived here to preserve readability in light mode,
+/// dark mode, and Increase Contrast.
 nonisolated struct EventPalette: Equatable, Sendable {
-    /// Behind an event's title.
+    /// Background fill behind an event's title.
     let fill: RGB
-    /// Drawn over `fill` for tentative events. It is closer to the window's background than
-    /// `fill` is, so `text` stands out from it at least as well.
+    /// Stripe color drawn over `fill` for tentative events.
     let stripe: RGB
-    /// The title on `fill`.
+    /// Title text color on `fill`.
     let text: RGB
-    /// The time and place on `fill`, quieter than `text`.
+    /// Secondary text color (time and location) on `fill`.
     let detail: RGB
-    /// Bars, dots, borders and other marks on the window's own background.
+    /// Bars, dots, borders, and other marks on the window background.
     let mark: RGB
-    /// A checkmark on `mark`.
+    /// Checkmark color on `mark`.
     let onMark: RGB
-    /// Behind the title of a selected event.
+    /// Background fill for a selected event.
     let selectedFill: RGB
-    /// Text on `selectedFill`.
+    /// Text color on `selectedFill`.
     let selectedText: RGB
 
     init(hex: String, dark: Bool, increasedContrast: Bool) {
@@ -96,8 +94,7 @@ nonisolated struct EventPalette: Equatable, Sendable {
 
         let fill =
             tones?.fill
-            // A bright color in dark mode has to go darker than most before any text can
-            // stand out from it.
+            // Darken bright colors in dark mode enough to maintain text contrast.
             ?? base.mixed(with: window, dark ? 0.72 : 0.84)
             .moved(toward: window, untilContrast: 9.5, on: ink)
         let text = (tones?.text ?? base)
@@ -112,7 +109,7 @@ nonisolated struct EventPalette: Equatable, Sendable {
             .moved(toward: ink, untilContrast: increasedContrast ? 4.5 : 3, on: window)
         // Marks are light in dark mode, so a dark checkmark suits all of them.
         onMark = !dark && mark.contrast(with: .white) >= 3 ? .white : .black
-        // White text on every selected chip, as the system does, so darken a light color.
+        // Darken light colors so white selected text maintains contrast.
         selectedFill = (swatch?.light.bar ?? base)
             .moved(toward: .black, untilContrast: increasedContrast ? 8 : 4.8, on: .white)
         selectedText = .white

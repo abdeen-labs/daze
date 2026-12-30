@@ -2,8 +2,7 @@ import DazeFFI
 import SwiftUI
 
 #if os(macOS)
-    /// The accounts page: Google accounts on the left, and the chosen one, or what waits for a
-    /// decision, on the right.
+    /// Settings view listing Google accounts and sync issues.
     struct AccountsSettingsView: View {
         fileprivate enum Page: Hashable {
             case problems
@@ -11,7 +10,7 @@ import SwiftUI
         }
 
         @Environment(AppModel.self) private var model
-        /// Comes back when this page is shown again without a particular account.
+        /// Restored when returning to this view without an explicit destination.
         @State private var lastPage: Page?
 
         let commands: SettingsCommands
@@ -61,7 +60,7 @@ import SwiftUI
             case .accounts(let id?) where model.google.account(id: id) != nil: return .account(id)
             default: break
             }
-            // The last one may have been signed out of.
+            // The previously selected account may have been signed out.
             if case .account(let id)? = lastPage, model.google.account(id: id) != nil {
                 return lastPage
             }
@@ -86,7 +85,7 @@ import SwiftUI
             List(selection: $selection) {
                 Section {
                     HStack {
-                        Text("Needs You")
+                        Text("Sync Issues")
                         Spacer()
                         if !google.problems.isEmpty { CountPill(count: google.problems.count) }
                     }
@@ -154,10 +153,10 @@ struct AccountListRow: View {
 
 enum SignInWording {
     static let notConfigured: LocalizedStringResource =
-        "This copy of Daze wasn’t set up for Google sign-in when it was built, so Google accounts can’t be added."
+        "Google sign-in isn’t configured in this build."
 }
 
-/// The page before there is an account.
+/// Empty state shown before any Google account is connected.
 struct ConnectGoogleView: View {
     let google: GoogleAccounts
 
@@ -196,16 +195,11 @@ struct ConnectGoogleView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    #if os(macOS)
-        private static let invitation: LocalizedStringResource =
-            "See and change your Google calendars in Daze. You sign in on Google’s own page in your browser, and the login stays in this Mac’s Keychain."
-    #else
-        private static let invitation: LocalizedStringResource =
-            "See and change your Google calendars in Daze. You sign in on Google’s own page in a browser sheet, and the login stays in this iPhone’s Keychain."
-    #endif
+    private static let invitation: LocalizedStringResource =
+        "Sign in with Google to view and edit your calendars."
 }
 
-/// Where a sign-in is, for as long as there is one.
+/// Status banner displayed while a Google sign-in is in progress or failed.
 struct SignInBanner: View {
     let google: GoogleAccounts
 
@@ -217,14 +211,14 @@ struct SignInBanner: View {
             case .inBrowser:
                 BannerRow {
                     ProgressView().controlSize(.small)
-                    Text("Finish signing in in your browser.")
+                    Text("Complete sign-in in your browser.")
                 } actions: {
                     Button("Cancel") { google.cancelSignIn() }
                 }
             case .finishing:
                 BannerRow {
                     ProgressView().controlSize(.small)
-                    Text("Getting your calendars…")
+                    Text("Loading calendars…")
                 } actions: {
                 }
             case .failed(let accountID, let message):
@@ -263,13 +257,13 @@ private struct BannerRow<Content: View, Actions: View>: View {
 extension AccountState {
     var wording: Text {
         switch self {
-        case .needsSignIn: Text("Sign in again to keep syncing")
+        case .needsSignIn: Text("Sign in again to sync")
         case .syncing: Text("Syncing…")
         case .failing(let reason): Text(GoogleSentence.shown(reason))
-        case .someFailing(1): Text("1 calendar couldn’t be synced")
-        case .someFailing(let count): Text("\(count) calendars couldn’t be synced")
+        case .someFailing(1): Text("1 calendar failed to sync")
+        case .someFailing(let count): Text("\(count) calendars failed to sync")
         case .upToDate(let date):
-            Text("Up to date as of \(date, format: .relative(presentation: .named))")
+            Text("Synced \(date, format: .relative(presentation: .named))")
         case .notSyncedYet: Text("Not synced yet")
         }
     }
@@ -280,7 +274,7 @@ extension AccountState {
         SettingsPreview(destination: .accounts(id: "studio"), withGoogle: true)
     }
 
-    #Preview("Needs You") {
+    #Preview("Sync Issues") {
         SettingsPreview(destination: .problems, withGoogle: true)
     }
 

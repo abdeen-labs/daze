@@ -1,19 +1,18 @@
 import Dispatch
 import Foundation
 
-/// The time of day and one wake-up call. A protocol so tests can move time.
+/// Clock and single-shot timer abstraction so tests can control time.
 protocol AlertClock: AnyObject {
     var now: Date { get }
-    /// Calls `action` once the wall clock reaches `date`, replacing any earlier request.
+    /// Invokes `action` once the wall clock reaches `date`, replacing any pending timer.
     func wake(at date: Date, _ action: @escaping @MainActor () -> Void)
 }
 
-/// The real clock. The timer follows the wall clock rather than uptime, so it is right after
-/// sleep (it fires on waking when its time has passed) and after the clock is changed.
+/// Live wall-clock timer that remains accurate across sleep and system clock changes.
 final class WallClock: AlertClock {
     private var timer: (any DispatchSourceTimer)?
-    /// Keeps App Nap from delaying the timer while Daze has no window. It doesn't keep the
-    /// Mac awake.
+    /// Prevents App Nap from throttling the timer when no window is open, while still allowing
+    /// idle system sleep.
     private var activity: (any NSObjectProtocol)?
 
     var now: Date { .now }
@@ -25,7 +24,7 @@ final class WallClock: AlertClock {
                 reason: "Showing calendar alerts on time")
         }
         timer?.cancel()
-        // Strict: the system may not stretch the leeway to save power.
+        // Strict flag prevents the system from expanding leeway for power coalescing.
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
         let seconds = date.timeIntervalSince1970.rounded(.down)
         let fraction = date.timeIntervalSince1970 - seconds

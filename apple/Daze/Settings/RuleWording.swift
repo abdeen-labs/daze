@@ -103,7 +103,7 @@ nonisolated struct RuleWording: Sendable {
     func trait(_ condition: ConditionView) -> String {
         switch condition {
         case .allDay(let value):
-            return value ? String(localized: "whole days") : String(localized: "a start time")
+            return value ? String(localized: "all-day") : String(localized: "a start time")
         case .hasGuests(let value):
             return value ? String(localized: "guests") : String(localized: "no guests")
         case .hasLocation(let value):
@@ -111,26 +111,26 @@ nonisolated struct RuleWording: Sendable {
         case .hasVideoLink(let value):
             return value ? String(localized: "a video link") : String(localized: "no video link")
         case .rsvp(let statuses):
-            guard !statuses.isEmpty else { return String(localized: "a reply you haven’t chosen") }
+            guard !statuses.isEmpty else { return String(localized: "no reply selected") }
             return String(
                 localized: "the reply \(quoted(statuses.map(\.name)))",
                 comment: "The variable is a list of replies, such as “Going” or “Maybe”.")
         case .eventType(let types):
-            guard !types.isEmpty else { return String(localized: "a type you haven’t chosen") }
+            guard !types.isEmpty else { return String(localized: "no type selected") }
             return String(
                 localized: "the type \(quoted(types.map(\.name)))",
                 comment: "The variable is a list of event types, such as “Focus time” or “Birthday”.")
         case .titleContains(let text):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return String(localized: "title text you haven’t entered") }
+            guard !text.isEmpty else { return String(localized: "empty title filter") }
             return String(
                 localized: "“\(text)” in the title",
                 comment: "The variable is text the event's title must contain.")
         case .duration(let comparison, let minutes):
             let length = alerts.length(minutes: Int(minutes))
             return switch comparison {
-            case .atLeast: String(localized: "a length of at least \(length)")
-            case .atMost: String(localized: "a length of at most \(length)")
+            case .atLeast: String(localized: "duration at least \(length)")
+            case .atMost: String(localized: "duration at most \(length)")
             }
         case .timeOfDay(let from, let to):
             return String(

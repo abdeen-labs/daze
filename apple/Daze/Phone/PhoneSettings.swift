@@ -142,8 +142,8 @@
                 if let calendar = model.calendar(id: id) {
                     PhoneCalendarPage(calendar: calendar, commands: commands)
                 } else {
-                    // Deleted, here or on Google.
-                    ContentUnavailableView("This Calendar Is Gone", systemImage: "calendar")
+                    // Deleted locally or remotely.
+                    ContentUnavailableView("Calendar Deleted", systemImage: "calendar")
                 }
             case .accounts(id: nil):
                 PhoneAccountList()
@@ -157,7 +157,7 @@
                 }
             case .problems:
                 ProblemsView(commands: commands)
-                    .settingsTitle("Needs You")
+                    .settingsTitle("Sync Issues")
             case .alerts:
                 AlertSettingsView(commands: commands)
                     .settingsTitle("Alerts")
@@ -207,9 +207,9 @@
                     ICloudStatusView(connection: model.iCloud)
                 } footer: {
                     if model.calendars.isEmpty {
-                        Text("Create a calendar on this iPhone, or subscribe to one with its link.")
+                        Text("Create a local calendar or subscribe to a URL.")
                     } else {
-                        Text("Touch and hold a calendar to change the order.")
+                        Text("Hold and drag to reorder.")
                     }
                 }
             }
@@ -287,7 +287,7 @@
                         if !google.problems.isEmpty {
                             NavigationLink(value: SettingsDestination.problems) {
                                 HStack {
-                                    Text("Needs You")
+                                    Text("Sync Issues")
                                     Spacer(minLength: 0)
                                     CountPill(count: google.problems.count)
                                 }

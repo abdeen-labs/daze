@@ -1,14 +1,14 @@
 import Synchronization
 import UserNotifications
 
-/// Shows what a pushed alert really says. The server can't read it and sends "Upcoming event"
-/// instead, which stays if this fails or takes too long.
+/// Decrypts incoming push alert notifications on device. Falls back to the server's placeholder
+/// text ("Upcoming event") if decryption fails or expires.
 ///
-/// The extension has no database, no network and one Keychain item. What it does is in
-/// `PushedAlertContent`, which tests reach through the app.
+/// Runs without database or network access, reading only the shared alert key Keychain item via
+/// `PushedAlertContent`.
 nonisolated final class NotificationService: UNNotificationServiceExtension {
-    /// What came, until it is handed back. The system may announce the end of its patience on
-    /// another thread, and takes only one answer.
+    /// Pending delivery handler guarded by a mutex because expiration can fire on another thread
+    /// and the system expects exactly one callback invocation.
     private struct Waiting: @unchecked Sendable {
         let content: UNNotificationContent
         let deliver: (UNNotificationContent) -> Void

@@ -1,39 +1,39 @@
-//! Alert sets: for each calendar, every alert of the next 90 days.
+//! Alert sets: for each calendar, all alerts due within the next 90 days.
 //!
 //! # Publishing without overwriting newer work
 //!
-//! A set has a revision, 0 before the first upload and one higher after each. A device must
-//! go in this order:
+//! Each set has a revision starting at 0 before the first upload and incrementing by 1 on each
+//! publish. Clients must follow this order:
 //!
-//! 1. Get the set's revision, and bring its own copy of the set up to it.
+//! 1. Fetch the set's revision and bring the local copy of the set up to that revision.
 //! 2. **Then** sync the calendar with Google or iCloud.
-//! 3. Work out the alerts and upload the difference, on top of the revision from step 1.
+//! 3. Compute the alerts and upload the delta on top of the revision from step 1.
 //!
-//! If another device publishes at any time after step 1, the upload is `stale_revision` and
-//! the device starts over, sync included. Reading the revision after the sync would be wrong:
-//! a device could then replace alerts made from newer events with its older ones. The server
-//! can't check that a device synced, so this order is the client's duty.
+//! If another device publishes after step 1, the upload fails with `stale_revision` and the
+//! device must restart from step 1 (including the calendar sync). Reading the revision after
+//! syncing would allow a device to overwrite alerts computed from newer events with stale ones.
+//! Because the server cannot verify that a calendar sync occurred, clients must enforce this
+//! ordering.
 //!
-//! # Differences, not whole sets
+//! # Deltas instead of full sets
 //!
-//! An upload can replace the set, but normally carries only what changed. Encrypting picks a
-//! new nonce each time, so an unchanged alert would come out different and can't be recognized
-//! by the server; sending all of it would cost over a megabyte for 1,500 alerts, on every
-//! sync, from an iPhone with seconds of background time. The usual difference is a day's worth
-//! of alerts entering the 90-day window. The device compares against its own decrypted copy of
-//! the set. If the other device published in between, it fetches only what is newer than its
-//! copy ([`AlertSetQuery::since`]).
+//! An upload may replace the entire set, but normally carries only changes. Because encryption
+//! uses a fresh nonce each time, unchanged alerts produce different ciphertexts and cannot be
+//! deduplicated by the server; uploading an entire set of 1,500 alerts on every sync would
+//! exceed 1 MB during a short iOS background refresh. Typical deltas contain only a day's worth
+//! of alerts entering the 90-day window. Clients diff against their local decrypted copy of the
+//! set, fetching only updates newer than that copy via [`AlertSetQuery::since`].
 //!
-//! # Sending
+//! # Delivery
 //!
-//! - Alerts go to iPhones. A Mac sends its own.
-//! - An alert is due once per device, alert ID and `send_at`, whichever set it is in and
-//!   however often it is uploaded. Enforce that with a unique constraint on the delivery.
-//!   Including `send_at` lets an event that was moved alert again.
-//! - An alert that is new to the server with `send_at` in the past is sent at once if it
-//!   hasn't expired: the event was only just created.
-//! - An alert that has expired is dropped from its set without a new revision. Devices do the
-//!   same with their copies.
+//! - Alert pushes are sent to iOS devices; macOS devices schedule their own local alerts.
+//! - Each alert is delivered at most once per `(device, alert_id, send_at)` regardless of which
+//!   alert set contains it or how many times it is uploaded (enforced by a unique constraint on
+//!   deliveries). Including `send_at` ensures a rescheduled event alerts again.
+//! - A newly uploaded alert with `send_at` in the past is sent immediately if not yet expired
+//!   (e.g. a newly created imminent event).
+//! - Expired alerts are dropped from their set without incrementing the revision; clients prune
+//!   their local copies the same way.
 
 use serde::{Deserialize, Serialize};
 
@@ -42,29 +42,27 @@ use crate::{
     check,
 };
 
-/// The only sizes an encrypted alert can have, before Base64: `daze_crypto::ALERT_BUCKETS`
-/// plus 45. The server refuses any other, so a client that forgets to pad is found out
-/// before it gives anything away.
+/// Allowed encrypted alert sizes before Base64 (`daze_crypto::ALERT_BUCKETS` + 45). The server
+/// rejects any other size so an unpadded client is caught before leaking plaintext length.
 pub const SEALED_ALERT_LENS: [usize; 3] = [512 + 45, 1024 + 45, 2048 + 45];
-/// Alerts per upload. Larger sets go up in several differences, removals last, so that the
-/// set never lacks an alert it should have.
+/// Maximum alerts per upload request. Larger updates are split across multiple deltas with
+/// removals last so the set is never temporarily missing active alerts.
 pub const MAX_ALERTS_PER_REQUEST: usize = 2_000;
-/// More than this in one set is `too_large`.
+/// Maximum active alerts per set; exceeding this returns `too_large`.
 pub const MAX_ALERTS_PER_SET: usize = 10_000;
-/// How far ahead `send_at` may be: 90 days, and one more for time zones and clocks.
+/// Maximum horizon for `send_at`: 90 days plus 1 day buffer for time zones and clock skew.
 pub const MAX_SEND_AHEAD_SECONDS: i64 = 91 * 24 * 60 * 60;
 pub const MAX_ALERTS_PER_PAGE: u32 = 1_000;
 pub const MAX_DISMISSALS_PER_REQUEST: usize = 500;
 
-/// An alert to upload. `sealed` is bound to the account, the calendar, `id`, the generation,
-/// and as its version the revision this upload creates (`base_revision + 1`).
+/// An alert to upload. `sealed` is bound to the account, calendar, `id`, key generation, and
+/// the revision created by this upload (`base_revision + 1`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertUpload {
     pub id: AlertId,
     pub send_at: UnixSeconds,
-    /// When the event ends, and at least a minute after `send_at`, so that an event of no
-    /// length still alerts. The server stops trying then, and passes it on as
-    /// `apns-expiration`.
+    /// Event end time, at least one minute after `send_at` so zero-duration events still alert.
+    /// Delivery stops at this timestamp and it is passed to APNs as `apns-expiration`.
     pub expires_at: UnixSeconds,
     pub sealed: Blob,
 }
@@ -89,15 +87,16 @@ pub(crate) fn check_sealed_alert(sealed: &Blob) -> Result<(), Invalid> {
     )
 }
 
-/// `POST /v1/alert-sets/{calendar_id}`. All of it is applied, or none.
+/// `POST /v1/alert-sets/{calendar_id}`. Applied atomically.
 ///
-/// Fails with `stale_revision` if the set isn't at `base_revision`, `stale_generation`,
-/// `rotation_in_progress` or `too_large`. After a lost answer, a retry is `stale_revision`
-/// too; fetching what is newer then turns up the device's own upload.
+/// Fails with `stale_revision` if the set is not at `base_revision`, `stale_generation`,
+/// `rotation_in_progress`, or `too_large`. Retrying after a lost response also returns
+/// `stale_revision`; fetching changes since `base_revision` then returns the device's own
+/// upload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublishAlertsRequest {
     pub generation: u32,
-    /// The set's revision before the calendar was synced; 0 if there is no set.
+    /// Set revision before syncing the calendar, or 0 if the set does not yet exist.
     pub base_revision: u64,
     #[serde(flatten)]
     pub change: AlertSetChange,
@@ -106,11 +105,11 @@ pub struct PublishAlertsRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum AlertSetChange {
-    /// These alerts and no others: the first upload, a device that lost its copy, or, with
-    /// none at all, a calendar that is gone.
+    /// Replaces the entire set: used for the initial upload, after losing local state, or with
+    /// an empty list when a calendar is deleted.
     Replace { alerts: Vec<AlertUpload> },
-    /// Add or overwrite `upsert`, delete `remove`, keep the rest. Removing an alert that isn't
-    /// there is fine: it may have expired.
+    /// Upserts `upsert`, deletes `remove`, and preserves all other alerts. Removing an absent
+    /// alert ID is allowed (it may have expired).
     Delta {
         upsert: Vec<AlertUpload>,
         remove: Vec<AlertId>,
@@ -162,58 +161,60 @@ pub struct AlertSetsResponse {
     pub sets: Vec<AlertSetRevision>,
 }
 
-/// The query of `GET /v1/alert-sets/{calendar_id}`.
+/// Query parameters for `GET /v1/alert-sets/{calendar_id}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertSetQuery {
-    /// The generation of the device's copy. If it isn't current: `stale_generation`.
+    /// Key generation of the device's local copy; fails with `stale_generation` if outdated.
     pub generation: u32,
-    /// The revision of the device's copy; 0 for the whole set.
+    /// Revision of the device's local copy, or 0 to fetch the full set.
     pub since: u64,
-    /// The `next` of the previous page.
+    /// Pagination cursor from the previous page's `next`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<AlertId>,
 }
 
-/// One page of a set, at most [`MAX_ALERTS_PER_PAGE`] alerts in order of ID. A calendar
-/// without a set gives revision 0 and nothing else.
+/// One page of an alert set, up to [`MAX_ALERTS_PER_PAGE`] alerts ordered by ID. A calendar
+/// with no set returns revision 0 and empty lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertSetResponse {
-    /// If this differs from the previous page's, the set changed: start over.
+    /// If this differs from the previous page's revision, the set changed mid-pagination;
+    /// restart from page 1.
     pub revision: u64,
-    /// These are all the alerts, not only newer ones: throw the old copy away. Always so for
-    /// `since` 0, and when the server no longer knows what was removed since then. It must
-    /// remember removals for at least 30 days, unless a set has more than
-    /// [`MAX_ALERTS_PER_SET`] of them.
+    /// When true, this response represents the complete set and the client must discard its
+    /// local copy. Always true when `since == 0` or when removal history prior to `since` has
+    /// been pruned. The server retains removals for at least 30 days, up to
+    /// [`MAX_ALERTS_PER_SET`] per set.
     pub full: bool,
-    /// Those whose version is above `since`, or all of them.
+    /// Alerts with `version > since`, or all alerts when `full` is true.
     pub alerts: Vec<EncryptedAlert>,
-    /// Removed since. Only on the first page.
+    /// Alert IDs removed since `since`. Populated only on the first page.
     pub removed: Vec<AlertId>,
-    /// Absent on the last page.
+    /// Pagination cursor; absent on the final page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<AlertId>,
 }
 
-/// An alert as stored.
+/// Stored encrypted alert.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncryptedAlert {
     pub id: AlertId,
-    /// The set's revision when this alert was uploaded, which `sealed` is bound to.
+    /// Set revision when this alert was uploaded (bound into `sealed`).
     pub version: u64,
     pub send_at: UnixSeconds,
     pub expires_at: UnixSeconds,
     pub sealed: Blob,
 }
 
-/// `POST /v1/dismissals`: the user dismissed these on one device.
+/// `POST /v1/dismissals`: records alerts dismissed by the user on one device.
 ///
-/// The server cancels any delivery of them it hasn't finished, records them for
+/// The server cancels any pending deliveries for these alerts, records them for
 /// [`crate::ChangesResponse`], and pushes [`crate::PushBody::Dismiss`] to the account's other
-/// devices. An alert it doesn't know is not an error.
+/// devices. Dismissing an unknown alert is not an error.
 ///
-/// To snooze, dismiss the alert and then publish a new one, with the new time, to the set
-/// whose calendar ID comes from `daze_crypto::ONE_OFF_CALENDAR_KEY`. That set isn't tied to a
-/// calendar, so step 2 of publishing doesn't apply, and no calendar's sync removes the alert.
+/// To snooze an alert, dismiss it and publish a new alert with the snoozed time to the alert
+/// set whose calendar ID is derived from `daze_crypto::ONE_OFF_CALENDAR_KEY`. Because that set
+/// is not backed by a calendar provider, step 2 of publishing does not apply and calendar syncs
+/// will not remove snoozed alerts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DismissRequest {
     pub dismissals: Vec<Dismissal>,

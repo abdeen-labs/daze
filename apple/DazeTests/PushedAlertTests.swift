@@ -38,7 +38,7 @@ nonisolated extension PushedAlertView {
         await bench.pushes.update()
         try await bench.sync.recoverAccount(recoveryKey: "key", name: "Phone")
         #expect(await tokens(2, in: bench))
-        #expect(bench.pushCenter.requests == 0, "Joining asked for permission by itself")
+        #expect(bench.pushCenter.requests == 0, "Joining requested notification permission automatically")
     }
 
     @Test func turningNotificationsOffAndOnReachesTheServer() async throws {

@@ -195,12 +195,12 @@ pub enum TypeDetails {
     WorkingLocation(WorkPlace),
 }
 
-/// What happens to meetings that overlap focus time or time away.
+/// What happens to meetings that overlap focus time or out-of-office events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AutoDecline {
     Nothing,
     AllConflicts,
-    /// Only invitations that arrive after the event was made.
+    /// Only invitations received after the event was created.
     NewConflicts,
 }
 

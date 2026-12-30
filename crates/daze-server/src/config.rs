@@ -1,4 +1,4 @@
-//! Settings, all from environment variables. `.env.example` documents them.
+//! Environment-based server configuration (documented in `.env.example`).
 
 use std::net::SocketAddr;
 
@@ -7,17 +7,16 @@ use axum::http::HeaderName;
 use crate::apns::ApnsConfig;
 use crate::limits::RateLimits;
 
-/// What the router and the sender need to know.
+/// Shared configuration for the HTTP router and push sender.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// The public host name devices sign their requests for: lowercase, with `:port` only if
-    /// it isn't 443. Never taken from a request.
+    /// Public hostname devices sign requests for: lowercase, with `:port` only if non-443.
+    /// Never derived from incoming `Host` headers.
     pub public_host: String,
-    /// Whether creating an account takes an invite code.
+    /// Whether account creation requires an invite code.
     pub invites_required: bool,
-    /// The header in which a proxy in front passes on the client's address, as its last value.
-    /// Only set it if there is such a proxy on every way to the server: a client could write
-    /// anything into it otherwise.
+    /// Reverse-proxy header carrying the client IP address (last value is used). Only set this
+    /// when every path to the server traverses a trusted proxy that sets or appends to it.
     pub client_address_header: Option<HeaderName>,
     pub rate_limits: RateLimits,
 }
@@ -33,12 +32,12 @@ impl Config {
     }
 }
 
-/// What the binary needs besides.
+/// Additional startup settings used only by the server binary.
 pub struct Environment {
     pub database_url: String,
     pub listen: SocketAddr,
     pub app: Config,
-    /// `None` if pushes were turned off on purpose.
+    /// `None` when pushes are explicitly disabled (`PUSH=off`).
     pub apns: Option<ApnsConfig>,
 }
 
@@ -46,7 +45,7 @@ pub struct Environment {
 pub enum ConfigError {
     #[error("{0} is not set")]
     Missing(&'static str),
-    /// Names the variable only: its value may be a secret.
+    /// Includes only the variable name because its value may be a secret.
     #[error("{0} is not valid: {1}")]
     Invalid(&'static str, &'static str),
 }
@@ -102,11 +101,10 @@ impl Environment {
                 })
             })
             .transpose()?;
-        // Off only when asked: a server that starts without its key and quietly sends no
-        // alerts is worse than one that doesn't start.
+        // Fail fast if APNs credentials are missing unless pushes are explicitly turned off.
         let apns = if switch(get, "PUSH", true)? {
             Some(ApnsConfig {
-                // Some places that hold variables can't hold line breaks.
+                // Support escaped newlines for platforms that store single-line env vars.
                 key_pem: required(get, "APNS_KEY")?.replace("\\n", "\n"),
                 key_id: required(get, "APNS_KEY_ID")?,
                 team_id: required(get, "APNS_TEAM_ID")?,
@@ -117,7 +115,7 @@ impl Environment {
         };
         Ok(Self {
             database_url: required(get, "DATABASE_URL")?,
-            // Both families: Railway's private network is IPv6.
+            // Dual-stack bind: Railway's private network uses IPv6.
             listen: SocketAddr::new(std::net::Ipv6Addr::UNSPECIFIED.into(), port),
             app: Config {
                 public_host,

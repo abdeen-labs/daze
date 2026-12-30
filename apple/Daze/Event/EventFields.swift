@@ -74,8 +74,7 @@ struct EventFields: View {
             } action: { _, height in
                 contentHeight = height
             }
-            // As tall as its fields, until it has to scroll. Everything grows downward, so
-            // nothing the person is looking at moves.
+            // Grows to fit its fields up to the max height so focused fields don't shift.
             .frame(height: min(max(contentHeight, heights.lowerBound), heights.upperBound))
             .defaultFocus($titleIsFocused, true)
             .onAppear { titleIsFocused = true }

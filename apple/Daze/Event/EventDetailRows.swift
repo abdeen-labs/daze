@@ -35,7 +35,7 @@ struct DetailRows: View {
             ConferenceLine(url: url, label: conference.label)
         } else if more?.isMeetingPending == true {
             DetailRow("Video Call", systemImage: "video") {
-                Text("Google is making the Meet link").foregroundStyle(.secondary)
+                Text("Creating Google Meet link…").foregroundStyle(.secondary)
             }
         }
         if let url = WebLink.url(detail.url), detail.url != detail.conference?.url {
@@ -273,7 +273,7 @@ private struct GuestRows: View {
     }
 }
 
-/// The person's own answer to an invitation.
+/// The user's response to an invitation.
 private struct ReplyRow: View {
     let current: RsvpView
     let comment: String?
@@ -282,7 +282,7 @@ private struct ReplyRow: View {
     var body: some View {
         DetailRow("Your Reply", systemImage: "envelope") {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                Text(current == .needsAction ? "You haven’t replied" : "Your reply: \(current.label)")
+                Text(current == .needsAction ? "No reply" : "Your reply: \(current.label)")
                 ControlRow {
                     ReplyButton("Accept", for: .accepted, current: current, reply: reply)
                     ReplyButton("Maybe", for: .tentative, current: current, reply: reply)

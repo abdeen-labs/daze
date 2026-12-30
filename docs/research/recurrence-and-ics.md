@@ -34,7 +34,7 @@ parsing and any skew between chrono-tz's bundled tzdb and the system one jiff re
 
 ```rust
 // DTSTART:{local civil}Z   (all-day: {date}T000000Z)
-// UNTIL: instant -> civil in the event's zone, relabel Z, pad, then filter exactly afterwards
+// UNTIL: instant -> civil in the event's zone, relabel Z, pad, then filter exactly afterward
 let text = format!("DTSTART:{}Z\nRRULE:{rule}", start.strftime("%Y%m%dT%H%M%S"));
 let set: rrule::RRuleSet = text.parse()?;
 // window: convert to civil, pad by 2 days plus the event's duration

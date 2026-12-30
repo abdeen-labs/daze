@@ -1,8 +1,8 @@
-//! Daze's alert server, as a library that the binary and in-process tests share.
+//! Alert server library shared by the server binary and in-process integration tests.
 //!
-//! `daze_proto` is the contract. The server stores what devices encrypted, tells them what
-//! changed, and pushes each alert through Apple when it is due. It holds no key that opens
-//! any of it.
+//! `daze_proto` defines the wire contract. The server stores client-encrypted payloads,
+//! serves incremental sync feeds, and delivers due alerts via APNs without holding any
+//! decryption keys.
 //!
 //! ```no_run
 //! # async fn example(pusher: std::sync::Arc<dyn daze_server::Pusher>) -> Result<(), Box<dyn std::error::Error>> {
@@ -17,9 +17,10 @@
 //! # Ok(()) }
 //! ```
 //!
-//! Tests replace Apple through [`Pusher`] and the time through [`Clock`]; the `testing` feature
-//! has both, and databases. Google needs no such seam: the server never calls Google, it only
-//! answers `POST /v1/google/notifications`, so a test plays Google by sending that request.
+//! Tests stub APNs via [`Pusher`] and time via [`Clock`]; the `testing` feature provides both
+//! along with ephemeral test databases. Google notifications need no stub because the server
+//! never makes outbound calls to Google—tests simply post directly to
+//! `POST /v1/google/notifications`.
 
 #![forbid(unsafe_code)]
 

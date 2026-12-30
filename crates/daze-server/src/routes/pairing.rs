@@ -1,4 +1,4 @@
-//! Pairing sessions: a mailbox with a clock.
+//! Pairing session relay endpoints.
 
 use axum::Json;
 use axum::extract::State;
@@ -90,7 +90,7 @@ impl Session {
         if now - self.opened_at > PAIRING_LIFETIME_SECONDS {
             Err(ApiError::new(
                 ErrorCode::PairingExpired,
-                "the pairing code has expired",
+                "pairing code expired",
             ))
         } else {
             Ok(())
@@ -99,14 +99,11 @@ impl Session {
 }
 
 fn already_used() -> ApiError {
-    ApiError::new(
-        ErrorCode::PairingAlreadyUsed,
-        "the pairing code was used already",
-    )
+    ApiError::new(ErrorCode::PairingAlreadyUsed, "pairing code already used")
 }
 
-/// `lock` keeps others from changing the session until the transaction ends. An overdue session
-/// doesn't exist, even if nobody has cleaned it up yet.
+/// Loads a non-expired pairing session, optionally locking the row with `FOR UPDATE`.
+/// Sessions past [`RETENTION_SECONDS`] are treated as nonexistent even prior to cleanup.
 async fn load(
     connection: &mut PgConnection,
     id: PairingSessionId,
@@ -169,7 +166,7 @@ pub async fn open(State(app): State<App>, signed: Signed) -> Result<Json<OpenPai
     if opened.rows_affected() == 0 {
         return Err(ApiError::new(
             ErrorCode::AlreadyExists,
-            "the session ID is in use",
+            "session ID already in use",
         ));
     }
     tx.commit().await?;
@@ -192,10 +189,10 @@ pub async fn claim(
         .await?
         .ok_or_else(ApiError::not_found)?;
     if session.flow != PairingFlow::AddIphone {
-        return Err(ApiError::invalid("that session doesn't take claims"));
+        return Err(ApiError::invalid("session does not accept claims"));
     }
     if session.new.is_some() {
-        // The code was used, and saying so matters more than that it may also have expired.
+        // Report `pairing_already_used` ahead of expiration so the app alerts the user.
         let repeated =
             session.new == Some(request.device) && session.proof == Some(request.proof.0);
         return if repeated {
@@ -240,7 +237,7 @@ pub async fn approve(
     let request: ApprovePairingRequest = member.body()?;
     request.validate()?;
     if device_keys(&request.approver)? != member.keys {
-        return Err(ApiError::invalid("the approver is not the sender"));
+        return Err(ApiError::invalid("approver does not match request signer"));
     }
     let mut write = Write::begin(&app, &member).await?;
     let session = load(&mut write.tx, id, write.now, true)
@@ -257,7 +254,7 @@ pub async fn approve(
     }
     session.refuse_if_expired(write.now)?;
     if session.new != Some(request.device) {
-        return Err(ApiError::invalid("that is not the session's device"));
+        return Err(ApiError::invalid("device does not match pairing session"));
     }
     write.refuse_if_frozen()?;
     write.check_generation(request.generation)?;
@@ -282,9 +279,8 @@ pub async fn approve(
     Ok(DONE)
 }
 
-/// Loads a session for one of its two parties, whether that is a member or a newcomer, with the
-/// snapshot it was read in. For everyone else there is no session: a stranger can't even learn
-/// that the ID was right.
+/// Loads a session for either party (member or newcomer) along with its read snapshot.
+/// Returns `not_found` for any other caller so unauthorized clients cannot probe session IDs.
 async fn load_for_party(app: &App, id: PairingSessionId, signed: Signed) -> Result<(Tx, Session)> {
     let device = signed.device;
     let is_member = auth::find(app, device).await?.is_some();
@@ -292,8 +288,8 @@ async fn load_for_party(app: &App, id: PairingSessionId, signed: Signed) -> Resu
         let member = signed.verify_member(app).await?;
         store::read(app, &member).await?
     } else {
-        // A newcomer whose session is gone can't be verified, but there is nothing to tell it
-        // that it couldn't have guessed.
+        // Without a live session there are no stored newcomer keys to verify against; returning
+        // `not_found` reveals nothing beyond session absence.
         let new = load(&mut *app.pool().acquire().await?, id, app.now(), false)
             .await?
             .filter(|session| session.new_id == Some(device))
@@ -302,8 +298,8 @@ async fn load_for_party(app: &App, id: PairingSessionId, signed: Signed) -> Resu
         signed.verify(app, &device_keys(&new.keys)?).await?;
         store::snapshot(app).await?
     };
-    // Loaded only now. Removing a device deletes its sessions, so a newcomer that was approved
-    // and removed while its request was on the way finds none.
+    // Re-read inside the snapshot: device removal deletes its sessions, so a newcomer approved
+    // and removed concurrently sees `not_found`.
     let session = load(&mut tx, id, app.now(), false)
         .await?
         .filter(|session| {

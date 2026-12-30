@@ -7,25 +7,26 @@ use crate::{
     Sensitive, Signature, UnixSeconds, WrappedAccountKey, check,
 };
 
-/// What kind of device it is. The server needs to know: only iPhones are sent alerts, Macs
-/// are told of Google's notices at once, and iPhones get them combined.
+/// Device platform. Only iOS devices receive alert pushes; macOS devices receive Google
+/// change notifications immediately, while iOS devices receive coalesced notifications.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Platform {
     Macos,
     Ios,
-    /// One this build doesn't know. Only ever received; never valid in a request.
+    /// Unrecognized platform from a newer protocol version. Valid only when received, never in
+    /// requests.
     #[serde(other)]
     Unknown,
 }
 
-/// A device's public keys, as `daze_crypto::DevicePublicKeys` has them. The server must
-/// refuse keys that type refuses.
+/// Device public keys matching `daze_crypto::DevicePublicKeys`. The server must reject any
+/// keys that type rejects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceKeys {
-    /// Ed25519. Checks the device's request signatures.
+    /// Ed25519 public key used to verify request signatures.
     pub signing: PublicKey,
-    /// X25519. Other devices encrypt the account key to it.
+    /// X25519 public key to which other devices encrypt the account key.
     pub sealing: PublicKey,
 }
 
@@ -46,21 +47,22 @@ impl NewDevice {
     }
 }
 
-/// `POST /v1/accounts`, signed by the first device. Everything is stored in one transaction,
-/// and the account starts at key generation 1.
+/// `POST /v1/accounts`, signed by the first device. All fields are stored in one transaction,
+/// starting the account at key generation 1.
 ///
-/// Sending it again with the same account ID and the same device keys succeeds, for a client
-/// that never got the answer. The same account ID with other keys is `already_exists`, and
-/// so are keys that are registered in any account.
+/// Idempotent when retried with the same account ID and device keys (e.g. after a lost
+/// response). Reusing an account ID with different keys, or reusing keys registered in any
+/// account, returns `already_exists`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateAccountRequest {
     pub account_id: AccountId,
-    /// Needed until public release. A missing, wrong or used one is `invalid_invite`.
+    /// Required while invites are enabled. Missing, invalid, or used codes return
+    /// `invalid_invite`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invite_code: Option<Sensitive>,
     pub device: NewDevice,
     pub recovery: RecoverySetup,
-    /// The roster, with only this device in it. Its base version is 0. The server remembers
+    /// Initial roster containing only this device, with `base_version == 0`. The server records
     /// its record ID as the account's roster.
     pub roster: PutRecord,
 }
@@ -84,41 +86,41 @@ impl CreateAccountRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountResponse {
     pub account_id: AccountId,
-    /// The account key's current generation. If it is higher than the device's own, fetch
+    /// Current account key generation. If higher than this device's generation, fetch
     /// `GET /v1/devices/me/key`.
     pub generation: u32,
-    /// A device was removed and the account key hasn't been replaced since. Any device that
-    /// sees this should do it; see [`crate::StartRotationRequest`].
+    /// True when a device has been removed and the account key has not yet been rotated. Any
+    /// member device observing this should initiate rotation; see [`crate::StartRotationRequest`].
     pub rotation_needed: bool,
 }
 
-/// More than a roster has room for, over its whole life. So if [`DevicesResponse::removed`] is
-/// cut short, there is still a device in it that the roster never listed.
+/// Exceeds the maximum number of devices a roster can contain over its lifetime, ensuring that
+/// even if [`DevicesResponse::removed`] is truncated, any unlisted device still appears in it.
 pub const MAX_REMOVED_DEVICES: usize = 2000;
 
 /// `GET /v1/devices`.
 ///
-/// `devices` is only what the server says. **A client must never encrypt an account key to a
-/// device because it is in this list**: the server could have added its own. Names, keys, who
-/// added a device and when all come from `roster`, once verified. A device that is only in
-/// `devices` is either one whose recovery was interrupted or an intruder; offer to remove it.
+/// `devices` is server-reported only. **Never encrypt an account key to a device solely because
+/// it appears in this list**, as the server could inject its own. Device names, keys, inviter,
+/// and timestamps must come from the verified `roster`. A device present only in `devices`
+/// either had its recovery interrupted or is unauthorized; offer to remove it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DevicesResponse {
     pub devices: Vec<Device>,
-    /// As in [`AccountResponse`], but from the same moment as the rest.
+    /// Same as [`AccountResponse::rotation_needed`], read from the same snapshot.
     pub rotation_needed: bool,
-    /// The devices removed since the recovery key was last replaced, signed out ones included,
-    /// oldest first and at most [`MAX_REMOVED_DEVICES`]. A rotation that keeps the recovery key
-    /// doesn't clear it.
+    /// Devices removed since the recovery key was last replaced (including signed-out devices),
+    /// oldest first, capped at [`MAX_REMOVED_DEVICES`]. Rotations that keep the recovery key do
+    /// not clear this list.
     ///
-    /// One that `roster` never listed is an intruder that is gone but may still know the
-    /// recovery key, and **the user needs a new one**. Another device may have removed it, and
-    /// nothing else here would tell. The server isn't trusted with more than that: if it leaves
-    /// one out, the intruder goes unnoticed, as it would without this list; if it makes one up,
-    /// the user is asked for a new recovery key needlessly. It can't make a device keep a key
-    /// that the signed roster says has to go.
+    /// Any device absent from `roster` indicates a removed unauthorized device that may still
+    /// know the recovery key; **the user must replace the recovery key**. Another device may
+    /// have removed it, so this list is the only signal. The server is not trusted beyond this
+    /// hint: omitting an entry leaves the intrusion unnoticed (no worse than having no list),
+    /// and fabricating an entry only prompts an unnecessary recovery key replacement; the server
+    /// cannot cause a device to retain a key that the signed roster invalidates.
     pub removed: Vec<DeviceId>,
-    /// The current roster, whose version is the roster version.
+    /// Current roster record, whose version is the roster version.
     pub roster: EncryptedRecord,
 }
 
@@ -127,21 +129,21 @@ pub struct Device {
     pub id: DeviceId,
     pub platform: Platform,
     pub added_at: UnixSeconds,
-    /// Whether the server can push to it.
+    /// Whether the device has a registered push token.
     pub has_push_token: bool,
 }
 
-/// `PUT /v1/devices/me/push-token`. Replaces the device's previous registration. If another
-/// device has the same token and environment, it loses it: the app was reinstalled.
+/// `PUT /v1/devices/me/push-token`. Replaces this device's push registration. Any other device
+/// holding the same token and environment has its token cleared (indicating an app reinstall).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushRegistration {
-    /// The APNs device token in lowercase hexadecimal.
+    /// APNs device token in lowercase hexadecimal.
     pub token: Sensitive,
     pub environment: PushEnvironment,
 }
 
-/// Which of Apple's servers the token works with. Builds run from Xcode get development
-/// tokens; TestFlight and App Store builds get production ones.
+/// Target APNs environment. Xcode builds receive development tokens; TestFlight and App Store
+/// builds receive production tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PushEnvironment {
@@ -154,7 +156,7 @@ pub enum PushEnvironment {
 impl PushRegistration {
     pub fn validate(&self) -> Result<(), Invalid> {
         let token = self.token.0.as_bytes();
-        // Apple doesn't fix the length, only that it may change. Today it is 32 bytes.
+        // APNs does not guarantee a fixed token length (currently 32 bytes).
         check(
             (32..=512).contains(&token.len()) && token.len().is_multiple_of(2),
             "token",
@@ -170,25 +172,26 @@ impl PushRegistration {
     }
 }
 
-/// `GET /v1/devices/me/key`: the account key that the last rotation encrypted to this device.
-/// `not_found` if there has been none since the device was added.
+/// `GET /v1/devices/me/key`: returns the account key sealed to this device during the most
+/// recent rotation, or `not_found` if no rotation has occurred since this device joined.
 ///
-/// The device opens it with `SealedAccountKey::open_rotated`, against the roster it already
-/// trusts, and then `roster` with `ReceivedKey::finish`. An account key from a pairing is never served here; it only opens during the pairing.
+/// Decrypt with `SealedAccountKey::open_rotated` against the previously trusted roster, then
+/// verify `roster` with `ReceivedKey::finish`. Keys sealed during pairing are never served by
+/// this endpoint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RotatedKeyResponse {
     pub generation: u32,
     pub sealed_key: SealedAccountKey,
-    /// The current roster, sealed under the new key.
+    /// Current roster, sealed under the new key.
     pub roster: EncryptedRecord,
 }
 
-/// `PUT /v1/recovery`: replaces the recovery key. The old one stops working at once. Fails
-/// with `stale_version` if the roster has changed.
+/// `PUT /v1/recovery`: replaces the recovery key; the previous key is invalidated immediately.
+/// Fails with `stale_version` if the roster has changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplaceRecoveryRequest {
     pub recovery: RecoverySetup,
-    /// The roster with the signed entry that sets the new recovery key.
+    /// Roster containing the signed entry setting the new recovery key.
     pub roster: PutRecord,
 }
 
@@ -198,30 +201,30 @@ impl ReplaceRecoveryRequest {
     }
 }
 
-/// The server's side of a recovery key.
+/// Server-side recovery key metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecoverySetup {
-    /// The Ed25519 key that recovery signs in with. Unique across all accounts, because a
-    /// login finds its account by it.
+    /// Ed25519 public key used to authenticate recovery login. Unique across all accounts
+    /// since recovery login looks up the account by this key.
     pub login_key: PublicKey,
-    /// The backup copy of the account key.
+    /// Backup copy of the account key wrapped for the recovery key.
     pub wrapped_key: WrappedAccountKey,
-    /// The generation of the key in it. Must be the account's current one, or
-    /// `stale_generation`.
+    /// Account key generation wrapped inside `wrapped_key`. Must match the account's current
+    /// generation, or fails with `stale_generation`.
     pub generation: u32,
 }
 
-/// `POST /v1/recovery/login`: a new device enters the account with only the recovery key.
+/// `POST /v1/recovery/login`: registers a new device using only the recovery key.
 ///
-/// The request is signed twice: as usual by the new device, and by the recovery login key
-/// (`daze_crypto::verify_recovery_login`). The server checks both, and registers the device.
-/// An unknown login key and a bad signature are the same `bad_signature`. Repeating the login
-/// with the same device succeeds.
+/// Signed twice: by the new device as usual, and by the recovery login key
+/// (`daze_crypto::verify_recovery_login`). The server verifies both signatures and registers
+/// the device. An unknown login key and an invalid signature both return `bad_signature`.
+/// Retrying with the same device succeeds idempotently.
 ///
-/// The device then opens the backup copy, verifies the roster and adds itself to it
-/// (`RecoveredKey::finish`), and writes it with `POST /v1/records`. If it is interrupted
-/// before that, the user enters the recovery key again. The app should offer to remove the
-/// devices that were lost.
+/// The device then unwraps the backup key, verifies the roster, appends itself to the roster
+/// (`RecoveredKey::finish`), and uploads the updated roster via `POST /v1/records`. If
+/// interrupted before completing that upload, the user enters the recovery key again. The app
+/// should offer to remove any lost devices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecoveryLoginRequest {
     pub login_key: PublicKey,
@@ -240,9 +243,9 @@ pub struct RecoveryLoginResponse {
     pub account_id: AccountId,
     pub generation: u32,
     pub wrapped_key: WrappedAccountKey,
-    /// The current roster.
+    /// Current roster record.
     pub roster: EncryptedRecord,
 }
 
-/// The HMAC with which a new iPhone vouches for its keys.
+/// HMAC proof binding a new iPhone's public keys to the pairing secret.
 pub type PairingProof = Bytes<32>;

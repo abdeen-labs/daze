@@ -1,5 +1,5 @@
-//! Between the engine's types and the shapes Swift sees. Nothing is decided here, except that
-//! numbers too large for the engine's types become ones it refuses.
+//! Conversions between `daze-core` domain types and UniFFI view types.
+//! Out-of-range integer values are clamped to sentinels that the engine rejects.
 
 use daze_core::engine as core;
 use daze_core::model as m;
@@ -10,8 +10,8 @@ use jiff::civil::{Date, DateTime};
 use crate::error::{DazeError, DraftField};
 use crate::types::*;
 
-/// A time outside what the engine can represent becomes the nearest one it can, so that an
-/// app may ask for "everything until the end of time".
+/// Clamps out-of-range Unix millisecond timestamps to `Timestamp::MIN`/`MAX`
+/// so callers can pass unbounded query ranges.
 pub(crate) fn clamped(milliseconds: i64) -> Timestamp {
     Timestamp::from_millisecond(milliseconds).unwrap_or(if milliseconds < 0 {
         Timestamp::MIN
@@ -28,7 +28,7 @@ pub(crate) fn key(text: &str) -> Result<m::OccurrenceKey, DazeError> {
     Ok(text.parse::<m::OccurrenceKey>()?)
 }
 
-/// Enums with the same cases on both sides.
+/// Generates bidirectional `From` impls for enums with identical variants.
 macro_rules! same_cases {
     ($($core:ty => $view:ident { $($case:ident),+ $(,)? })+) => {$(
         impl From<$core> for $view {
@@ -74,7 +74,7 @@ pub(crate) fn each<A, B: From<A>>(values: Vec<A>) -> Vec<B> {
 // ----- Dates and times ---------------------------------------------------------------------
 
 fn invalid_time(what: &str) -> DazeError {
-    DazeError::input(format!("this isn't a {what} that exists"))
+    DazeError::input(format!("invalid {what}"))
 }
 
 fn small<T: TryFrom<i32>>(value: i32, what: &str) -> Result<T, DazeError> {
@@ -258,7 +258,7 @@ impl From<m::Calendar> for CalendarView {
             name: calendar.name,
             color: calendar.color,
             visible: calendar.visible,
-            // The engine knows it; see `DazeEngine::shown`.
+            // Populated by `DazeEngine::shown`.
             account_name: None,
             capabilities: calendar.capabilities.into(),
             default_alerts: calendar.default_alerts.map(Into::into),
@@ -364,7 +364,7 @@ impl TryFrom<RepeatView> for core::Repeat {
 
 fn organizer(event: &m::Event) -> Option<AttendeeView> {
     let person = event.organizer.clone()?;
-    // Whether the organizer is the user, and their reply, are on the guest list.
+    // Self-identity and RSVP status for the organizer are stored on the attendee list.
     let guest = event.attendees.iter().find(|guest| {
         guest.is_organizer || (guest.person.email.is_some() && guest.person.email == person.email)
     });
@@ -506,8 +506,7 @@ impl TryFrom<EventDraft> for core::EventDraft {
 
 // ----- Alerts ------------------------------------------------------------------------------
 
-/// The engine refuses any minute past the end of a day, so the largest number does as well
-/// as a larger one.
+/// Clamps out-of-range minutes to `u16::MAX`, which the engine rejects as past end-of-day.
 fn minute(minute: u32) -> u16 {
     u16::try_from(minute).unwrap_or(u16::MAX)
 }
@@ -642,7 +641,7 @@ impl From<AlertRuleView> for m::AlertRule {
             id: m::RuleId(rule.id),
             name: rule.name,
             enabled: rule.enabled,
-            // The engine goes by the order of the rules and sets this itself.
+            // Priority is derived from rule order by the engine.
             priority: 0,
             calendars: rule.calendar_ids.map(each),
             conditions: each(rule.conditions),

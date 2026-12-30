@@ -2,8 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// A heading in the sidebar. A Google account's says quietly when it needs the person, and
-    /// a click goes to where that is dealt with.
+    /// Sidebar section header showing sync issue badges and attention indicators for Google accounts.
     struct SidebarGroupHeader: View {
         @Environment(AppModel.self) private var model
 
@@ -19,7 +18,7 @@
                         problems: model.google.problemCount(ofAccount: account.id))
                 }
             }
-            // In line with the markers of the calendars below.
+            // Align with the calendar row markers below.
             .padding(.trailing, Theme.Space.l)
         }
     }
@@ -34,7 +33,7 @@
 
         var body: some View {
             if problems > 0 {
-                MarkerButton(help: problems == 1 ? "1 change needs you" : "\(problems) changes need you") {
+                MarkerButton(help: problems == 1 ? "1 sync issue" : "\(problems) sync issues") {
                     CountPill(count: problems)
                 } action: {
                     open(.problems)

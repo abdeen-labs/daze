@@ -4,196 +4,189 @@ Dec 29, 2026 · @Cuz
 
 ## Scope and decisions
 
-Daze is a native calendar for macOS and iPhone, with a Rust core and an end-to-end encrypted alert server on Railway. Windows comes later on the same core.
+Daze is a native calendar for macOS and iPhone, with a Rust core and an end-to-end encrypted alert server on Railway. Windows support will follow on the same core.
 
 | Decision | Choice |
 | --- | --- |
-| Name | Daze under the icon, “Daze Calendar” on the App Store |
-| Bundle ID | `dev.abdeen.calendar`, same for Mac and iPhone |
+| Name | Daze under the icon, "Daze Calendar" on the App Store |
+| Bundle ID | `dev.abdeen.calendar`, shared across macOS and iPhone |
 | Notification extension | `dev.abdeen.calendar.notifications` |
 | Minimum OS | macOS 27 and iOS 27 |
 | License | GPL-3.0-or-later, app and server |
 | Calendars | Google, iCloud, local, link (ICS) |
-| Google access | One External project, published; Google's verification before going public |
-| Server | One hosted server; self-hosting is out of scope |
-| Users | One for now, but every server table is keyed by account |
+| Google access | Single External OAuth project, published; requires Google verification before public release |
+| Server | Single hosted server; self-hosting is out of scope |
+| Users | Single user initially, with all server tables keyed by account |
 
-Analytics, ads and third-party crash reporting are out.
+No analytics, ads, or third-party crash reporting.
 
 ## Architecture
 
-All calendar logic lives in Rust. Swift draws the UI and wraps the Apple-only APIs: EventKit, Keychain, notifications and background tasks.
+All calendar logic lives in Rust. Swift renders the UI and wraps Apple-only APIs: EventKit, Keychain, notifications, and background tasks.
 
-Core and server share one Cargo workspace and the same request and response types. Swift sees one crate, `daze-ffi`.
+Core and server share a Cargo workspace and the same request/response types. Swift interfaces with a single crate, `daze-ffi`.
 
-| Job | Library |
+| Responsibility | Library |
 | --- | --- |
 | Swift bindings | `uniffi` |
 | SQLite | `rusqlite`, bundled |
 | HTTP | `reqwest` with `rustls` |
 | Time zones | `jiff` |
-| Recurrence | `rrule`, checked against Google’s own expansion |
+| Recurrence | `rrule`, validated against Google's own expansion |
 | Encryption | `chacha20poly1305`, `hkdf`, `hpke`, `ed25519-dalek` |
 | Server | `axum`, `sqlx`, Postgres |
-| iCloud on Windows, later | `libdav` |
+| iCloud on Windows (planned) | `libdav` |
 
-Rules that keep the core portable:
+Portability rules:
 
 - `daze-ffi` exposes view-ready data and commands, never SQL rows or provider JSON.
-- The core never touches the Keychain or EventKit directly. Swift passes them in as traits.
-- Every provider implements one `CalendarProvider` trait and declares what it supports, so the UI hides what a calendar can’t do.
+- The core never accesses Keychain or EventKit directly; Swift injects them through traits.
+- Every provider implements the `CalendarProvider` trait and declares its supported capabilities so the UI hides unsupported features.
 
 ## Calendar sources and sync
 
-Devices talk to Google and iCloud directly. The server never holds a calendar login.
+Devices communicate with Google and iCloud directly. The server never holds calendar credentials.
 
 | Source | Connection | How changes arrive | Writes |
 | --- | --- | --- | --- |
-| Google | Calendar API, OAuth with PKCE, token in Keychain | Change notice through the server, plus polling | Full |
+| Google | Calendar API, OAuth with PKCE, token in Keychain | Change notices via the server, plus polling | Full |
 | iCloud | EventKit, full access | `EKEventStoreChanged` | Events and calendars; no sharing |
 | Local | SQLite | Immediate | Full |
 | Link | HTTPS fetch of the ICS file | Hourly | None |
 
 **Google**
 
-- If Google reports a newer version, refetch and reapply only the fields the user changed. If the same field changed on both sides, ask.
-- Support guests, RSVP, Meet links, colors, visibility, busy/free, attachments, focus time, out of office and working location ([event reference](https://developers.google.com/workspace/calendar/api/v3/reference/events)).
-- Account-wide settings stay on the web: the API only offers get, list and watch for them ([API methods](https://developers.google.com/workspace/calendar/api/v3/reference)).
+- If Google reports a newer version, refetch and reapply only the fields the user modified. If the same field changed on both sides, prompt the user.
+- Support guests, RSVP, Meet links, colors, visibility, busy/free, attachments, focus time, out of office, and working location ([event reference](https://developers.google.com/workspace/calendar/api/v3/reference/events)).
+- Account-wide settings remain on the web: the API only supports get, list, and watch for them ([API methods](https://developers.google.com/workspace/calendar/api/v3/reference)).
 
 **iCloud**
 
-- Treat EventKit as the source of truth and don’t mirror it into SQLite.
-- Show only the iCloud account from EventKit, so Google calendars added in System Settings don’t appear twice.
-- Don’t assume EventKit calendar IDs match between Mac and iPhone.
+- Treat EventKit as the source of truth and do not mirror it into SQLite.
+- Show only the iCloud account from EventKit so Google calendars added in System Settings do not appear twice.
+- Do not assume EventKit calendar IDs match between macOS and iPhone.
 
-**Edits to repeating events** offer three choices: this event, this and following, or all events.
+**Edits to repeating events** offer three scopes: this event, this and following, or all events.
 
-Offline edits go into an outbox and are sent in order once the device reconnects.
+Offline edits queue in an outbox and are replayed in order once the device reconnects.
 
 ## Device database
 
-Each device keeps one SQLite file. Tokens and keys stay in the Keychain, never in this file.
+Each device maintains one SQLite file. Tokens and keys stay in the Keychain, never in SQLite.
 
-An edit in Daze never wipes a Google field Daze doesn’t show.
+An edit in Daze must never overwrite or clear a Google field that Daze does not display.
 
 ## Alerts
 
-Alerts are set in Daze and sent by Daze. Google and iCloud only supply events.
+Alerts are configured and delivered by Daze. Google and iCloud only supply events.
 
 ### Rules
 
 The most specific match wins:
 
-1. The event’s own alerts
+1. The event's own alerts
 2. Conditional rules, highest priority first
-3. The calendar’s default
+3. The calendar's default
 4. The app default
 
-A conditional rule either replaces the calendar default or adds to it. Conditions cover all-day, has guests, has a location, has a video link, RSVP status, event type, title text, duration and time of day.
+A conditional rule either replaces or adds to the calendar default. Conditions cover all-day, has guests, has a location, has a video link, RSVP status, event type, title text, duration, and time of day.
 
-Example: Meetings alerts at 10 and 5 minutes. Personal alerts at 1 hour. Any event with a location also alerts at 2 hours. All-day events alert at 9:00 the day before.
+Example: Meetings alert at 10 and 5 minutes. Personal alerts at 1 hour. Any event with a location also alerts at 2 hours. All-day events alert at 9:00 the day before.
 
-Google popup alerts sync both ways when Google can represent them. Google allows five custom reminders per event ([event reference](https://developers.google.com/workspace/calendar/api/v3/reference/events)); anything beyond that is stored only in Daze.
+Google popup alerts sync bidirectionally when Google can represent them. Google allows up to five custom reminders per event ([event reference](https://developers.google.com/workspace/calendar/api/v3/reference/events)); any beyond that are stored only in Daze.
 
 ### Delivery
 
-**Mac:** Daze runs as a login item and stays in the menu bar when its window closes. It sends its own alerts, so they work offline. Quitting it stops them.
+**Mac:** Daze runs as a login item and stays in the menu bar when its window closes. It delivers its own alerts locally so they work offline. Quitting the app stops alerts.
 
 **iPhone:**
 
-1. A device syncs a calendar, applies the rules and works out every alert for the next 90 days.
-2. It encrypts each alert’s text and uploads it with the send time.
-3. The server checks for due alerts every second and pushes them through Apple.
-4. The notification extension decrypts the text and shows it ([Apple’s guide](https://developer.apple.com/documentation/usernotifications/modifying-content-in-newly-delivered-notifications)).
+1. A device syncs a calendar, evaluates alert rules, and computes every alert for the next 90 days.
+2. It encrypts each alert's payload and uploads it with the trigger timestamp.
+3. The server checks for due alerts every second and pushes them via APNs.
+4. The notification extension decrypts the payload and displays it ([Apple's guide](https://developer.apple.com/documentation/usernotifications/modifying-content-in-newly-delivered-notifications)).
 
-If decryption fails, the notification reads “Upcoming event”. Pushes expire when the event ends, so a phone that was offline doesn’t get old alerts.
+If decryption fails, the notification displays "Upcoming event". Pushes expire when the event ends so an offline phone does not receive stale alerts upon reconnecting.
 
-Snoozing creates a new one-off alert. Dismissing clears that alert on the user’s other devices.
+Snoozing creates a new one-off alert. Dismissing clears that alert across the user's other devices.
 
-An alert whose time had already passed when Daze first worked it out never fires, so adding an event, subscribing to a calendar or changing a rule doesn’t set off old alerts. Alerts that came due while Daze wasn’t running still fire.
+An alert whose trigger time had already passed when Daze first computed it never fires, preventing old alerts from firing when adding an event, subscribing to a calendar, or changing a rule. Alerts that came due while Daze was not running still fire.
 
-### Keeping two devices consistent
+### Multi-device consistency
 
-- An alert’s ID is an HMAC of the event, occurrence and offset, so both devices produce the same ID and nothing sends twice.
-- A device can only publish alerts for a calendar right after syncing it.
-- Each calendar’s alert set has a revision number. The server rejects an upload based on an old one.
+- An alert ID is an HMAC of the event, occurrence, and offset, so all devices derive the same ID and alerts are never sent twice.
+- A device may publish alerts for a calendar only immediately after syncing it.
+- Each calendar's alert set carries a revision number; the server rejects uploads based on an outdated revision.
 
-### Known gaps
+### Known limitations
 
-- The server can’t read a new event, so a device has to process it first. If the Mac is asleep, iOS decides when the iPhone wakes. Apple doesn’t guarantee background pushes and advises no more than two or three an hour ([Apple’s guide](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)).
-- iCloud sends the server no change notice, so iCloud changes depend on the Mac running or iOS background refresh.
-- An iPhone with no connection gets the alert when it reconnects.
+- The server cannot read new events, so a device must process them first. If the Mac is asleep, iOS controls when the iPhone wakes. Apple does not guarantee background push delivery and recommends no more than two or three per hour ([Apple's guide](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)).
+- iCloud sends no server change notifications, so iCloud updates depend on the Mac running or iOS background refresh.
+- An offline iPhone receives pending alerts once it reconnects (if the event has not ended).
 
-## Encryption, pairing and recovery
+## Encryption, pairing, and recovery
 
-The first device creates a random 256-bit account key. The server only ever stores that key encrypted.
+The first device generates a random 256-bit account key. The server only ever stores that key encrypted.
 
-| Key | Purpose | Where it lives |
+| Key | Purpose | Storage |
 | --- | --- | --- |
-| Account key | Parent of the keys below | Keychain on each device |
-| Alert key | Encrypts alert text | Keychain, shared with the notification extension |
-| Record key | Encrypts rules, settings and local calendars | Derived when needed |
-| ID key | Creates opaque alert and calendar IDs | Derived when needed |
-| Device keys | Ed25519 for login, X25519 for receiving the account key | Private halves never leave the device |
-| Recovery key | Decrypts a backup copy of the account key | Written down or saved by the user |
+| Account key | Root key for the derived keys below | Keychain on each device |
+| Alert key | Encrypts alert payloads | Keychain, shared with the notification extension |
+| Record key | Encrypts rules, settings, and local calendars | Derived on demand |
+| ID key | Derives opaque alert and calendar IDs | Derived on demand |
+| Device keys | Ed25519 for authentication, X25519 for receiving the account key | Private halves never leave the device |
+| Recovery key | Decrypts a backup copy of the account key | Saved by the user |
 
-- Derive keys with HKDF-SHA256, one label per purpose. Encrypt with XChaCha20-Poly1305 and a random nonce.
-- Authenticate the account ID, record ID and version with each ciphertext, so the server can’t swap or replay records unnoticed.
-- Pad alert text to fixed sizes, because its length would otherwise hint at the title.
-- Keep the alert key available after the first unlock. Otherwise alerts can’t be decrypted while the phone is locked.
+- Derive subkeys with HKDF-SHA256 using one label per purpose. Encrypt with XChaCha20-Poly1305 and a random nonce.
+- Authenticate the account ID, record ID, and version as associated data with each ciphertext so the server cannot swap or replay records undetected.
+- Pad alert payloads to fixed sizes so ciphertext length does not leak event titles.
+- Store the alert key with `AfterFirstUnlock` accessibility so alerts can be decrypted while the phone is locked.
 
 ### Pairing
 
-The iPhone always does the scanning:
+The iPhone always scans the QR code:
 
-- **Adding a Mac:** the Mac shows its public key as a QR code. The iPhone scans it and sends the account key encrypted to that Mac.
-- **Adding an iPhone:** the Mac shows a QR code with a one-time secret. The iPhone uses it to prove its public key is genuine, then the Mac sends the encrypted account key.
+- **Adding a Mac:** The Mac displays its public key as a QR code. The iPhone scans it and sends the account key encrypted to that Mac.
+- **Adding an iPhone:** The Mac displays a QR code containing a one-time secret. The iPhone uses it to authenticate its public key, and the Mac sends the encrypted account key.
 
-Pairing codes expire after five minutes and work once.
+Pairing codes expire after five minutes and are single-use.
 
 ### Recovery and removal
 
-- Setup shows the recovery key once and asks the user to confirm part of it.
-- Losing every device and the recovery key means losing synced rules, settings and local calendars. Google and iCloud events are unaffected.
-- Removing a device creates a new account key and re-encrypts everything stored.
+- Setup displays the recovery key once and asks the user to confirm part of it.
+- Losing all devices and the recovery key permanently loses synced rules, settings, and local calendars. Google and iCloud events are unaffected.
+- Removing a device rotates the account key and re-encrypts all stored records.
 
-### What the server can see
+### Server visibility
 
-Alert times, number of alerts, device push tokens, IP addresses, record sizes and the calendar ID in Google’s change notices, which is often an email address. The server drops that ID on arrival and never logs it.
+The server can observe alert timestamps, alert counts, device push tokens, IP addresses, record sizes, and the calendar ID in Google change notices (often an email address). The server drops that calendar ID on arrival and never logs it.
 
 ## Server
 
-The server is one Rust binary plus Postgres on Railway. It has to stay running.
+The server is a single Rust binary backed by Postgres on Railway and runs continuously.
 
-Creating an account needs an invite code until public release. A user can delete their account and everything the server stores for it.
+Account creation requires an invite code until public release. Users can delete their account and all associated server data.
 
-**Sending alerts:** an alert shows once per device, even when two server instances overlap during a deploy or a send is retried. Temporary failures are retried until the alert expires.
+**Alert delivery:** Each alert is delivered once per device, even when two server instances overlap during a deploy or a delivery is retried. Transient failures retry until the alert expires.
 
-**Google changes:** devices create the channels, because only they hold the Google login. The server passes each notice to the Mac at once and combines notices for the iPhone to stay within Apple’s guidance.
+**Google changes:** Devices create watch channels because only devices hold Google credentials. The server forwards each notice to macOS immediately and coalesces notices for iPhone to stay within Apple's background push guidelines.
 
 ## Milestones
 
-Each milestone ends with something usable every day.
+Each milestone produces a daily-usable build.
 
-1. **Mac, local and link calendars.** Month, week and day views, repeating events, alert rules and Mac alerts. Done when a weekly event with one moved occurrence survives a daylight saving change and alerts on time.
-2. **Google.** Sign-in, two-way sync, calendar management and sharing. Done when a week of normal use needs no trip to Google’s site beyond the known web-only settings.
-3. **iCloud on Mac.** Done when edits made in Daze and in Apple Calendar each show up in the other.
-4. **Server and encrypted sync.** Accounts, pairing, recovery, encrypted records and Google change notices. Done when a database dump contains no readable event text or rule.
-5. **iPhone.** All four calendar types plus pushed alerts. Done when an alert arrives with its real title on a locked phone that hasn’t opened Daze that day.
-6. **Public release.** Publish the Google project, Google verification, App Store listing and open sign-up.
-7. **Windows.** WinUI 3 interface, with iCloud through CalDAV.
+1. **Mac, local, and link calendars.** Month, week, and day views, repeating events, alert rules, and macOS alerts. Done when a weekly event with one moved occurrence survives a daylight saving transition and alerts on time.
+2. **Google.** Sign-in, two-way sync, calendar management, and sharing. Done when a week of normal use requires no visit to Google Calendar on the web beyond known web-only settings.
+3. **iCloud on Mac.** Done when edits made in Daze and Apple Calendar appear in each other.
+4. **Server and encrypted sync.** Accounts, pairing, recovery, encrypted records, and Google change notices. Done when a database dump contains no readable event text or rules.
+5. **iPhone.** All four calendar types plus pushed alerts. Done when an alert arrives with its real title on a locked phone that has not opened Daze that day.
+6. **Public release.** Publish the Google project, complete Google verification, publish the App Store listing, and open sign-up.
+7. **Windows.** WinUI 3 interface, with iCloud via CalDAV.
 
-Google verification needs a homepage and privacy policy on a verified domain, a demo video and a reason for each permission ([requirements](https://support.google.com/cloud/answer/13464321)). Before merging outside code, add an App Store exception to the license.
+Google verification requires a homepage and privacy policy on a verified domain, a demo video, and justification for each scope ([requirements](https://support.google.com/cloud/answer/13464321)). Before merging external contributions, add an App Store exception to the license.
 
-## To settle
+## Open questions
 
-- [ ] Does Google accept one iOS-type client for both the Mac and iPhone apps, with the hand-written sign-in? Its pages describe this only for Google's own library. Confirmed on the Mac; the iPhone app is still to be tried.
-- [ ] Should local calendars sync between devices? This spec assumes yes, through the encrypted records.
+- [ ] Does Google accept a single iOS-type OAuth client for both the macOS and iPhone apps using a custom sign-in flow? Google's documentation only covers this for its own SDK. Confirmed on macOS; not yet tested on iPhone.
+- [ ] Should local calendars sync between devices? This spec assumes yes, via encrypted records.
 - [ ] Which hostname should the server use?
-
-## Research
-
-Sonnet agents are strongly encouraged for research. Use them to search the web and find things out.
-
-- Go after reputable sources. A page is not an authority just because a search returned it.
-- Prefer well-established libraries with a reputation over a random GitHub project with 0 stars.

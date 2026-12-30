@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Offers to connect the iCloud calendars, or says why they aren't there. Shows nothing once
-/// they are.
+/// Prompts to connect iCloud calendars or explains why they are unavailable. Empty once connected.
 struct ICloudStatusView: View {
     @Environment(\.openURL) private var openURL
 
@@ -9,7 +8,7 @@ struct ICloudStatusView: View {
 
     var body: some View {
         content
-            // They may be coming back from System Settings.
+            // Recheck permission when returning from System Settings.
             .task {
                 for await _ in NotificationCenter.default.notifications(named: Self.appBecameActive)
                     .map({ _ in })
@@ -30,21 +29,21 @@ struct ICloudStatusView: View {
             .disabled(connection.isAsking)
         case .denied:
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                explanation("Daze isn’t allowed to see your iCloud calendars.")
+                explanation("Daze doesn’t have access to your iCloud calendars.")
                 Button("Open Privacy Settings…") {
                     if let url = Self.privacySettings { openURL(url) }
                 }
             }
         case .restricted:
-            explanation("This device’s settings don’t let Daze see iCloud calendars.")
+            explanation("iCloud calendar access is restricted on this device.")
         case .noAccount:
-            explanation("There’s no iCloud account with calendars on this device.")
+            explanation("No iCloud calendar account is signed in on this device.")
         }
     }
 
     private func explanation(_ text: LocalizedStringKey) -> some View {
         Label {
-            // A sidebar would cut a label off after one line.
+            // Allow wrapping inside the sidebar.
             Text(text)
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
@@ -62,7 +61,7 @@ struct ICloudStatusView: View {
         #endif
     }
 
-    /// The Calendars page of Privacy & Security, or Daze's own page on iPhone.
+    /// URL to Calendars privacy settings on macOS, or Daze's settings page on iOS.
     static var privacySettings: URL? {
         #if os(macOS)
             URL(

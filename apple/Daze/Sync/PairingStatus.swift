@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// While the devices settle a pairing, on both sides of it.
+/// Progress indicator shown during pairing.
 struct PairingProgress: View {
     let text: LocalizedStringKey
 
@@ -13,15 +13,15 @@ struct PairingProgress: View {
     }
 }
 
-/// The step after a code was scanned.
+/// Progress view shown after a pairing code is scanned.
 struct PairingFinishing: View {
     let model: PairingModel
 
     var body: some View {
         PairingProgress(
             text: model.isWaitingForServer
-                ? "The sync server can’t be reached right now. Daze keeps trying."
-                : "The code was scanned. Finishing…")
+                ? "Can’t reach the sync server. Retrying automatically."
+                : "Code scanned. Finishing setup…")
     }
 }
 
@@ -32,7 +32,7 @@ struct PairingFailure: View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             if failure.isAlarm {
                 Label(
-                    "Someone Else May Have Used the Code",
+                    "Possible Unauthorized Access",
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .fontWeight(.semibold)

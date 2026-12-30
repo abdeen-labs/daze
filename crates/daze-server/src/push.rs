@@ -1,4 +1,4 @@
-//! What the server asks of a push service, whoever provides it.
+//! Push transport abstraction.
 
 use std::fmt;
 use std::pin::Pin;
@@ -7,13 +7,13 @@ use daze_proto::{AlertId, MAX_PUSH_BYTES, Push, PushEnvironment, Sensitive, Unix
 
 pub type PushFuture<'a> = Pin<Box<dyn Future<Output = Result<(), PushError>> + Send + 'a>>;
 
-/// Sends pushes. [`crate::apns::ApnsClient`] is the real one.
+/// Outbound push transport implemented by [`crate::apns::ApnsClient`].
 pub trait Pusher: Send + Sync + 'static {
-    /// Must end well within [`crate::sender::LEASE_SECONDS`].
+    /// Must complete well within [`crate::sender::LEASE_SECONDS`].
     fn push(&self, push: OutgoingPush) -> PushFuture<'_>;
 }
 
-/// One push to one device, with the values of the table in [`daze_proto::push`].
+/// Outbound push message conforming to the APNs header table in [`daze_proto::push`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutgoingPush {
     pub token: Sensitive,
@@ -22,8 +22,7 @@ pub struct OutgoingPush {
     pub priority: u8,
     pub expiration: UnixSeconds,
     pub collapse_id: Option<String>,
-    /// The same for every attempt at one delivery. Apple uses it in reports only and doesn't
-    /// recognize a repeated push by it.
+    /// Stable per delivery across retries (used by APNs for logging only, not deduplication).
     pub apns_id: [u8; 16],
     pub payload: Vec<u8>,
 }
@@ -34,7 +33,7 @@ pub enum PushKind {
     Background,
 }
 
-/// A payload over Apple's limit. The contract's sizes rule it out.
+/// Error returned when a serialized push exceeds APNs's 4096-byte payload limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PayloadTooLarge;
 
@@ -87,32 +86,30 @@ impl OutgoingPush {
     }
 }
 
-/// Why a push wasn't accepted.
+/// Classified push delivery failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushError {
-    /// The app is gone from the device, as of `since` if Apple says. Drop the token.
+    /// Device token is no longer active (as of `since`, if reported by APNs). Clear the token.
     Unregistered { since: Option<UnixSeconds> },
-    /// The token doesn't exist on this one of Apple's servers, which usually means that it was
-    /// registered for the wrong one. Drop the token and say so in the log.
+    /// Token is invalid for the targeted APNs environment (typically a dev/prod mismatch).
+    /// Clear the token and log an error.
     BadToken,
-    /// This push will never be accepted. Give up.
+    /// Permanent APNs rejection; do not retry.
     Rejected { reason: Reason },
-    /// Not accepted now, and certainly not delivered. Try again.
+    /// Transient rejection; delivery definitely did not occur and should be retried.
     Temporary {
         reason: Reason,
-        /// Seconds, if Apple said how long to wait.
+        /// Backoff hint from APNs `Retry-After` header, in seconds.
         retry_after: Option<u32>,
     },
-    /// Like `Temporary`, but caused by the server's own key or settings, which someone has to
-    /// fix.
+    /// Server APNs credentials or configuration rejected; retry with backoff until fixed.
     Misconfigured { reason: Reason },
-    /// The connection broke or timed out after the request may have been sent. The push may
-    /// have been delivered.
+    /// Connection failed or timed out after the request may have been transmitted; delivery
+    /// status is unknown.
     Unknown { reason: Reason },
 }
 
-/// A short code for the log: Apple's own, or one of ours for connection trouble. Never longer
-/// than 64 characters and never anything but letters, so nothing private fits in.
+/// Sanitized APNs or transport reason string safe for logging (max 64 ASCII letters).
 #[derive(Clone, PartialEq, Eq)]
 pub struct Reason(String);
 

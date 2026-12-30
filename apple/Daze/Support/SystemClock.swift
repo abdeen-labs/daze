@@ -1,13 +1,13 @@
 import Foundation
 
-/// Today's date and the system's date settings, kept current as midnight passes and as the
-/// clock, time zone or region changes. Read `today` and `context` in a view and it updates.
+/// Tracks today's date and system date settings across day changes, clock adjustments, time zone
+/// changes, and locale updates.
 @Observable
 final class SystemClock {
     private(set) var today: Day
     private(set) var context: DateContext
 
-    /// Called on the main actor after the date, clock, zone or locale changed.
+    /// Called on the main actor after the date, clock, time zone, or locale changes.
     @ObservationIgnored var onChange: (_ zoneChanged: Bool) -> Void = { _ in }
     @ObservationIgnored private let fixedNow: Date?
     @ObservationIgnored private var observers: [Task<Void, Never>] = []
@@ -19,8 +19,7 @@ final class SystemClock {
         today = context.day(at: now ?? .now)
     }
 
-    /// The current time. A view that follows the clock passes the date its `TimelineView`
-    /// reports.
+    /// Returns the current time, or the fixed timestamp in previews and tests.
     func now(_ date: Date = .now) -> Date {
         fixedNow ?? date
     }
@@ -40,8 +39,7 @@ final class SystemClock {
         }
     }
 
-    /// Reads the clock again if anything it reports has changed. A suspended app misses the
-    /// notifications.
+    /// Refreshes state after returning from suspension when notifications may have been missed.
     func catchUp() {
         guard fixedNow == nil else { return }
         NSTimeZone.resetSystemTimeZone()

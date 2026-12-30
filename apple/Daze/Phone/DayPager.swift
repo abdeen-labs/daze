@@ -24,8 +24,7 @@
     /// places are worked out here, because a lazy stack only estimates where a page that it
     /// hasn't made yet will be, and opens on the wrong one.
     private struct PageStrip<Page: View>: View {
-        /// How many pages can be swiped to in one go, each way. The strip is made again
-        /// around the page the person stops on when that is close to an end.
+        /// Pages reachable in one swipe in each direction. Rebuilt when scrolling stops near an edge.
         private static var reach: Int { 200 }
 
         @Environment(PhoneCalendar.self) private var phone

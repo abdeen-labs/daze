@@ -1,10 +1,10 @@
-//! The Daze account: the user's devices, what they share, and pushes.
+//! End-to-end encrypted sync account, device management, and push notifications.
 //!
-//! An account has no name and no password. It is the devices in it and a recovery key on paper.
-//! What travels through the server is encrypted so that only the devices can read it.
+//! Accounts have no username or password; membership is defined by the signed device
+//! list and a paper recovery key. All server-relayed payloads are end-to-end encrypted.
 //!
-//! Without a server in [`EngineConfig`](crate::EngineConfig) the state is `Off`, and every
-//! method here but the listeners fails with [`SyncError::NoServer`].
+//! Without `sync_server` in [`EngineConfig`](crate::EngineConfig), sync state is `Off`
+//! and all sync methods (except listeners) fail with [`SyncError::NoServer`].
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -25,11 +25,11 @@ fn millis(seconds: i64) -> i64 {
 
 // ----- Configuration -------------------------------------------------------------------------
 
-/// Which alert server to use.
+/// Sync server configuration.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SyncServerConfig {
-    /// `alerts.example.com`, with a port if it isn't the usual one. No scheme and no path. This
-    /// computer's own addresses are reached over HTTP, for a server run while developing.
+    /// Hostname (e.g. `alerts.example.com`) with optional port; no scheme or path.
+    /// Loopback addresses use HTTP for local development; all other hosts use HTTPS.
     pub host: String,
     pub device: DeviceKind,
 }
@@ -50,68 +50,69 @@ same_cases! {
 
 // ----- State -------------------------------------------------------------------------------
 
-/// Where this device stands.
+/// Sync lifecycle phase for this device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SyncPhase {
-    /// Opened without a server. Show nothing about accounts.
+    /// Opened without a sync server; hide account UI.
     Off,
-    /// The device can create an account, join one or recover one.
+    /// Not in an account; can create, join, or recover one.
     NoAccount,
-    /// The account is being created, or what is on this device is being combined with it. It
-    /// goes on by itself.
+    /// Account creation or initial merge is in progress and resumes automatically.
     SettingUp,
     Member,
 }
 
-/// Why the last sync didn't get through. Nothing is lost, and it is tried again by itself.
+/// Reason the last sync attempt failed. No data is lost; sync retries automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SyncTrouble {
     Offline,
     ServerBusy,
-    /// Before the first unlock after a restart.
+    /// Keychain locked (e.g., before first unlock after restart).
     SecretsUnavailable,
-    /// Anything else. The log says what.
+    /// Unclassified failure; see logs for details.
     Failed,
 }
 
-/// Something the user has to know or do. A removal "of no device" is `plan_removal` with an
-/// empty list: it replaces the account key.
+/// Actionable sync warnings and alerts. A key-rotation-only removal is `plan_removal`
+/// with an empty device list.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum SyncAttention {
-    /// The server's device list isn't a continuation of the one this device trusts. Somebody may
-    /// be tampering. Offer to repair it: a removal of no device, or of one the user suspects.
+    /// The server's device list does not descend from this device's trusted list,
+    /// indicating possible tampering. Offer a repair via `plan_removal` (empty list
+    /// or suspected device).
     DeviceListAlarm,
-    /// The server lets in a device that none of the user's devices approved. Show the devices.
+    /// The server lists a device not signed into the trusted device list. Show the device list.
     UnlistedDevices,
-    /// Somebody outside the account has used the recovery key. Offer a removal of no device,
-    /// which will ask for a new one.
+    /// An unlisted device used the recovery key. Offer a key-rotation-only removal,
+    /// which requires generating a new recovery key.
     RecoveryKeyExposed,
-    /// Another device removed this one. Offer to forget the account here and to pair again.
+    /// Another device removed this device from the signed list. Offer to forget the
+    /// account locally and pair again.
     RemovedFromAccount,
-    /// The same, but only the server says so. Say it that way, and keep everything until the
-    /// user decides.
+    /// The server claims this device was removed, without a signed roster confirming it.
+    /// Surface this distinction and retain local state until the user decides.
     ServerSaysRemoved,
-    /// The server doesn't know this device; most likely the account was deleted on another one.
-    /// Offer to forget the account here.
+    /// The server does not recognize this device (likely because the account was deleted
+    /// elsewhere). Offer to forget the account locally.
     NotRecognized,
-    /// Too much happened while this device was away. Offer to forget the account here and to
-    /// pair again. Nothing on this device is lost.
+    /// Too many key rotations occurred while offline to verify continuity. Offer to forget
+    /// the account locally and pair again; local data is preserved.
     PairAgain,
-    /// A device left the account and still has its key. Offer to remove it. If no device in the
-    /// list `has_left`, offer a removal of no device.
+    /// A device left the account while still holding the account key. Offer to remove it
+    /// (or run a key-rotation-only removal if no device has `has_left`).
     RemovalNeeded,
-    /// A removal that was begun here isn't what the user agreed to anymore. Plan it again and
-    /// show them, or offer to drop it with `abandon_removal`.
+    /// An in-progress removal no longer matches what the user confirmed. Re-plan and
+    /// confirm, or cancel via `abandon_removal`.
     RemovalUnfinished,
-    /// These lost access when the device list was repaired. The user's own have to be paired
-    /// again.
+    /// Devices that lost access during a roster repair. Any belonging to the user must
+    /// be paired again.
     DevicesLeftOut { names: Vec<String> },
-    /// These joined since the user last looked at the devices. Show the devices.
+    /// Devices added since the user last reviewed the device list.
     NewDevices { names: Vec<String> },
-    /// Another device has a newer version of Daze, and something can't be read without it.
+    /// Another device wrote data requiring a newer version of Daze.
     UpdateNeeded,
-    /// The account has no room for the alerts of more calendars. Some won't reach the iPhone
-    /// unless Daze is open there.
+    /// Account reached the maximum number of calendars with server-scheduled alerts.
+    /// Alerts for additional calendars will only fire on iPhone while Daze is open.
     TooManyCalendars,
 }
 
@@ -140,10 +141,10 @@ impl From<app::Attention> for SyncAttention {
 pub struct SyncState {
     pub phase: SyncPhase,
     pub is_syncing: bool,
-    /// `None` before the first time since Daze was opened.
+    /// `None` until the first sync completes since launch.
     pub last_synced_ms: Option<i64>,
     pub trouble: Option<SyncTrouble>,
-    /// The most serious first.
+    /// Ordered from highest to lowest severity.
     pub attention: Vec<SyncAttention>,
 }
 
@@ -159,12 +160,12 @@ impl From<app::SyncStatus> for SyncState {
     }
 }
 
-/// Implemented by the app to hear about sync. Both are called on a background thread; don't
-/// call back into the engine from inside them.
+/// Foreign callback for sync state updates. Invoked on a background thread; do not
+/// re-enter the engine synchronously inside either method.
 #[uniffi::export(foreign)]
 pub trait SyncStateListener: Send + Sync {
     fn sync_changed(&self, state: SyncState);
-    /// The user dismissed these on another device: take their notifications away.
+    /// Alerts dismissed on another device; remove matching local notifications.
     fn alerts_dismissed(&self, alert_ids: Vec<String>);
 }
 
@@ -180,33 +181,33 @@ impl app::SyncListener for Listener {
     }
 }
 
-// ----- The recovery key ----------------------------------------------------------------------
+// ----- Recovery key --------------------------------------------------------------------------
 
-/// A new recovery key, for the user to write down. Show `text`, hide it, ask for the two groups
-/// in `groups_to_confirm`, and pass what they type to `confirm`. Keep the object until then, and
-/// nothing of the text anywhere: not in a log, a file or the clipboard.
+/// Newly generated recovery key for the user to record offline. Display `text`, hide it,
+/// prompt for the two groups indexed by `groups_to_confirm`, and pass them to `confirm`.
+/// Never log, persist, or copy the key text to the clipboard.
 #[derive(uniffi::Object)]
 pub struct RecoveryKey(s::RecoveryKeyDraft);
 
-/// Proof that the user has written a recovery key down.
+/// Confirmed recovery key proving the user verified the required groups.
 #[derive(uniffi::Object)]
 pub struct WrittenRecoveryKey(Arc<s::ConfirmedRecoveryKey>);
 
 #[uniffi::export]
 impl RecoveryKey {
-    /// Nine groups of four characters, with a hyphen between them.
+    /// Nine hyphen-separated four-character groups.
     pub fn text(&self) -> String {
         self.0.text().to_string()
     }
 
-    /// Which two groups to ask for, counted from 0.
+    /// Zero-based indices of the two groups to prompt the user to confirm.
     pub fn groups_to_confirm(&self) -> Vec<u32> {
         let groups = self.0.groups_to_confirm();
         groups.iter().map(|group| *group as u32).collect()
     }
 
-    /// Takes the two groups in the order that `groups_to_confirm` has them. Fails with
-    /// `RecoveryKeyMismatch`; the user can try again, or look again.
+    /// Verifies the two groups in the order returned by `groups_to_confirm`.
+    /// Fails with `RecoveryKeyMismatch` on mismatch so the user can retry.
     pub fn confirm(&self, first: String, second: String) -> Result<Arc<WrittenRecoveryKey>> {
         let key = self.0.confirm([&first, &second])?;
         Ok(Arc::new(WrittenRecoveryKey(Arc::new(key))))
@@ -215,8 +216,8 @@ impl RecoveryKey {
 
 // ----- Pairing -----------------------------------------------------------------------------
 
-/// The attempt and the text of its code. The text is kept beside it, because the attempt is
-/// locked while it waits for the server.
+/// Pairing session paired with a cached copy of its display code so `code()` can be
+/// read without blocking on network requests holding `inner`.
 struct Attempt<T> {
     inner: Arc<tokio::sync::Mutex<T>>,
     code: Mutex<Option<String>>,
@@ -248,33 +249,35 @@ fn invite_code(invite: &s::Invite) -> Option<String> {
     invite.code().map(|code| code.to_string())
 }
 
-/// This device on its way into an account. Call `check_joining` about once a second.
+/// Pending pairing session for this device joining an account. Poll `check_joining`
+/// roughly once per second.
 #[derive(uniffi::Object)]
 pub struct JoiningDevice(Attempt<s::Joining>);
 
 #[uniffi::export]
 impl JoiningDevice {
-    /// On a Mac, the text for the QR code. Take the code off the screen when this is `None`:
-    /// it is used up. Always `None` on an iPhone. Never log it.
+    /// QR code payload on Mac; returns `None` once consumed or on iPhone. Hide the QR
+    /// code when `None`. Never log this value.
     pub fn code(&self) -> Option<String> {
         self.0.shown().clone()
     }
 }
 
-/// A code with which this Mac lets an iPhone into its account. Call `check_invite` about once a
-/// second.
+/// Pairing invite created by a Mac to admit an iPhone. Poll `check_invite` roughly once
+/// per second.
 #[derive(uniffi::Object)]
 pub struct PhoneInvite(Attempt<s::Invite>);
 
 #[uniffi::export]
 impl PhoneInvite {
-    /// The text for the QR code. Take the code off the screen when this is `None`. Never log it.
+    /// QR code payload; returns `None` once consumed. Hide the QR code when `None`.
+    /// Never log this value.
     pub fn code(&self) -> Option<String> {
         self.0.shown().clone()
     }
 }
 
-/// The code of a new Mac, as an iPhone in the account has read it.
+/// Pairing code from a new Mac scanned by an iPhone already in the account.
 #[derive(uniffi::Object)]
 pub struct ScannedMac(Arc<tokio::sync::Mutex<s::ScannedMacCode>>);
 
@@ -282,34 +285,34 @@ pub struct ScannedMac(Arc<tokio::sync::Mutex<s::ScannedMacCode>>);
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum AddedByView {
-    /// It created the account.
+    /// Created the account.
     Itself,
-    /// Another device let it in. `name` is `None` if that one is gone, and empty if it hasn't
-    /// told its name yet.
+    /// Approved by another device. `name` is `None` if that device is no longer in the
+    /// list, or empty if it has not published a name yet.
     Device { id: String, name: Option<String> },
-    /// It joined with the recovery key.
+    /// Joined using the recovery key.
     RecoveryKey,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DeviceView {
     pub id: String,
-    /// Empty until the device has told it.
+    /// Empty until the device publishes its name.
     pub name: String,
     pub added_by: AddedByView,
     pub added_ms: i64,
     pub is_this_device: bool,
-    /// The user hasn't confirmed it on this device yet. Point it out. On a device that was just
-    /// paired or recovered, that is every other one, until `mark_devices_reviewed` or a removal.
+    /// True until confirmed on this device via `mark_devices_reviewed` or a removal.
+    /// Newly paired or recovered devices initially mark all other devices as new.
     pub is_new: bool,
-    /// `None` when the server couldn't be asked or doesn't have the device.
+    /// `None` when offline or when the server does not list the device.
     pub kind: Option<DeviceKind>,
-    /// It signed out but still has the account key. Offer to remove it.
+    /// True if the device signed out while still holding the account key. Offer removal.
     pub has_left: bool,
 }
 
-/// One the server lets in without the approval of any device of the account. All of this is
-/// only what the server says.
+/// Device listed by the server without approval in the signed device list. All fields
+/// are unverified server claims.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct UnlistedDeviceView {
     pub id: String,
@@ -320,34 +323,35 @@ pub struct UnlistedDeviceView {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DeviceListView {
     pub devices: Vec<DeviceView>,
-    /// The server's list can't be trusted, and this is the last one that could. Warn the user,
-    /// and offer a repair: `plan_removal` with a device they suspect, or with none.
+    /// True if the server's device list failed verification; `devices` reflects the last
+    /// trusted list. Warn the user and offer a repair via `plan_removal`.
     pub is_alarming: bool,
-    /// Warn the user about these and offer `remove_unlisted_device`, and after it a removal of
-    /// no device. One that has just joined with the recovery key is here for a few seconds.
+    /// Unlisted devices reported by the server. Warn the user, offer `remove_unlisted_device`,
+    /// and follow up with a key-rotation-only removal. A device actively completing recovery
+    /// appears here briefly.
     pub unlisted: Vec<UnlistedDeviceView>,
-    /// Names of devices that lost access in a repair. The user's own have to be paired again.
+    /// Names of devices dropped during a roster repair; any belonging to the user must be
+    /// paired again.
     pub left_out: Vec<String>,
-    /// Every time the recovery key was replaced since the user last reviewed the devices, oldest
-    /// first, whoever did it. Ask whether each was them before `mark_devices_reviewed`, which
-    /// vouches for all of these. If one wasn't, remove the device that did it instead. While
-    /// `is_alarming`, these are from the last list that could be trusted, like the devices, and
-    /// there may be later ones.
+    /// Recovery key replacements since the last review on this device, oldest first.
+    /// Ask the user to verify each change before calling `mark_devices_reviewed`; remove
+    /// the acting device if unrecognized. While `is_alarming`, reflects the last trusted
+    /// list and may omit later changes.
     pub key_changes: Vec<RecoveryKeyChangeView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RecoveryKeyChangeView {
-    /// The device that did it, or `None` if it isn't known.
+    /// Acting device, or `None` if unknown.
     pub by: Option<ListedDeviceView>,
-    /// Whether that device is still in the account. If not, it was removed since.
+    /// Whether the acting device is still a member (false if removed afterward).
     pub by_is_member: bool,
-    /// By that device's clock.
+    /// Timestamp according to the acting device's clock.
     pub at_ms: i64,
 }
 
-/// The devices as they were read. Pass it to `mark_devices_reviewed` when the user has seen
-/// them, so that it covers just what they saw.
+/// Snapshot of the device list. Pass back to `mark_devices_reviewed` once reviewed so
+/// confirmation covers only what the user actually saw.
 #[derive(uniffi::Object)]
 pub struct DeviceList(s::DeviceList);
 
@@ -418,7 +422,7 @@ impl DeviceList {
 
 // ----- Removing devices ----------------------------------------------------------------------
 
-/// A device as the signed list has it.
+/// Device entry from the signed device list.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ListedDeviceView {
     pub id: String,
@@ -439,54 +443,54 @@ fn listed(
     }
 }
 
-/// What the removal means for the recovery key. `by` is the device that replaced it, if known.
+/// Recovery key action required for a removal. `by` identifies the acting device if known.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum RecoveryAdviceView {
-    /// It stays, and there is nothing to say about it. For a stolen device, suggest a new one.
+    /// Current recovery key remains valid. Suggest replacing it if a device was stolen.
     Keep,
-    /// It stays, but it was replaced since the user last looked at the devices. Ask whether
-    /// that was them. If not, plan again and remove that device too.
+    /// Current recovery key remains valid, but was replaced since the last review.
+    /// Ask the user to verify; if unrecognized, re-plan and remove the acting device too.
     AskAboutChange {
         by: Option<ListedDeviceView>,
         at_ms: i64,
     },
-    /// A device that is out or going replaced it, so somebody else knows the present one. Have
-    /// the user write down a new one and pass it to `remove_devices`.
+    /// A removed or departing device replaced the recovery key, so it may be compromised.
+    /// Require the user to confirm a new recovery key and pass it to `remove_devices`.
     MustReplace {
         by: Option<ListedDeviceView>,
         at_ms: i64,
     },
-    /// A new one is needed because a device that is out or going has used the present one, or
-    /// because the device list has to be repaired.
+    /// A new recovery key is required because a removed or departing device used the current
+    /// key, an unlisted device had access, or the device list is being repaired.
     MustReplaceAnyway,
 }
 
-/// What a removal would do. Show all of it before asking for the go-ahead.
+/// Preview of a planned removal. Present all fields to the user before confirming.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RemovalView {
-    /// It also writes the device list anew, because the server's can't be trusted. Say so, and
-    /// that devices added recently may have to be paired again.
+    /// True if this removal also overwrites an untrusted server device list. Warn that
+    /// recently added devices may need to be paired again.
     pub is_repair: bool,
-    /// These go: the ones asked for, and any that they brought in.
+    /// Devices being removed: requested targets plus any unconfirmed devices they admitted.
     pub leaving: Vec<ListedDeviceView>,
-    /// These stay and get the new key. Ask the user whether they know every one. If they don't,
-    /// plan again and remove that one too.
+    /// Devices remaining in the account that will receive the new account key. Ask the user
+    /// to verify every entry; re-plan if any device is unrecognized.
     pub remaining: Vec<ListedDeviceView>,
-    /// Those the server lets in on its own go as well.
+    /// Unlisted server devices that will also be locked out.
     pub unlisted: Vec<UnlistedDeviceView>,
-    /// Those of `leaving` that go only because of who let them in. If they are the user's, they
-    /// can be paired again.
+    /// Subset of `leaving` removed only because of who admitted them. If they belong to the
+    /// user, they can be paired again.
     pub in_doubt: Vec<ListedDeviceView>,
-    /// One that is leaving had thrown these out. If they are the user's, they can be paired
-    /// again.
+    /// Devices previously removed by a departing device. If they belong to the user, they
+    /// can be paired again.
     pub wrongly_removed: Vec<ListedDeviceView>,
-    /// Ask whether these are the user's and should be paired again. There needn't be anything
-    /// wrong.
+    /// Devices removed earlier by an unverified device; ask whether any belong to the user
+    /// and should be re-paired. This may simply reflect normal device retirement.
     pub perhaps_wrongly_removed: Vec<ListedDeviceView>,
     pub recovery: RecoveryAdviceView,
 }
 
-/// A removal that the user can agree to.
+/// Planned removal awaiting confirmation.
 #[derive(uniffi::Object)]
 pub struct Removal(Arc<s::Removal>);
 
@@ -494,7 +498,7 @@ pub struct Removal(Arc<s::Removal>);
 impl Removal {
     pub fn view(&self) -> RemovalView {
         let it = &self.0;
-        // Every device that a list names, to say who added whom.
+        // Collect all referenced devices to resolve `added_by` names.
         let lists = [
             &it.remaining,
             &it.leaving,
@@ -537,26 +541,26 @@ impl Removal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum RemovalOutcomeView {
     Done,
-    /// Something changed meanwhile, so that it isn't what the user agreed to. The devices may
-    /// be locked out already. Plan again and show the user. A new recovery key that they wrote
-    /// down is remembered.
+    /// Account state changed before commit so the removal no longer matches what the user
+    /// confirmed. Target devices may already be locked out; re-plan and confirm. Any new
+    /// recovery key the user already wrote down is retained.
     ConfirmAgain,
 }
 
-// ----- Pushes ------------------------------------------------------------------------------
+// ----- Push notifications ------------------------------------------------------------------
 
-/// Which of Apple's push services a token is for: `Development` for a build that was run from
-/// Xcode, `Production` for one from TestFlight or the App Store.
+/// APNs environment: `Development` for Xcode debug builds, `Production` for TestFlight
+/// and App Store builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum PushEnvironmentView {
     Development,
     Production,
 }
 
-/// What the notification of a pushed alert says. The app writes the wording.
+/// Decrypted alert notification payload. The host app formats the final copy.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PushedAlertView {
-    /// Also the notification's identifier, and what the calls for alerts take.
+    /// Stable alert and notification identifier.
     pub id: String,
     pub fire_at_ms: i64,
     pub title: String,
@@ -571,7 +575,7 @@ pub enum PushedAlertTime {
     AllDay { dates: AllDayDates },
 }
 
-/// Prints nothing of the event, so that it can't end up in a log.
+/// Redacts event fields to prevent leaking private calendar data in logs.
 impl std::fmt::Debug for PushedAlertView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "PushedAlertView({}, ..)", self.id)
@@ -606,14 +610,14 @@ impl From<s::ReceivedAlert> for PushedAlertView {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum PushResultView {
-    /// Show it, unless this device already did or the user dismissed it.
+    /// Display unless `already_handled` is true (already shown or dismissed on this device).
     Alert {
         alert: PushedAlertView,
         already_handled: bool,
     },
-    /// Take the notifications with these identifiers away.
+    /// Remove delivered notifications matching these identifiers.
     Dismissed { alert_ids: Vec<String> },
-    /// Something was fetched. The listeners have heard what changed.
+    /// Background sync completed; listeners have been notified of changes.
     Synced,
 }
 
@@ -623,12 +627,11 @@ pub struct AlertedEventView {
     pub key: String,
 }
 
-/// For the iPhone's notification extension, which needs nothing else from this library: opens
-/// the alert in a push. `payload` is the push's `userInfo` as JSON.
+/// Standalone entry point for the iOS Notification Service Extension to decrypt a pushed
+/// alert from its JSON `userInfo` payload.
 ///
-/// `secrets` is asked only for the item `sync-alert-keys`, which has to be in a Keychain group
-/// that the app and the extension share. If this fails for any reason, leave the notification as
-/// it came: it says "Upcoming event".
+/// Only reads the `sync-alert-keys` item from `secrets`, which must reside in a shared
+/// Keychain access group. On failure, leave the notification's fallback text ("Upcoming event").
 #[uniffi::export]
 pub fn open_pushed_alert(
     payload: Vec<u8>,
@@ -638,11 +641,11 @@ pub fn open_pushed_alert(
     Ok(app::open_alert(&Secrets(secrets), &payload, now)?.into())
 }
 
-// ----- Calls -------------------------------------------------------------------------------
+// ----- Sync methods ------------------------------------------------------------------------
 
 fn device_id(id: &str) -> Result<s::DeviceId> {
     id.parse().map_err(|_| SyncError::Internal {
-        message: "not a device ID".to_string(),
+        message: "invalid device ID".to_string(),
     })
 }
 
@@ -652,27 +655,27 @@ impl DazeEngine {
         self.app.sync_status().into()
     }
 
-    /// Replaces the listener for sync. `None` removes it.
+    /// Replaces the sync state listener, or clears it when `None`.
     pub fn set_sync_listener(&self, listener: Option<Arc<dyn SyncStateListener>>) {
         let listener = listener.map(|one| Arc::new(Listener(one)) as Arc<dyn app::SyncListener>);
         self.app.set_sync_listener(listener);
     }
 
-    /// Makes a recovery key: before creating an account, to replace the present one, or for a
-    /// removal that needs a new one. It takes effect only with one of those.
+    /// Generates a draft recovery key for account creation, key replacement, or a removal
+    /// that requires rotation. Takes effect only when passed to one of those operations.
     pub fn draft_recovery_key(&self) -> Result<Arc<RecoveryKey>> {
         Ok(Arc::new(RecoveryKey(self.app.draft_recovery_key()?)))
     }
 
-    /// On a new iPhone: reads the code on the screen of a Mac in the account. `name` is what the
-    /// other devices will call this one.
+    /// On a new iPhone: parses the invite QR code shown by a Mac in the account. `name` is
+    /// the device name visible to other devices.
     pub fn scan_invite(&self, code: String, name: String) -> Result<Arc<JoiningDevice>> {
         let joining = self.app.scan_invite(&code, &name)?;
         Ok(Arc::new(JoiningDevice(Attempt::new(joining, joining_code))))
     }
 
-    /// On an iPhone in the account: reads the code on a new Mac's screen. Ask the user whether
-    /// they want to add this Mac before `approve_mac`: it gets to see everything.
+    /// On an iPhone already in the account: parses the QR code shown by a new Mac. Prompt
+    /// the user to confirm before calling `approve_mac`, as the Mac gains full account access.
     pub fn scan_mac_code(&self, code: String) -> Result<Arc<ScannedMac>> {
         let scanned = self.app.scan_mac_code(&code)?;
         Ok(Arc::new(ScannedMac(Arc::new(tokio::sync::Mutex::new(
@@ -680,9 +683,9 @@ impl DazeEngine {
         )))))
     }
 
-    /// The occurrence that an alert is for, to open or to snooze it from a notification. `None`
-    /// if the event is gone or hasn't reached this device. For a pushed alert, call
-    /// `handle_push` with its payload first.
+    /// Resolves the local occurrence for an alert identifier (for opening or snoozing from
+    /// a notification). Returns `None` if the event is missing or not yet synced. For pushed
+    /// alerts, call `handle_push` with the payload first.
     pub fn alerted_event(&self, alert_id: String) -> Result<Option<AlertedEventView>> {
         let event = self.app.alerted_event(&alert_id)?;
         Ok(event.map(|(id, key)| AlertedEventView {
@@ -694,18 +697,17 @@ impl DazeEngine {
 
 #[uniffi::export]
 impl DazeEngine {
-    /// Syncs now, and returns when that is done. Call it when the app comes to the front and
-    /// when the network is back; changes are synced by themselves. Without an account it does
-    /// nothing.
+    /// Runs a full sync round immediately. Call on app foreground and network reconnect;
+    /// local changes sync automatically. No-op when not in an account.
     pub async fn sync_now(&self) -> Result<()> {
         Ok(self.app.sync_now().await?)
     }
 
     // ----- Joining -----
 
-    /// Creates an account with this device in it. `invite_code` is for servers that ask for
-    /// one, and `name` is what other devices will call this one. After `Offline` or `Busy` it
-    /// goes on by itself: the phase is `SettingUp`.
+    /// Creates a new sync account with this device. `invite_code` is required if enforced
+    /// by the server; `name` is shown to other devices. After transient `Offline` or `Busy`
+    /// errors, setup continues automatically in `SettingUp` phase.
     pub async fn create_sync_account(
         &self,
         invite_code: Option<String>,
@@ -716,49 +718,49 @@ impl DazeEngine {
         Ok(self.app.create_account(invite_code, name, key).await?)
     }
 
-    /// Joins the account with the recovery key, for a user who has none of their devices.
-    /// Afterwards show the devices, so that the user can remove those they lost.
+    /// Recovers an existing account using the recovery key when no other device is available.
+    /// Show the device list afterward so the user can remove lost devices.
     pub async fn recover_sync_account(&self, recovery_key: String, name: String) -> Result<()> {
         Ok(self.app.recover(recovery_key, name).await?)
     }
 
-    /// On a new Mac: makes the code for an iPhone in the account to scan.
+    /// On a new Mac: starts a pairing session and generates a QR code for an iPhone to scan.
     pub async fn show_joining_code(&self, name: String) -> Result<Arc<JoiningDevice>> {
         let joining = self.app.show_joining_code(name).await?;
         Ok(Arc::new(JoiningDevice(Attempt::new(joining, joining_code))))
     }
 
-    /// Whether this device was let in. After `Offline`, `Busy` or `SecretsUnavailable` go on
-    /// checking; any other error ends this attempt.
+    /// Polls whether this device has been admitted. Continue polling after `Offline`, `Busy`,
+    /// or `SecretsUnavailable`; any other error terminates the attempt.
     ///
-    /// `PairingCodeUsed` and `PairingNotGenuine` are alarms: somebody else may have used the
-    /// code. Tell the user to look at the devices on the one that showed it.
+    /// `PairingCodeUsed` and `PairingNotGenuine` are security alarms: instruct the user to
+    /// inspect the device list on the device that displayed the code.
     pub async fn check_joining(&self, joining: Arc<JoiningDevice>) -> Result<bool> {
         let progress = self.app.check_joining(joining.0.inner.clone()).await;
         joining.0.update(joining_code).await;
         Ok(progress? == s::JoinProgress::Joined)
     }
 
-    /// Gives up. Not needed, but the server then forgets the code at once.
+    /// Cancels the pairing session immediately on the server (optional; sessions expire automatically).
     pub async fn cancel_joining(&self, joining: Arc<JoiningDevice>) -> Result<()> {
         Ok(self.app.cancel_joining(joining.0.inner.clone()).await?)
     }
 
-    // ----- Letting another device in -----
+    // ----- Approving devices -----
 
-    /// Lets the Mac in and returns its ID. Call it again after `Offline` or `Busy`.
+    /// Approves the scanned Mac and returns its device ID. Safe to retry on `Offline` or `Busy`.
     pub async fn approve_mac(&self, scanned: Arc<ScannedMac>) -> Result<String> {
         Ok(self.app.approve_mac(scanned.0.clone()).await?.to_string())
     }
 
-    /// On a Mac in the account: makes the code for a new iPhone to scan.
+    /// On a Mac in the account: starts a pairing invite for a new iPhone to scan.
     pub async fn show_invite(&self) -> Result<Arc<PhoneInvite>> {
         let invite = self.app.show_invite().await?;
         Ok(Arc::new(PhoneInvite(Attempt::new(invite, invite_code))))
     }
 
-    /// Lets the iPhone in if it has read the code, and returns its ID then. `None` while
-    /// waiting. Errors are as for `check_joining`.
+    /// Polls whether an iPhone claimed the invite, approves it if genuine, and returns its
+    /// device ID (`None` while waiting). Error semantics match `check_joining`.
     pub async fn check_invite(&self, invite: Arc<PhoneInvite>) -> Result<Option<String>> {
         let progress = self.app.check_invite(invite.0.inner.clone()).await;
         invite.0.update(invite_code).await;
@@ -768,28 +770,27 @@ impl DazeEngine {
         })
     }
 
-    /// Gives up. Not needed, but the server then forgets the code at once.
+    /// Cancels the invite immediately on the server (optional; invites expire automatically).
     pub async fn cancel_invite(&self, invite: Arc<PhoneInvite>) -> Result<()> {
         Ok(self.app.cancel_invite(invite.0.inner.clone()).await?)
     }
 
     // ----- Devices -----
 
-    /// The account's devices. Works offline, without what only the server knows.
+    /// Returns the account's device list (works offline without server-only metadata).
     pub async fn devices(&self) -> Result<Arc<DeviceList>> {
         Ok(Arc::new(DeviceList(self.app.devices().await?)))
     }
 
-    /// Call it when the user has said that they know all of these devices and that every change of
-    /// the recovery key was theirs, not when the list only appears on the screen. It covers just
-    /// what is in `list`, not what came since. A device they don't know has to be removed first: only then does the
-    /// removal ask for a new recovery key if that device came in with the present one. If `list`
-    /// has the alarm, this also ends that, unless the list still isn't in order.
+    /// Records explicit user confirmation of every device and recovery key change in `list`
+    /// (do not call merely on view appearance). Covers only the snapshot in `list`. Unrecognized
+    /// devices must be removed before calling this so recovery key rotation rules apply. If
+    /// `list` had `is_alarming`, clears the alarm unless the server list is still untrusted.
     pub async fn mark_devices_reviewed(&self, list: Arc<DeviceList>) -> Result<()> {
         Ok(self.app.mark_reviewed(list.0.clone()).await?)
     }
 
-    /// Locks out a device that only the server lists.
+    /// Locks out an unlisted device reported only by the server.
     pub async fn remove_unlisted_device(&self, device_id: String) -> Result<()> {
         let id = self::device_id(&device_id)?;
         Ok(self.app.remove_unlisted(id).await?)
@@ -799,23 +800,20 @@ impl DazeEngine {
         Ok(self.app.rename_this_device(name).await?)
     }
 
-    /// Works out what removing these devices means. Changes nothing yet. This device can't
-    /// remove itself: see `leave_sync_account`. With none, only the keys are replaced, and the
-    /// device list is repaired if it has to be. `DeviceListNotTrusted` means that this device
-    /// can't do that, and another has to; if there is none, forget the account here and pair
-    /// again.
+    /// Computes a removal plan without modifying state. A device cannot remove itself (use
+    /// `leave_sync_account`). Passing an empty list rotates keys (and repairs an untrusted
+    /// device list). `DeviceListNotTrusted` means this device cannot repair the list; repair
+    /// from another device or forget and re-pair this one.
     pub async fn plan_removal(&self, device_ids: Vec<String>) -> Result<Arc<Removal>> {
         let ids: Result<Vec<_>> = device_ids.iter().map(|id| device_id(id)).collect();
         let removal = self.app.plan_removal(ids?).await?;
         Ok(Arc::new(Removal(Arc::new(removal))))
     }
 
-    /// Removes the devices. `confirmed_ids` are those of `remaining` that the user was shown and
-    /// agreed to keep. `new_recovery_key` is needed if the removal says `MustReplace` or
-    /// `MustReplaceAnyway`. Otherwise pass `None`: the present one stays, and a new one would never
-    /// open anything, so the call fails with `Internal` and does nothing.
-    ///
-    /// After `Offline` or `Busy` it goes on by itself.
+    /// Executes a planned removal. `confirmed_ids` must match `removal.remaining` shown to
+    /// the user. `new_recovery_key` is required for `MustReplace` and `MustReplaceAnyway`;
+    /// otherwise pass `None` (passing a key when not needed fails with `Internal` without
+    /// making changes). Resumes automatically after `Offline` or `Busy`.
     pub async fn remove_devices(
         &self,
         removal: Arc<Removal>,
@@ -831,42 +829,43 @@ impl DazeEngine {
         Ok(outcome.into())
     }
 
-    /// Drops a removal that was begun and can't be finished as the user agreed.
+    /// Aborts an unfinished removal that can no longer complete as confirmed.
     pub async fn abandon_removal(&self) -> Result<()> {
         Ok(self.app.abandon_removal().await?)
     }
 
-    /// The former recovery key stops working at once. If somebody else may have seen it, a
-    /// removal of no device is what helps: it replaces the account key as well.
+    /// Replaces the recovery key, invalidating the previous key immediately. If the previous
+    /// key may have been exposed, run a key-rotation-only removal instead to rotate the
+    /// account key as well.
     pub async fn replace_recovery_key(&self, new_key: Arc<WrittenRecoveryKey>) -> Result<()> {
         Ok(self.app.replace_recovery_key(new_key.0.clone()).await?)
     }
 
     // ----- Leaving -----
 
-    /// Takes this device out of the account. Everything on it stays. Another device then has to
-    /// finish, by removing the one that `has_left`; say so. If there is none, say that only the
-    /// recovery key leads back in.
+    /// Signs this device out of the account while keeping local data. Another device must
+    /// still remove this device (shown with `has_left`) to rotate the account key; if no
+    /// other device remains, only the recovery key can regain access.
     pub async fn leave_sync_account(&self) -> Result<()> {
         Ok(self.app.leave_account().await?)
     }
 
-    /// Deletes the account for all devices, and everything on the server. There is no way back.
-    /// Each device keeps what it has.
+    /// Permanently deletes the sync account and all server data for all devices.
+    /// Local data on each device is preserved.
     pub async fn delete_sync_account(&self) -> Result<()> {
         Ok(self.app.delete_account().await?)
     }
 
-    /// For a device that is out already: forgets the account, so that it can be paired again.
-    /// Everything on it stays.
+    /// Clears local sync state for a device already out of the account so it can be paired
+    /// again. Local calendar data is preserved.
     pub async fn forget_sync_account(&self) -> Result<()> {
         Ok(self.app.forget_account().await?)
     }
 
-    // ----- Pushes -----
+    // ----- Push notifications -----
 
-    /// Tells the server where to send this device's pushes. Call it with the token at every
-    /// launch and once the device has joined; the same token again sends nothing.
+    /// Registers this device's APNs token. Call on every launch and after joining; identical
+    /// tokens are deduplicated.
     pub async fn set_push_token(
         &self,
         token: Vec<u8>,
@@ -875,17 +874,17 @@ impl DazeEngine {
         Ok(self.app.set_push_token(token, environment.into()).await?)
     }
 
-    /// For when the user turned notifications off.
+    /// Unregisters the push token when the user disables notifications.
     pub async fn remove_push_token(&self) -> Result<()> {
         Ok(self.app.remove_push_token().await?)
     }
 
-    /// Acts on a push. `payload` is its `userInfo` as JSON. When this returns, everything it was
-    /// about has been fetched, and a background task can end.
+    /// Processes an incoming push notification's JSON `userInfo` payload. Returns once all
+    /// triggered fetches complete so background tasks can finish.
     ///
-    /// Also call it when the user acts on the notification of a pushed alert, before
-    /// `alerted_event`, `dismiss_alert` or `snooze_alert`: Daze then knows the alert, even if it
-    /// wasn't running when it came.
+    /// Also call before `alerted_event`, `dismiss_alert`, or `snooze_alert` when handling
+    /// user actions on a pushed alert notification so the engine recognizes the alert even
+    /// if the app was not running when it arrived.
     pub async fn handle_push(&self, payload: Vec<u8>) -> Result<PushResultView> {
         Ok(match self.app.handle_push(payload).await? {
             app::PushResult::Alert {

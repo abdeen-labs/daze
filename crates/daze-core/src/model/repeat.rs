@@ -1,8 +1,8 @@
-//! The repeat choices the event editor offers, as a structured view of an `RRULE`.
+//! Structured representation of the repeat options supported by the event editor.
 //!
-//! [`super::event::Recurrence`] keeps rules as text so anything a provider sends round-trips.
-//! This is the subset a person can pick in the editor. A rule outside the subset is shown as
-//! "Custom" and left untouched.
+//! [`super::event::Recurrence`] stores raw `RRULE` text so provider rules round-trip intact.
+//! This module models the subset editable in the UI; unsupported rules display as "Custom"
+//! and are preserved unchanged.
 
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};

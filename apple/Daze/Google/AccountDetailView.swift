@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Everything about one Google account.
+/// Details and calendars for a single Google account.
 struct AccountDetailView: View {
     fileprivate enum Sheet: Identifiable {
         case signOut, newCalendar
@@ -53,7 +53,7 @@ struct AccountDetailView: View {
                 } header: {
                     Text("Hidden on Google")
                 } footer: {
-                    Text("These aren’t synced. Turn one on to bring it back here and on Google.")
+                    Text("Hidden calendars don’t sync. Enable one to restore it in Daze and Google.")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -123,10 +123,15 @@ private struct AccountStateSection: View {
             }
             if problems > 0 { ProblemsLink(count: problems) }
             if account.unsentChanges > 0 {
+                let count = Int(account.unsentChanges)
                 Text(
                     account.needsSignIn
-                        ? "Changes that will be sent once you’ve signed in: \(Int(account.unsentChanges))"
-                        : "Changes waiting to be sent to Google: \(Int(account.unsentChanges))"
+                        ? (count == 1
+                            ? "1 pending change (sign in to sync)"
+                            : "\(count) pending changes (sign in to sync)")
+                        : (count == 1
+                            ? "1 pending change"
+                            : "\(count) pending changes")
                 )
                 .foregroundStyle(.secondary)
             }
@@ -145,7 +150,7 @@ private struct ProblemsLink: View {
                 model.settingsDestination = .problems
             } label: {
                 HStack {
-                    Text("Changes that need you")
+                    Text("Sync issues")
                     CountPill(count: count)
                     Spacer()
                     Image(systemName: "chevron.forward")
@@ -158,7 +163,7 @@ private struct ProblemsLink: View {
         #else
             NavigationLink(value: SettingsDestination.problems) {
                 HStack {
-                    Text("Changes that need you")
+                    Text("Sync issues")
                     Spacer()
                     CountPill(count: count)
                 }
@@ -167,24 +172,24 @@ private struct ProblemsLink: View {
     }
 }
 
-/// What Daze can't do because the person didn't allow it when signing in.
+/// Permissions not granted when the user signed in.
 private struct WithheldPermissionsSection: View {
     let account: AccountView
     let google: GoogleAccounts
 
     var body: some View {
         if !account.canManageCalendars || !account.canShare {
-            Section("Not Allowed Yet") {
+            Section("Missing Permissions") {
                 if !account.canManageCalendars {
                     Label(
-                        "Creating calendars, and renaming or deleting your own",
+                        "Create, rename, and delete calendars",
                         systemImage: "calendar.badge.exclamationmark")
                 }
                 if !account.canShare {
-                    Label("Seeing and changing who a calendar is shared with", systemImage: "person.2.slash")
+                    Label("Manage calendar sharing", systemImage: "person.2.slash")
                 }
                 TextWithActions {
-                    Text("Sign in again and select these permissions to use them.")
+                    Text("Sign in again to grant these permissions.")
                         .foregroundStyle(.secondary)
                 } actions: {
                     Button("Allow in Browser…") { google.startSignIn(accountID: account.id) }
@@ -199,7 +204,7 @@ private struct WithheldPermissionsSection: View {
 // MARK: - Calendars
 
 #if os(macOS)
-    /// One of the account's calendars. The swatch shows or hides it; the menu has the rest.
+    /// Row for a Google calendar with a visibility toggle and action menu.
     private struct AccountCalendarRow: View {
         @Environment(AppModel.self) private var app
         @State private var model: CalendarDetailModel
@@ -271,7 +276,7 @@ private struct WithheldPermissionsSection: View {
                 Button("Cancel", role: .cancel) { model.nameDraft = shown.name }
             } message: {
                 if status?.role != .owner {
-                    Text("Only you see the new name.")
+                    Text("Only changes the name for your account.")
                 }
             }
             .confirmationDialog(
@@ -289,7 +294,7 @@ private struct WithheldPermissionsSection: View {
 #endif
 
 #if os(iOS)
-    /// One of the account's calendars, which leads to everything about it.
+    /// Row linking to a calendar's detail settings.
     private struct AccountCalendarRow: View {
         @Environment(AppModel.self) private var app
 
@@ -327,7 +332,7 @@ private struct CalendarRowLabel: View {
     }
 }
 
-/// Where a Google calendar stands, on its own page among all calendars.
+/// Google account and sync details shown on a calendar's settings page.
 struct GoogleCalendarSection: View {
     @Environment(AppModel.self) private var model
     @State private var isSharing = false
@@ -352,7 +357,7 @@ struct GoogleCalendarSection: View {
                 }
             }
             if let role = status?.role {
-                LabeledContent("You can") { Text(role.label) }
+                LabeledContent("Access") { Text(role.label) }
             }
             LabeledContent("Last synced") {
                 if let last = status?.lastSyncedMs {

@@ -1,15 +1,14 @@
 import SwiftUI
 
-/// The tuned colors behind each calendar color the app offers. The engine stores one color
-/// per calendar; that color is the key here, so a stored calendar keeps its color while the
-/// values drawn for it can be tuned. A color that isn't listed is derived in `EventPalette`.
+/// Tuned light/dark tones for each offered calendar color. Unlisted colors are derived by
+/// `EventPalette`.
 nonisolated struct CalendarSwatch: Equatable, Sendable {
     struct Tones: Equatable, Sendable {
-        /// Full strength: bars, dots and borders on the window's background.
+        /// Full strength: bars, dots, and borders on the window background.
         let bar: RGB
-        /// Soft, behind an event's title.
+        /// Soft background fill behind an event's title.
         let fill: RGB
-        /// The title on `fill`.
+        /// Title text color on `fill`.
         let text: RGB
 
         init(bar: String, fill: String, text: String) {

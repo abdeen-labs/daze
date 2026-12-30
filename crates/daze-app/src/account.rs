@@ -1,8 +1,8 @@
-//! Joining and leaving an account, its devices, and pushes.
+//! Account membership, device management, and push notification handling.
 //!
-//! What the user has to be shown and asked is said at the methods of [`SyncClient`] that these
-//! call. All of the asynchronous ones do their work on the engine's runtime, so they can be
-//! awaited from any executor.
+//! User-facing confirmation requirements are documented on the underlying [`SyncClient`]
+//! methods. Async operations execute on the engine's Tokio runtime and can be awaited
+//! from any executor.
 
 use std::sync::Arc;
 
@@ -17,17 +17,17 @@ use crate::driver::Core;
 use crate::error::{Error, Result};
 use crate::{App, SyncListener, SyncStatus};
 
-/// What a push was about.
+/// Parsed outcome of an incoming push notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushResult {
     Alert {
         alert: ReceivedAlert,
-        /// It was shown or dismissed on this device before, so it needn't be shown.
+        /// True if already delivered or dismissed on this device.
         already_handled: bool,
     },
-    /// Remove the notifications with these identifiers.
+    /// Remove delivered notifications matching these identifiers.
     Dismissed(Vec<String>),
-    /// Something was fetched. The listeners have heard what changed.
+    /// Background sync completed; listeners have been notified of changes.
     Synced,
 }
 
@@ -40,7 +40,7 @@ impl App {
         Ok(&self.core()?.client)
     }
 
-    /// Runs `work` on the engine's runtime, and carries on if the caller stops waiting.
+    /// Spawns `work` on the engine's runtime so it finishes even if the caller drops the future.
     async fn run<T, F>(&self, work: impl FnOnce(Arc<Core>) -> F) -> Result<T>
     where
         T: Send + 'static,
@@ -50,7 +50,7 @@ impl App {
         match self.engine.runtime()?.spawn(task).await {
             Ok(result) => result,
             Err(_) => {
-                let message = "background work was interrupted".to_string();
+                let message = "background task interrupted".to_string();
                 Err(daze_core::Error::Other(message).into())
             }
         }
@@ -69,8 +69,8 @@ impl App {
         }
     }
 
-    /// Syncs now and returns when that is done. Call it when the app comes to the front and when
-    /// the network is back. Without an account it does nothing.
+    /// Runs a full sync round immediately. Call on app foreground and network reconnect.
+    /// No-op when not in an account.
     pub async fn sync_now(&self) -> Result<()> {
         self.run(|core| async move { core.run_round(false).await })
             .await
@@ -82,7 +82,7 @@ impl App {
         Ok(self.client()?.draft_recovery_key())
     }
 
-    /// See [`SyncClient::create_account`]. After a temporary error, sync goes on by itself.
+    /// See [`SyncClient::create_account`]. After a transient error, sync retries automatically.
     pub async fn create_account(
         &self,
         invite_code: Option<String>,
@@ -145,7 +145,7 @@ impl App {
         .await
     }
 
-    // ----- Letting another device in -----
+    // ----- Approving devices -----
 
     /// See [`SyncClient::scan_mac_code`].
     pub fn scan_mac_code(&self, code: &str) -> Result<ScannedMacCode> {
@@ -186,8 +186,8 @@ impl App {
 
     // ----- Devices -----
 
-    /// See [`SyncClient::devices`]. The alarm is in here until the user was told, also if the
-    /// list has been in order since.
+    /// See [`SyncClient::devices`]. Retains `is_alarming` until explicitly cleared by
+    /// review or removal, even if a subsequent server roster verifies cleanly.
     pub async fn devices(&self) -> Result<DeviceList> {
         self.run(|core| async move {
             let mut list = core.client.devices().await?;
@@ -197,8 +197,8 @@ impl App {
         .await
     }
 
-    /// See [`SyncClient::mark_reviewed`]. If `list` has the alarm, the user has seen that too, and
-    /// it ends unless the list still isn't in order.
+    /// See [`SyncClient::mark_reviewed`]. Clears the device list alarm if `list.is_alarming`
+    /// was set and the current roster is no longer untrusted.
     pub async fn mark_reviewed(&self, list: DeviceList) -> Result<()> {
         self.run(|core| async move {
             core.client.mark_reviewed(&list).await?;
@@ -246,7 +246,7 @@ impl App {
                 .client
                 .remove_devices(&removal, &confirmed, new_recovery_key.as_deref())
                 .await;
-            // Also after an error: what was begun is finished by the next round.
+            // Wake even on error so the next round resumes any started rotation.
             core.wake_fully();
             if had_alarm && outcome == Ok(RemovalOutcome::Done) {
                 core.end_alarm()?;
@@ -278,7 +278,7 @@ impl App {
 
     // ----- Leaving -----
 
-    /// Takes this device out of the account. Calendars, rules and settings stay on it.
+    /// Signs this device out of the account while retaining local calendars, rules, and settings.
     pub async fn leave_account(&self) -> Result<()> {
         self.run(|core| async move {
             let _round = core.pause_rounds().await;
@@ -289,7 +289,7 @@ impl App {
         .await
     }
 
-    /// Deletes the account for all devices. **There is no way back.**
+    /// Permanently deletes the account for all devices. **Irreversible.**
     pub async fn delete_account(&self) -> Result<()> {
         self.run(|core| async move {
             let _round = core.pause_rounds().await;
@@ -300,13 +300,13 @@ impl App {
         .await
     }
 
-    /// For a device that is out already: forgets the account, so that it can be paired again.
+    /// Clears local sync state for a device already out of the account so it can pair again.
     pub async fn forget_account(&self) -> Result<()> {
         self.run(|core| async move {
             let _round = core.pause_rounds().await;
             if core.hand_back_alerts().is_err() {
-                // It is a courtesy, and mustn't keep the user from getting out of this state.
-                log::warn!("what is known about alerts couldn't be kept");
+                // Best-effort handoff; must not block recovery from an out-of-account state.
+                log::warn!("failed to persist alert state");
             }
             let forgotten = core.client.forget().await;
             core.settle(forgotten)
@@ -314,7 +314,7 @@ impl App {
         .await
     }
 
-    // ----- Pushes -----
+    // ----- Push notifications -----
 
     /// See [`SyncClient::set_push_token`].
     pub async fn set_push_token(&self, token: Vec<u8>, environment: PushEnvironment) -> Result<()> {
@@ -328,8 +328,7 @@ impl App {
             .await
     }
 
-    /// Acts on the JSON of a push that reached the app. When this returns, everything it was
-    /// about has been fetched.
+    /// Processes a push notification JSON payload and completes any triggered fetches.
     pub async fn handle_push(&self, payload: Vec<u8>) -> Result<PushResult> {
         self.run(|core| async move {
             let notice = read_push(&payload)?;

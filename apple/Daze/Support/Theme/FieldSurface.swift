@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The box of a text field: a soft fill, with an outline while it is being typed in.
+/// Styled text field container with focus ring and high-contrast border support.
 struct FieldSurface: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var isFocused: Bool
@@ -12,7 +12,7 @@ struct FieldSurface: ViewModifier {
         content
             .textFieldStyle(.plain)
             .focused($isFocused)
-            // A plain text field has no name of its own, only its placeholder.
+            // Plain text fields expose only their placeholder unless given an explicit accessibility label.
             .accessibilityLabel(label)
             .padding(.horizontal, Theme.Space.m)
             .padding(.vertical, Theme.Space.s - 1)
@@ -29,7 +29,7 @@ struct FieldSurface: ViewModifier {
 }
 
 extension View {
-    /// `label` names the field for VoiceOver. On iPhone the form's row is the field's box.
+    /// Styles a text field with an explicit VoiceOver label (`label`). On iOS, the form row provides the frame.
     @ViewBuilder func fieldSurface(_ label: LocalizedStringKey) -> some View {
         #if os(macOS)
             modifier(FieldSurface(label: label))

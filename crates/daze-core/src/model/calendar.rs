@@ -72,7 +72,7 @@ pub struct GoogleState {
     pub synced_at: Option<Timestamp>,
     /// Why the last sync failed, as a sentence to show. Cleared on success.
     pub last_error: Option<String>,
-    /// Deleted here, and waiting to be deleted on Google. Not shown any more.
+    /// Deleted locally and queued for deletion on Google. Hidden from the UI.
     pub removing: bool,
 }
 

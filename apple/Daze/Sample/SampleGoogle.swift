@@ -2,7 +2,7 @@
     import DazeFFI
     import Foundation
 
-    /// The sample engine's Google side: accounts, how they sync, sharing and problems.
+    /// Sample engine's Google state: accounts, sync status, sharing, and problems.
     nonisolated struct SampleGoogle: Sendable {
         /// What was asked of the engine, so tests can check it.
         enum Call: Equatable, Sendable {
@@ -92,7 +92,7 @@
             return try change(calendars: true, events: true) { state in
                 guard let wanted = state.google.signIns.removeValue(forKey: key) else {
                     throw DazeError.InvalidInput(
-                        message: "this isn't the end of a sign-in that Daze started; start again",
+                        message: "sign-in callback does not match an active request; try again",
                         field: .general)
                 }
                 if let index = state.google.accounts.firstIndex(where: { $0.id == wanted }) {
@@ -277,8 +277,8 @@
     }
 
     nonisolated extension SampleEvent {
-        /// Replaces the guest list as the real engine does: the person and the organizer stay,
-        /// and those who were invited before keep their replies.
+        /// Replaces the guest list like the real engine: the current user and organizer remain,
+        /// and existing invitees keep their replies.
         fileprivate mutating func invite(_ guests: [GuestInput]) {
             let before = attendees
             attendees = before.filter { $0.isSelf || $0.isOrganizer }
@@ -347,7 +347,7 @@
                 "g-team", "Design Team", "#00897B", account: studio, .writer)
             addGoogleCalendar(
                 "g-rooms", "Room Bookings", "#616161", account: studio, .freeBusy,
-                syncedMinutesAgo: 190, error: "Google took too long to answer.")
+                syncedMinutesAgo: 190, error: "Google timed out.")
             addGoogleCalendar(
                 "g-archive", "Old Projects", "#795548", account: studio, .owner, isHidden: true)
             addGoogleCalendar(
@@ -410,7 +410,7 @@
                     ])),
                 ProblemView(
                     id: 3, calendarId: "g-alex", eventId: "g-allhands", title: "All hands",
-                    kind: .refused(reason: "Google didn't allow this change.")),
+                    kind: .refused(reason: "Google didn’t allow this change.")),
             ]
         }
 
@@ -467,7 +467,7 @@
             event("g-focus", "g-alex", "Focus time", today + 2, 9) {
                 $0.type = .focusTime
                 $0.typeDetails = .focusTime(
-                    decline: .newConflicts, declineMessage: "I’m heads down until noon.",
+                    decline: .newConflicts, declineMessage: "Focused work until noon.",
                     doNotDisturb: true)
             }
             event("g-press", "g-launch", "Press preview and lunch", today + 3, 12) { _ in }

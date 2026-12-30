@@ -2,38 +2,33 @@ import DazeFFI
 import Foundation
 import Observation
 
-/// The system's side of alerts that the server sends. A protocol so that what `PushedAlerts`
-/// decides is tested without the system's notification center.
+/// Abstraction over `UNUserNotificationCenter` for testing push alert handling.
 protocol PushCenter: AnyObject {
     func permission() async -> AlertPermission
-    /// Shows the system's permission request the first time. Returns once it is answered.
+    /// Requests notification authorization on first call and waits for the user's response.
     func requestPermission() async throws
-    /// Takes delivered notifications away. Their identifiers are the IDs of their alerts.
+    /// Removes delivered notifications matching the given alert IDs.
     func withdraw(_ ids: [String])
 }
 
-/// Alerts on iPhone. The server sends every one of them, so nothing here plans or posts any:
-/// this tells the server where to send them, passes pushes to the engine, and carries the
-/// person's answers back.
-///
-/// The engine is told about a push before anything is done with it, because it may know the
-/// alert already, or not yet.
+/// Manages push-delivered alerts on iOS: registers device tokens, forwards incoming pushes to the
+/// engine, and reports user notification actions back.
 @Observable
 final class PushedAlerts {
-    /// An alert whose notification was tapped, for the calendar to open. Each tap is new.
+    /// Tapped notification payload queued for the calendar view to open.
     struct Opening: Equatable, Sendable {
         let id = UUID()
         let alert: PushedAlertView
     }
 
     private(set) var permission = AlertPermission.unavailable
-    /// Stays until the calendar takes it, because a tap can be what launched Daze.
+    /// Retained until consumed by the calendar view (a tap may have launched the app).
     private(set) var opening: Opening?
 
-    /// Tells the person about a failure.
+    /// Surfaces delivery or response failures to the user.
     @ObservationIgnored var onFailure: (UserNotice) -> Void = { _ in }
 
-    /// What the server was last told about this device during this launch.
+    /// Most recent push registration state sent to the server during this launch.
     private enum Told: Equatable {
         case token(Data)
         case removed
@@ -50,7 +45,7 @@ final class PushedAlerts {
     @ObservationIgnored private var updating: Task<Void, Never>?
     @ObservationIgnored private var watching: Task<Void, Never>?
 
-    /// `environment` is the push service that this build's tokens belong to.
+    /// `environment` specifies the APNs environment for this build's device tokens.
     init(
         engine: EngineClient, sync: SyncModel, center: any PushCenter,
         environment: PushEnvironmentView, now: @escaping () -> Date = { .now }
@@ -67,8 +62,7 @@ final class PushedAlerts {
     /// Called once, after sync has started.
     func start() {
         guard watching == nil else { return }
-        // Joining an account calls for the token, and a sync that worked for whatever couldn't
-        // be sent before.
+        // Register token upon joining an account and retry pending updates after syncs.
         watching = Task { [weak self, sync] in
             for await _ in Observations({ sync.state }) {
                 await self?.update()
@@ -78,7 +72,7 @@ final class PushedAlerts {
 
     // MARK: Permission
 
-    /// Only from a tap: the system asks a single time.
+    /// Prompts the user for notification permission; call only in response to an explicit tap.
     func askPermission() async {
         do {
             try await center.requestPermission()
@@ -90,14 +84,14 @@ final class PushedAlerts {
 
     // MARK: Telling the server
 
-    /// The system gave this launch its token.
+    /// Records the APNs device token for this launch and updates the server.
     func received(token: Data) async {
         self.token = token
         await update()
     }
 
-    /// Reads the permission again and brings the server up to date. Calls that come meanwhile
-    /// become one more round.
+    /// Refreshes notification permission and syncs token registration with the server, coalescing
+    /// concurrent calls.
     func update() async {
         needsUpdate = true
         if updating == nil {
@@ -116,11 +110,11 @@ final class PushedAlerts {
         let current = await center.permission()
         if permission != current { permission = current }
         guard sync.state.phase == .member, !sync.state.isOut else {
-            // Another account knows nothing of this device.
+            // Reset cached server state when not an active member.
             told = nil
             return
         }
-        // Without an answer yet the token is still good for syncing in the background.
+        // Keep the token registered for background sync until notifications are explicitly denied.
         let news: Told? = permission == .denied ? .removed : token.map(Told.token)
         guard let news, news != told else { return }
         do {
@@ -130,22 +124,22 @@ final class PushedAlerts {
             }
             told = news
         } catch {
-            // The next sync that works, or coming back to the app, tries again.
+            // Retry on the next successful sync or foreground transition.
             told = nil
         }
     }
 
     // MARK: Pushes
 
-    /// A push without a notification. Returns whether the engine could use it.
+    /// Handles a silent push payload. Returns whether the engine processed it.
     func received(_ push: PushPayload) async -> Bool {
         guard let result = try? await sync.handlePush(push) else { return false }
         if case .dismissed(let ids) = result { withdraw(ids) }
         return true
     }
 
-    /// Whether to show an alert that came while Daze is in front. One that was dismissed on
-    /// another device in the meantime isn't shown.
+    /// Returns whether a foreground alert push should be displayed, suppressing alerts already
+    /// dismissed on another device.
     func shouldShow(_ push: PushPayload) async -> Bool {
         guard case .alert(_, let alreadyHandled)? = try? await sync.handlePush(push) else {
             return true
@@ -157,8 +151,8 @@ final class PushedAlerts {
 
     // MARK: Answers
 
-    /// Returns once the answer is stored, and sent if the server can be reached: the system may
-    /// suspend Daze right after.
+    /// Persists the user's notification response and triggers an immediate sync before iOS
+    /// suspends the app.
     func respond(_ response: AlertResponse, to push: PushPayload) async {
         do {
             guard case .alert(let alert, _) = try await sync.handlePush(push) else { return }
@@ -176,7 +170,7 @@ final class PushedAlerts {
             }
             await sync.syncNow()
         } catch {
-            // A tap opened Daze, and its calendar is there even if the alert can't be read.
+            // Tapping opens the app even if the alert payload cannot be decoded.
             guard response != .open else { return }
             onFailure(UserNotice(error, during: .answerAlert))
         }
@@ -185,7 +179,7 @@ final class PushedAlerts {
     private func snooze(_ alert: PushedAlertView, untilMs: Int64) async throws {
         var event = try await sync.alertedEvent(alert.id)
         if event == nil {
-            // The alert can be here before its event.
+            // Sync once in case the alert arrived before its event synced down.
             await sync.syncNow()
             event = try await sync.alertedEvent(alert.id)
         }
@@ -196,7 +190,7 @@ final class PushedAlerts {
         }
     }
 
-    /// The calendar has taken care of it.
+    /// Marks a pending notification open request as handled.
     func opened(_ one: Opening) {
         if opening == one { opening = nil }
     }

@@ -46,7 +46,7 @@
         @Environment(AppModel.self) private var model
         @Environment(GridDragSession.self) private var session
         @State private var start: CGPoint?
-        /// Goes up each time something was taken hold of, for the tap that is felt.
+        /// Incremented when a drag begins to trigger haptic feedback.
         @State private var grips = 0
 
         /// Nil makes a new event.

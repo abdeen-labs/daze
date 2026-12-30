@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Who can see or change a calendar, and what each of them can do.
+/// Sheet for viewing and editing calendar sharing permissions.
 struct SharingSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -64,11 +64,11 @@ struct SharingSheet: View {
         }
         if account?.needsSignIn == true {
             SharingBlocked(
-                reason: "Sign in to this Google account again to see who has access.",
+                reason: "Sign in to this Google account again to view sharing settings.",
                 button: "Sign In Again…", signIn: signIn)
         } else if google.rights(to: calendar).sharing == .needsPermission {
             SharingBlocked(
-                reason: "You didn’t let Daze manage sharing when you signed in. Sign in again and select that permission.",
+                reason: "Daze doesn’t have permission to manage sharing. Sign in again to grant it.",
                 button: "Allow in Browser…", signIn: signIn)
         } else {
             SharingContent(model: model)
@@ -78,7 +78,7 @@ struct SharingSheet: View {
 
     private func signIn() {
         google.startSignIn(accountID: account?.id)
-        // The page behind the sheet shows how the sign-in goes.
+        // The account page behind the sheet displays sign-in progress.
         if let id = account?.id { app.settingsDestination = .accounts(id: id) }
         dismiss()
     }
@@ -104,7 +104,7 @@ private struct SharingContent: View {
         case .loading:
             HStack(spacing: Theme.Space.m) {
                 ProgressView().controlSize(.small)
-                Text("Loading who has access…").foregroundStyle(.secondary)
+                Text("Loading…").foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, minHeight: 120)
         case .failed(let message):
@@ -123,7 +123,7 @@ private struct SharingContent: View {
             }
             Divider()
             AddPersonFields(model: model)
-            Toggle("Google emails people when you give or change their access", isOn: $model.notifies)
+            Toggle("Notify people by email", isOn: $model.notifies)
             if let failure = model.failure { SettingsWarning(message: Text(failure)) }
         }
     }
@@ -170,7 +170,7 @@ private struct SharingRow: View {
     @ViewBuilder private var access: some View {
         if model.canChange(rule) {
             RolePicker(
-                title: "What \(rule.grantee.title) can do", role: rule.role,
+                title: "Permission for \(rule.grantee.title)", role: rule.role,
                 roles: SharingModel.roles(for: rule)
             ) { role in
                 Task { await model.setRole(role, of: rule) }
@@ -208,7 +208,7 @@ private struct AddPersonFields: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
             HStack {
-                Text("Share with someone else").font(.headline)
+                Text("Add People").font(.headline)
                 Spacer()
                 Picker("Kind", selection: $model.newKind) {
                     Text("Person").tag(SharingModel.Kind.person)
@@ -232,7 +232,7 @@ private struct AddPersonFields: View {
                 #endif
                 .onSubmit(add)
                 RolePicker(
-                    title: "What they can do", role: model.newRole, roles: SharingModel.allRoles
+                    title: "Permission", role: model.newRole, roles: SharingModel.allRoles
                 ) { model.newRole = $0 }
                 Button("Share", action: add)
                         .formButtonStyle()

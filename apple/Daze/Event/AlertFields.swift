@@ -10,7 +10,7 @@ struct AlertFields: View {
             "Alerts", systemImage: "bell",
             selection: Binding(get: { form.alertChoice }, set: form.setAlertChoice),
             current: Text(Self.name(form.alertChoice)),
-            help: "Default follows your alert rules and the calendar’s own alerts."
+            help: "Uses alert rules and calendar defaults."
         ) {
             ForEach([EventForm.AlertChoice.standard, .none, .custom], id: \.self) {
                 Text(Self.name($0)).tag($0)
@@ -33,8 +33,8 @@ struct AlertFields: View {
                 if form.alertsWereConverted {
                     Text(
                         form.isAllDay
-                            ? "Your alerts now go off at a time of day, because the event is all-day."
-                            : "Your alerts now count back from the event’s start time."
+                            ? "Switched to all-day alerts."
+                            : "Switched to timed alerts."
                     )
                     .font(Theme.Typeface.note)
                     .foregroundStyle(.secondary)
@@ -108,7 +108,7 @@ private struct MinutesBeforeFields: View {
     private static let common = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080]
     private static let customTag = -1
 
-    /// Set while the person enters a number of their own.
+    /// Set while entering a custom amount.
     @State private var unit: Unit?
 
     let minutes: Int

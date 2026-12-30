@@ -1,5 +1,4 @@
-//! What the engine hands to the interface and takes back, still in the model's own types.
-//! `daze-ffi` turns these into the shapes Swift sees.
+//! Engine view and input types, mapped to Swift by `daze-ffi`.
 
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
@@ -71,13 +70,12 @@ impl std::ops::BitOr for ChangeSet {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppSettings {
-    /// Where new events go. `None` when no calendar accepts events, or when only such do that may
-    /// be someone else's and the user chose none.
+    /// Target calendar for new events, or `None` when no writable personal calendar is available
+    /// and none was explicitly selected.
     pub default_calendar: Option<CalendarId>,
-    /// Whether the user chose that calendar. Otherwise it is the first that accepts events and is
-    /// surely their own, also when the one they chose can't be used at the moment.
+    /// True if `default_calendar` was explicitly chosen by the user; false if inferred.
     pub default_calendar_is_chosen: bool,
-    /// The length of a new timed event.
+    /// Default duration for new timed events, in minutes.
     pub default_event_minutes: u32,
 }
 
@@ -198,19 +196,18 @@ pub struct EventDraft {
     pub color: Option<String>,
 }
 
-/// What an event can have beyond a draft, where its calendar supports it. `None` leaves
-/// something as it is.
+/// Additional event fields beyond [`EventDraft`] for calendars that support them. `None`
+/// leaves a field unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventExtras {
-    /// Everyone invited apart from the user. Whoever is missing is no longer invited.
+    /// Guests excluding the signed-in user. Omitted guests are removed.
     pub guests: Option<Vec<Guest>>,
-    /// `true` asks for a new meeting link if there is none, `false` removes it.
+    /// `true` requests a new conference link if none exists; `false` removes it.
     pub meeting: Option<bool>,
     pub attachments: Option<Vec<Attachment>>,
-    /// Makes a new event focus time, time away or a working location, or changes the settings
-    /// of one that already is.
+    /// Configures focus time, out of office, or working location details.
     pub details: Option<TypeDetails>,
-    /// Whether the guests hear about the change.
+    /// Whether to send invitation/update emails to guests.
     pub notify_guests: bool,
 }
 

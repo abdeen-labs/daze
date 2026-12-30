@@ -1,12 +1,12 @@
-/// What went wrong, and on which side.
+/// Application-layer error combining engine and sync failures.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
     Engine(#[from] daze_core::Error),
     #[error(transparent)]
     Sync(#[from] daze_sync::Error),
-    /// The app was opened without a server.
-    #[error("this copy of Daze has no alert server")]
+    /// App was opened without a sync server configuration.
+    #[error("sync server is not configured")]
     NoServer,
 }
 

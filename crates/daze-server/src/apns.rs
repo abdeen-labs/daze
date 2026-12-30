@@ -1,6 +1,6 @@
-//! Apple's push service, over HTTP/2 and with a provider token.
+//! APNs HTTP/2 client using JWT provider authentication.
 //!
-//! Written from Apple's documentation: [sending requests], [handling responses] and
+//! Implements Apple's APNs specification: [sending requests], [handling responses], and
 //! [token-based connections].
 //!
 //! [sending requests]: https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns
@@ -22,11 +22,11 @@ use crate::push::{OutgoingPush, PushError, PushFuture, PushKind, Pusher, Reason}
 const PRODUCTION: &str = "https://api.push.apple.com";
 const DEVELOPMENT: &str = "https://api.sandbox.push.apple.com";
 
-/// Apple refuses a token over an hour old and wants no new one within 20 minutes.
+/// APNs rejects tokens older than 1 hour and throttles refreshes more frequent than 20 minutes.
 const TOKEN_LIFETIME_SECONDS: i64 = 45 * 60;
 const TOKEN_MIN_LIFETIME_SECONDS: i64 = 20 * 60;
 
-/// Far below [`crate::sender::LEASE_SECONDS`], so that a delivery's lease outlives any request.
+/// Well below [`crate::sender::LEASE_SECONDS`] so a delivery lease outlives any HTTP attempt.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -66,10 +66,10 @@ impl Default for ApnsHosts {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApnsSetupError {
-    /// Says nothing else, since the key is a secret.
-    #[error("APNS_KEY is not an ES256 private key in PEM form")]
+    /// Intentionally omits underlying parser details to avoid leaking key material.
+    #[error("APNS_KEY is not a valid PEM-encoded ES256 private key")]
     Key,
-    #[error("the HTTP client could not be set up: {0}")]
+    #[error("failed to initialize HTTP client: {0}")]
     Client(#[from] reqwest::Error),
 }
 
@@ -118,8 +118,8 @@ impl ApnsClient {
         let mut header = Header::new(Algorithm::ES256);
         header.kid = Some(config.key_id);
         let client = Self {
-            // Apple speaks nothing but HTTP/2. Pings keep a connection that is idle between
-            // alerts from being found dead when the next one is due.
+            // APNs requires HTTP/2. Keep-alive pings prevent idle connections from going stale
+            // between alerts.
             http: reqwest::Client::builder()
                 .http2_prior_knowledge()
                 .http2_keep_alive_interval(Duration::from_secs(60))
@@ -138,7 +138,7 @@ impl ApnsClient {
             clock,
             token: Mutex::default(),
         };
-        // Finds out about a key of the wrong kind now and not when the first alert is due.
+        // Validate key usability at startup rather than on the first push.
         client.sign(0).map_err(|_| ApnsSetupError::Key)?;
         Ok(client)
     }
@@ -171,8 +171,8 @@ impl ApnsClient {
         Ok(bearer)
     }
 
-    /// Called when Apple finds the token too old. If it is newer than Apple allows a new one
-    /// to be, a clock is wrong and another token wouldn't help.
+    /// Discards the cached token after an `ExpiredProviderToken` response, provided it is old
+    /// enough that APNs will accept a refreshed token (otherwise a clock skew is present).
     fn discard_token(&self) {
         let now = self.clock.now();
         let mut cached = self.token.lock().unwrap_or_else(PoisonError::into_inner);
@@ -206,7 +206,7 @@ impl ApnsClient {
         if let Some(collapse_id) = push.collapse_id {
             request = request.header("apns-collapse-id", collapse_id);
         }
-        // The error itself is never logged: it contains the URL, and that the push token.
+        // Never log the reqwest error directly because it embeds the request URL (and push token).
         let response = request.send().await.map_err(|error| {
             if error.is_connect() || error.is_builder() {
                 PushError::Temporary {
@@ -228,7 +228,7 @@ impl ApnsClient {
             return Ok(());
         }
         let retry_after = retry_after(response.headers());
-        // Whatever the body says, the status already tells that the push wasn't accepted.
+        // Even if reading or parsing the body fails, the non-200 status confirms rejection.
         let failure = match response.bytes().await {
             Ok(body) => serde_json::from_slice(&body).unwrap_or_default(),
             Err(_) => Failure::default(),

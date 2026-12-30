@@ -1,8 +1,9 @@
-//! When and in what order things are synced.
+//! Background sync scheduler and round orchestration.
 //!
-//! A round does everything there is to do. The app asks for one with [`crate::App::sync_now`],
-//! and a task in the background starts one shortly after a change and every few minutes. Rounds
-//! never overlap, and calls that come while one is under way share the next.
+//! Each round executes a full sync pass. Callers trigger immediate rounds via
+//! [`crate::App::sync_now`], while a background loop triggers shortly after local changes
+//! and periodically every few minutes. Rounds are serialized; callers arriving during an
+//! active round coalesce onto the next one.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -26,23 +27,22 @@ use crate::notices::{Checked, ends_round};
 use crate::state::{TransactionState, has, key, read, space, write};
 use crate::status::{Attention, Phase, SyncStatus, Trouble};
 
-/// How long to wait for more changes before looking at them.
+/// Debounce window to coalesce rapid local edits before syncing.
 const GATHER: Duration = Duration::from_secs(2);
-/// Records that other devices changed don't announce themselves.
+/// Periodic poll interval for remote record changes (which do not send push notifications).
 const EVERY: Duration = Duration::from_secs(5 * 60);
-/// After a failure, doubled each time until it reaches [`EVERY`].
+/// Initial retry backoff after a failure; doubles up to [`EVERY`].
 const FIRST_RETRY: Duration = Duration::from_secs(15);
-/// How soon a calendar whose alerts couldn't be published is tried again, doubled up to
-/// [`LONGEST_WAIT_SECONDS`].
+/// Initial per-calendar publish retry delay; doubles up to [`LONGEST_WAIT_SECONDS`].
 const FIRST_WAIT_SECONDS: i64 = 60;
 const LONGEST_WAIT_SECONDS: i64 = 60 * 60;
-/// Two devices that keep correcting each other's alerts, because they see different events, do
-/// it no more than this often in [`RECHECK_SECONDS`]. The first few times are at once: when a
-/// calendar leaves one device, its alerts are missing until another has put them back.
+/// Rate-limits reciprocal alert re-publishing between two devices with diverging calendar
+/// views to at most `RECHECKS` times per [`RECHECK_SECONDS`]. Immediate rechecks allow a
+/// surviving device to restore alerts dropped when another device removes a calendar.
 const RECHECKS: usize = 4;
 const RECHECK_SECONDS: i64 = 60 * 60;
 
-/// A mutex around something that a panic can't leave half-changed.
+/// Poison-recovering mutex for state that cannot be left half-updated on panic.
 #[derive(Default)]
 pub(crate) struct Lock<T>(Mutex<T>);
 
@@ -56,41 +56,41 @@ impl<T> Lock<T> {
     }
 }
 
-/// Hears about sync. Called from a background thread, with no lock held.
+/// Callback invoked on a background thread with no internal locks held.
 pub trait SyncListener: Send + Sync {
     fn sync_changed(&self, status: SyncStatus);
-    /// Alerts were dismissed on another device. Remove the notifications with these identifiers.
+    /// Alerts dismissed on another device; remove matching local notifications.
     fn alerts_dismissed(&self, notification_ids: Vec<String>);
 }
 
-/// When to try a calendar again.
+/// Per-calendar publish backoff state.
 #[derive(Default, Clone, Copy)]
 struct Wait {
     failures: u32,
     /// Unix seconds.
     until: i64,
-    /// Because the account has too many calendars.
+    /// True if publishing failed with `TooManyCalendars`.
     is_full: bool,
 }
 
 pub(crate) struct Core {
     pub engine: Arc<Engine>,
     pub client: SyncClient,
-    /// Filled in while this device is a member.
+    /// Cached account alert ID key while this device is a member.
     pub ids: Lock<Option<AlertIds>>,
     pub recent: Lock<HashMap<String, Known>>,
     pub channels_checked: Lock<Checked>,
     pub listener: Lock<Option<Arc<dyn SyncListener>>>,
-    /// The app's own, which hears of everything this crate hears of.
+    /// Host app's engine change listener, forwarded after sync wakeups.
     pub changes: Lock<Option<Arc<dyn ChangeListener>>>,
     status: Lock<SyncStatus>,
     waits: Lock<HashMap<String, Wait>>,
-    /// When, in Unix seconds.
+    /// Per-calendar recheck timestamps in Unix seconds.
     rechecked: Lock<HashMap<String, Vec<i64>>>,
-    /// Held during a round.
+    /// Serializes sync rounds.
     round: tokio::sync::Mutex<()>,
-    /// How many full rounds were begun, and how the last of them ended. One that only looked
-    /// whether it was needed can't stand in for a full one.
+    /// Count of started full rounds and the last full round's error (if any).
+    /// Lightweight `only_if_needed` rounds do not satisfy waiters for a full round.
     started: AtomicU64,
     last: Lock<Option<Error>>,
     wake: Arc<Notify>,
@@ -121,7 +121,7 @@ impl Core {
         })
     }
 
-    /// Work on sync's state that changes nothing the app shows.
+    /// Runs a sync-state transaction that does not modify user-visible engine data.
     pub fn within<T>(
         &self,
         work: impl FnOnce(&StoreTransaction, &dyn State) -> daze_sync::Result<T>,
@@ -132,7 +132,7 @@ impl Core {
         Ok(result?)
     }
 
-    /// What this device's alerts are named with, or `None` while it isn't in an account.
+    /// Returns the account's alert ID key, or `None` when not in an account.
     pub fn alert_ids(&self) -> Result<Option<AlertIds>> {
         if let Some(ids) = &*self.ids.lock() {
             return Ok(Some(ids.clone()));
@@ -141,7 +141,7 @@ impl Core {
             return Ok(None);
         }
         let ids = match self.client.alert_ids() {
-            // The Keychain item is gone, and the account with it.
+            // Account Keychain item is missing; treat as signed out.
             Err(daze_sync::Error::NotSetUp) => return Ok(None),
             ids => ids?,
         };
@@ -159,7 +159,7 @@ impl Core {
         self.status.lock().clone()
     }
 
-    /// Finds out where this device stands, without the server.
+    /// Loads current sync phase and persisted attention items locally without network I/O.
     pub fn load_status(&self) -> Result<()> {
         let phase = match self.client.membership()? {
             Membership::None => Phase::NoAccount,
@@ -202,8 +202,8 @@ impl Core {
         }
     }
 
-    /// Changes what the user has to know. It survives a restart, since the next sync can be a
-    /// while off. If it can't be stored, it is shown all the same.
+    /// Updates persisted attention items so they survive restarts. Updates in-memory
+    /// status even if persisting to SQLite fails.
     fn change_attention(&self, change: impl Fn(&mut Vec<Attention>)) -> Result<()> {
         let change = |attention: &mut Vec<Attention>| {
             change(attention);
@@ -227,16 +227,16 @@ impl Core {
         self.change_attention(|attention| attention.push(one.clone()))
     }
 
-    /// Whether the user is still to be told that the device list was tampered with.
+    /// Returns true if an unacknowledged device list tampering alarm is persisted.
     pub fn has_alarm(&self) -> Result<bool> {
         let findings: Option<Vec<Attention>> =
             self.within(|tx, _| Ok(read(tx, space::APP, key::FINDINGS)?))?;
         Ok(findings.is_some_and(|all| all.contains(&Attention::DeviceListAlarm)))
     }
 
-    /// The user has seen the alarm about the device list, or dealt with it. It stays if the list
-    /// is still not in order. Nothing else ends it: a good list may follow a bad one within
-    /// seconds, and the user would never hear of it.
+    /// Clears `DeviceListAlarm` after explicit user review or removal, provided the current
+    /// roster is no longer alarming. Never cleared automatically so a transiently valid
+    /// roster cannot mask earlier tampering.
     pub fn end_alarm(&self) -> Result<()> {
         if self.client.known_devices()?.is_alarming {
             return Ok(());
@@ -246,14 +246,13 @@ impl Core {
 
     // ----- Rounds -----
 
-    /// Does everything there is to do now, or with `only_if_needed` only if this device has
-    /// something for the others. Calls that come during a round wait for the next one, which
-    /// they share.
+    /// Runs a sync round (or skips if `only_if_needed` and nothing is queued locally).
+    /// Concurrent callers wait and share the outcome of the next completed full round.
     pub async fn run_round(self: &Arc<Self>, only_if_needed: bool) -> Result<()> {
         let asked = self.started.load(Ordering::SeqCst);
         let _round = self.round.lock().await;
         if self.started.load(Ordering::SeqCst) > asked {
-            // A full one was begun since the call, and finished.
+            // A full round started and finished while we waited.
             return match &*self.last.lock() {
                 Some(error) => Err(error.clone()),
                 None => Ok(()),
@@ -297,9 +296,9 @@ impl Core {
                 _ => {}
             }
         } else {
-            log::warn!("sync failed in the engine");
+            log::warn!("sync failed due to engine error");
         }
-        // Whatever it failed of, the check of the device list may have come first.
+        // Surface any roster alarm that was recorded before the round failed.
         let list = self.client.known_devices();
         if list.is_ok_and(|list| list.is_alarming) {
             self.add_attention(Attention::DeviceListAlarm)?;
@@ -358,16 +357,16 @@ impl Core {
         Ok(())
     }
 
-    /// Exchanges records with the server and acts on everything the report says.
+    /// Exchanges records with the server and processes the resulting sync report.
     async fn exchange(&self) -> Result<()> {
         let report = self.client.sync(&Sink(self)).await?;
         let mut incomplete = report.incomplete.clone();
         let (is_unfinished, is_repair) = (report.removal_unfinished, report.repair_unfinished);
         let needs_update = report.needs_update;
-        // First of all: the rest can fail, and then nobody would hear of what this one found.
+        // Record warnings first so subsequent failures cannot suppress them.
         self.absorb(report)?;
         if is_unfinished {
-            // The user has agreed to it already.
+            // User already confirmed this removal; resume automatically.
             if self.client.resume_removal().await? == Some(RemovalOutcome::ConfirmAgain) {
                 self.add_attention(Attention::RemovalUnfinished)?;
             } else {
@@ -376,7 +375,7 @@ impl Core {
                 }
                 let mut report = self.client.sync(&Sink(self)).await?;
                 incomplete = report.incomplete.clone();
-                // Only the sync that fetches a record notices this.
+                // Preserve `needs_update` since only the sync that fetched the record saw it.
                 report.needs_update |= needs_update;
                 self.absorb(report)?;
             }
@@ -384,7 +383,7 @@ impl Core {
         incomplete.map_or(Ok(()), |error| Err(error.into()))
     }
 
-    /// Acts on a report. What the user has to know comes first, before anything that can fail.
+    /// Applies a sync report, persisting user-facing attention items before fallible work.
     fn absorb(&self, report: SyncReport) -> Result<()> {
         if report.key_changed {
             *self.ids.lock() = None;
@@ -412,13 +411,13 @@ impl Core {
         );
         let is_unfinished = report.removal_unfinished;
         let shown = self.change_attention(|all| {
-            // All others are about how things are now, and every report says it again.
+            // All other items represent live state and are re-emitted on every report.
             all.retain(|one| match one {
-                // Until the user has seen it.
+                // Persists until acknowledged via review or removal.
                 Attention::DeviceListAlarm => true,
-                // Only publishing finds out about this one.
+                // Updated during alert publishing rather than record exchange.
                 Attention::TooManyCalendars => true,
-                // Whether it still is comes out when it is tried again.
+                // Re-evaluated when resumption is attempted.
                 Attention::RemovalUnfinished => is_unfinished,
                 _ => false,
             });
@@ -456,8 +455,7 @@ impl Core {
 
     // ----- Alerts -----
 
-    /// Asks for the alerts of every calendar to be published that aren't as they were when this
-    /// device last did.
+    /// Queues calendars whose planned alerts differ from the last published snapshot.
     fn compare_plans(&self) -> Result<()> {
         let planned = self.plan_all()?;
         let now = self.engine.now().as_second();
@@ -487,8 +485,7 @@ impl Core {
         })
     }
 
-    /// Publishes what was asked for. A calendar whose source can't be reached doesn't hold up
-    /// the others.
+    /// Publishes queued calendars. An unreachable calendar backs off without blocking others.
     async fn publish(self: &Arc<Self>) -> Result<()> {
         let now = self.engine.now().as_second();
         for key in self.within(|_, state| alerts::unpublished(state))? {
@@ -519,7 +516,7 @@ impl Core {
                 }
                 Err(error) if ends_round(&error) => return Err(error.into()),
                 Err(error) => {
-                    log::warn!("a calendar's alerts couldn't be published: {error}");
+                    log::warn!("failed to publish calendar alerts: {error}");
                     let seconds = FIRST_WAIT_SECONDS << wait.failures.min(6);
                     let wait = Wait {
                         failures: wait.failures + 1,
@@ -539,41 +536,40 @@ impl Core {
         })
     }
 
-    /// The calendars at Google are fetched again, as its notice asks.
+    /// Refreshes Google calendars named in a server push notification.
     pub async fn refresh_named(&self, keys: &[String]) {
         for key in keys {
-            // It is polled anyway, and its error shows in the sidebar.
+            // Failures are non-fatal; calendars are also polled and surface errors in the sidebar.
             if self
                 .engine
                 .refresh_calendar(&key.as_str().into())
                 .await
                 .is_err()
             {
-                log::warn!("a calendar couldn't be refreshed after a notice");
+                log::warn!("failed to refresh calendar after push notification");
             }
         }
     }
 
-    // ----- In the background -----
+    // ----- Background loop -----
 
-    /// Something changed on this device. Sync looks soon whether the others need it.
+    /// Signals the background loop after a local change.
     pub fn wake(&self) {
         self.wake.notify_one();
     }
 
-    /// The same, for what only a full round takes notice of.
+    /// Signals the background loop to execute a full sync round.
     pub fn wake_fully(&self) {
         self.is_full_round_due.store(true, Ordering::SeqCst);
         self.wake.notify_one();
     }
 
-    /// No round runs while the result is held.
+    /// Acquires the round lock so no sync round executes while held.
     pub async fn pause_rounds(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.round.lock().await
     }
 
-    /// Call after everything that can bring this device into an account or out of it, with how
-    /// it went.
+    /// Resets cached sync state and refreshes status after membership transitions.
     pub fn settle(&self, result: daze_sync::Result<()>) -> Result<()> {
         *self.ids.lock() = None;
         self.recent.lock().clear();
@@ -592,7 +588,7 @@ impl Core {
         Ok(result?)
     }
 
-    /// Starts the task that syncs by itself. It ends when the app is closed.
+    /// Spawns the background sync loop; exits automatically when `Core` is dropped.
     pub fn start(self: &Arc<Self>) -> Result<()> {
         let core = Arc::downgrade(self);
         let wake = self.wake.clone();
@@ -631,10 +627,10 @@ impl RecordSink for Sink<'_> {
     }
 }
 
-/// Fetches a calendar and plans its alerts.
+/// Fetches fresh calendar data and plans alerts for `AlertPlanner`.
 struct Planner<'a> {
     core: &'a Core,
-    /// What came of it, to compare with later.
+    /// Snapshot of planned alerts persisted on successful publish.
     planned: Lock<Fingerprints>,
 }
 
@@ -647,7 +643,7 @@ impl AlertPlanner for Planner<'_> {
 impl Planner<'_> {
     async fn fetch_and_plan(&self, key: &str) -> Result<AlertPlan> {
         let core = self.core;
-        // The rules and Daze's own events are in records, and count as much as the calendar.
+        // Sync records first so alert rules and local events are up to date before planning.
         core.exchange().await?;
         let keys = core.keys()?;
         let mut only_own = false;
@@ -669,7 +665,7 @@ impl Planner<'_> {
             });
         }
         let Some(alerts) = planned.by_key.remove(key) else {
-            // It is here, but can't be read. That says nothing about its alerts.
+            // Calendar exists locally but is currently unreadable; retry later without altering server state.
             return Err(daze_sync::Error::Busy { retry_after: None }.into());
         };
         *self.planned.lock() = fingerprints(&alerts);

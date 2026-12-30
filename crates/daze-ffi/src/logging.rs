@@ -1,4 +1,4 @@
-//! Sends the engine's warnings to standard error, where Xcode's console shows them.
+//! Forwards Daze log warnings and errors to stderr for Xcode console visibility.
 
 use log::{LevelFilter, Log, Metadata, Record};
 
@@ -6,8 +6,8 @@ struct Stderr;
 
 impl Log for Stderr {
     fn enabled(&self, metadata: &Metadata) -> bool {
-        // Only Daze's own. Libraries may log what they are working on, and for the HTTP
-        // client that is a feed's private address.
+        // Restrict logging to Daze crates so third-party libraries (such as the HTTP
+        // client) cannot leak private feed URLs.
         metadata.target().starts_with("daze")
     }
 
@@ -20,7 +20,7 @@ impl Log for Stderr {
     fn flush(&self) {}
 }
 
-/// Does nothing if something else in the process has set up logging already.
+/// Installs the stderr logger if no global logger is already registered.
 pub(crate) fn install() {
     if log::set_logger(&Stderr).is_ok() {
         log::set_max_level(LevelFilter::Warn);

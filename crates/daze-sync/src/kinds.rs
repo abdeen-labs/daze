@@ -1,31 +1,27 @@
-//! What Daze keeps in encrypted records, and how it is divided among them.
+//! Encrypted sync record schemas and granularity boundaries.
 //!
-//! | Kind | Record for each | Key |
+//! | Kind | Scope | Key |
 //! | --- | --- | --- |
-//! | [`RuleRecord`] | alert rule | the rule's ID |
+//! | [`RuleRecord`] | alert rule | rule ID |
 //! | [`AlertSettings`] | account | `alerts` |
 //! | [`AppPreferences`] | account | `app` |
-//! | [`LocalCalendar`] | local calendar | the calendar's ID |
-//! | [`LocalEvent`] | event row: a single event, a series, or one changed occurrence | the event's ID |
-//! | [`EventAlertsRecord`] | event of another source whose alerts were set in Daze | calendar, `uid`, occurrence |
-//! | [`LiveEventAlerts`] | iCloud event whose alerts were set in Daze | `uid` |
-//! | [`CalendarPreferences`] | calendar of any source | the calendar's stable key |
+//! | [`LocalCalendar`] | local calendar | calendar ID |
+//! | [`LocalEvent`] | event row (single event, series, or override) | event ID |
+//! | [`EventAlertsRecord`] | Google event with custom alerts beyond Google's schema | `(calendar, uid, occurrence)` JSON array |
+//! | [`LiveEventAlerts`] | iCloud event with custom Daze alerts | `uid` |
+//! | [`CalendarPreferences`] | calendar of any source | stable calendar key |
 //!
-//! Records are as small as the things a user edits, for three reasons. Two devices that change
-//! different things then never conflict. A change uploads only itself. And nothing comes near
-//! the limit of 256 KiB: a whole calendar in one record would pass it after a few hundred
-//! events, and so would a long series whose changed occurrences were all in one.
+//! Records are kept fine-grained so independent edits on different devices do not conflict,
+//! uploads remain small, and records stay well under the 256 KiB payload limit.
 //!
-//! The price is that records arrive one by one, so a device can briefly see one without the
-//! other. Uploads keep the order in which the changes were made. Ignore an event whose calendar
-//! isn't there and a changed occurrence whose series isn't there; don't delete them. When
-//! deleting a calendar or a series, delete the records of what is in it too.
+//! Because records arrive independently, a device may briefly see an event before its
+//! calendar or an override before its series; defer rather than delete orphan records, and
+//! explicitly delete child records when deleting a calendar or series.
 //!
-//! Every body is a JSON object with a version in `v`. A new field doesn't need a new version:
-//! an older Daze keeps fields it doesn't know. Raise the version only when an older one must
-//! not touch the record; it then refuses with [`Error::NeedsUpdate`]. Fields must always be
-//! written, also when they are empty: a field that is missing is taken for one that this
-//! version doesn't know.
+//! Every record body is a JSON object with schema version `v`. Additive fields do not
+//! require bumping `v` because older clients preserve unknown fields; bump `v` only for
+//! breaking changes so older clients reject edits with [`Error::NeedsUpdate`]. Always
+//! serialize empty/default fields explicitly so omitted fields are unambiguously unknown.
 
 use daze_core::model::{
     AlertDefaults, AlertRule, AlertSpec, CalendarId, Condition, Event, OccurrenceKey, RuleAction,
@@ -38,12 +34,12 @@ use serde_json::Value;
 
 use crate::{Error, Result, records};
 
-/// The next free numbers after those `daze_crypto` defines.
+/// Record kind tags beyond those predefined in `daze_crypto`.
 pub const CALENDAR_PREFERENCES: RecordKind = RecordKind(7);
 pub const LIVE_EVENT_ALERTS: RecordKind = RecordKind(8);
 pub const APP_PREFERENCES: RecordKind = RecordKind(9);
 
-/// A type that is stored in a record.
+/// Trait implemented by versioned encrypted sync records.
 pub trait SyncRecord: Serialize + DeserializeOwned {
     const KIND: RecordKind;
     const VERSION: u64 = 1;
@@ -68,8 +64,7 @@ pub trait SyncRecord: Serialize + DeserializeOwned {
     }
 }
 
-/// An alert rule. Unlike [`AlertRule`], it names calendars by the stable keys that mean the
-/// same on every device.
+/// Synced alert rule referencing calendars by cross-device stable keys.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuleRecord {
     pub id: RuleId,
@@ -83,7 +78,7 @@ pub struct RuleRecord {
 }
 
 impl RuleRecord {
-    /// `stable_key` gives a calendar's stable key. A calendar without one is left out.
+    /// Converts an [`AlertRule`] using `stable_key` to map calendar IDs (dropping any without a key).
     pub fn from_rule(rule: AlertRule, stable_key: impl Fn(&CalendarId) -> Option<String>) -> Self {
         Self {
             id: rule.id,
@@ -92,7 +87,7 @@ impl RuleRecord {
             priority: rule.priority,
             calendars: rule.calendars.map(|ids| {
                 let mut keys: Vec<String> = ids.iter().filter_map(stable_key).collect();
-                // The order means nothing, and two devices would list them differently.
+                // Sort and deduplicate for deterministic serialization across devices.
                 keys.sort();
                 keys.dedup();
                 keys
@@ -103,9 +98,9 @@ impl RuleRecord {
         }
     }
 
-    /// `calendars` finds the calendars on this device that have a stable key. One that isn't
-    /// here, such as of an account that is only on another device, is left out of the rule and
-    /// stays in the record; keep [`RuleRecord::calendars`] to write it back.
+    /// Resolves stable keys to local calendar IDs. Keys absent on this device (e.g., from
+    /// an account only signed in elsewhere) are omitted locally; callers must preserve
+    /// [`RuleRecord::calendars`] when re-uploading.
     pub fn into_rule(self, calendars: impl Fn(&str) -> Vec<CalendarId>) -> AlertRule {
         AlertRule {
             id: self.id,
@@ -130,7 +125,7 @@ impl SyncRecord for RuleRecord {
     }
 }
 
-/// The alerts of events that no rule and no calendar says anything about.
+/// Account-wide default alerts for events not matched by calendar defaults or rules.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertSettings {
     pub defaults: AlertDefaults,
@@ -144,15 +139,14 @@ impl SyncRecord for AlertSettings {
     }
 }
 
-/// The app's other settings.
+/// Synced application preferences.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppPreferences {
-    /// The ID of the calendar where new events go: one of Daze's own or a Google calendar, whose ID
-    /// is the same everywhere. `None` lets each device choose by itself. So does a device that
-    /// doesn't have this one, without changing it here. **Never an iCloud calendar**, which could
-    /// only be named by what it looks like: that choice stays on the device where it is made.
+    /// Default calendar ID (local or Google only, whose IDs are globally stable and unforgeable).
+    /// `None` (or an ID absent on a device) falls back to automatic selection without modifying
+    /// this record. **Never an iCloud calendar**: iCloud defaults stay local to the device.
     pub default_calendar: Option<String>,
-    /// `None` if the user never set it.
+    /// `None` when not explicitly configured.
     pub default_event_minutes: Option<u32>,
 }
 
@@ -168,8 +162,8 @@ impl SyncRecord for AppPreferences {
     }
 }
 
-/// A calendar that exists only in Daze. Its ID is the same on every device and is also its
-/// stable key. How it looks is in its [`CalendarPreferences`].
+/// Daze-owned local calendar (ID is identical across devices and serves as its stable key).
+/// Display preferences live in [`CalendarPreferences`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalCalendar {
     pub id: CalendarId,
@@ -184,8 +178,8 @@ impl SyncRecord for LocalCalendar {
     }
 }
 
-/// An event in a [`LocalCalendar`]. Its fields are separate fields of the record, so that two
-/// devices that change its title and its time at once both get their way.
+/// Event in a [`LocalCalendar`]. Serialized transparently as top-level fields so concurrent
+/// edits to distinct fields merge cleanly.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct LocalEvent(pub Event);
@@ -198,13 +192,13 @@ impl SyncRecord for LocalEvent {
     }
 }
 
-/// Alerts the user set on an event of Google that Google can't store as they are.
+/// Custom Daze alerts on a Google event that cannot be stored natively in Google Calendar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventAlertsRecord {
-    /// The calendar's stable key.
+    /// Stable calendar key.
     pub calendar: String,
     pub uid: String,
-    /// The occurrence key's text, if they are for one occurrence of a series.
+    /// Serialized occurrence key if scoped to a single recurring override.
     pub occurrence: Option<String>,
     pub alerts: Vec<AlertSpec>,
 }
@@ -214,20 +208,19 @@ impl SyncRecord for EventAlertsRecord {
 
     fn key(&self) -> String {
         let occurrence = self.occurrence.as_deref().unwrap_or_default();
-        // As JSON, so that two different events can't end up with the same key.
+        // JSON array encoding prevents delimiter collisions across components.
         serde_json::json!([self.calendar, self.uid, occurrence]).to_string()
     }
 }
 
-/// Alerts the user set in Daze on an event that Daze reads from iCloud while it is running and
-/// never stores. In one record for the event, because what applies to an occurrence depends on
-/// all three parts. Events have the same `uid` on every device, but calendars don't have the
-/// same ID, so it doesn't name one.
+/// Custom Daze alerts on a live-read iCloud event. Stored as one record per event `uid`
+/// because effective occurrence alerts depend on all three tiers (`all`, `from`, `one`),
+/// and iCloud calendar IDs are device-local.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveEventAlerts {
     pub uid: String,
     pub all: Option<Vec<AlertSpec>>,
-    /// Occurrence keys, with the alerts from there on. `None` goes back to the rules.
+    /// Occurrence keys with alerts applying from that occurrence forward (`None` reverts to rules).
     pub from: Vec<(OccurrenceKey, Option<Vec<AlertSpec>>)>,
     pub one: Vec<(OccurrenceKey, Vec<AlertSpec>)>,
 }
@@ -240,19 +233,18 @@ impl SyncRecord for LiveEventAlerts {
     }
 }
 
-/// How the user has set up a calendar in Daze, whatever its source.
+/// Per-calendar user preferences across all calendar sources.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarPreferences {
-    /// The calendar's stable key.
+    /// Stable calendar key.
     pub calendar: String,
-    /// Of a subscribed calendar, which has no other place for the name the user gave it. `None`
-    /// follows the source.
+    /// User-assigned display name for subscribed link calendars (`None` uses source name).
     pub name: Option<String>,
-    /// `#RRGGBB`. `None` follows the source.
+    /// `#RRGGBB` color override (`None` uses source color).
     pub color: Option<String>,
     pub visible: bool,
     pub sort_order: i64,
-    /// `None` uses the app's.
+    /// Per-calendar default alerts (`None` inherits app defaults).
     pub default_alerts: Option<AlertDefaults>,
 }
 
@@ -264,8 +256,8 @@ impl SyncRecord for CalendarPreferences {
     }
 }
 
-/// Whether a record's body isn't what its kind says. One that a newer version of Daze wrote is
-/// none of this one's business.
+/// Returns true if `body` fails schema validation for a known `kind`. Records from newer
+/// versions (`Error::NeedsUpdate`) or unknown kinds return false.
 pub(crate) fn is_damaged(kind: RecordKind, key: &str, body: &Value) -> bool {
     fn check<T: SyncRecord>(key: &str, body: &Value) -> bool {
         matches!(records::decode::<T>(key, body), Err(Error::Damaged))

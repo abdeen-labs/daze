@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// Lets this Mac into the account of an iPhone, which scans the code shown here.
+    /// Shows a QR code on macOS for an existing iPhone to scan and add this Mac.
     struct JoinAccountSheet: View {
         @Environment(\.dismiss) private var dismiss
         @State private var name: String
@@ -18,19 +18,19 @@
         var body: some View {
             if let pairing {
                 PairingSheet(
-                    title: "Scan This Code With Your iPhone",
+                    title: "Scan With Your iPhone",
                     instructions:
-                        "On an iPhone that’s in your account, open Daze, go to Settings > Sync, choose to add a Mac, and scan this code.",
-                    done: "This Mac is in your account.", model: pairing)
+                        "On an iPhone already synced with your account, open Daze > Settings > Sync, tap Add Mac, and scan this code.",
+                    done: "Mac added to your account.", model: pairing)
             } else {
-                SyncSheetFrame(title: "Join Your Account") {
+                SyncSheetFrame(title: "Join Account") {
                     Text(
-                        "You need an iPhone that’s already in the account. It scans a code on this Mac and lets it in. If you have only another Mac, use your recovery key instead."
+                        "Requires an iPhone already synced with your account. If you only have another Mac, sign in with your recovery key instead."
                     )
                     .fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                        Text("Name of this Mac")
-                        TextField("", text: $name).fieldSurface("Name of this Mac")
+                        Text("Device name")
+                        TextField("", text: $name).fieldSurface("Device name")
                     }
                     SheetActions(
                         confirm: "Show Code", canConfirm: !name.allSatisfy(\.isWhitespace),
@@ -45,7 +45,7 @@
         }
     }
 
-    /// Lets an iPhone into the account. It scans the code shown here.
+    /// Shows an invite QR code on macOS for a new iPhone to scan.
     struct AddPhoneSheet: View {
         @State private var pairing: PairingModel
 
@@ -58,19 +58,19 @@
 
         var body: some View {
             PairingSheet(
-                title: "Add an iPhone",
+                title: "Add iPhone",
                 instructions:
-                    "Open Daze on the iPhone, choose to join an account, and scan this code. The iPhone then gets everything that’s in your account.",
-                done: "The iPhone is in your account.", model: pairing
+                    "Open Daze on your iPhone, tap Join, and scan this code. The iPhone will receive all synced account data.",
+                done: "iPhone added to your account.", model: pairing
             )
             .onDisappear { Task { await sync.loadDevices() } }
         }
     }
 
-    /// A code on the screen for as long as the sheet is open. Closing it takes the code back.
+    /// Displays an active pairing code until the sheet is dismissed, which cancels the code.
     struct PairingSheet: View {
         @Environment(\.dismiss) private var dismiss
-        /// Goes up for every new code.
+        /// Incremented to request a new pairing code.
         @State private var attempt = 0
 
         let title: LocalizedStringKey

@@ -18,8 +18,7 @@ nonisolated enum EngineBootstrap {
         return EngineClient { try openEngine() }
     }
 
-    /// The system's calendars. Nil in tests and on sample data, which must never reach the
-    /// person's own.
+    /// EventKit calendar bridge. Nil in tests and sample data so they never access user calendars.
     static let systemCalendars: SystemCalendarBridge? = {
         #if DEBUG
             if isAutomated || UserDefaults.standard.bool(forKey: "DazeSampleData") {
@@ -59,9 +58,8 @@ nonisolated enum EngineBootstrap {
     }
 
     #if DEBUG
-        /// A server on this computer, from the launch argument `-DazeLocalSyncHost
-        /// localhost:8080`. Such a run has a database and Keychain items of its own, so that
-        /// what is tried out can't end up among the person's.
+        /// Local sync server from `-DazeLocalSyncHost localhost:8080`, using an isolated
+        /// database and Keychain service.
         private static var localSyncHost: String? {
             UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[
                 "DazeLocalSyncHost"] as? String
@@ -116,7 +114,7 @@ nonisolated enum EngineBootstrap {
 
     private static let logger = Logger(subsystem: "dev.abdeen.calendar", category: "engine")
 
-    /// Unit tests and previews run inside the app, which then must not start by itself.
+    /// True when running under unit tests or previews, where the app should not auto-start.
     static var isAutomated: Bool {
         #if DEBUG
             isHostingTests

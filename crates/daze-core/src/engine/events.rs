@@ -1,4 +1,4 @@
-//! Showing, editing and deleting events.
+//! Event querying, editing, and deletion.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -66,9 +66,9 @@ impl Engine {
         })
     }
 
-    /// A draft for a new event in the default calendar. A timed draft without a length gets
-    /// the default one. For an all-day draft, pass local midnight of the first day and of the
-    /// day after the last; it covers every local date the span touches.
+    /// Creates a draft for a new event in the default calendar. A timed draft with no
+    /// positive duration uses the default event length. For an all-day draft, pass local
+    /// midnight of the first day and of the day after the last day.
     pub fn draft_for_new_event(
         &self,
         start: Timestamp,
@@ -77,7 +77,10 @@ impl Engine {
     ) -> Result<EventDraft> {
         let core = &self.core;
         let (calendar, _) = core.default_calendar()?.ok_or_else(|| {
-            Error::NotFound("a calendar for new events; choose or create one first".to_string())
+            Error::NotFound(
+                "no default calendar available; choose or create a writable calendar first"
+                    .to_string(),
+            )
         })?;
         let device = core.device();
         let out_of_range = |e: jiff::Error| Error::InvalidTime(e.to_string());
@@ -136,18 +139,16 @@ impl Engine {
         Ok(draft_of(&located))
     }
 
-    /// Saves a draft and returns the ID of the event that has its content. Saving a draft
-    /// that changes nothing does nothing.
+    /// Saves a draft and returns the ID of the saved event. No-ops if nothing changed.
     ///
-    /// With [`EditScope::ThisEvent`] the rule can't change, since one occurrence has none.
-    ///
-    /// What the user has to correct is an [`Error::InvalidDraft`].
+    /// With [`EditScope::ThisEvent`], the repeat rule cannot change.
+    /// Validation errors are returned as [`Error::InvalidDraft`].
     pub fn save_event(&self, draft: &EventDraft, scope: EditScope) -> Result<EventId> {
         self.save_event_with(draft, &EventExtras::default(), scope)
     }
 
-    /// The same, together with guests, a meeting link, attachments, or what makes an event
-    /// focus time, time away or a working location.
+    /// Saves a draft along with optional guests, meeting link, attachments, or special event
+    /// type details (focus time, out of office, or working location).
     pub fn save_event_with(
         &self,
         draft: &EventDraft,
@@ -358,7 +359,7 @@ impl Core {
         if destination.source != calendar.source {
             return Err(refused(
                 DraftField::Calendar,
-                "an event can only move to a calendar of the same kind",
+                "events can only be moved between calendars of the same source",
             ));
         }
 
@@ -414,20 +415,20 @@ impl Core {
             && before.alerts.is_some()
             && series.alerts != EventAlerts::Inherit
         {
-            // Without alerts of its own it would get those of its series again, and the
-            // user's choice would seem to be ignored.
+            // Clearing custom alerts on an override causes it to inherit the series' custom
+            // alerts rather than alert rules, which would silently ignore the user's choice.
             return Err(refused(
                 DraftField::Alerts,
-                "this series has its own alerts, so one occurrence can't follow the alert \
-                 rules; choose its alerts, or change all events",
+                "this series uses custom alerts, so a single occurrence cannot inherit alert \
+                 rules; choose alerts for it or edit all events",
             ));
         }
         event.recurrence = match (&draft.repeat, &located.series) {
             (_, Some(series)) if same_repeat => series.recurrence.clone(),
             (_, Some(_)) if scope == EditScope::ThisEvent => {
                 return Err(Error::InvalidRecurrence(
-                    "a change to how an event repeats can't apply to one occurrence; choose \
-                     this and following, or all events"
+                    "recurrence changes cannot apply to a single occurrence; choose this and \
+                     following, or all events"
                         .to_string(),
                 ));
             }
@@ -519,8 +520,8 @@ fn item(calendar: &Calendar, occurrence: &Occurrence, event: &Event) -> Occurren
     }
 }
 
-/// The event with the alerts it really has: an occurrence changed on its own that sets no
-/// alerts still has those set on its series.
+/// Returns the event with effective alerts: an override with `Inherit` inherits its series'
+/// custom alerts.
 pub(super) fn with_series_alerts(event: &Event, series: Option<&Event>) -> Event {
     let mut event = event.clone();
     if event.alerts == EventAlerts::Inherit
@@ -668,7 +669,7 @@ fn fill(
             {
                 return Err(refused(
                     DraftField::Url,
-                    "an event's link must start with http:// or https://",
+                    "event URL must start with http:// or https://",
                 ));
             }
         }
@@ -680,7 +681,7 @@ fn fill(
                 check_color(color).map_err(|error| error.about(DraftField::Color))?;
                 if !calendar.capabilities.event_colors {
                     return Err(Error::ReadOnly(format!(
-                        "calendar {} has no colors for single events",
+                        "calendar {} does not support per-event colors",
                         calendar.id
                     )));
                 }
@@ -690,8 +691,8 @@ fn fill(
     }
     match before {
         Some((shown, row)) if shown.alerts == draft.alerts => {
-            // `Inherit` on a changed occurrence can mean its series' alerts, which `event`
-            // has already if it started from the series.
+            // `Inherit` on an override means the series' alerts, which `event` already carries
+            // when started from the series row.
             if row.alerts != EventAlerts::Inherit {
                 event.alerts = row.alerts.clone();
             }
@@ -713,15 +714,15 @@ fn fill(
     let visibility = draft.visibility.unwrap_or(shown);
     if visibility != shown && !calendar.capabilities.visibility {
         return Err(Error::ReadOnly(format!(
-            "calendar {} has no private events",
+            "calendar {} does not support event visibility",
             calendar.id
         )));
     }
     if visibility != shown || before.is_none() {
         event.visibility = visibility;
     }
-    // Where a meeting link can't be set on its own, it is found in the text as it is for
-    // feeds, so that rules about video links work for these events too.
+    // For calendars without native conferencing, detect links from text fields so video-link
+    // alert rules still match.
     if !calendar.capabilities.conference {
         event.conference = detect_conference(
             event.location.as_deref(),
@@ -745,7 +746,7 @@ fn fill_extras(
             return Ok(());
         }
         Err(Error::ReadOnly(format!(
-            "calendar {} doesn't support {what}",
+            "calendar {} does not support {what}",
             calendar.id
         )))
     };
@@ -763,12 +764,12 @@ fn fill_extras(
         _ => {}
     }
     if let Some(attachments) = &extras.attachments {
-        /// "The maximum number of attachments per event is 25."
+        /// Google Calendar limit: at most 25 attachments per event.
         const MOST: usize = 25;
         if attachments.len() > MOST || attachments.iter().any(|one| web_url(&one.url).is_none()) {
             return Err(refused(
                 DraftField::Attachments,
-                "an event can have up to 25 attachments, each a web link",
+                "events can have at most 25 attachments, each with an http:// or https:// URL",
             ));
         }
         event.attachments = attachments.clone();
@@ -783,11 +784,11 @@ fn fill_extras(
             supported(
                 true,
                 can.event_types,
-                "focus time, time away or working location",
+                "focus time, out of office, or working location",
             )?;
             check_type(kind, &event.time)?;
             event.event_type = kind;
-            // Google accepts these events in no other way.
+            // Google requires fixed availability/visibility for these special event types.
             let is_place = kind == EventType::WorkingLocation;
             event.availability = if is_place {
                 Availability::Free
@@ -800,7 +801,7 @@ fn fill_extras(
         } else if event.event_type != kind {
             return Err(refused(
                 DraftField::Details,
-                "an event can't become another kind of event",
+                "cannot change an existing event's type",
             ));
         }
         event.type_details = Some(details.clone());
@@ -808,8 +809,8 @@ fn fill_extras(
     Ok(())
 }
 
-/// "Focus time and out of office events must be timed"; a working location covers a span of
-/// time or exactly one day.
+/// Focus time and out-of-office events must be timed; working locations may be timed or a
+/// single all-day span.
 fn check_type(kind: EventType, time: &EventTime) -> Result<()> {
     let fits = match time {
         EventTime::Timed { .. } => true,
@@ -821,12 +822,12 @@ fn check_type(kind: EventType, time: &EventTime) -> Result<()> {
         return Ok(());
     }
     Err(Error::InvalidTime(
-        "this kind of event needs a start and end time, or one single day for a working location"
+        "this event type requires start and end times, or a single day for a working location"
             .to_string(),
     ))
 }
 
-/// The guest list with these guests, keeping the replies of those already on it.
+/// Updates the guest list while preserving existing attendees' RSVP statuses.
 fn with_guests(before: &[Attendee], guests: &[Guest]) -> Result<Vec<Attendee>> {
     let same = |one: &Attendee, email: &str| {
         let own = one.person.email.as_deref();
@@ -834,7 +835,7 @@ fn with_guests(before: &[Attendee], guests: &[Guest]) -> Result<Vec<Attendee>> {
     };
     let mut list: Vec<Attendee> = before
         .iter()
-        // Neither the user nor whoever invited them can be taken off this way.
+        // Never remove self or the organizer through guest-list edits.
         .filter(|one| one.is_self || one.is_organizer)
         .cloned()
         .collect();
@@ -844,10 +845,7 @@ fn with_guests(before: &[Attendee], guests: &[Guest]) -> Result<Vec<Attendee>> {
         if email.contains(|c: char| c.is_whitespace() || c.is_control())
             || !parts.is_some_and(|(name, host)| !name.is_empty() && !host.is_empty())
         {
-            return Err(refused(
-                DraftField::Guests,
-                "a guest needs an email address",
-            ));
+            return Err(refused(DraftField::Guests, "invalid guest email address"));
         }
         if let Some(one) = list.iter_mut().find(|one| same(one, email)) {
             if !one.is_self {
@@ -882,7 +880,9 @@ fn refused(field: DraftField, why: &str) -> Error {
 }
 
 fn nothing_to_keep() -> Error {
-    Error::InvalidRecurrence("this event has no repeat rule to keep; choose one".to_string())
+    Error::InvalidRecurrence(
+        "cannot keep custom recurrence on an event with no repeat rule".to_string(),
+    )
 }
 
 fn one_rule(text: String) -> Recurrence {
@@ -932,11 +932,10 @@ fn days_between(from: Date, to: Date) -> i64 {
     from.duration_until(to).as_hours() / 24
 }
 
-/// Moves the start and end on the clock.
+/// Shifts start and end times by wall-clock minutes.
 fn shifted(time: &EventTime, start_minutes: i64, end_minutes: i64) -> Result<EventTime> {
-    let out_of_range =
-        || Error::InvalidTime("the event would be outside the dates Daze can show".to_string());
-    // `from_mins` panics on overflow. A number this large is out of range in any case.
+    let out_of_range = || Error::InvalidTime("event date is out of supported range".to_string());
+    // `from_mins` panics on overflow; clamp absurdly large deltas before calling it.
     const MOST: i64 = 9_999 * 366 * MINUTES_PER_DAY;
     if start_minutes.unsigned_abs() > MOST as u64 || end_minutes.unsigned_abs() > MOST as u64 {
         return Err(out_of_range());
@@ -945,7 +944,7 @@ fn shifted(time: &EventTime, start_minutes: i64, end_minutes: i64) -> Result<Eve
         EventTime::AllDay { start, end } => {
             if start_minutes % MINUTES_PER_DAY != 0 || end_minutes % MINUTES_PER_DAY != 0 {
                 return Err(Error::InvalidTime(
-                    "an all-day event can only move by whole days".to_string(),
+                    "all-day events can only be shifted by whole days".to_string(),
                 ));
             }
             let add = |date: &Date, minutes: i64| {

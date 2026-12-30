@@ -1,24 +1,24 @@
 import DazeFFI
 import Foundation
 
-/// One code on the screen, whichever kind of device it lets in.
+/// An active pairing session for a single code.
 struct PairingAttempt {
-    /// Nil once the code is used up.
+    /// The pairing code, or nil once consumed.
     let code: () -> String?
-    /// Whether the other device is in.
+    /// Polls whether pairing has completed.
     let check: () async throws -> Bool
-    /// Has the server forget the code at once.
+    /// Cancels the pairing code on the server.
     let cancel: () async -> Void
 }
 
-/// Shows a pairing code and waits for the other device to use it.
+/// Manages the lifecycle of a pairing code until completion, failure, or cancellation.
 @Observable
 final class PairingModel {
     enum Phase: Equatable {
         case preparing
-        /// Show this as a QR code.
+        /// Displaying the pairing code as a QR code.
         case showing(code: String)
-        /// The code is used up, and the devices are settling the rest.
+        /// Code scanned; completing the key exchange.
         case finishing
         case done
         case failed(Failure)
@@ -26,12 +26,12 @@ final class PairingModel {
 
     struct Failure: Equatable {
         let message: String
-        /// Someone else may have used the code.
+        /// True if an unauthorized device may have used the code.
         let isAlarm: Bool
     }
 
     private(set) var phase = Phase.preparing
-    /// The last check didn't get through. It goes on by itself.
+    /// True when the last poll failed transiently and is retrying.
     private(set) var isWaitingForServer = false
 
     @ObservationIgnored private let activity: EngineActivity
@@ -47,8 +47,8 @@ final class PairingModel {
         self.open = open
     }
 
-    /// Makes a code and waits until it is used, fails, or the task is canceled, which takes the
-    /// code back. Call it again for a new code.
+    /// Starts a pairing attempt and polls until it succeeds, fails, or is canceled. Canceling
+    /// revokes the code on the server.
     func run() async {
         phase = .preparing
         isWaitingForServer = false
@@ -79,7 +79,7 @@ final class PairingModel {
             }
         }
         phase = .preparing
-        // This task is canceled, and that mustn't cancel the goodbye.
+        // Detach cancellation cleanup so the canceled task doesn't abort it.
         Task { await attempt.cancel() }
     }
 

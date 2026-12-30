@@ -2,7 +2,7 @@ import DazeFFI
 import SwiftUI
 
 enum RecoveryKeyWording {
-    /// Who replaced the recovery key, and when.
+    /// Formats who replaced the recovery key and when.
     static func change(_ by: ListedDeviceView?, _ atMs: Int64, on thisDeviceID: String?) -> Text {
         let date = Date(ms: atMs)
         let format = Date.FormatStyle.dateTime.year().month().day().hour().minute()
@@ -19,8 +19,7 @@ enum RecoveryKeyWording {
     }
 }
 
-/// Asks about every change of the recovery key since the person last confirmed their devices,
-/// before the devices are confirmed.
+/// Confirms any recovery key changes that occurred since the user last confirmed their devices.
 struct KeyChangeSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isWorking = false
@@ -32,7 +31,7 @@ struct KeyChangeSheet: View {
 
     var body: some View {
         let changes = question.changes
-        SyncSheetFrame(title: "Was That You?") {
+        SyncSheetFrame(title: "Recovery Key Replaced") {
             ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
                 TextWithActions {
                     RecoveryKeyWording.change(change.by, change.atMs, on: sync.thisDeviceID)
@@ -46,13 +45,13 @@ struct KeyChangeSheet: View {
             }
             Text(
                 changes.count == 1
-                    ? "If that wasn’t you, someone else has had a key to your account."
-                    : "If one of these wasn’t you, someone else has had a key to your account."
+                    ? "If you didn’t make this change, someone else may have access to your account."
+                    : "If you didn’t make one of these changes, someone else may have access to your account."
             )
             .fixedSize(horizontal: false, vertical: true)
             if let failure { SettingsWarning(message: Text(failure)) }
             SyncSheetButtons(
-                confirm: changes.count == 1 ? "Yes, I Replaced It" : "Yes, All of Them Were Me",
+                confirm: changes.count == 1 ? "Confirm Change" : "Confirm All Changes",
                 isWorking: isWorking, cancel: { dismiss() }, action: accept)
         }
         .disabled(isWorking)
@@ -75,9 +74,9 @@ struct KeyChangeSheet: View {
 }
 
 extension SyncModel {
-    /// Whom to remove for a change that wasn't the person's: the device that made it, if it is
-    /// still there and isn't this one, which can't remove itself. A removal of nobody replaces
-    /// the keys, and both come with a new recovery key.
+    /// Returns the device that made an unauthorized key change if it is still in the account and
+    /// isn't this device. An empty array triggers a key rotation and new recovery key without
+    /// removing a device.
     func devicesToRemove(ifNotMine change: RecoveryKeyChange) -> [String] {
         guard let by = change.by, by.id != thisDeviceID,
             devices?.devices.contains(where: { $0.id == by.id }) == true

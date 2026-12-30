@@ -15,7 +15,7 @@ import os
 /// the engine itself. `runAsync` is for the few methods that touch the network; other
 /// calls go ahead while one waits.
 ///
-/// Most callers want `AppModel.perform`, which also shows a failure to the person.
+/// Most callers should use `AppModel.perform`, which also surfaces errors to the user.
 actor EngineClient {
     typealias Engine = any DazeEngineProtocol
 

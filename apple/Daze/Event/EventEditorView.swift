@@ -8,8 +8,7 @@ struct EventEditorView: View {
     let request: EditorRequest
 
     var body: some View {
-        // The form is made once, when the sheet opens. Calendars that change later don't
-        // disturb what the person is typing.
+        // Constructed once when the sheet opens so calendar updates don't disturb in-progress edits.
         EventEditorForm(
             form: EventForm(
                 draft: request.draft, existing: request.existing,
@@ -43,7 +42,7 @@ struct EventEditorForm: View {
                     Button("Discard", role: .destructive) { dismiss() }
                     Button("Keep Editing", role: .cancel) {}
                 } message: {
-                    Text("What you entered won’t be saved.")
+                    Text("Your changes won’t be saved.")
                 }
             }
             .task {
@@ -163,7 +162,7 @@ struct EventEditorForm: View {
     }
 #endif
 
-/// Read-only events don't reach the editor. This is in case one ever does.
+/// Fallback view if a read-only event reaches the editor.
 private struct ReadOnlyNotice: View {
     let close: () -> Void
 

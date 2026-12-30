@@ -1,20 +1,20 @@
 import DazeFFI
 import Foundation
 
-/// How an account is doing, as one line says it. The most pressing thing wins.
+/// Single-line status summary for a Google account, prioritized by severity.
 nonisolated enum AccountState: Equatable, Sendable {
     case needsSignIn
     case syncing
-    /// Its list of calendars couldn't be read, for this reason.
+    /// The calendar list could not be loaded.
     case failing(String)
-    /// The account is fine, but this many of its calendars couldn't be synced.
+    /// The account synced, but this many calendars failed.
     case someFailing(Int)
-    /// Everything was synced at this time or later.
+    /// All synced calendars are current as of this time.
     case upToDate(Date)
     case notSyncedYet
 
     init(_ account: AccountView, statuses: [SyncStatusView], isSyncing: Bool) {
-        // Calendars taken off the list on Google's site aren't synced.
+        // Calendars hidden on Google aren't synced.
         let synced = statuses.filter { !$0.isHidden }
         let failed = synced.count { $0.lastError != nil }
         if account.needsSignIn {
@@ -44,19 +44,18 @@ nonisolated extension AccountView {
     var displayName: String { name ?? String(localized: "Google Account") }
 }
 
-/// What the person can do with a calendar itself, apart from its events. For Google that
-/// depends on their role and on what they allowed Daze to do when signing in.
+/// Calendar-level actions available to the user, based on role and granted Google permissions.
 nonisolated struct CalendarRights: Equatable, Sendable {
     enum Removal: Equatable, Sendable {
-        /// The calendar is gone, for everyone who has it.
+        /// Deletes the calendar for everyone.
         case delete
-        /// It goes from the person's own list. Others keep it.
+        /// Removes the calendar from the user's list without deleting it for others.
         case unsubscribe
     }
 
     enum Sharing: Equatable, Sendable {
         case unavailable
-        /// They own the calendar but didn't let Daze manage sharing.
+        /// User owns the calendar but hasn't granted sharing permission.
         case needsPermission
         case allowed
     }
@@ -76,7 +75,7 @@ nonisolated struct CalendarRights: Equatable, Sendable {
             return
         }
         let owns = status?.role == .owner
-        // Others only change the name for themselves, which their list of calendars holds.
+        // Non-owners only rename their own calendar list entry.
         let mayManage = !owns || account?.canManageCalendars != false
         canRename = can.editCalendar && mayManage
         removal = can.deleteCalendar && mayManage ? (owns ? .delete : .unsubscribe) : nil
@@ -86,21 +85,21 @@ nonisolated struct CalendarRights: Equatable, Sendable {
 }
 
 nonisolated extension AccessRoleView {
-    /// What someone with this role can do, for a menu.
+    /// Permission description shown in role menus.
     var label: LocalizedStringResource {
         switch self {
-        case .freeBusy: "See only free and busy"
+        case .freeBusy: "See only free/busy"
         case .reader: "See all event details"
-        case .writerWithoutPrivate: "Change all but private events"
-        case .writer: "Change events"
-        case .owner: "Change events and sharing"
+        case .writerWithoutPrivate: "Edit all except private events"
+        case .writer: "Edit events"
+        case .owner: "Edit events and sharing"
         }
     }
 
-    /// The person's own role, in a word or two. Nil for a calendar that is theirs.
+    /// Short role badge for non-owned calendars; nil for calendars the user owns.
     var ownLabel: LocalizedStringResource? {
         switch self {
-        case .freeBusy: "Free and busy only"
+        case .freeBusy: "Free/busy only"
         case .reader: "View only"
         case .writerWithoutPrivate, .writer: "Shared with you"
         case .owner: nil

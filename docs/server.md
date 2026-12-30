@@ -1,27 +1,24 @@
-# The alert server
+# Alert server
 
-`crates/daze-server` stores what devices encrypted, tells them what changed, and pushes each
-alert through Apple when it is due. `crates/daze-proto` is its API. It is one process that needs
-only Postgres, and several can run side by side.
+`crates/daze-server` stores encrypted device records, relays change notifications, and pushes due alerts through APNs. `crates/daze-proto` defines its HTTP and push protocol. The server runs as a single process backed by Postgres and supports multiple concurrent instances.
 
-## Settings
+## Configuration
 
-All come from environment variables. [`.env.example`](../crates/daze-server/.env.example) lists
-them with their defaults.
+All configuration is read from environment variables. See [`.env.example`](../crates/daze-server/.env.example) for defaults.
 
-| Variable | Needed | What it is |
+| Variable | Required | Description |
 | --- | --- | --- |
-| `DATABASE_URL` | yes | Postgres; tested with version 18. The server creates and updates its tables when it starts. |
-| `PUBLIC_HOST` | yes | The host name devices sign requests for. If it differs from the one in the app, every request is refused as `bad_signature`. |
-| `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | unless `PUSH=off` | Apple's push key (the text of the `.p8` file), its ID and the team's. The server doesn't start without them. |
-| `APNS_TOPIC` | no | The app's bundle ID, `dev.abdeen.calendar`. |
-| `PUSH` | no | `off` sends no pushes at all. |
-| `INVITES_REQUIRED` | no | `off` lets anyone create an account. |
-| `CLIENT_ADDRESS_HEADER` | behind a proxy | See [below](#the-clients-address). |
-| `PORT` | no | 8080. Railway sets it. |
-| `RUST_LOG` | no | `error`, `warn`, `info`, `debug` or `trace`. No level logs content, tokens or addresses. |
+| `DATABASE_URL` | yes | Postgres connection URL (tested with Postgres 18). Migrations run automatically on startup. |
+| `PUBLIC_HOST` | yes | Hostname devices sign requests against. If it does not match the app's configured host, requests fail with `bad_signature`. |
+| `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | unless `PUSH=off` | APNs signing key (contents of the `.p8` file), key ID, and Apple team ID. Required at startup unless `PUSH=off`. |
+| `APNS_TOPIC` | no | App bundle ID (`dev.abdeen.calendar`). |
+| `PUSH` | no | Set to `off` to disable push delivery. |
+| `INVITES_REQUIRED` | no | Set to `off` to allow account creation without an invite code. |
+| `CLIENT_ADDRESS_HEADER` | behind a proxy | Header containing the client IP address. See [Client IP addresses](#client-ip-addresses). |
+| `PORT` | no | Listen port (default `8080`; set automatically by Railway). |
+| `RUST_LOG` | no | Log level (`error`, `warn`, `info`, `debug`, or `trace`). No level logs plaintext content, tokens, or IP addresses. |
 
-## Running it locally
+## Running locally
 
 ```sh
 docker run --rm --detach --name daze-postgres -p 127.0.0.1:5433:5432 \
@@ -32,110 +29,77 @@ cargo run -p daze-server -- create-invite
 PUBLIC_HOST=localhost:8080 PUSH=off cargo run -p daze-server
 ```
 
-To use it from a debug build of the Mac app, name it at launch:
+To point a debug macOS build at the local server, pass `-DazeLocalSyncHost`:
 
 ```sh
 open -g -n apple/build/Build/Products/Debug/Daze.app --args -DazeLocalSyncHost localhost:8080
 ```
 
-Such a run has its own database and Keychain items, so it starts without any calendars and
-nothing in it reaches your real ones. Plain HTTP works only to this computer.
+This launch mode uses an isolated database and Keychain namespace, so it starts empty and does not affect real calendars. Plain HTTP is only allowed for localhost.
 
-`TEST_RUNNER_DAZE_LOCAL_SYNC_HOST=localhost:8080` in front of `xcodebuild … test` also runs
-the app's tests against it, which are skipped otherwise. They need `INVITES_REQUIRED=off`.
+Prefixing `xcodebuild … test` with `TEST_RUNNER_DAZE_LOCAL_SYNC_HOST=localhost:8080` runs the app's live-server integration tests (which are skipped otherwise). This requires `INVITES_REQUIRED=off`.
 
-## Naming the server in the app
+## Configuring the server host
 
-The build setting `DAZE_SYNC_HOST` is the server's host name, without `https://`. Set it in
-`apple/Config/Local.xcconfig`, which git ignores. Without it the app has no sync.
+The build setting `DAZE_SYNC_HOST` specifies the server hostname without `https://`. Set it in `apple/Config/Local.xcconfig` (git-ignored). When unset, sync is disabled.
 
-`create-invite` prints a new code once. Only its hash is stored, so a lost code can't be looked
-up; make another.
+`create-invite` prints a new invite code once. Only its hash is stored, so a lost code cannot be recovered; generate a new one instead.
 
-## Signing the iPhone app for pushes
+## Signing the iPhone app for push notifications
 
-The simulator needs none of this. To run on an iPhone, the Apple developer team in
-`Local.xcconfig` needs:
+The iOS Simulator does not require push signing. To run on a physical iPhone, the Apple developer team configured in `Local.xcconfig` needs:
 
-| | |
+| Resource | Configuration |
 | --- | --- |
-| App ID `dev.abdeen.calendar` | with the Push Notifications capability |
-| App ID `dev.abdeen.calendar.notifications` | no capabilities |
-| An APNs key | for the server's `APNS_KEY`; its topic is `dev.abdeen.calendar` |
+| App ID `dev.abdeen.calendar` | Push Notifications capability enabled |
+| App ID `dev.abdeen.calendar.notifications` | No capabilities required |
+| An APNs key | Used for the server's `APNS_KEY`; topic is `dev.abdeen.calendar` |
 
-Keychain groups need no registration: they begin with the team ID, and the entitlement files
-name them. The app has its own group and `dev.abdeen.calendar.shared`; the notification extension
-has only the shared one, where the app keeps the keys that open alerts.
+Keychain access groups do not require portal registration; they are prefixed with the team ID and declared in the entitlement files. The main app uses its own group plus `dev.abdeen.calendar.shared`; the notification extension only accesses the shared group, where the app stores alert decryption keys.
 
-`DAZE_PUSH_ENVIRONMENT` is `development` for debug builds and `production` for release builds. The
-app tells the server which one its token belongs to.
+`DAZE_PUSH_ENVIRONMENT` is `development` for debug builds and `production` for release builds. The app reports its token's environment to the server.
 
-`xcrun simctl push` shows a notification and lets you try its buttons, but it doesn't run the
-extension, so the title stays "Upcoming event".
+`xcrun simctl push` displays a notification and lets you test action buttons, but it bypasses the notification service extension, so the title remains "Upcoming event".
 
 ## Tests
 
-`scripts/test-server.sh` starts a Postgres container, runs all of `cargo test -p daze-server`
-against it, and removes it.
+`scripts/test-server.sh` starts a temporary Postgres container, runs `cargo test -p daze-server` against it, and removes the container.
 
-To use a Postgres that is already running, set `DATABASE_URL` to it, with a user who may create
-databases, and `DAZE_PG_CONTAINER` to its container, in which one test runs `pg_dump`. Each test
-makes a database of its own and drops it.
+To test against an existing Postgres instance, set `DATABASE_URL` (using a role permitted to create databases) and `DAZE_PG_CONTAINER` (the container name used by a test that runs `pg_dump`). Each test creates and drops its own database.
 
-**Without `DATABASE_URL` these tests fail and aren't skipped**, also as part of
-`cargo test --workspace`.
+**Without `DATABASE_URL`, these tests fail rather than skip**, including as part of `cargo test --workspace`.
 
-Client tests can run the server in their own process: depend on `daze-server` with the `testing`
-feature and see `daze_server::testing`, and `tests/server/common.rs` for how it is put together.
+Client tests can embed the server in-process: depend on `daze-server` with the `testing` feature and see `daze_server::testing` and `tests/server/common.rs`.
 
-## How alerts are sent
+## Alert delivery
 
-Every second each instance looks for alerts that are due, claims some for 60 seconds, and sends
-them. A claim keeps other instances away. Refused pushes are tried again after 2 seconds, then 4,
-8 and so on up to 5 minutes, until the event is over.
+Every second, each server instance queries for due alerts, leases a batch for 60 seconds, and delivers them. Leases prevent other instances from processing the same alert. Failed deliveries retry with exponential backoff (2 s, 4 s, 8 s, up to 5 minutes) until the event ends.
 
-- **Accounts take turns.** One account has at most 16 alerts on their way to Apple at a time from each instance, so a
-  pile of alerts in one delays nobody else's.
-- **Two instances at once**, as during a deploy, share the work and don't send an alert twice.
-- **A normal stop** (`SIGTERM`) finishes the requests under way, within 25 seconds, and sends
-  nothing new. The other instance goes on without a gap.
-- **A crash** loses no alert. What the instance had claimed is taken over when its 60 seconds are
-  up. Only an alert that was already on its way to Apple can go out a second time; it replaces
-  the first on the iPhone and may make the sound again.
-- **While no instance runs**, alerts wait. They are sent late if their event is still going on,
-  and not at all after that.
+- **Per-account concurrency limits:** Each instance caps in-flight APNs requests at 16 per account so a backlog in one account cannot delay others.
+- **Multiple instances:** Overlapping instances (such as during a deploy) share delivery work without sending duplicate alerts.
+- **Graceful shutdown (`SIGTERM`):** Stops claiming new alerts and finishes in-flight requests within 25 seconds, allowing another instance to continue without interruption.
+- **Crash recovery:** No alerts are lost. Unfinished leases expire after 60 seconds and are claimed by another instance. Only an alert already in flight to APNs can be sent twice; on iPhone the second delivery replaces the first and may replay the notification sound.
+- **Downtime:** While no instance is running, due alerts remain queued. They are delivered late if the event is still ongoing, and dropped once it has ended.
 
-The module documentation of `crates/daze-server/src/sender.rs` goes through every point at which
-a process can die.
+See the module documentation in `crates/daze-server/src/sender.rs` for a detailed breakdown of crash boundaries.
 
-A migration must leave the previous version working, because both run for a moment.
+Database migrations must remain backward-compatible with the previous server version because both versions run concurrently during deployments.
 
-## The client's address
+## Client IP addresses
 
-The server limits requests by address, and behind a proxy it only knows the client's from a
-header. Set `CLIENT_ADDRESS_HEADER` to one for which all of this holds:
+The server rate-limits requests by client IP address. Behind a reverse proxy, it reads the client address from a header. Set `CLIENT_ADDRESS_HEADER` only when all of the following hold:
 
-- **The proxy writes the header on every request.** It may replace what the client sent, or add
-  its own value at the end, on the same line after a comma or on a new one. The server takes the
-  last value only.
-- That value is a plain IP address, without a port.
-- **Nobody can reach the server except through the proxy.**
+- **The proxy sets the header on every request.** It may overwrite any client-supplied value or append its own value (comma-separated on the same header or on a new header line). The server reads only the last value.
+- That value is a plain IP address without a port.
+- **The server is unreachable except through the proxy.**
 
-If the last value isn't an address, the server ignores the header and counts the request as the
-proxy's own. Then all clients share one limit, so too many `429` answers can mean that the header
-is wrong. IPv6 clients count by their `/56`, since one household usually has a whole one.
+If the last value is not a valid IP address, the server ignores the header and attributes the request to the proxy's address. All clients then share a single rate limit, so unexpected `429` responses can indicate a misconfigured header. IPv6 clients are grouped by `/56` prefix.
 
-Railway [documents](https://docs.railway.com/networking/public-networking/specs-and-limits)
-`X-Real-IP` as the client's address. It **doesn't say what happens to one that the client sent**,
-so check that once after the first deploy, and again if Railway changes its edge. This sends
-1,500 requests that each claim another address:
+Railway [documents](https://docs.railway.com/networking/public-networking/specs-and-limits) `X-Real-IP` as the client IP header, but **does not specify how it handles a client-supplied header**. Verify this after the first deploy and whenever Railway updates its edge proxy by sending 1,500 requests with distinct spoofed addresses:
 
 ```sh
 seq 1500 | xargs -P 50 -I N curl -s -o /dev/null -w '%{http_code}\n' \
   -H 'X-Real-IP: 2001:db8:N::1' https://YOUR-HOST/v1/account | sort | uniq -c
 ```
 
-`429` among the answers is right: they were counted as one client. If all are `401`, the made-up
-addresses were believed. Then remove the variable, which makes all clients share one limit, until
-there is a header to rely on. The limits only slow down guessing and floods; no signature check
-depends on them.
+Seeing `429` responses confirms the requests were attributed to one client. If all responses are `401`, the spoofed header was trusted. In that case, unset `CLIENT_ADDRESS_HEADER` (falling back to a shared rate limit) until a trusted header is available. Rate limits only throttle brute-force attempts and floods; request signature verification does not depend on them.

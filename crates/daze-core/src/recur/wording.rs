@@ -1,7 +1,5 @@
-//! Repeat rules in words, for the ones the editor has no controls for.
-//!
-//! The wording follows `RepeatRuleView.summary` in the app, which does the same for the rules
-//! the editor does have controls for.
+//! Human-readable English summaries for custom recurrence rules outside the standard editor
+//! controls, matching the style of `RepeatRuleView.summary` in the app.
 
 use std::collections::BTreeSet;
 
@@ -12,10 +10,10 @@ use super::frame::{Frame, Kind};
 use super::rule::{ByDay, Freq, Rule};
 use crate::model::{EventTime, Recurrence};
 
-/// What a rule is called when there are no words for it.
+/// Fallback label for rules that cannot be summarized accurately.
 const CUSTOM: &str = "Custom";
 
-/// More times of day than this are only counted.
+/// Threshold above which multiple times of day are summarized as a count.
 const MOST_TIMES: usize = 6;
 
 const WEEKDAYS: [&str; 7] = [
@@ -43,9 +41,9 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// How a series that starts at `start` repeats, in English and without a period: "Every 2
-/// weeks on Monday and Thursday, 10 times". A rule that can't be put in words makes it
-/// "Custom", because leaving a part out would say something untrue.
+/// Formats a recurrence rule in plain English without a trailing period (e.g.
+/// "Every 2 weeks on Monday and Thursday, 10 times"). Falls back to `"Custom"` if any part
+/// cannot be expressed accurately.
 pub fn describe_recurrence(recurrence: &Recurrence, start: &EventTime) -> String {
     in_words(recurrence, start).unwrap_or_else(|| CUSTOM.to_string())
 }
@@ -144,9 +142,9 @@ fn pattern(rule: &Rule, frame: &Frame) -> Option<String> {
     Some(words + &times)
 }
 
-/// Rewrites a rule in the largest unit that gives the same dates, so that "every minute, but
-/// only in minute 0 of hour 9" is worded as "every day at 9:00 AM". Returns the times of day,
-/// or nothing when they are only the start's own.
+/// Normalizes a rule to the coarsest equivalent frequency (e.g. "every minute in minute 0 of
+/// hour 9" becomes "every day at 9:00 AM"). Returns the formatted time-of-day suffix, or an
+/// empty string when only the series start time applies.
 fn coarsen(rule: &mut Rule, start: DateTime, all_day: bool) -> Option<String> {
     let picks = !rule.by_set_pos.is_empty();
     if rule.freq.is_sub_daily() {

@@ -16,8 +16,7 @@ nonisolated extension EventTypeView {
     /// The kinds a new event can be. The others only come from Google.
     static let creatable: [EventTypeView] = [.default, .focusTime, .outOfOffice, .workingLocation]
 
-    /// An event with guests, a video call and its own free or busy. The kinds that are about
-    /// the person's own time have none of these.
+    /// Regular events that support guests, video calls, and free/busy status.
     var isOrdinary: Bool { self == .default || self == .fromGmail }
 }
 
@@ -26,7 +25,7 @@ nonisolated extension AutoDeclineView {
 
     var label: LocalizedStringResource {
         switch self {
-        case .nothing: "Don’t decline anything"
+        case .nothing: "Don’t decline"
         case .newConflicts: "Decline new invitations"
         case .allConflicts: "Decline new and existing invitations"
         }
@@ -36,7 +35,7 @@ nonisolated extension AutoDeclineView {
 nonisolated extension VisibilityView {
     var label: LocalizedStringResource {
         switch self {
-        case .default: "Calendar’s default"
+        case .default: "Default"
         case .public: "Public"
         case .private: "Private"
         case .confidential: "Confidential"
@@ -44,11 +43,11 @@ nonisolated extension VisibilityView {
     }
 }
 
-/// The settings of focus time, time away and working locations, flat for a form.
+/// Settings for focus time, out-of-office, and working location events, flattened for a form.
 nonisolated struct KindSettings: Equatable, Sendable {
     enum Place: Hashable, Sendable { case home, office, custom }
 
-    /// Nothing gets declined unless the person asks for it.
+    /// Defaults to not declining invitations unless explicitly enabled.
     var decline = AutoDeclineView.nothing
     var message = ""
     var doNotDisturb = true
@@ -110,7 +109,7 @@ nonisolated struct KindSettings: Equatable, Sendable {
             switch place {
             case .home: return [String(localized: "Home")]
             case .office: return [String(localized: "Office")]
-            case .custom: return [String(localized: "Another place")]
+            case .custom: return [String(localized: "Other")]
             }
         case .default, .birthday, .fromGmail: return []
         }

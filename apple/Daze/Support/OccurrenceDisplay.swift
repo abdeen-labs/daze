@@ -1,16 +1,15 @@
 import DazeFFI
 import Foundation
 
-/// How an occurrence is drawn, beyond its color. Every case looks different without
-/// relying on color.
+/// Visual treatment for an occurrence beyond its calendar color.
 nonisolated enum EventTreatment: Equatable, Sendable {
     /// Solid fill or a filled dot.
     case normal
-    /// Diagonal stripes or a half-filled dot: tentative, or an invitation not yet answered.
+    /// Diagonal stripes or a half-filled dot: tentative or awaiting response.
     case tentative
-    /// Struck through, outlined and quiet: declined or cancelled.
+    /// Struck through, outlined, and muted: declined or canceled.
     case declined
-    /// Outlined, with a hollow dot: it doesn't block time.
+    /// Outlined with a hollow dot: does not block time.
     case free
 }
 
@@ -38,8 +37,7 @@ nonisolated extension OccurrenceView {
         return start...max(start, context.day(atMs: max(startMs, endMs - 1)))
     }
 
-    /// When this occurrence happens, in words that follow the locale: "9:00 – 9:30 AM",
-    /// "Jan 5 – 7", or "Jan 5, 2027" for an all-day event.
+    /// Localized time range: "9:00 – 9:30 AM", "Jan 5 – 7", or "Jan 5, 2027" for all-day events.
     func timeDescription(in context: DateContext) -> String {
         let days = days(in: context)
         let interval = Date.IntervalFormatStyle(
@@ -62,7 +60,7 @@ nonisolated extension OccurrenceView {
             : range.formatted(interval.month(.abbreviated).day().hour().minute())
     }
 
-    /// Everything the chip shows visually, in words, for VoiceOver.
+    /// VoiceOver summary of the event chip.
     func accessibilityDescription(calendarName: String?, in context: DateContext) -> String {
         var parts = [displayTitle]
         if allDay != nil {
@@ -75,11 +73,11 @@ nonisolated extension OccurrenceView {
         case .tentative:
             parts.append(
                 rsvp == .needsAction
-                    ? String(localized: "Not answered") : String(localized: "Tentative"))
+                    ? String(localized: "No response") : String(localized: "Tentative"))
         case .declined:
             parts.append(
                 status == .cancelled
-                    ? String(localized: "Cancelled") : String(localized: "Declined"))
+                    ? String(localized: "Canceled") : String(localized: "Declined"))
         case .free: parts.append(String(localized: "Free"))
         }
         if isRecurring { parts.append(String(localized: "Repeats")) }

@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// Every calendar by account: shown or hidden, with what needs the person.
+    /// Calendars grouped by account, with visibility toggles and attention badges.
     struct PhoneCalendarsSheet: View {
         @Environment(\.dismiss) private var dismiss
         @State private var commands: SettingsCommands
@@ -42,7 +42,7 @@
                         ICloudStatusView(connection: model.iCloud)
                     } footer: {
                         if groups.isEmpty {
-                            Text("No calendars yet. Create one on this iPhone, or subscribe to one with its link.")
+                            Text("No calendars. Create a local calendar or subscribe to a URL.")
                         }
                     }
                 }
@@ -113,7 +113,7 @@
         }
     }
 
-    /// The lines under an account that needs the person.
+    /// Attention rows shown beneath an account.
     private struct AccountAttention: View {
         @Environment(AppModel.self) private var model
 
@@ -132,7 +132,7 @@
             if problems > 0 {
                 NavigationLink(value: SettingsDestination.problems) {
                     HStack {
-                        Text("Changes that need you")
+                        Text("Sync issues")
                         Spacer()
                         CountPill(count: problems)
                     }

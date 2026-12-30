@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// A small field for a whole number, with a stepper.
+/// A numeric field with a stepper.
 ///
-/// Usable numbers are passed on while the person types, so a button pressed next sees
-/// them. When they leave the field it shows whatever number was kept.
+/// Valid numbers are forwarded while typing so subsequent actions see them immediately.
+/// On blur or submit, the field syncs to the retained value.
 struct AmountField: View {
     @Environment(\.locale) private var locale
     @ScaledMetric private var width: CGFloat = 56
@@ -12,7 +12,7 @@ struct AmountField: View {
 
     let label: LocalizedStringResource
     let amount: Int
-    /// Takes a number, and whether the person is still typing. Returns what was kept.
+    /// Receives the entered number and whether editing is in progress; returns the retained value.
     let onChange: (Int, _ isTyping: Bool) -> Int
     let onStep: (_ direction: Int) -> Void
 

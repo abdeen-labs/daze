@@ -1,14 +1,13 @@
-//! Which alerts may still be shown once their time has passed.
+//! Tracking expected alerts so overdue alerts fire only when previously anticipated.
 //!
-//! An alert is due only if Daze expected it before its time came. After every change the
-//! alerts of the coming weeks are worked out and noted ([`Core::note_alerts`]), and
-//! [`Engine::pending_alerts`](super::Engine::pending_alerts) lists a past alert only if it was
-//! noted for exactly that time. So a feed full of events that are under way stays silent, and
-//! so does an event moved to a time whose alert is over, while an alert that came due while
-//! Daze wasn't running is still shown.
+//! After every change, upcoming alerts are precomputed and recorded ([`Core::note_alerts`]).
+//! [`Engine::pending_alerts`](super::Engine::pending_alerts) only fires an overdue alert if it
+//! was previously recorded for that exact fire time. Newly imported feeds or events moved into
+//! the past stay silent, while alerts missed while Daze was closed still fire.
 //!
-//! What is compared is the result, not the event, so it makes no difference whether an alert
-//! time came from the event, its series, a rule or a default, nor which source has the event.
+//! Because computed alert times are compared directly, this works identically regardless of
+//! whether an alert came from the event, its series, a rule, or a default, and regardless of
+//! calendar source.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,12 +20,11 @@ use crate::error::Result;
 use crate::model::{CalendarId, Window};
 use crate::store::{KnownAlerts, KnownSpan};
 
-/// How far ahead alerts are noted. One that is further away than this when it was last looked
-/// at counts as known: after an absence of more than a month, an alert too many is better
-/// than one too few.
+/// Lookahead horizon for recording expected alerts. Alerts beyond the last recorded horizon
+/// count as expected (after a month offline, firing an extra alert is preferable to missing one).
 const AHEAD: SignedDuration = SignedDuration::from_hours(30 * 24);
 
-/// Without any change, alerts are noted again when less than this is left.
+/// Refresh threshold for re-recording expected alerts when no calendar edits occur.
 const REFILL: SignedDuration = SignedDuration::from_hours(15 * 24);
 
 /// Until when alerts are noted. `None` when the last attempt failed.
@@ -86,7 +84,7 @@ impl Core {
     }
 
     fn note_alerts(&self) -> Result<()> {
-        // Held throughout, so that an older look at the events can't replace a newer one.
+        // Hold throughout so a stale snapshot cannot overwrite a newer one.
         let mut noted = lock(&self.noted);
         noted.until = None;
         let now = (self.clock)();

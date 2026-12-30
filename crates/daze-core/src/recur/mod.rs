@@ -43,13 +43,11 @@ use crate::model::{
 use frame::{Frame, Kind};
 use slots::Series;
 
-/// The occurrences of one event that overlap `window`: zero or one for a single event,
-/// any number for a series, ordered by start. `overrides` are the override rows of this
-/// series.
+/// Expands an event into occurrences overlapping `window`, ordered by start time.
 ///
-/// A single event is reported whatever its status, so a feed's cancelled event can still be
-/// drawn as cancelled. Fails with [`Error::InvalidRecurrence`] when a rule can't be used,
-/// or repeats so often that showing it makes no sense.
+/// Single events are returned regardless of status so canceled feed events can still be
+/// rendered as canceled. Fails with [`Error::InvalidRecurrence`] if a rule is invalid or
+/// exceeds the expansion budget.
 pub fn expand(
     event: &Event,
     overrides: &[Event],

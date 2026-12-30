@@ -71,7 +71,7 @@ final class FakePushCenter: PushCenter {
 }
 
 extension RecoveryKeyModel {
-    /// Types the groups that are asked for, as the person reads them from their paper.
+    /// Enters the requested confirmation groups from the recovery key.
     func answer(from groups: [String]) {
         (first, second) = (groups[positions[0] - 1], groups[positions[1] - 1])
     }

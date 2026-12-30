@@ -6,7 +6,7 @@
     nonisolated enum LoginItemStatus: Equatable, Sendable {
         case off
         case on
-        /// Daze asked, but the person has it switched off in System Settings.
+        /// Registered by the app, but disabled in System Settings.
         case requiresApproval
     }
 
@@ -72,7 +72,7 @@
             self.service = service
         }
 
-        /// The person wants Daze to open at login, even if System Settings still blocks it.
+        /// Whether the user requested opening at login, even if System Settings still blocks it.
         var isRequested: Bool { status == .on || status == .requiresApproval }
 
         /// Reads the status again. It can change in System Settings while Daze runs.
@@ -100,8 +100,8 @@
             if failed, requested != isRequested {
                 failure =
                     requested
-                    ? "macOS couldn’t set Daze to open at login. Try again, or add Daze in System Settings."
-                    : "macOS couldn’t stop Daze from opening at login. Try again, or remove Daze in System Settings."
+                    ? "Couldn’t enable Open at Login. Change this in System Settings."
+                    : "Couldn’t disable Open at Login. Change this in System Settings."
             }
         }
 
@@ -121,9 +121,8 @@
             return SystemLoginItemService()
         }
 
-        /// Turns on “Open at Login” the first time a release build runs, because Daze has to
-        /// be running to send its alerts. Later launches leave the person's choice alone.
-        /// Does nothing in debug builds, which is also where sample data exists.
+        /// Enables “Open at Login” once on first launch of a release build so alerts continue
+        /// working. Subsequent launches preserve the user's choice. No-op in debug builds.
         static func turnOnAtFirstLaunch() async {
             #if !DEBUG
                 await turnOnOnce(service: SystemLoginItemService(), defaults: .standard)

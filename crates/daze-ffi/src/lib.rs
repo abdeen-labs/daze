@@ -1,5 +1,5 @@
-//! The one crate Swift sees. It exposes view-ready data and commands, never SQL rows
-//! or provider JSON.
+//! UniFFI facade exposed to Swift, providing view-ready data and commands
+//! without leaking SQL rows or provider JSON.
 
 mod convert;
 mod engine;
@@ -19,7 +19,7 @@ pub use types::*;
 
 uniffi::setup_scaffolding!();
 
-/// The engine's version.
+/// Returns the core engine version string.
 #[uniffi::export]
 pub fn core_version() -> String {
     daze_core::version().to_string()

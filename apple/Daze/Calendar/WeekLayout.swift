@@ -26,9 +26,8 @@ nonisolated struct LayoutItem: Equatable, Sendable {
             isBar: isBar, startMs: occurrence.startMs)
     }
 
-    /// Bars first, then lines. Among bars, the earlier start and then the longer one goes on
-    /// top, so a bar that carries over from last week stays above ones that start this week.
-    /// The ID settles ties, so the order never depends on how the engine listed them.
+    /// Sorts bars before single-day lines. Among bars, earlier starts and longer spans come
+    /// first, with ID as a deterministic tiebreaker.
     static func precedes(_ a: LayoutItem, _ b: LayoutItem) -> Bool {
         if a.isBar != b.isBar { return a.isBar }
         if a.isBar {

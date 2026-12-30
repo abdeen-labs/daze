@@ -5,7 +5,7 @@ nonisolated extension CalendarView {
     /// Whether settings offers “Refresh Now”.
     var canRefresh: Bool { source == .link }
 
-    /// The calendar without what only the engine changes, to compare what a person edited.
+    /// Applies user-edited fields without altering engine-managed metadata.
     fileprivate func with(_ patch: CalendarPatch) -> CalendarView {
         var changed = self
         if let name = patch.name { changed.name = name }
@@ -58,7 +58,7 @@ final class CalendarListModel {
 @Observable
 final class CalendarDetailModel {
     let calendar: OptimisticValue<CalendarView>
-    /// The name being typed. It is saved when the person is done with the field.
+    /// In-progress name draft, saved on blur or submit.
     var nameDraft: String
     private(set) var isRefreshing = false
     /// Why “Refresh Now” failed, until the calendar reports a reason itself.

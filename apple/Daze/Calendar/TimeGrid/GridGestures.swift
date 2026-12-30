@@ -63,7 +63,7 @@ extension CoordinateSpaceProtocol where Self == NamedCoordinateSpace {
     }
 
     extension View {
-        /// Dragging this view creates, moves or resizes in the time grid.
+        /// Dragging this view creates, moves, or resizes in the time grid.
         func dragsTime(
             _ kind: TimeDrag.Kind, of occurrence: OccurrenceView? = nil, isEnabled: Bool = true
         ) -> some View {

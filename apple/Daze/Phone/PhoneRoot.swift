@@ -92,7 +92,7 @@
     }
 
     extension View {
-        /// Marks a button behind which something needs the person.
+        /// Displays an attention dot on a toolbar button.
         fileprivate func attentionDot(_ isShown: Bool) -> some View {
             overlay(alignment: .topTrailing) {
                 if isShown {

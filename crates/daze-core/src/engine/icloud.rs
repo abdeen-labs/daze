@@ -1,4 +1,4 @@
-//! iCloud calendars, which the app's bridge to the system's store brings in.
+//! iCloud calendar integration via the platform's EventKit bridge.
 
 use std::sync::Arc;
 
@@ -10,27 +10,26 @@ use crate::model::{Calendar, Window};
 use crate::platform::SystemCalendarStore;
 
 impl Engine {
-    /// Connects the system's calendars. Without this, or without the person's permission,
-    /// there are simply no iCloud calendars.
+    /// Connects the system calendar store. Without it (or without user permission), no iCloud
+    /// calendars are exposed.
     pub fn set_system_calendars(&self, system: Arc<dyn SystemCalendarStore>) -> Result<()> {
         self.core.icloud.set_system(system);
         self.system_calendars_changed()
     }
 
-    /// Call when the system's calendars may have changed, and when access to them was given or
-    /// taken away.
+    /// Refreshes iCloud state when system calendars or permissions change.
     pub fn system_calendars_changed(&self) -> Result<()> {
         let core = &self.core;
         let before = self.app_settings()?;
         let now = (core.clock)();
-        // What the alert scheduler asks for next, so this doesn't read anything in vain.
+        // Matches the alert scheduler's lookahead window so the span is reused.
         let ahead = now.checked_add(SignedDuration::from_hours(37 * 24));
         let soon = Window::new(now, ahead.unwrap_or(now));
         let places = core.icloud.places(soon);
         core.icloud.forget();
         let changed = core.icloud.sync(now);
-        // An alert keeps its ID when its occurrence is moved. Without this an occurrence that
-        // was moved to later in another app after its alert was shown would stay silent.
+        // Alert IDs are invariant across moves; re-arm occurrences moved later in another app
+        // so their alerts can fire at the new time.
         let zone = core.device().zone;
         let moved = core.icloud.moved_since(&places, soon, &zone);
         let rearmed = moved.and_then(|moved| {

@@ -1,4 +1,4 @@
-//! A device's own keys. The private halves are made on the device and never leave it.
+//! Device identity keys. Private keys are generated on-device and never leave it.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use hpke::kem::X25519HkdfSha256;
@@ -48,8 +48,9 @@ impl DeviceKeys {
         }
     }
 
-    /// The Ed25519 seed and then the X25519 private key, only for the Keychain. Store it so
-    /// that it doesn't sync or restore to another device.
+    /// Serializes the Ed25519 seed followed by the X25519 private key for Keychain storage.
+    /// Store with non-syncing / device-only accessibility so keys never migrate to another
+    /// device.
     pub fn expose_bytes(&self) -> Zeroizing<[u8; 64]> {
         let mut out = Zeroizing::new([0; 64]);
         out[..32].copy_from_slice(self.signing.as_bytes());
@@ -99,7 +100,7 @@ pub struct DevicePublicKeys {
 }
 
 impl DevicePublicKeys {
-    /// Refuses a signing key that isn't a curve point or for which signatures can be forged.
+    /// Rejects signing keys that are invalid curve points or weak (small-order) keys.
     pub fn new(signing: [u8; 32], sealing: [u8; 32]) -> Result<Self> {
         verifying_key(&signing)?;
         Ok(Self { signing, sealing })

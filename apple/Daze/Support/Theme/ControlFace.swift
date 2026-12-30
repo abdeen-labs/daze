@@ -1,16 +1,15 @@
 import SwiftUI
 
-/// How a control looks at one moment. The styles fill it in from the pointer and the
-/// environment.
+/// Interaction state for a styled control.
 nonisolated struct ControlState: Equatable {
     var isHovered = false
     var isPressed = false
     var isSelected = false
 }
 
-/// The soft fill behind Daze's controls, stronger under the pointer and when pressed.
+/// Subtle fill for Daze controls that intensifies on hover and press.
 nonisolated struct ControlFill: ShapeStyle {
-    /// Whether there is something to see before the pointer arrives.
+    /// Whether the fill is visible in the default resting state.
     let isVisibleAtRest: Bool
     let state: ControlState
 
@@ -26,15 +25,15 @@ nonisolated struct ControlFill: ShapeStyle {
 }
 
 nonisolated enum ControlKind {
-    /// The one thing a window or sheet is for.
+    /// Primary action for a window or sheet.
     case primary
-    /// Any other button.
+    /// Standard button.
     case secondary
-    /// Words or a symbol alone, until the pointer is over it.
+    /// Borderless until hovered or selected.
     case quiet
 }
 
-/// The body every button, menu and segment shares: its shape, fill, edge and height.
+/// Shared visual chrome for buttons, menus, and segments: shape, fill, border, and height.
 struct ControlFace<Label: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorSchemeContrast) private var contrast
@@ -42,9 +41,9 @@ struct ControlFace<Label: View>: View {
     let kind: ControlKind
     let state: ControlState
     var size = ControlExtent.regular
-    /// As narrow as its label, for a symbol without words.
+    /// Uses compact square width for icon-only controls.
     var isIcon = false
-    /// Beside the label, if not what the size has.
+    /// Horizontal padding override.
     var padding: CGFloat?
     var isDestructive = false
     @ViewBuilder let label: Label
@@ -69,8 +68,7 @@ struct ControlFace<Label: View>: View {
                 }
             }
             .opacity(isEnabled ? 1 : 0.4)
-            // Where the keyboard focus ring goes. Outside the shape's own box, clicks still
-            // count as far as `reach`.
+            // Shape the keyboard focus ring to the control face while extending hit testing via `reach`.
             .focusRing(shape)
             .padding(.vertical, size.reach)
             .contentShape(.interaction, .rect)
@@ -79,16 +77,16 @@ struct ControlFace<Label: View>: View {
     private var ink: AnyShapeStyle {
         if kind == .primary { return AnyShapeStyle(.white) }
         if isDestructive { return AnyShapeStyle(.red) }
-        // Small symbols stay in the background until they are pointed at.
+        // Keep small icon buttons subdued until hovered or pressed.
         let isFaint = isIcon && size == .small && !state.isHovered && !state.isPressed
         return isFaint ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
     }
 }
 
-/// How large a control is.
+/// Control size preset.
 nonisolated enum ControlExtent {
     case small, regular
-    /// As drawn in `regular`, with the taller click area a toolbar's own buttons have.
+    /// Regular visual height with expanded vertical hit area matching toolbar buttons.
     case toolbar
 
     var height: CGFloat { self == .small ? 24 : 28 }
@@ -98,8 +96,7 @@ nonisolated enum ControlExtent {
 }
 
 extension View {
-    /// Gives the system's keyboard focus ring the control's own shape. Only the Mac has one
-    /// that can be shaped.
+    /// Matches the macOS keyboard focus ring to the control's shape.
     func focusRing(_ shape: some Shape) -> some View {
         #if os(macOS)
             contentShape(.focusEffect, shape)

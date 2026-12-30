@@ -2,17 +2,17 @@ import CoreGraphics
 import DazeFFI
 import EventKit
 
-/// The real store. Making one, and asking about access, never shows the system's request.
+/// Live `EventStore` backed by `EKEventStore`. Creating it and checking access never prompt the user.
 ///
-/// `EKEventStore` may be used from any thread, but not the objects it returns, so all calls
-/// that touch those go through `SystemCalendarBridge`, which makes one at a time.
+/// `EKEventStore` is thread-safe, but its returned objects are not; `SystemCalendarBridge`
+/// serializes access.
 nonisolated final class EventKitStore: EventStore, @unchecked Sendable {
     private let store = EKEventStore()
 
     var access: SystemAccess { SystemAccess(EKEventStore.authorizationStatus(for: .event)) }
 
     func requestAccess() async {
-        // A refusal is an answer, not a failure, and `access` says what the answer was.
+        // Refusal is reflected in `access`, not treated as a thrown error.
         _ = try? await store.requestFullAccessToEvents()
     }
 
@@ -30,7 +30,7 @@ nonisolated final class EventKitStore: EventStore, @unchecked Sendable {
 
     func events(in calendars: [any StoreCalendar], from start: Date, to end: Date) -> [any StoreEvent] {
         let calendars = calendars.compactMap { $0 as? EKCalendar }
-        // Without any, EventKit would look in all calendars of all accounts.
+        // Passing an empty array to EventKit searches all calendars across all accounts.
         guard !calendars.isEmpty else { return [] }
         return store.events(
             matching: store.predicateForEvents(withStart: start, end: end, calendars: calendars))
@@ -76,8 +76,8 @@ nonisolated final class EventKitStore: EventStore, @unchecked Sendable {
         return object
     }
 
-    /// EventKit answers "no" without an error when an object had no changes to save. Swift
-    /// makes an error of its own out of that.
+    /// EventKit returns false with a nil error when saving an unchanged object, which Swift bridges
+    /// as `_GenericObjCError`.
     private static func ignoringNothingToDo(_ save: () throws -> Void) throws {
         do {
             try save()

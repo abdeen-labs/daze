@@ -1,9 +1,9 @@
 import Foundation
 
-/// The person's locale, time zone and first weekday, and the conversions between instants
-/// and dates that depend on them. Views get it from `SystemClock.context`.
+/// The user's locale, time zone, and first weekday, plus timestamp/date conversions using them.
+/// Views read this from `SystemClock.context`.
 ///
-/// Dates are always Gregorian because that is what the engine exchanges.
+/// Dates are always Gregorian to match the engine's representation.
 nonisolated struct DateContext: Equatable, Sendable {
     let calendar: Calendar
 
@@ -15,7 +15,7 @@ nonisolated struct DateContext: Equatable, Sendable {
         self.calendar = calendar
     }
 
-    /// The system's settings right now.
+    /// Current system locale, time zone, and first weekday.
     static var current: DateContext {
         DateContext(
             timeZone: .current, locale: .current, firstWeekday: Calendar.current.firstWeekday)
@@ -32,7 +32,7 @@ nonisolated struct DateContext: Equatable, Sendable {
         day(at: Date(ms: ms))
     }
 
-    /// The first instant of a day, which isn't midnight where daylight saving starts then.
+    /// First instant of a day (which may differ from 00:00 on daylight saving transitions).
     func start(of day: Day) -> Date {
         let parts = day.components
         let noon = calendar.date(
@@ -47,7 +47,7 @@ nonisolated struct DateContext: Equatable, Sendable {
                 year: parts.year, month: parts.month, day: parts.day, hour: hour, minute: minute))!
     }
 
-    /// The instants a range of days covers, in the engine's milliseconds.
+    /// Millisecond timestamp range spanning the given days.
     func instants(in days: Range<Day>) -> Range<Int64> {
         start(of: days.lowerBound).ms..<start(of: days.upperBound).ms
     }
@@ -79,8 +79,8 @@ nonisolated struct DateContext: Equatable, Sendable {
         Date(ms: ms).formatted(style.hour().minute())
     }
 
-    /// A time as short as the locale allows for a month chip: "9 AM" on the hour,
-    /// "9:30 AM" otherwise, always "09:00" on a 24-hour clock.
+    /// Compact time format for month chips: "9 AM" on the hour, "9:30 AM" otherwise, or "09:00"
+    /// on a 24-hour clock.
     func compactTime(ms: Int64) -> String {
         let date = Date(ms: ms)
         let cycle = calendar.locale?.hourCycle

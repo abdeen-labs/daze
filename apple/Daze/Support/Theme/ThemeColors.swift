@@ -1,16 +1,15 @@
 import SwiftUI
 
-/// The app's vermilion, from its icon. These name the asset directly, so today and the
-/// current time look the same whatever accent color the person chose in System Settings;
-/// system controls keep following that choice.
+/// Brand accent colors referenced directly by asset name so today indicators stay consistent
+/// regardless of the user's System Settings accent color, while standard controls follow the system.
 nonisolated extension ShapeStyle where Self == Color {
-    /// Behind white text, such as today's number.
+    /// Fill behind white text, such as today's day badge.
     static var dazeAccent: Color { Color("AccentColor") }
-    /// Text and thin lines on the window's background. Lighter than `dazeAccent` in dark mode.
+    /// Text and thin lines on the window background. Lighter than `dazeAccent` in dark mode.
     static var dazeAccentInk: Color { Color("AccentInk") }
 }
 
-/// The lines of the month and time grids, from strongest to faintest.
+/// Grid line stroke styles for month and time grids, ordered from strongest to faintest.
 struct GridLineStyle: ShapeStyle {
     fileprivate let opacity: Double
     fileprivate let increasedOpacity: Double
@@ -22,15 +21,15 @@ struct GridLineStyle: ShapeStyle {
 }
 
 nonisolated extension ShapeStyle where Self == GridLineStyle {
-    /// Between the time grid and what is above it.
+    /// Divider between the time grid and header above it.
     static var gridEdge: GridLineStyle { .init(opacity: 0.16, increasedOpacity: 0.5) }
-    /// Hours, and the weeks of a month.
+    /// Hour lines and month week rows.
     static var gridRow: GridLineStyle { .init(opacity: 0.11, increasedOpacity: 0.4) }
-    /// Between days.
+    /// Day column dividers.
     static var gridColumn: GridLineStyle { .init(opacity: 0.06, increasedOpacity: 0.3) }
 }
 
-/// The barely visible shading that sets some days apart.
+/// Subtle background tint distinguishing day states.
 struct DayWash: ShapeStyle {
     enum Kind {
         case plain, weekend, today, selected, selectedInactive

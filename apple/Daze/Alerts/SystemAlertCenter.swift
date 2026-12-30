@@ -2,7 +2,7 @@
     import Foundation
     import UserNotifications
 
-    /// The Mac's notification center.
+    /// Live macOS `AlertCenter` backed by `UNUserNotificationCenter`.
     final class SystemAlertCenter: NSObject, AlertCenter {
         private let center = UNUserNotificationCenter.current()
         private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -15,8 +15,7 @@
             }
         }
 
-        /// Create it before the app finishes launching, or the system drops the response that
-        /// launched it.
+        /// Must be initialized before launch finishes so macOS does not drop launch notification actions.
         override init() {
             super.init()
             center.delegate = self
@@ -44,7 +43,7 @@
                 content.categoryIdentifier = isUpcoming ? AlertCategory.upcoming : AlertCategory.started
                 content.userInfo = target.userInfo
             }
-            // No trigger: show it now.
+            // Deliver immediately.
             try await center.add(
                 UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
         }
@@ -68,7 +67,7 @@
     }
 
     extension SystemAlertCenter: UNUserNotificationCenterDelegate {
-        /// Alerts show while Daze is the active app too.
+        /// Show alert banners even when Daze is the active app.
         nonisolated func userNotificationCenter(
             _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
             withCompletionHandler completionHandler:
@@ -86,7 +85,7 @@
         }
     }
 
-    // MARK: - What a notification carries
+    // MARK: - Notification payload serialization
 
     nonisolated extension AlertTarget {
         var userInfo: [String: Any] {

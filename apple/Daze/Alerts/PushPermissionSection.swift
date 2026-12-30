@@ -2,13 +2,12 @@
     import DazeFFI
     import SwiftUI
 
-    /// Whether alerts reach this iPhone, and what is missing if they don't. The only place, with
-    /// the end of joining an account, that asks for permission.
+    /// Prompts the user to configure Sync or grant notification permission for iPhone alerts.
     struct PushPermissionSection: View {
         @Environment(AppModel.self) private var model
         @Environment(\.openURL) private var openURL
 
-        /// On the Sync page there is an account, and nothing to say while all is well.
+        /// Hides the Sync setup prompt when already displayed on the Sync settings page.
         var isOnSyncPage = false
 
         var body: some View {
@@ -18,7 +17,7 @@
                 } else if !isOnSyncPage {
                     Section("Alerts on This iPhone") {
                         TextWithActions {
-                            words("Alerts come through your Daze account, so that they arrive while Daze is closed. This iPhone isn’t in one yet.")
+                            words("Set up Sync to receive alerts when Daze is closed.")
                         } actions: {
                             Button("Set Up Sync") { model.settingsDestination = .sync }
                         }
@@ -30,15 +29,15 @@
         @ViewBuilder private func permission(_ pushes: PushedAlerts) -> some View {
             switch pushes.permission {
             case .notAsked:
-                section("Daze needs your permission to show alerts on this iPhone.") {
+                section("Allow notifications to receive alerts on this iPhone.") {
                     Button("Turn On Alerts") { Task { await pushes.askPermission() } }
                 }
             case .denied:
-                section("Notifications are turned off for Daze, so no alerts come to this iPhone.") {
+                section("Notifications are turned off in Settings.") {
                     settingsButton
                 }
             case .quiet:
-                section("Alerts go to Notification Center without a banner.") { settingsButton }
+                section("Notification banners are turned off.") { settingsButton }
             case .allowed, .unavailable:
                 EmptyView()
             }

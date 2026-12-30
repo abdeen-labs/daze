@@ -1,8 +1,8 @@
-//! iCloud calendars, which come from the system's calendar store (EventKit).
+//! iCloud calendars backed by EventKit (`EKEventStore`).
 //!
-//! The app implements [`SystemCalendarStore`] over `EKEventStore` and passes it to
-//! [`DazeEngine::set_system_calendars`]. The records mirror EventKit's fields and carry no
-//! decisions: those are made in the engine. Instants are Unix milliseconds.
+//! The host app implements [`SystemCalendarStore`] over `EKEventStore` and registers it
+//! via [`DazeEngine::set_system_calendars`]. Records mirror EventKit fields directly with
+//! all business logic handled in the engine. Timestamps are Unix milliseconds.
 
 use std::sync::Arc;
 
@@ -14,15 +14,15 @@ use crate::engine::DazeEngine;
 use crate::error::{DazeError, bad_input};
 use crate::types::CalendarView;
 
-/// `EKAuthorizationStatus` for events.
+/// Mirrors `EKAuthorizationStatus` for events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SystemAccess {
-    /// The person hasn't been asked.
+    /// User has not been prompted for calendar access yet.
     NotDetermined,
-    /// A policy on this device forbids it.
+    /// Restricted by device policy or parental controls.
     Restricted,
     Denied,
-    /// Daze could add events but not see any, which is no use to it.
+    /// Write-only access; insufficient for reading calendars.
     WriteOnly,
     Full,
 }
@@ -31,13 +31,13 @@ pub enum SystemAccess {
 pub enum SystemCalendarError {
     #[error("no access")]
     NoAccess,
-    /// The event or calendar isn't there any more.
+    /// The event or calendar no longer exists.
     #[error("not found")]
     NotFound,
-    /// The calendar or event doesn't allow this change.
+    /// The calendar or event does not permit modifications.
     #[error("read-only: {message}")]
     ReadOnly { message: String },
-    /// The change itself can't be made, such as moving an occurrence past the next one.
+    /// EventKit rejected the edit (e.g., moving an occurrence past the next one).
     #[error("refused: {message}")]
     Refused { message: String },
     #[error("failed: {message}")]
@@ -79,8 +79,8 @@ pub struct SystemCalendar {
     pub supports_availability: bool,
 }
 
-/// Names one occurrence for a later call. To find it again, look for `local_id` in the
-/// calendar around `start_ms` and compare `occurrence_ms`. All of them have to match.
+/// Identifies a specific EventKit occurrence. To re-locate it, query `local_id` in the
+/// calendar around `start_ms` and match `occurrence_ms`; all fields must match.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SystemEventRef {
     pub calendar_id: String,
@@ -166,7 +166,7 @@ pub struct SystemRule {
     pub weeks_of_year: Vec<i32>,
     pub days_of_year: Vec<i32>,
     pub set_positions: Vec<i32>,
-    /// 1 is Sunday, and 0 means it isn't set. It can't be set when a rule is made.
+    /// 1 = Sunday; 0 = unset (read-only when creating rules).
     pub first_day_of_week: u8,
     pub end: SystemRuleEnd,
 }
@@ -181,9 +181,9 @@ pub enum SystemFrequency {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct SystemWeekday {
-    /// 1 is Sunday.
+    /// 1 = Sunday.
     pub weekday: u8,
-    /// 0 means every one.
+    /// 0 = every occurrence in the month/year.
     pub week_number: i32,
 }
 
@@ -201,7 +201,7 @@ pub enum SystemSpan {
     FutureEvents,
 }
 
-/// One field to set. Leave every other field alone.
+/// Single field patch; all other fields remain unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum SystemChange {
     Calendar {
@@ -229,7 +229,7 @@ pub enum SystemChange {
     Availability {
         is_free: bool,
     },
-    /// The event's only rule. `None` stops it from repeating.
+    /// Replaces the event's single recurrence rule; `None` removes recurrence.
     Rule {
         rule: Option<SystemRule>,
     },
@@ -249,24 +249,24 @@ pub struct SystemRemoval {
     pub span: SystemSpan,
 }
 
-/// Implemented by the app over `EKEventStore`. Copies fields and forwards calls, nothing else.
+/// Thin EventKit bridge implemented by the host app over `EKEventStore`.
 ///
-/// Called on whichever thread called the engine. No method may ask the person for access, and
-/// without it all but `access` fail with `NoAccess`.
+/// Called on the invoking engine thread. Methods must never trigger permission prompts;
+/// without full access, every method except `access` must fail with `NoAccess`.
 ///
-/// `save` and `remove` look up all of their targets before changing any, then apply them in
-/// order without committing, and commit once. On any failure they reset the store, so nothing
-/// is kept.
+/// `save` and `remove` must resolve all targets before mutating any, apply changes in
+/// order without committing, and commit once; on any error, reset the store so no partial
+/// changes persist.
 #[uniffi::export(foreign)]
 pub trait SystemCalendarStore: Send + Sync {
     fn access(&self) -> SystemAccess;
 
-    /// The event calendars of the iCloud account and of no other. `None` when this device has
-    /// no iCloud account.
+    /// Returns event calendars from the iCloud account only, or `None` if no iCloud
+    /// account is configured on this device.
     fn calendars(&self) -> Result<Option<Vec<SystemCalendar>>, SystemCalendarError>;
 
-    /// Every occurrence in these calendars that overlaps the span, in any order. The span is
-    /// never longer than four years.
+    /// Returns all occurrences in `calendar_ids` overlapping `[start_ms, end_ms]` in any
+    /// order. The requested span never exceeds four years.
     fn occurrences(
         &self,
         calendar_ids: Vec<String>,
@@ -274,31 +274,31 @@ pub trait SystemCalendarStore: Send + Sync {
         end_ms: i64,
     ) -> Result<Vec<SystemEvent>, SystemCalendarError>;
 
-    /// `calendarItems(withExternalIdentifier:)`, events only.
+    /// Wraps `calendarItems(withExternalIdentifier:)`, filtered to events.
     fn find_by_external_id(
         &self,
         external_id: String,
     ) -> Result<Vec<SystemEvent>, SystemCalendarError>;
 
-    /// `calendarItem(withIdentifier:)`, if it is an event.
+    /// Wraps `calendarItem(withIdentifier:)` if it is an event.
     fn find_by_local_id(
         &self,
         local_id: String,
     ) -> Result<Option<SystemEvent>, SystemCalendarError>;
 
-    /// Returns each edited event as it is after all of the edits, in their order.
+    /// Applies edits atomically and returns each resulting event in edit order.
     fn save(&self, edits: Vec<SystemEdit>) -> Result<Vec<SystemEvent>, SystemCalendarError>;
 
     fn remove(&self, removals: Vec<SystemRemoval>) -> Result<(), SystemCalendarError>;
 
-    /// Creates a calendar in the iCloud account.
+    /// Creates a new calendar in the iCloud account.
     fn create_calendar(
         &self,
         title: String,
         color: String,
     ) -> Result<SystemCalendar, SystemCalendarError>;
 
-    /// Leaves whatever is `None` as it is.
+    /// Updates a calendar, leaving `None` fields unchanged.
     fn update_calendar(
         &self,
         id: String,
@@ -311,8 +311,8 @@ pub trait SystemCalendarStore: Send + Sync {
 
 #[uniffi::export]
 impl DazeEngine {
-    /// Connects the system's calendars, which are listed with source `ICloud`. Without access
-    /// or an account there are none, and nothing else is affected.
+    /// Attaches the EventKit calendar store (exposed as `ICloud` calendars). Without
+    /// permission or an iCloud account, no iCloud calendars appear and nothing else changes.
     pub fn set_system_calendars(
         &self,
         store: Arc<dyn SystemCalendarStore>,
@@ -321,8 +321,8 @@ impl DazeEngine {
         Ok(self.engine.set_system_calendars(store)?)
     }
 
-    /// Call on every `EKEventStoreChanged` and after the person answered the request for
-    /// access. The listener then hears what to reload.
+    /// Call on every `EKEventStoreChanged` notification and after calendar permission
+    /// changes so the engine notifies the listener to reload.
     pub fn system_calendars_changed(&self) -> Result<(), DazeError> {
         Ok(self.engine.system_calendars_changed()?)
     }
@@ -351,7 +351,7 @@ same_cases! {
     core::SystemSpan => SystemSpan { ThisEvent, FutureEvents }
 }
 
-/// Structs whose fields have the same names on both sides.
+/// Generates `From` impls for structs with matching field names.
 macro_rules! same_fields {
     ($($from:ty => $to:ty { $($field:ident),+ $(,)? } $({ $($name:ident: $value:expr),+ })?)+) => {$(
         impl From<$from> for $to {

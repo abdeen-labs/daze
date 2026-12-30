@@ -1,18 +1,18 @@
-//! What goes into the platform's secret storage, and nowhere else.
+//! Keychain-only secret items and binary framing.
 //!
-//! | Item | Holds | Who reads it | Keychain accessibility |
+//! | Item | Contents | Readers | Keychain accessibility |
 //! | --- | --- | --- | --- |
-//! | [`ACCOUNT_SECRET`] | account key, this device's private keys, both roster pins | the app | after first unlock, this device only |
-//! | [`ALERT_KEYS_SECRET`] | the alert key, and for a day after a rotation the one before, with the time it was replaced | the app **and the iPhone's notification extension** | after first unlock, this device only, in a Keychain group both share |
-//! | [`SETUP_SECRET`] | an account being created, or the keys of a device being recovered | the app | after first unlock, this device only |
-//! | [`REMOVAL_SECRET`] | a removal under way, with the new recovery key if it needs one | the app | after first unlock, this device only |
+//! | [`ACCOUNT_SECRET`] | account key, device private keys, both roster pins | main app | after first unlock, this device only |
+//! | [`ALERT_KEYS_SECRET`] | current alert key, plus previous alert key and replacement timestamp for 24h post-rotation | main app **and iOS notification extension** | after first unlock, this device only, shared Keychain access group |
+//! | [`SETUP_SECRET`] | in-flight account creation request or recovery device keys | main app | after first unlock, this device only |
+//! | [`REMOVAL_SECRET`] | confirmed in-flight removal state and optional new recovery key | main app | after first unlock, this device only |
 //!
-//! All of them have to be readable after the first unlock, because the app works in the
-//! background and the extension on a locked phone. None may sync through iCloud or be restored
-//! to another device: a copy of the device keys would be a second device that nobody approved.
+//! All items require `AfterFirstUnlockThisDeviceOnly` so background sync and the locked-screen
+//! notification extension can read them while preventing iCloud Keychain sync or backup restores
+//! (cloning device private keys would create an unauthorized duplicate device).
 //!
-//! The account item is one value on purpose. The key and the pins only make sense together, and
-//! one Keychain item is replaced whole or not at all.
+//! [`ACCOUNT_SECRET`] bundles the account key and roster pins into one atomic item so they
+//! can never be updated out of sync.
 
 use daze_core::platform::SecretStore;
 use daze_crypto::{AccountId, AccountKey, AlertKey, DeviceId, DeviceKeys, RosterPin};
@@ -27,12 +27,12 @@ pub const REMOVAL_SECRET: &str = "sync-removal";
 
 const VERSION: u8 = 1;
 
-/// A version byte, then fields that are each preceded by their length.
+/// Length-prefixed binary encoder preceded by a version byte.
 struct Writer(Zeroizing<Vec<u8>>);
 
 impl Writer {
     fn new() -> Self {
-        // Large enough for every item, so that growing doesn't leave copies behind.
+        // Pre-allocate above max item size so reallocation never leaves unzeroized copies.
         let mut out = Zeroizing::new(Vec::with_capacity(16 * 1024));
         out.push(VERSION);
         Self(out)
@@ -97,15 +97,16 @@ fn load(store: &dyn SecretStore, name: &str) -> Result<Option<Zeroizing<Vec<u8>>
     Ok(store.get(name)?.map(Zeroizing::new))
 }
 
-/// Who this device is, and what it trusts.
+/// Device identity, account key, and trusted roster pins.
 pub(crate) struct Identity {
     pub key: AccountKey,
     pub device: DeviceKeys,
-    /// The last roster this device accepted. Moves with every longer one that verifies.
+    /// Head of the latest verified roster; advances monotonically on valid updates.
     pub sync_pin: RosterPin,
-    /// The last roster whose devices the user confirmed on this device: see [`crate::suspects`].
+    /// Head of the latest roster explicitly confirmed by the user on this device; see [`crate::suspects`].
     pub reviewed_pin: RosterPin,
-    /// They never did. `reviewed_pin` then only says where this device's own knowledge begins.
+    /// True if the user has never explicitly confirmed the device list on this device;
+    /// `reviewed_pin` then marks only where this device's local history starts.
     pub never_reviewed: bool,
 }
 
@@ -140,18 +141,18 @@ impl Identity {
     }
 }
 
-/// How long after a rotation the former alert key still opens anything. An iPhone that was off
-/// gets its alerts when it comes back; past this, such an old one reads “Upcoming event”.
+/// Grace window during which a rotated-out alert key can still decrypt in-flight pushes
+/// (e.g., for an offline iPhone); afterward, older pushes fall back to "Upcoming event".
 const FORMER_KEY_SECONDS: i64 = 24 * 60 * 60;
-/// How far this device's clock may be behind the server's.
+/// Clock skew allowance relative to the server for pre-rotation alert due times.
 const CLOCK_TOLERANCE_SECONDS: i64 = 5 * 60;
 
-/// The alert key from before a rotation. The server still sends the old form of an alert that
-/// was due when the key was replaced. But the device that was removed knows this key too, so it
-/// is good for nothing else, and not for long.
+/// Previous generation's alert key retained briefly so already-due pushes decrypt during
+/// rotation. Because the removed device also knows this key, it is strictly time-bounded
+/// and accepted only for alerts due before rotation.
 pub(crate) struct FormerAlertKey {
     key: AlertKey,
-    /// Unix seconds, as this device heard of it, which is never before it happened.
+    /// Unix seconds when this device observed the rotation (never earlier than actual rotation).
     replaced_at: i64,
 }
 
@@ -168,8 +169,7 @@ impl FormerAlertKey {
     }
 }
 
-/// What the notification extension has. It must be able to tell from this item alone whether
-/// the former key still counts.
+/// Self-contained alert key bundle shared with the notification extension.
 pub(crate) struct AlertKeys {
     current: AlertKey,
     former: Option<FormerAlertKey>,
@@ -217,19 +217,19 @@ impl AlertKeys {
         out.save(store, ALERT_KEYS_SECRET)
     }
 
-    /// The key for an alert that was encrypted under `generation` and due at `send_at`.
+    /// Selects the valid alert key for an alert of `generation` due at `send_at`.
     pub fn find(&self, generation: u32, send_at: i64, now: i64) -> Option<&AlertKey> {
         if self.current.generation() == generation {
             return Some(&self.current);
         }
         let former = self.former.as_ref()?;
-        // Everything due later was published again under the new key.
+        // Alerts due after rotation are re-published under the new key.
         let was_due = send_at <= former.replaced_at + CLOCK_TOLERANCE_SECONDS;
         (former.key.generation() == generation && was_due && !former.is_over(now))
             .then_some(&former.key)
     }
 
-    /// Deletes the former key once its time is over.
+    /// Purges the previous key once its grace window expires.
     pub fn forget_former(store: &dyn SecretStore, key: &AccountKey, now: i64) -> Result<()> {
         let keys = Self::load(store)?;
         if keys
@@ -242,16 +242,16 @@ impl AlertKeys {
     }
 }
 
-/// What was begun and has to be finished or given up, before there is an [`Identity`].
+/// Persisted in-flight onboarding state prior to establishing an [`Identity`].
 pub(crate) enum Setup {
-    /// The request may have reached the server.
+    /// Account creation request that may already have reached the server.
     Create {
         identity: Identity,
-        /// `POST /v1/accounts`, with the invite code.
+        /// Serialized `POST /v1/accounts` request body (including optional invite code).
         request: Zeroizing<Vec<u8>>,
         name: String,
     },
-    /// The server may know this device already, so another attempt must be the same device.
+    /// Device keypair reused across recovery retries to avoid duplicate server registrations.
     Recover { device: DeviceKeys },
 }
 
@@ -309,24 +309,22 @@ impl Setup {
     }
 }
 
-/// A removal the user confirmed, until it is done.
+/// Confirmed removal persisted until rotation commits or is abandoned.
 pub(crate) struct PendingRemoval {
     pub remove: Vec<DeviceId>,
-    /// The devices the user agreed to keep. If the list turns out to be another one, they have
-    /// to be asked again.
+    /// Devices the user confirmed to keep; any change requires re-confirmation.
     pub keep: Vec<DeviceId>,
-    /// The login key of the recovery key that was in force when they agreed. It is public.
+    /// Public login key of the recovery key active at confirmation time.
     pub recovery_shown: [u8; 32],
-    /// In text form. It is also here so that another attempt uses the key the user wrote down.
+    /// Formatted new recovery key retained across retries so the user's written key stays valid.
     pub recovery_key: Option<Zeroizing<String>>,
-    /// The roster in the last commit that was sent, to recognize it if the answer was lost.
+    /// Roster pin from the last commit attempt, used to recognize success after a lost response.
     pub committed: Option<RosterPin>,
-    /// The user agreed to write over a device list that this device can't trust.
+    /// True if the user confirmed overwriting an untrusted server roster.
     pub repair: bool,
-    /// The devices that only the server listed, which the user knows will be locked out.
+    /// Unlisted server devices the user confirmed will be locked out.
     pub unlisted: Vec<DeviceId>,
-    /// The generation of the account key when they agreed. A removal of nobody is about that key,
-    /// and can't be done before there is another.
+    /// Account key generation when confirmed (key-rotation-only removals require advancing past it).
     pub generation: u32,
 }
 

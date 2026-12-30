@@ -1,4 +1,4 @@
-//! The calendar list, creating calendars, and sharing.
+//! Google calendar list sync, calendar creation, and ACL sharing.
 
 use jiff::Timestamp;
 use reqwest::Method;
@@ -18,7 +18,7 @@ use crate::model::{
 
 const FALLBACK_COLOR: &str = "#4285F4";
 
-/// Black or white, whichever can be read on this color. Google wants both together.
+/// Returns black or white foreground hex contrasting with `color` (Google requires both).
 pub(super) fn readable_on(color: &str) -> &'static str {
     let part = |at: usize| {
         color
@@ -55,10 +55,10 @@ fn write_role(role: AccessRole) -> &'static str {
     }
 }
 
-/// Who a calendar is shared with.
+/// Target principal for a Google Calendar sharing rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Grantee {
-    /// Anyone at all, signed in or not.
+    /// Public access (anyone, signed in or not).
     Everyone,
     User(String),
     Group(String),
@@ -89,8 +89,8 @@ fn read_rule(rule: &Value) -> Option<SharingRule> {
     })
 }
 
-/// Makes a calendar what its entry in the list says. `unsent` is what the user changed here
-/// and Google doesn't know yet.
+/// Applies a Google `calendarList` entry to a local calendar while preserving fields with
+/// pending local edits in `unsent`.
 fn update(calendar: &mut Calendar, entry: &Value, unsent: &[&Op]) {
     let (mut keep_name, mut keep_color, mut keep_visible, mut keep_reminders) =
         (false, false, false, false);
@@ -395,7 +395,7 @@ impl GoogleProvider {
         }
     }
 
-    /// Shares a calendar. With `notify`, Google emails the person.
+    /// Shares a calendar. When `notify` is true, Google emails the recipient.
     pub async fn share(
         &self,
         calendar: &Calendar,

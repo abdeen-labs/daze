@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// A small rounded swatch in the calendar's color: filled with a checkmark when the
-/// calendar is shown, a ring when it is hidden. The system checkbox always uses the accent
-/// color, which couldn't tell calendars apart.
+/// Calendar-colored checkbox swatch: filled with a checkmark when visible, outlined when hidden.
 struct CalendarSwatchToggleStyle: ToggleStyle {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast

@@ -1,7 +1,7 @@
-//! Link calendars: fetching an ICS feed over HTTPS.
+//! Subscribed calendars: fetching ICS feeds over HTTPS.
 //!
-//! Feed addresses are often secrets in themselves (Google's "secret address", for example),
-//! so no error message here includes one, and no `Referer` is sent.
+//! Feed URLs often contain secret tokens (e.g., Google's secret iCal URL), so error messages
+//! never include the URL and `Referer` headers are disabled.
 
 use std::error::Error as _;
 use std::time::Duration;
@@ -22,30 +22,27 @@ const MAX_URL_BYTES: usize = 8 * 1024;
 /// A longer validator isn't worth storing; the next fetch is simply unconditional.
 const MAX_VALIDATOR_BYTES: usize = 1024;
 
-/// Everything that is ever said about a feed that couldn't be loaded. The app shows these to
-/// the user as they are, and because they are fixed, none can repeat an address or a
-/// library's own wording.
+/// Fixed user-facing error messages for failed feed fetches. Using a fixed set prevents
+/// leaking feed URLs or raw HTTP client messages.
 pub mod failure {
-    pub const UNREACHABLE: &str = "The calendar's server couldn't be reached.";
-    pub const INSECURE: &str = "A secure connection to the calendar's server couldn't be made.";
-    pub const TIMED_OUT: &str = "The calendar's server took too long to answer.";
-    pub const INTERRUPTED: &str = "The connection was lost while the calendar was loading.";
+    pub const UNREACHABLE: &str = "Couldn't reach the calendar server.";
+    pub const INSECURE: &str = "Couldn't establish a secure connection to the calendar server.";
+    pub const TIMED_OUT: &str = "The calendar server timed out.";
+    pub const INTERRUPTED: &str = "Connection lost while loading the calendar.";
     pub const REDIRECTED: &str =
-        "The calendar's link redirects too many times or to an address that isn't secure.";
-    pub const REFUSED: &str =
-        "The server refused access to this calendar; check that it is still shared.";
-    pub const MISSING: &str =
-        "There is no calendar at this link anymore; it may have moved or been deleted.";
-    pub const BUSY: &str = "The calendar's server is getting too many requests; try again later.";
-    pub const SERVER_PROBLEM: &str = "The calendar's server is having problems; try again later.";
-    pub const UNEXPECTED: &str = "The calendar's server gave an unexpected answer.";
-    pub const TOO_LARGE: &str = "This calendar is too large to load.";
-    pub const NOT_A_CALENDAR: &str = "This link didn't return a calendar.";
-    pub const NOT_LOADED: &str = "The calendar couldn't be loaded.";
+        "The calendar URL redirected too many times or to an insecure address.";
+    pub const REFUSED: &str = "Access denied. Check that the calendar is still shared.";
+    pub const MISSING: &str = "Calendar not found. It may have moved or been deleted.";
+    pub const BUSY: &str = "The calendar server is rate-limiting requests. Try again later.";
+    pub const SERVER_PROBLEM: &str = "The calendar server returned an error. Try again later.";
+    pub const UNEXPECTED: &str = "Unexpected response from the calendar server.";
+    pub const TOO_LARGE: &str = "Calendar is too large to load.";
+    pub const NOT_A_CALENDAR: &str = "This URL didn't return a calendar.";
+    pub const NOT_LOADED: &str = "Couldn't load the calendar.";
     pub const LINK_UNKNOWN: &str =
-        "This device no longer has the calendar's link; remove the calendar and add it again.";
-    pub const LINK_UNREADABLE: &str = "The calendar's link couldn't be read from the Keychain.";
-    pub const NOT_SAVED: &str = "The calendar loaded, but its events couldn't be saved.";
+        "Calendar URL is missing on this device. Remove and re-add the calendar.";
+    pub const LINK_UNREADABLE: &str = "Couldn't read the calendar URL from the Keychain.";
+    pub const NOT_SAVED: &str = "Loaded the calendar, but couldn't save its events.";
 
     pub const ALL: [&str; 16] = [
         UNREACHABLE,
@@ -79,25 +76,22 @@ pub enum FetchOutcome {
     },
 }
 
-/// Turns what the user typed or clicked into the address to fetch, which is always HTTPS.
+/// Normalizes a user-supplied calendar feed URL to HTTPS.
 ///
-/// `webcal://` and `webcals://` are ways of writing a feed address, and become `https://`.
-/// Plain `http://` is upgraded too: nearly every host serves the same feed over HTTPS, and
-/// one that doesn't fails to connect rather than being read in the clear.
-///
-/// An address with a user name or password in it is refused, because link addresses are
-/// kept in the database and passwords must not be.
+/// `webcal://`, `webcals://`, and `http://` are upgraded to `https://`; hosts without HTTPS
+/// fail to connect rather than falling back to cleartext. URLs with embedded credentials are
+/// rejected.
 pub fn normalize_url(input: &str) -> Result<String> {
     let invalid = |message: &str| Error::InvalidData(message.to_string());
     let input = input.trim();
     if input.len() > MAX_URL_BYTES {
-        return Err(invalid("this calendar link is too long"));
+        return Err(invalid("calendar URL is too long"));
     }
-    let not_a_link = "this isn't a calendar link; it should start with https:// or webcal://";
+    let not_a_link = "invalid calendar URL; expected https:// or webcal://";
     let (scheme, rest) = input.split_once("://").ok_or_else(|| invalid(not_a_link))?;
     let scheme = match scheme.to_ascii_lowercase().as_str() {
-        // Parsed as http so that an explicit port 80 is recognized as the default and
-        // dropped, instead of surviving into the HTTPS address.
+        // Parse as http first so an explicit port 80 is recognized as default and dropped
+        // instead of being preserved on the upgraded https URL.
         "http" | "webcal" => "http",
         "https" | "webcals" => "https",
         _ => return Err(invalid(not_a_link)),
@@ -105,7 +99,7 @@ pub fn normalize_url(input: &str) -> Result<String> {
     let mut url = Url::parse(&format!("{scheme}://{rest}")).map_err(|_| invalid(not_a_link))?;
     if !url.username().is_empty() || url.password().is_some() {
         return Err(invalid(
-            "calendar links that contain a user name or password aren't supported",
+            "calendar URLs with embedded credentials are not supported",
         ));
     }
     url.set_scheme("https").map_err(|()| invalid(not_a_link))?;
@@ -113,10 +107,10 @@ pub fn normalize_url(input: &str) -> Result<String> {
     Ok(url.into())
 }
 
-/// The client to pass to [`fetch`]. It refuses anything but HTTPS, redirects included.
+/// Builds an HTTPS-only HTTP client for [`fetch`] (redirects must also remain HTTPS).
 pub fn http_client() -> Result<Client> {
-    // rustls 0.24 stops choosing a provider by itself. This one is process-wide and can be
-    // set only once, so losing the race to another caller is fine.
+    // rustls 0.24 requires an explicit crypto provider. Installation is process-wide and
+    // one-shot, so ignoring an error from another thread racing us is fine.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     build(client_builder().https_only(true))
 }
@@ -137,26 +131,25 @@ fn build(builder: ClientBuilder) -> Result<Client> {
         .map_err(|_| Error::Network(failure::INSECURE.to_string()))
 }
 
-/// Fetches a feed, or learns that it hasn't changed since the fetch that returned these
-/// validators. `url` must be HTTPS; see [`normalize_url`].
+/// Fetches a feed with optional conditional validators (`ETag` / `Last-Modified`).
+/// `url` must use HTTPS; see [`normalize_url`].
 pub async fn fetch(
     client: &Client,
     url: &str,
     etag: Option<&str>,
     last_modified: Option<&str>,
 ) -> Result<FetchOutcome> {
-    let url = Url::parse(url)
-        .map_err(|_| Error::InvalidData("this isn't a calendar link".to_string()))?;
+    let url =
+        Url::parse(url).map_err(|_| Error::InvalidData("invalid calendar URL".to_string()))?;
     if url.scheme() != "https" {
         return Err(Error::InvalidData(
-            "calendar links are only fetched over HTTPS".to_string(),
+            "calendar URLs must use HTTPS".to_string(),
         ));
     }
     fetch_any_scheme(client, url, etag, last_modified, MAX_BODY_BYTES).await
 }
 
-/// [`fetch`] without the HTTPS check. Private so that only this module's tests can use it
-/// to reach a server on `127.0.0.1`.
+/// Internal fetch helper without the HTTPS check, used by unit tests against `127.0.0.1`.
 async fn fetch_any_scheme(
     client: &Client,
     url: Url,
@@ -169,7 +162,7 @@ async fn fetch_any_scheme(
         .header(ACCEPT, "text/calendar, text/plain;q=0.9, */*;q=0.5");
     let mut is_conditional = false;
     for (name, value) in [(IF_NONE_MATCH, etag), (IF_MODIFIED_SINCE, last_modified)] {
-        // A stored value that can't be a header is as good as none.
+        // Ignore stored validators that are not valid HTTP header values.
         if let Some(value) = value.and_then(|v| reqwest::header::HeaderValue::from_str(v).ok()) {
             request = request.header(name, value);
             is_conditional = true;
@@ -194,7 +187,7 @@ async fn fetch_any_scheme(
     }
     let etag = validator(response.headers(), ETAG);
     let last_modified = validator(response.headers(), LAST_MODIFIED);
-    // Chunks arrive decompressed, so a small response that inflates hugely stops here too.
+    // Chunks arrive decompressed, so this enforces the limit even against gzip bombs.
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| describe(&e))? {
         if body.len() + chunk.len() > max_bytes {
@@ -224,8 +217,7 @@ fn status_message(status: StatusCode) -> &'static str {
     }
 }
 
-/// `reqwest` puts the address in its own messages, and the TLS library names the host, so
-/// only the kind of error is used.
+/// Maps reqwest errors to fixed messages without leaking URLs or hostnames.
 fn describe(error: &reqwest::Error) -> Error {
     let message = if error.is_timeout() {
         failure::TIMED_OUT
@@ -245,15 +237,14 @@ fn describe(error: &reqwest::Error) -> Error {
     Error::Network(message.to_string())
 }
 
-/// Whether the server was reached and only the encryption failed, which is a different thing
-/// for the user to look into.
+/// Returns true when the error chain contains a TLS failure (host reachable, handshake failed).
 fn is_tls(error: &reqwest::Error) -> bool {
     let mut cause = error.source();
     while let Some(error) = cause {
         if error.is::<rustls::Error>() {
             return true;
         }
-        // An I/O error leaves out the error it wraps when asked for its source.
+        // `io::Error::source` does not always expose its wrapped inner error.
         cause = match error.downcast_ref::<std::io::Error>() {
             Some(io) => io.get_ref().map(|wrapped| wrapped as _),
             None => error.source(),
@@ -454,8 +445,8 @@ mod tests {
         for (status, expected) in [
             ("403 Forbidden", "still shared"),
             ("404 Not Found", "moved or been deleted"),
-            ("503 Service Unavailable", "try again later"),
-            ("304 Not Modified", "unexpected answer"),
+            ("503 Service Unavailable", "Try again later"),
+            ("304 Not Modified", "Unexpected response"),
         ] {
             let (url, _) = serve(vec![response(status, "", b"")]).await;
             let error = get(url).await.unwrap_err();
@@ -474,7 +465,7 @@ mod tests {
 
         let (url, _) = serve((0..=MAX_REDIRECTS).map(|_| hop()).collect()).await;
         let message = get(url).await.unwrap_err().to_string();
-        assert!(message.contains("redirects"), "{message}");
+        assert!(message.contains("redirected"), "{message}");
     }
 
     #[tokio::test]
@@ -482,14 +473,14 @@ mod tests {
         let cut = b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\nBEGIN:VCALENDAR".to_vec();
         let (url, _) = serve(vec![cut]).await;
         let message = get(url).await.unwrap_err().to_string();
-        assert!(message.contains("connection was lost"), "{message}");
+        assert!(message.contains("Connection lost"), "{message}");
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);
         let url = Url::parse(&format!("http://{address}/secret-token.ics")).unwrap();
         let message = get(url).await.unwrap_err().to_string();
-        assert!(message.contains("couldn't be reached"), "{message}");
+        assert!(message.contains("Couldn't reach"), "{message}");
         assert!(!message.contains("secret-token"), "{message}");
     }
 

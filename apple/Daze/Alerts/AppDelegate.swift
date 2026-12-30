@@ -1,18 +1,15 @@
 #if os(macOS)
     import SwiftUI
 
-    /// Keeps Daze running in the menu bar after its window closes, because it delivers its own
-    /// alerts, and starts it whether or not a window opens.
+    /// Keeps Daze running in the menu bar after its window closes so local alerts continue firing.
     ///
-    /// The Dock icon stays while no window is open, as in other Mac calendars with a menu bar
-    /// item. It shows that Daze is running, so that its alerts come, and keeps the app menu,
-    /// Command-Tab and Command-Q working. It also avoids switching the activation policy,
-    /// which takes the focus and the menus away for a moment.
+    /// Keeps the Dock icon visible when all windows are closed (preserving the app menu,
+    /// Command-Tab, and Command-Q without toggling activation policy).
     final class AppDelegate: NSObject, NSApplicationDelegate {
         let mainWindow = MainWindowOpener()
 
-        /// The model lives here rather than in the `App` so that it exists before launching
-        /// finishes, which is when the system hands over the answer to a notification.
+        /// Owned by the delegate rather than the `App` struct so it exists before launch finishes
+        /// when macOS delivers notification actions.
         private(set) lazy var model: AppModel = {
             let model = AppModel(
                 engine: EngineBootstrap.makeClient(),
@@ -45,14 +42,13 @@
         func applicationDidFinishLaunching(_ notification: Notification) {
             guard !EngineBootstrap.isAutomated else { return }
             ProcessInfo.processInfo.disableAutomaticTermination("Daze delivers alerts")
-            // The window starts the model too, but there may not be one.
+            // Start the model even if no window opens.
             Task { await model.start() }
-            // The spec has Daze open at login so alerts arrive without anyone starting it.
-            // This does nothing in debug builds, and only acts once.
+            // Register as a login item on first release launch so alerts run automatically.
             Task { await LoginItem.turnOnAtFirstLaunch() }
 
-            // Nobody asked to see the calendar when Daze opened at login, or was launched by a
-            // button on a notification. A click on the notification itself opens the window.
+            // Keep the window closed on login launches or background notification actions; clicking
+            // a notification body opens the window via `onOpen`.
             let isQuiet =
                 Self.isLoginLaunch
                 || notification.userInfo?[NSApplication.launchUserNotificationUserInfoKey] != nil
@@ -70,7 +66,7 @@
             false
         }
 
-        /// A click on the Dock icon, or opening the app again.
+        /// Handles Dock icon clicks and reopening the app.
         func applicationShouldHandleReopen(
             _ sender: NSApplication, hasVisibleWindows: Bool
         ) -> Bool {
@@ -80,11 +76,11 @@
         }
     }
 
-    /// Opens the main window from code that isn't a view. SwiftUI only opens windows through
-    /// an environment action, so the menu bar item, which is always there, lends its own.
+    /// Bridges SwiftUI's `openWindow` environment action (adopted from the persistent menu bar
+    /// scene) so non-view code can open or activate the main window.
     final class MainWindowOpener {
         private var action: OpenWindowAction?
-        /// The window was asked for before it could be opened.
+        /// True if `open()` was called before `adopt(_:)` supplied the SwiftUI action.
         private(set) var isRequested = false
 
         var canOpen: Bool { action != nil }
@@ -94,7 +90,7 @@
             if isRequested { open() }
         }
 
-        /// Brings the one main window to the front, opening it if it is closed.
+        /// Opens or brings the main window to the front.
         func open() {
             guard let action else {
                 isRequested = true

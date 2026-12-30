@@ -1,27 +1,26 @@
-//! Giving a device the account key.
+//! Sealing and delivering the account key to another device.
 //!
-//! HPKE (RFC 9180) with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305 seals
-//! the account key (32) and the head of the roster ([`RosterPin`], 40) to the device's X25519
-//! key. HPKE alone doesn't say who sealed it, so the sender signs with its Ed25519 key.
+//! Uses HPKE (RFC 9180) with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, and ChaCha20-Poly1305
+//! to encrypt the account key (32 bytes) and the roster head ([`RosterPin`], 40 bytes) to the
+//! recipient's X25519 key. Because HPKE base mode does not identify the sender, the sender also
+//! signs the envelope with its Ed25519 key.
 //!
-//! The roster's head comes along so that the recipient can tell the roster the sender meant
-//! from any other the server might show it. [`ReceivedKey`] doesn't hand over the account key
-//! before that has been checked.
+//! Including the roster head lets the recipient verify that the server served the roster
+//! intended by the sender; [`ReceivedKey`] withholds the account key until roster verification
+//! succeeds.
 //!
-//! `info` is the field list `daze account key v1`, purpose (one byte), context, account ID
-//! (16), generation (`u32`), the sender's public keys (64, Ed25519 then X25519), the
-//! recipient's public keys (64). HPKE's own associated data is empty: `info` covers
-//! everything. The signature is over the field list `daze account key signature v1`, `info`,
-//! `enc` (32), ciphertext (88).
+//! `info` is the field list `daze account key v1`, purpose byte, context, account ID (16),
+//! generation (`u32`), sender public keys (64, Ed25519 then X25519), and recipient public keys
+//! (64). HPKE AAD is empty because `info` binds all parameters. The signature covers the field
+//! list `daze account key signature v1`, `info`, `enc` (32), and ciphertext (88).
 //!
 //! | Purpose | Context | HPKE mode |
 //! | --- | --- | --- |
-//! | `1` pairing | the pairing transcript | PSK, with the key from the QR code |
+//! | `1` pairing | pairing transcript | PSK (derived from QR secret) |
 //! | `2` rotation | empty | Base |
 //!
-//! In a pairing the two devices know nothing about each other but the QR code, so the
-//! pre-shared key is what authenticates the sender. In a rotation it is the signature,
-//! checked against the roster.
+//! During pairing, devices have no prior trust, so the QR-derived PSK authenticates the sender.
+//! During rotation, the Ed25519 signature verified against the trusted roster authenticates it.
 
 use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
@@ -264,12 +263,12 @@ impl SealedAccountKey {
         })
     }
 
-    /// Opens the key another device made when it removed one. `roster` is the last roster
-    /// this device verified; only a device in it is believed, and only a newer generation is
-    /// taken, so the server can neither invent a key nor bring an old one back.
+    /// Opens a rotated account key sealed by another device. `roster` is this device's last
+    /// verified roster; only a member in `roster` is accepted as sender and only a strictly
+    /// newer generation is accepted, preventing the server from forging or rolling back keys.
     ///
-    /// A device that missed a rotation may get a key from a device it has never heard of. That
-    /// is [`Error::UnknownSender`], and the way back in is to pair again.
+    /// A device that missed an intervening rotation may receive a key from a sender absent from
+    /// its cached roster, returning [`Error::UnknownSender`]; recovery requires re-pairing.
     pub fn open_rotated(
         &self,
         current: &AccountKey,
@@ -335,9 +334,10 @@ impl ReceivedKey {
         }
     }
 
-    /// The same for a roster that lacks what this device had pinned, if it was properly
-    /// repaired; [`crate::roster`] says when that is. Call it when [`ReceivedKey::finish`]
-    /// says [`Error::RosterNotTrusted`]. If this says so too, it is an alarm.
+    /// Accepts a repaired roster that does not contain this device's pin, provided the repair
+    /// rules in [`crate::roster`] are satisfied. Call after [`ReceivedKey::finish`] returns
+    /// [`Error::RosterNotTrusted`]; if this also returns [`Error::RosterNotTrusted`], treat it
+    /// as a security alarm.
     ///
     /// `reviewed` is this device's reviewed pin.
     pub fn finish_after_repair(

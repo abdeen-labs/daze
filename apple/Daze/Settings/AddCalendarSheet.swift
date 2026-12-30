@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Creates a calendar on this Mac or in iCloud, or subscribes to one with its link.
+/// Creates a local or iCloud calendar, or subscribes to a calendar URL.
 struct AddCalendarSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model: AddCalendarModel
@@ -66,7 +66,7 @@ struct AddCalendarSheet: View {
                 HStack {
                     if model.isWorking, model.kind == .link {
                         ProgressView().controlSize(.small)
-                        Text("Loading the calendar…").foregroundStyle(.secondary)
+                        Text("Loading calendar…").foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button("Cancel", role: .cancel, action: cancel)
@@ -95,7 +95,7 @@ struct AddCalendarSheet: View {
                         }
                         ToolbarItem(placement: .confirmationAction) {
                             if model.isWorking {
-                                ProgressView().accessibilityLabel("Loading the calendar")
+                                ProgressView().accessibilityLabel("Loading calendar")
                             } else {
                                 Button(model.kind == .link ? "Subscribe" : "Create", action: submit)
                                     .disabled(!model.canSubmit)
@@ -109,17 +109,15 @@ struct AddCalendarSheet: View {
     private var explanation: LocalizedStringResource {
         switch model.kind {
         case .local: Self.localExplanation
-        case .iCloud: "A new calendar in your iCloud account, on all of your devices."
-        case .link: "Follows a calendar someone publishes. You can see its events but not change them."
+        case .iCloud: "Synced via iCloud."
+        case .link: "Read-only subscription to a calendar URL."
         }
     }
 
     #if os(macOS)
-        private static let localExplanation: LocalizedStringResource =
-            "A calendar kept on this Mac, for events you add in Daze."
+        private static let localExplanation: LocalizedStringResource = "Stored on this Mac."
     #else
-        private static let localExplanation: LocalizedStringResource =
-            "A calendar kept on this iPhone, for events you add in Daze."
+        private static let localExplanation: LocalizedStringResource = "Stored on this iPhone."
     #endif
 
     private func submit() {

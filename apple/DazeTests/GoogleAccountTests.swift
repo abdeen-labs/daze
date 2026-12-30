@@ -67,7 +67,7 @@ struct GoogleAccountTests {
         #expect(own.removal == nil)
         #expect(own.canRecolor)
         #expect(own.sharing == .needsPermission)
-        // A name for someone else's calendar is the person's own, and so is leaving it.
+        // Renaming or unsubscribing from a shared calendar only affects the user's own list.
         let shared = bench.google.rights(to: bench.calendar("g-team"))
         #expect(shared.canRename)
         #expect(shared.removal == .unsubscribe)

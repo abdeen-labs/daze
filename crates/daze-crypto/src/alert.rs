@@ -1,36 +1,36 @@
-//! The text of an alert, padded so that its length says almost nothing.
+//! Padded alert payloads to minimize plaintext-length leakage.
 //!
 //! # Sizes
 //!
-//! The padded plaintext is always one of [`ALERT_BUCKETS`]: 512, 1024 or 2048 bytes. Sealing
-//! adds 45 bytes and Base64 turns every 3 bytes into 4 characters, so the largest alert is
-//! `ceil((2048 + 45) / 3) * 4 = 2792` characters. APNs allows 4096 bytes for the whole JSON
-//! payload, which leaves 1304 for the envelope (`aps`, IDs, version); the envelope needs
-//! about 400. A 3072-byte bucket would come to 4156 characters and not fit.
+//! Padded plaintexts are always one of [`ALERT_BUCKETS`]: 512, 1024, or 2048 bytes. Sealing
+//! adds 45 bytes and Base64 expands 3 bytes to 4 characters, so the largest alert encodes to
+//! `ceil((2048 + 45) / 3) * 4 = 2792` characters. APNs permits 4096 bytes for the full JSON
+//! payload, leaving 1304 bytes for the envelope (`aps`, IDs, version), which needs ~400 bytes.
+//! A 3072-byte bucket would Base64-encode to 4156 characters and exceed the APNs limit.
 //!
-//! 512 bytes hold a typical alert (a 60-byte title, an 80-byte location, about 200 bytes of
-//! event reference), so nearly all alerts look the same. Smaller buckets would save little
-//! and tell short titles from long ones.
+//! 512 bytes fits a typical alert (60-byte title, 80-byte location, ~200-byte event
+//! reference), placing nearly all alerts in the same bucket. Smaller buckets save little space
+//! while leaking short vs. long titles.
 //!
-//! # Plaintext
+//! # Plaintext layout
 //!
-//! A `u16` content length, the content, then zeros up to the bucket. The content is a version
-//! byte `1` followed by fields: a tag byte, a `u16` length, and the value. Fields with
-//! unknown tags are skipped, so later versions can add some without breaking older
-//! notification extensions.
+//! A big-endian `u16` content length, the content bytes, and zero padding up to the bucket
+//! size. Content begins with version byte `1` followed by TLV fields (1-byte tag, `u16`
+//! length, value bytes). Unknown tags are skipped so newer versions remain backward-compatible
+//! with older notification service extensions.
 //!
 //! | Tag | Value |
 //! | --- | --- |
 //! | 1 | title, UTF-8 |
-//! | 2 | location, UTF-8; left out when empty |
+//! | 2 | location, UTF-8; omitted when empty |
 //! | 3 | timed event: start and end, `i64` Unix seconds each |
-//! | 4 | all-day event: first day and the day after the last, `i32` days since 1970-01-01 each |
-//! | 5 | calendar's stable key, UTF-8 |
+//! | 4 | all-day event: first day and exclusive end day, `i32` days since 1970-01-01 each |
+//! | 5 | calendar stable key, UTF-8 |
 //! | 6 | event `uid`, UTF-8 |
 //! | 7 | occurrence key, UTF-8 |
-//! | 8 | timing: `1` and minutes `u32`; `2`, days before `u32` and minute of day `u16`; or `3` and snoozed-until `i64` |
+//! | 8 | timing: `1` + minutes `u32`; `2` + days before `u32` + minute of day `u16`; or `3` + snoozed-until `i64` |
 //!
-//! Exactly one of tags 3 and 4 is present. Tags 5 to 8 come together or not at all.
+//! Exactly one of tags 3 and 4 is present. Tags 5 through 8 appear together or not at all.
 
 use rand_core::CryptoRng;
 use zeroize::Zeroizing;
@@ -50,28 +50,27 @@ const LARGEST_BUCKET: usize = ALERT_BUCKETS[ALERT_BUCKETS.len() - 1];
 /// The size of a sealed alert in the largest bucket.
 pub const MAX_SEALED_ALERT_LEN: usize = LARGEST_BUCKET + SEAL_OVERHEAD;
 
-/// When a title and a location don't both fit, the location keeps at least this much.
+/// Minimum byte budget reserved for location when title and location do not both fit.
 const LOCATION_RESERVE: usize = 256;
 const MAX_CALENDAR_KEY_LEN: usize = 256;
 const MAX_UID_LEN: usize = 1024;
 const MAX_OCCURRENCE_LEN: usize = 32;
 const ELLIPSIS: &str = "…";
 
-/// What the notification extension needs to show an alert. It words the body itself ("in 10
-/// minutes, 3:00 PM") because only the phone knows its locale, time zone and the time of
-/// arrival.
+/// Payload rendered by the notification service extension. The extension formats the body text
+/// locally ("in 10 minutes, 3:00 PM") using the device's locale, time zone, and arrival time.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AlertPayload {
     pub title: String,
     pub location: Option<String>,
     pub time: EventTime,
-    /// Which event this is about, to open it, snooze it, and give the alert its new ID in a
-    /// rotation. Left out when sealing if a part of it is unusually long; the alert then
-    /// still shows, and a rotation drops it until its calendar is next published.
+    /// Event identity used to open, snooze, and recompute the alert's ID during key rotation.
+    /// Omitted on encode if any component exceeds its length cap; the alert still displays, and
+    /// a rotation drops it until its calendar next publishes.
     pub event: Option<EventRef>,
 }
 
-/// Prints nothing of the event, so that a payload can't end up in a log.
+/// Redacts all event details to prevent accidental logging.
 impl std::fmt::Debug for AlertPayload {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AlertPayload").finish_non_exhaustive()
@@ -114,9 +113,9 @@ pub enum AlertTiming {
 }
 
 impl AlertKey {
-    /// Pads and seals an alert. `version` is the revision its calendar's alert set gets from
-    /// the upload that carries it. Text that doesn't fit the largest bucket is cut at a
-    /// character boundary and ends in an ellipsis.
+    /// Pads and seals an alert. `version` is the alert set revision created by the upload.
+    /// Text exceeding the largest bucket is truncated at a UTF-8 character boundary with an
+    /// ellipsis appended.
     pub fn seal(
         &self,
         calendar: CalendarId,
@@ -128,7 +127,7 @@ impl AlertKey {
         self.seal_padded(calendar, alert, version, &pad(&payload.encode()), rng)
     }
 
-    /// Opens a sealed alert. On any error show “Upcoming event”.
+    /// Decrypts and decodes a sealed alert. On error, fall back to "Upcoming event".
     pub fn open(
         &self,
         calendar: CalendarId,

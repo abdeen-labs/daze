@@ -47,8 +47,8 @@ extension AppModel {
         createEvent(from: context.date(on: day, hour: hour), to: nil, allDay: false)
     }
 
-    /// Opens the editor on a new event at a given time, as a drag across empty space does.
-    /// With no end it lasts as long as the person's setting for new events.
+    /// Opens the editor for a new event at a given time. When `end` is nil, uses the default
+    /// event duration from app settings.
     func createEvent(from start: Date, to end: Date?, allDay: Bool) {
         closePopovers()
         let (startMs, endMs) = (start.ms, end?.ms)

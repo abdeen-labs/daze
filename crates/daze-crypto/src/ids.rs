@@ -1,4 +1,4 @@
-//! The 16-byte identifiers. Each has its own type so that one can't be passed for another.
+//! Distinct 16-byte identifier newtypes preventing cross-type mix-ups.
 
 use std::fmt;
 use std::str::FromStr;
@@ -48,30 +48,30 @@ macro_rules! id {
 }
 
 id! {
-    /// Names an account. The first device picks it at random, before the server knows the
-    /// account, so that everything sealed during setup is already bound to it.
+    /// Account identifier. Generated randomly by the creating device before contacting the
+    /// server so everything sealed during setup is bound to it.
     AccountId
 }
 id! {
-    /// Names a device: the first 16 bytes of the SHA-256 of its two public keys. The server
-    /// can't present other keys under the same ID.
+    /// Device identifier: first 16 bytes of SHA-256 over the device's two public keys,
+    /// preventing the server from substituting different keys under the same ID.
     DeviceId
 }
 id! {
-    /// Names an encrypted record, as an HMAC of its kind and key. See [`crate::IdKey::record_id`].
+    /// Encrypted record identifier (HMAC of kind and key). See [`crate::IdKey::record_id`].
     RecordId
 }
 id! {
-    /// Names a calendar without revealing it. See [`crate::IdKey::calendar_id`].
+    /// Opaque calendar identifier. See [`crate::IdKey::calendar_id`].
     CalendarId
 }
 id! {
-    /// Names an alert. `daze_core::alerts::alert_id` makes these; snoozed alerts use
-    /// [`crate::IdKey::snoozed_alert_id`].
+    /// Opaque alert identifier. Produced by `daze_core::alerts::alert_id`, or
+    /// [`crate::IdKey::snoozed_alert_id`] for snoozed alerts.
     AlertId
 }
 id! {
-    /// Names one pairing attempt. Random.
+    /// Random identifier for a single pairing session.
     PairingSessionId
 }
 
@@ -93,7 +93,7 @@ fn random_16(rng: &mut impl CryptoRng) -> [u8; 16] {
     bytes
 }
 
-/// Only the exact text form is accepted, so an ID has one spelling everywhere.
+/// Accepts only canonical lowercase hex so every ID has a single text form.
 fn parse_hex(text: &str) -> Result<[u8; 16]> {
     let digit = |byte: u8| match byte {
         b'0'..=b'9' => Ok(byte - b'0'),

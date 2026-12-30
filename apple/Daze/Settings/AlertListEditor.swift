@@ -31,7 +31,7 @@ struct AlertListEditor: View {
             AddAlertButton(styles: rows.kind.styles) { style in apply { $0.add(style) } }
             Spacer()
             if let refused = rows.refused {
-                Text("There’s already an alert \(wording.alert(refused)).",
+                Text("Duplicate alert: \(wording.alert(refused)).",
                      comment: "The variable is when an alert comes, such as “10 minutes before”.")
                     .foregroundStyle(.secondary)
             } else if rows.rows.isEmpty {

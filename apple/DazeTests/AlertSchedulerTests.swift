@@ -264,7 +264,7 @@ struct AlertSchedulerTests {
             .snooze(minutes: 5),
             to: AlertTarget(alertID: "a", eventID: "gone", key: "2027-01-13", startMs: 0))
         await bench.scheduler.settle()
-        #expect(bench.scheduler.lastError?.title == "An Alert Couldn’t Be Snoozed or Dismissed")
+        #expect(bench.scheduler.lastError?.title == "Couldn’t Update Alert")
     }
 
     // MARK: Permission
@@ -348,7 +348,7 @@ struct AlertSchedulerTests {
         let bench = AlertBench(engine: engine, client: client)
         try bench.add("Dentist", at: bench.at(9, 10))
         await bench.start()
-        #expect(bench.scheduler.lastError?.title == "An Alert Couldn’t Be Shown")
+        #expect(bench.scheduler.lastError?.title == "Couldn’t Show Alert")
         await bench.run(until: bench.at(9, 1))
         #expect(bench.titles == ["Dentist"])
         #expect(bench.scheduler.lastError == nil)

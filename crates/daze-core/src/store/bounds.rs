@@ -1,6 +1,6 @@
-//! The span of time in which an event row could appear, for the range index.
+//! Conservative time bounds for indexing event rows in range queries.
 //!
-//! The span only has to be wide enough: the recurrence module clips exactly afterwards.
+//! Bounds only need to be a superset; the recurrence engine clips exact occurrences afterward.
 
 use jiff::civil::{Date, DateTime, date};
 

@@ -1,17 +1,18 @@
-//! Daze as the app sees it: the calendar engine, kept in step with the user's other devices.
+//! Application layer combining `daze-core` (local calendar engine) with `daze-sync`
+//! (end-to-end encrypted multi-device sync).
 //!
-//! `daze-core` knows nothing of the alert server, and `daze-sync` nothing of calendars. This
-//! crate connects the two. [`App`] holds the engine and adds to it:
+//! `daze-core` has no knowledge of sync servers, and `daze-sync` has no knowledge of
+//! calendars. [`App`] bridges them across:
 //!
-//! - `keys`: what calendars are called on every device alike;
-//! - `mirror`: the user's rules, settings, own calendars and events as encrypted records;
-//! - `alerts`: alerts under the account's IDs, what became of them, and what is published;
-//! - `notices`: Google's change notices through the server;
-//! - `driver`: when all that happens;
-//! - `account`: joining and leaving an account, and its devices.
+//! - `keys`: cross-device stable calendar keys;
+//! - `mirror`: bidirectional mirroring between SQLite rows and encrypted sync records;
+//! - `alerts`: synced alert IDs, delivery/dismissal tracking, and alert publishing;
+//! - `notices`: Google Calendar push watch channels via the sync server;
+//! - `driver`: background sync scheduler and round execution;
+//! - `account`: account lifecycle, device management, and push handling.
 //!
-//! Opened without a server, it is just the engine. Nothing then runs, is stored or is sent that
-//! wouldn't be without this crate.
+//! Without a configured sync server, [`App`] delegates directly to [`Engine`] with zero
+//! sync overhead or storage.
 
 #![forbid(unsafe_code)]
 
@@ -44,32 +45,32 @@ pub use status::{Attention, Phase, SyncStatus, Trouble};
 use driver::Core;
 use state::EngineState;
 
-/// Which alert server to use, and as what.
+/// Configuration and dependencies for enabling sync.
 pub struct SyncParts {
     pub address: ServerAddress,
     pub device: ThisDevice,
     pub secrets: Arc<dyn SecretStore>,
     pub wire: Arc<dyn Wire>,
     pub runtime: Runtime,
-    /// Sync after changes and every few minutes. Without it, only when asked.
+    /// When true, spawns the background sync loop; otherwise syncs only on explicit calls.
     pub in_background: bool,
 }
 
-/// The engine, and sync if there is a server.
+/// Calendar engine with optional sync support.
 pub struct App {
     engine: Arc<Engine>,
     core: Option<Arc<Core>>,
 }
 
 impl App {
-    /// `server` is a host name, or `None` for no sync.
+    /// Opens the engine and optionally configures sync for `server` (`host` or `host:port`).
     pub fn open(
         path: impl AsRef<Path>,
         device_zone: &str,
         secrets: Arc<dyn SecretStore>,
         server: Option<(&str, ThisDevice)>,
     ) -> Result<Self> {
-        // First, so that a wrong address is found before anything is opened.
+        // Validate server hostname before opening the database.
         let server = server
             .map(|(host, device)| Ok::<_, Error>((ServerAddress::new(host)?, device)))
             .transpose()?;
@@ -102,8 +103,8 @@ impl App {
         );
         let core = Core::new(engine.clone(), client);
         if core.load_status().is_err() {
-            // The Keychain can be locked at launch. The first round finds out.
-            log::warn!("it isn't known yet whether this device is in an account");
+            // Keychain may be locked at launch; the first sync round retries initialization.
+            log::warn!("sync account status not yet initialized");
         }
         engine.set_listener(Arc::new(Changes(Arc::downgrade(&core))));
         if parts.in_background {
@@ -115,12 +116,12 @@ impl App {
         })
     }
 
-    /// For everything that isn't about alerts or sync.
+    /// Returns the underlying calendar engine for non-alert, non-sync operations.
     pub fn engine(&self) -> &Arc<Engine> {
         &self.engine
     }
 
-    /// Replaces the listener for changes. Use this and not the engine's own.
+    /// Replaces the engine change listener (use this rather than `engine().set_listener`).
     pub fn set_listener(&self, listener: Arc<dyn ChangeListener>) {
         match &self.core {
             Some(core) => *core.changes.lock() = Some(listener),
@@ -137,8 +138,8 @@ impl App {
 
     // ----- Alerts -----
 
-    /// See [`Engine::pending_alerts`]. In an account, alerts that were delivered or dismissed on
-    /// this device or dismissed on another are left out, and those snoozed on another are in.
+    /// See [`Engine::pending_alerts`]. When in an account, filters out alerts delivered or
+    /// dismissed locally or dismissed remotely, and includes snoozes from other devices.
     pub fn pending_alerts(
         &self,
         from: Timestamp,
@@ -163,7 +164,7 @@ impl App {
         Ok(self.engine.mark_alert_delivered(id)?)
     }
 
-    /// Dismisses an alert, in an account on every device.
+    /// Dismisses an alert locally and across all synced devices.
     pub fn dismiss_alert(&self, id: &str) -> Result<()> {
         if let Some(core) = &self.core
             && let Some(ids) = core.alert_ids()?
@@ -175,9 +176,8 @@ impl App {
         Ok(self.engine.dismiss_alert(id)?)
     }
 
-    /// The occurrence that an alert is for, as this device has it. `None` without an account, or
-    /// if this device doesn't know the alert or no longer has the event. For the notification of
-    /// a push, [`App::handle_push`] has to have come first.
+    /// Resolves the local occurrence for an alert ID, or `None` when not in an account or
+    /// when the alert/event is unknown locally. For pushed alerts, call [`App::handle_push`] first.
     pub fn alerted_event(&self, id: &str) -> Result<Option<(EventId, OccurrenceKey)>> {
         if let Some(core) = &self.core
             && let Some(ids) = core.alert_ids()?
@@ -187,7 +187,7 @@ impl App {
         Ok(None)
     }
 
-    /// Snoozes an alert, in an account on every device.
+    /// Snoozes an alert locally and across all synced devices.
     pub fn snooze_alert(
         &self,
         id: &str,
@@ -206,7 +206,7 @@ impl App {
     }
 }
 
-/// Passes changes on to the app, and wakes sync.
+/// Forwards engine change notifications to the host listener and wakes background sync.
 struct Changes(std::sync::Weak<Core>);
 
 impl ChangeListener for Changes {

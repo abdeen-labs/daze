@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    // Fictional people, places and plans.
+    // Fictional people, places, and plans.
 
     nonisolated extension SampleEngine.State {
         /// Fills the three months around `today`, with the busiest days near it.
@@ -22,11 +22,11 @@
                     link: LinkStatus(
                         displayUrl: "https://league.example.com",
                         lastFetchedMs: Date.now.ms - 90_000_000,
-                        lastError: "The server took too long to answer.")),
+                        lastError: "The calendar server timed out.")),
             ]
             alertSettings.rules = [
                 AlertRuleView(
-                    id: "rule-travel", name: "Somewhere to be", enabled: true, calendarIds: nil,
+                    id: "rule-travel", name: "With location", enabled: true, calendarIds: nil,
                     conditions: [.hasLocation(value: true)], action: .add,
                     alerts: [.before(minutes: 120)])
             ]

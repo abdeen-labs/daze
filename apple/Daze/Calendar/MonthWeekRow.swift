@@ -98,7 +98,7 @@
         }
     }
 
-    /// One day: its number, its background and the empty space that responds to clicks.
+    /// One day cell: its date label, background, and tap target.
     private struct MonthDayCell: View {
         @Environment(AppModel.self) private var model
         @Environment(\.appearsActive) private var appearsActive

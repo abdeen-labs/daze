@@ -4,9 +4,9 @@ import Foundation
 /// The drag in progress in the day or week view. Gestures only report positions here;
 /// `TimeDrag` and `DayDrag` work out what they mean.
 ///
-/// After the pointer lets go, the preview stays until the engine's answer arrives, so the
-/// event doesn't flick back to where it was. When the person cancels, or the change fails,
-/// the preview goes away and the event is where it always was.
+/// After the pointer is released, the preview stays until the engine responds so the event
+/// doesn't flicker back. If the user cancels or the save fails, the preview clears and the
+/// event returns to its original position.
 @Observable
 final class GridDragSession {
     enum Drag: Equatable {
@@ -24,11 +24,11 @@ final class GridDragSession {
         days: Day(number: 0)..<Day(number: 1), width: 1, hourHeight: Theme.Grid.hourHeight)
 
     private enum Stage {
-        /// `idle` also covers the rest of a drag that was cancelled.
+        /// `idle` also covers the remainder of a canceled drag.
         case idle, dragging
-        /// Waiting for the person's answer or the engine's.
+        /// Waiting for scope confirmation or the engine response.
         case saving
-        /// Saved; the preview goes away with the next reload.
+        /// Saved; the preview clears on the next reload.
         case saved
     }
     @ObservationIgnored private var stage = Stage.idle

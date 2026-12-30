@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// The frame that the Sync page's sheets share.
+/// Shared sheet container for Sync settings.
 struct SyncSheetFrame<Content: View>: View {
     let title: LocalizedStringKey
     @ViewBuilder let content: Content
@@ -31,8 +31,7 @@ struct SyncSheetFrame<Content: View>: View {
     }
 }
 
-/// The buttons at the end of a sheet: along the bottom on the Mac, and below each other on
-/// iPhone, where what they agree to has to be read first.
+/// Footer actions for Sync sheets: horizontal on macOS, stacked vertically on iPhone.
 struct SyncSheetButtons: View {
     let confirm: LocalizedStringKey
     var role: ButtonRole?
@@ -63,15 +62,15 @@ struct SyncSheetButtons: View {
     }
 }
 
-/// The name that the person's other devices will show for this one.
+/// Editable name for this device as shown on other synced devices.
 struct DeviceNameField: View {
     @Binding var name: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            Text("Name of \(DeviceWording.thisDevice)")
-            TextField("", text: $name).sheetField("Name of \(DeviceWording.thisDevice)")
-            Text("Your other devices show it. The server can’t read it.")
+            Text("Device name")
+            TextField("", text: $name).sheetField("Device name")
+            Text("Shown on your other devices. Encrypted before syncing.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -84,8 +83,7 @@ extension String {
 
 // MARK: - Creating
 
-/// Makes an account: a name for this device, then the recovery key, which has to be written
-/// down before anything is created.
+/// Creates a sync account after naming this device and confirming a new recovery key.
 struct CreateAccountSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
@@ -104,7 +102,7 @@ struct CreateAccountSheet: View {
     }
 
     var body: some View {
-        SyncSheetFrame(title: isAtKey ? "Your Recovery Key" : "Create an Account") {
+        SyncSheetFrame(title: isAtKey ? "Recovery Key" : "Create Account") {
             if isAtKey {
                 RecoveryKeyView(model: key).task { await key.load() }
             } else {
@@ -114,7 +112,7 @@ struct CreateAccountSheet: View {
                     TextField("", text: $inviteCode)
                         .codeEntry()
                         .sheetField("Invite code")
-                    Text("Leave it empty if you weren’t given one.")
+                    Text("Optional.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -139,14 +137,14 @@ struct CreateAccountSheet: View {
         failure = nil
         Task {
             do {
-                // If the server can't be reached, the page behind shows that it goes on.
+                // If offline, the Sync settings view shows that setup will finish automatically.
                 _ = try await sync.createAccount(
                     name: name, inviteCode: inviteCode, recoveryKey: written)
                 dismiss()
             } catch {
                 failure = UserNotice(error, during: .createAccount).message
-                // The name and the invite code are what can be corrected. The key on the
-                // person's paper stays the one they'll use.
+                // Return to the first step so the user can fix the name or invite code while
+                // keeping the same key.
                 isAtKey = false
             }
             isWorking = false
@@ -154,12 +152,12 @@ struct CreateAccountSheet: View {
     }
 }
 
-/// The buttons of a sheet that has a recovery key written down on the way.
+/// Action buttons for multi-step sheets that include recovery key confirmation.
 struct KeyStepActions: View {
-    /// Nil before that step.
+    /// Nil before the recovery key step.
     let key: RecoveryKeyModel?
     let first: LocalizedStringKey
-    /// What happens once the key is confirmed.
+    /// Action label after the key is confirmed.
     let last: LocalizedStringKey
     var isWorking = false
     var canBegin = true
@@ -174,9 +172,9 @@ struct KeyStepActions: View {
                 confirm: first, isWorking: isWorking, canConfirm: canBegin, cancel: cancel,
                 action: begin)
         case .loading:
-            SyncSheetButtons(confirm: "I Wrote It Down", canConfirm: false, cancel: cancel) {}
+            SyncSheetButtons(confirm: "I Saved It", canConfirm: false, cancel: cancel) {}
         case .showing:
-            SyncSheetButtons(confirm: "I Wrote It Down", cancel: cancel) { key?.hide() }
+            SyncSheetButtons(confirm: "I Saved It", cancel: cancel) { key?.hide() }
         case .asking:
             SyncSheetButtons(
                 confirm: last, isWorking: isWorking, canConfirm: key?.canConfirm == true,
@@ -208,7 +206,7 @@ struct RecoverAccountSheet: View {
     }
 
     var body: some View {
-        SyncSheetFrame(title: "Use Your Recovery Key") {
+        SyncSheetFrame(title: "Recover Account") {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text("Recovery key")
                 TextField("", text: $key, axis: .vertical)
@@ -217,14 +215,12 @@ struct RecoverAccountSheet: View {
                     .focused($isTyping)
                     .sheetField("Recovery key")
                     .privacySensitive()
-                Text(
-                    "Nine groups of four letters and digits. It doesn’t matter whether you type capitals."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                Text("Nine groups of four characters, not case-sensitive.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             DeviceNameField(name: $name)
-            Text("Once you’re in, look at the list of devices and remove those you lost.")
+            Text("Remove any lost devices after signing in.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let failure { SettingsWarning(message: Text(failure)) }
@@ -272,30 +268,28 @@ struct ReplaceRecoveryKeySheet: View {
     }
 
     var body: some View {
-        SyncSheetFrame(title: "Replace the Recovery Key") {
+        SyncSheetFrame(title: "Replace Recovery Key") {
             if isDone {
                 Text(
-                    "The new recovery key works now, and the former one doesn’t. Destroy the paper with the former one."
+                    "Your new recovery key is active and the old key no longer works. Discard the old recovery key."
                 )
                 .fixedSize(horizontal: false, vertical: true)
                 DoneButton { dismiss() }
             } else {
                 if let failure {
                     SettingsWarning(message: Text(failure))
-                    Text(
-                        "It isn’t certain which recovery key works now. Keep both until replacing it has worked."
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
+                    Text("Keep both your old and new recovery keys until replacement succeeds.")
+                        .fixedSize(horizontal: false, vertical: true)
                 } else if isAtKey {
                     RecoveryKeyView(model: key).task { await key.load() }
                 } else {
                     Text(
-                        "Daze makes a new key for you to write down. The former one stops working as soon as you’ve confirmed the new one."
+                        "Generates a new recovery key. The old key stops working as soon as you confirm the new one."
                     )
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 KeyStepActions(
-                    key: isAtKey ? key : nil, first: failure == nil ? "Continue" : "Start Again",
+                    key: isAtKey ? key : nil, first: failure == nil ? "Continue" : "Try Again",
                     last: "Replace Key", isWorking: isWorking, cancel: { dismiss() }
                 ) {
                     failure = nil
@@ -340,7 +334,7 @@ struct DoneButton: View {
 
 // MARK: - Leaving
 
-/// Explains something that can't simply be undone, does it, and shows a failure in place.
+/// Destructive confirmation sheet with inline error reporting.
 private struct ConfirmationSheet<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isWorking = false
@@ -386,25 +380,25 @@ struct LeaveAccountSheet: View {
 
     var body: some View {
         ConfirmationSheet(
-            title: "Leave the Account", confirm: "Leave Account",
+            title: "Leave Account", confirm: "Leave Account",
             activity: .leaveAccount, action: sync.leaveAccount
         ) {
             Text(
-                "\(DeviceWording.thisDeviceFirst) stops syncing. Your calendars, rules and settings stay on it."
+                "\(DeviceWording.thisDeviceFirst) will stop syncing. Local calendars, rules, and settings remain on this device."
             )
             switch LeavingAdvice(sync.devices) {
             case .othersFinish:
                 Text(
-                    "It still has the account’s keys until one of your other devices finishes the job: open Daze there and remove \(DeviceWording.thisDevice) when it asks you to."
+                    "To complete removal and rotate keys, open Daze on another synced device and remove \(DeviceWording.thisDevice)."
                 )
             case .lastOne:
                 Text(
-                    "This is the only device in the account. After this, only your recovery key leads back in. Make sure you have it."
+                    "This is the last device on your account. You’ll need your recovery key to sign back in."
                 )
                 .fontWeight(.medium)
             case .unknown:
                 Text(
-                    "If you have other devices in the account, one of them has to finish the job: open Daze there and remove \(DeviceWording.thisDevice) when it asks you to. If this is the only one, only your recovery key leads back in."
+                    "Open Daze on another synced device to remove \(DeviceWording.thisDevice) and rotate keys. If this is your last device, you’ll need your recovery key to sign back in."
                 )
             }
         }
@@ -418,15 +412,15 @@ struct DeleteAccountSheet: View {
 
     var body: some View {
         ConfirmationSheet(
-            title: "Delete the Account", confirm: "Delete Account", activity: .deleteAccount,
+            title: "Delete Account", confirm: "Delete Account", activity: .deleteAccount,
             canConfirm: isSure, action: sync.deleteAccount
         ) {
             Text(
-                "This deletes everything on the server and ends syncing on all your devices. Alerts are no longer sent to your iPhone. Each device keeps the calendars, rules and settings it has."
+                "Deletes all synced data from the server and stops syncing on all devices. Alerts will no longer be sent to your iPhone. Local calendars, rules, and settings stay on each device."
             )
-            Text("There is no way back, not even with the recovery key.")
+            Text("This cannot be undone, even with your recovery key.")
                 .fontWeight(.medium)
-            Toggle("Delete the account for all my devices", isOn: $isSure)
+            Toggle("Delete account for all devices", isOn: $isSure)
         }
     }
 }
@@ -436,51 +430,47 @@ struct ForgetAccountSheet: View {
 
     var body: some View {
         ConfirmationSheet(
-            title: "Forget the Account", confirm: "Forget Account",
+            title: "Forget Account", confirm: "Forget Account",
             activity: .forgetAccount, action: sync.forgetAccount
         ) {
             Text(
-                "\(DeviceWording.thisDeviceFirst) forgets the account’s keys. Your calendars, rules and settings stay on it, and your other devices aren’t affected."
+                "Removes account keys from \(DeviceWording.thisDevice). Local calendars, rules, and settings stay on this device, and other devices aren’t affected."
             )
-            Text(
-                "To sync again, join the account with another device or your recovery key. If you have neither, there is no way back into it."
-            )
+            Text("To sync again, pair with another device or sign in with your recovery key.")
         }
     }
 }
 
-/// A device that only the server lists.
+/// Confirms removing an unapproved device reported only by the server.
 struct RemoveUnlistedSheet: View {
     let device: UnlistedDeviceView
     let sync: SyncModel
-    /// Goes on to replace the keys, which the device may have.
+    /// Continues into key rotation after removal.
     let replaceKeys: () -> Void
 
     var body: some View {
         ConfirmationSheet(
             title: device.kind == .mac
-                ? "Remove the Unapproved Mac" : "Remove the Unapproved iPhone",
+                ? "Remove Unapproved Mac" : "Remove Unapproved iPhone",
             confirm: "Remove", activity: .removeDevice,
             action: { try await sync.removeUnlistedDevice(device.id) }, finished: replaceKeys
         ) {
             if sync.devices?.isAlarming == true {
                 Text(
-                    "It may be your own. The list \(DeviceWording.thisDevice) trusts can be missing devices you added recently. If you added one lately, check whether it still syncs before you remove this one. Yours can be paired again."
+                    "This may be a device you recently added. Verify whether it still syncs before removing it; you can pair it again afterward."
                 )
                 .fontWeight(.medium)
             }
-            Text(
-                "The server locks it out at once. It may already have the account’s keys, so Daze then has you replace them."
-            )
+            Text("Immediately revokes server access. You’ll replace your account keys next.")
         }
     }
 }
 
-/// What has to be said to someone who leaves.
+/// Guidance shown when leaving an account.
 nonisolated enum LeavingAdvice: Equatable, Sendable {
-    /// Another device has to remove this one, which still has the keys.
+    /// Another active device must remove this device to rotate keys.
     case othersFinish
-    /// Only the recovery key leads back in.
+    /// No other active devices remain; recovery key is required to return.
     case lastOne
     case unknown
 
@@ -489,7 +479,7 @@ nonisolated enum LeavingAdvice: Equatable, Sendable {
             self = .unknown
             return
         }
-        // One that signed out can't finish anything.
+        // A signed-out device can't complete removal.
         self = list.devices.contains { !$0.isThisDevice && !$0.hasLeft } ? .othersFinish : .lastOne
     }
 }

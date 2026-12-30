@@ -1,12 +1,10 @@
-//! The view-ready shapes that cross into Swift.
+//! View-ready FFI types exposed to Swift.
 //!
 //! Conventions:
-//! - An instant is `i64` milliseconds since the Unix epoch, in a field ending in `_ms`.
-//! - A calendar date is a [`LocalDate`] and a wall-clock time is a [`LocalDateTime`].
-//! - IDs are opaque strings. An occurrence is named by its event ID plus its `key`.
+//! - Instants are `i64` Unix epoch milliseconds in fields suffixed with `_ms`.
+//! - Calendar dates use [`LocalDate`]; wall-clock times use [`LocalDateTime`].
+//! - IDs are opaque strings. An occurrence is uniquely identified by `(event_id, key)`.
 //! - Colors are `#RRGGBB`.
-//!
-//! Nothing here is a database row or provider JSON.
 
 use crate::sync::SyncServerConfig;
 
@@ -42,7 +40,7 @@ pub enum CalendarSource {
     ICloud,
 }
 
-/// What a calendar supports. The UI hides anything a calendar can't do.
+/// Capabilities supported by a calendar; the UI hides unsupported controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct CalendarCapabilities {
     pub edit_events: bool,
@@ -58,15 +56,13 @@ pub struct CalendarCapabilities {
     pub sharing: bool,
 }
 
-/// How a link calendar's last refresh went.
+/// Last refresh status for a subscribed link calendar.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LinkStatus {
-    /// The feed's scheme and host only. The full address can carry a private token, so it
-    /// is kept in the Keychain and never shown.
+    /// Scheme and host only; the full URL may contain a private token and stays in Keychain.
     pub display_url: String,
     pub last_fetched_ms: Option<i64>,
-    /// Why the last refresh failed, `None` when it succeeded. It is one of a fixed set of
-    /// sentences to show as they are, such as "The calendar's server couldn't be reached."
+    /// User-facing error sentence from the last failed refresh, or `None` on success.
     pub last_error: Option<String>,
 }
 
@@ -87,7 +83,7 @@ pub struct CalendarView {
     pub link: Option<LinkStatus>,
 }
 
-/// The changes a person can make to a calendar. `None` leaves a field as it is.
+/// Partial calendar update; `None` fields remain unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CalendarPatch {
     pub name: Option<String>,
@@ -120,33 +116,33 @@ pub enum RsvpView {
     Declined,
 }
 
-/// One block on the calendar: everything the month, week and day views draw.
+/// Renderable calendar occurrence for month, week, and day views.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OccurrenceView {
-    /// Unique among occurrences; stable across reloads.
+    /// Unique across occurrences and stable across reloads.
     pub id: String,
     pub event_id: String,
-    /// The series this belongs to, when it repeats.
+    /// Parent series ID for recurring events.
     pub series_id: Option<String>,
-    /// Names this occurrence within its series. Pass it back with `event_id`.
+    /// Occurrence identifier within its series; pass back together with `event_id`.
     pub key: String,
     pub calendar_id: String,
     pub title: String,
     pub location: Option<String>,
-    /// The event's own color when it has one, otherwise its calendar's.
+    /// Event color if set, otherwise the calendar color.
     pub color: String,
     pub start_ms: i64,
     /// Exclusive.
     pub end_ms: i64,
-    /// Set for all-day occurrences. `start_ms` and `end_ms` are then local midnights.
+    /// Present for all-day occurrences (`start_ms` and `end_ms` are local midnights).
     pub all_day: Option<AllDayDates>,
     pub is_recurring: bool,
-    /// This occurrence was changed on its own, apart from its series.
+    /// True if this occurrence overrides its parent series.
     pub is_override: bool,
     pub status: EventStatusView,
-    /// Marked "free": it doesn't block time.
+    /// True when marked free (does not block time).
     pub is_free: bool,
-    /// The user's own reply, when they are a guest.
+    /// Current user's RSVP status when invited as an attendee.
     pub rsvp: Option<RsvpView>,
     pub has_guests: bool,
     pub has_conference: bool,
@@ -156,13 +152,12 @@ pub struct OccurrenceView {
 
 // ----- Event detail and editing ------------------------------------------------------------
 
-/// When an event happens, as the editor shows it: wall-clock time in the event's own zone.
+/// Event time representation for editing (wall-clock time in the event's time zone).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum EventTimeView {
-    /// The dates themselves, in no zone. `end` is exclusive, the day after the last day: a
-    /// one-day event on the 5th ends on the 6th, and a three-day one on the 8th.
+    /// Zone-independent dates. `end` is exclusive (the day after the last day).
     AllDay { start: LocalDate, end: LocalDate },
-    /// A zone of `None` is a floating time: the same wall-clock time wherever the device is.
+    /// A `None` zone indicates floating time (same wall-clock time in any time zone).
     Timed {
         start: LocalDateTime,
         start_zone: Option<String>,
@@ -229,18 +224,17 @@ pub enum RepeatView {
     Rule {
         rule: RepeatRuleView,
     },
-    /// A rule the editor can't represent. Saving a draft that still holds `Custom` keeps
-    /// the existing rule untouched. `rule_text` is the raw rule, and `summary` says it in
-    /// words without a period: "Every 2 weeks on Monday and Thursday, 10 times". It is
-    /// "Custom" for the rare rule that can't be worded, and saving ignores it.
+    /// Recurrence rule not representable by `RepeatRuleView`. Saving a draft with `Custom`
+    /// preserves the existing rule unchanged. `rule_text` is the raw RRULE; `summary` is a
+    /// human-readable summary without trailing punctuation (or `"Custom"` if unsummarizable)
+    /// and is ignored on save.
     Custom {
         rule_text: String,
         summary: String,
     },
 }
 
-/// When a series begins, on the clock and in its own zone. A zone of `None` means the event
-/// floats: it is at this time wherever the user is.
+/// Start time of a recurring series in its own time zone (`None` for floating time).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum SeriesStartView {
     AllDay {
@@ -424,7 +418,7 @@ pub enum ConditionView {
     HasVideoLink {
         value: bool,
     },
-    /// The user's own reply is one of these.
+    /// Current user's RSVP status matches one of these values.
     Rsvp {
         statuses: Vec<RsvpView>,
     },
@@ -499,38 +493,36 @@ pub struct EngineConfig {
     pub database_path: String,
     /// The device's current zone as an IANA name, such as `America/New_York`.
     pub device_zone: String,
-    /// The alert server, which keeps the user's devices in step and sends alerts to the iPhone.
-    /// Without one nothing is synced.
+    /// Sync server configuration; sync is disabled when `None`.
     #[uniffi(default = None)]
     pub sync_server: Option<SyncServerConfig>,
 }
 
-/// What changed, so the app reloads only what it needs.
+/// Granular change flags so the UI reloads only affected views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct ChangeSet {
-    /// The list of calendars, or a calendar's name, color, visibility or status.
+    /// Calendar list, metadata, visibility, or sync status changed.
     pub calendars: bool,
-    /// Events: reload visible occurrences.
+    /// Event occurrences changed; reload visible views.
     pub events: bool,
-    /// Anything that affects which alerts are pending: events, rules, defaults, snoozes
-    /// and dismissals. Reschedule notifications.
+    /// Pending alerts changed (events, rules, defaults, snoozes, or dismissals);
+    /// reschedule notifications.
     pub alerts: bool,
-    /// What `app_settings` returns: the default calendar or the default event length. The
-    /// default calendar also changes when the calendar that was the default is deleted.
+    /// `app_settings` changed (default calendar or default event duration, including when
+    /// the default calendar is deleted).
     pub settings: bool,
 }
 
-/// Preferences the engine needs to know about. Presentation choices (which view opens,
-/// the first day of the week) stay in the app.
+/// Engine-managed preferences. UI-only preferences (active view, first weekday) stay in Swift.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AppSettings {
-    /// Where new events go. `None` until there is a calendar that accepts events and is one of
-    /// Daze's own or an account's main one at Google, or the user has chosen another. Ask them to:
-    /// an iCloud calendar may be someone else's, and the system doesn't say.
+    /// Default calendar for new events, or `None` until a writable local or primary Google
+    /// calendar exists or the user explicitly chooses one (iCloud calendars require explicit
+    /// selection because EventKit does not distinguish shared from owned calendars).
     pub default_calendar_id: Option<String>,
-    /// Whether the user chose that calendar with `set_default_calendar`. Otherwise it is the
-    /// first of those that are surely theirs, also when the one they chose can't be used at the moment.
+    /// True if explicitly chosen via `set_default_calendar`; false when falling back to
+    /// automatic selection (including when the chosen calendar is unavailable).
     pub default_calendar_is_chosen: bool,
-    /// The length of a new timed event, in minutes.
+    /// Default duration for new timed events, in minutes.
     pub default_event_minutes: u32,
 }

@@ -1,13 +1,13 @@
 import DazeFFI
 import Foundation
 
-/// What resolves something that needs the person.
+/// User action that resolves a sync attention item.
 nonisolated enum SyncRemedy: Hashable, Sendable {
-    /// A removal of no device, which also repairs the device list.
+    /// Rotates keys and repairs the device list without removing a device.
     case repairList
-    /// The same removal, where the point is new keys.
+    /// Rotates account keys.
     case replaceKeys
-    /// A removal of the devices that left.
+    /// Removes signed-out devices.
     case removeLeftDevice
     case planRemovalAgain
     case abandonRemoval
@@ -21,127 +21,127 @@ nonisolated enum SyncRemedy: Hashable, Sendable {
         case .replaceKeys: "Replace Keys…"
         case .removeLeftDevice: "Remove Device…"
         case .planRemovalAgain: "Review Removal…"
-        case .abandonRemoval: "Drop Removal"
-        case .forgetAccount: "Forget Account Here…"
-        case .confirmDevices: "I Know These Devices"
+        case .abandonRemoval: "Cancel Removal"
+        case .forgetAccount: "Forget Account…"
+        case .confirmDevices: "Confirm Devices"
         case .showCalendars: "Show Calendars"
         }
     }
 }
 
-/// Something about the account that the person has to know or do, in words.
+/// User-facing title, message, and actions for a `SyncAttention` state.
 nonisolated struct SyncAttentionNotice: Equatable, Sendable {
     let title: String
     let message: String
-    /// The one that resolves it first. Empty when nothing in Daze does.
+    /// Primary action first; empty when no in-app action applies.
     let remedies: [SyncRemedy]
 
-    /// `duringAlarm` is whether the device list is in doubt too, and `knowsRemoval` whether it
-    /// can be told which devices a removal that got stuck was about.
+    /// `duringAlarm` indicates the device list itself is untrusted; `knowsRemoval` indicates the
+    /// target devices of a stalled removal are known.
     init(_ attention: SyncAttention, duringAlarm: Bool = false, knowsRemoval: Bool = false) {
         switch attention {
         case .deviceListAlarm:
-            title = String(localized: "The Device List Can’t Be Trusted")
+            title = String(localized: "Untrusted Device List")
             message = String(
                 localized:
-                    "The server sent a list of your devices that doesn’t follow from the one this device trusts. Someone may have tampered with it. Daze goes by the list it trusts. A repair replaces the account’s keys, needs a new recovery key, and may lock out devices you added recently, which you can pair again."
+                    "The server’s device list doesn’t match what this device trusts. Repairing it replaces account keys and requires a new recovery key; recently added devices may need to be paired again."
             )
-            // The list may be in order again by now. Then knowing every device settles it.
+            // If the server list has already recovered, confirming devices clears the alarm.
             remedies = [.repairList, .confirmDevices]
         case .unlistedDevices:
-            title = String(localized: "The Server Lets In a Device You Didn’t Approve")
+            title = String(localized: "Unapproved Device on Server")
             message =
                 duringAlarm
                 ? String(
                     localized:
-                        "It may be your own: devices added recently can be missing from the list this device trusts. If you added one lately, check it first. If you don’t know it, remove it from the list below."
+                        "This may be your own recently added device. Check it first, or remove any unrecognized device below."
                 )
                 : String(
                     localized:
-                        "None of your devices approved it. A device that is just joining with your recovery key shows up here for a few seconds. If it stays, remove it from the list below."
+                        "None of your devices approved it. A device joining with your recovery key appears here briefly; if it remains, remove it below."
                 )
             remedies = []
         case .recoveryKeyExposed:
-            title = String(localized: "Someone Else Used Your Recovery Key")
+            title = String(localized: "Recovery Key Compromised")
             message = String(
                 localized:
-                    "A device that isn’t in your account got in with it. Replace the account’s keys and write down a new recovery key, so that it can’t come back."
+                    "An unapproved device used your recovery key. Replace your account keys and create a new recovery key."
             )
             remedies = [.replaceKeys]
         case .removedFromAccount:
-            title = String(localized: "This Device Was Removed From the Account")
+            title = String(localized: "Device Removed From Account")
             message = String(
                 localized:
-                    "Another of your devices removed it, so it no longer syncs. Everything on it is still here. To use it with the account again, forget the account here and pair it anew."
+                    "Another one of your devices removed it, so syncing has stopped while local data remains. Forget the account here and pair it again to resume syncing."
             )
             remedies = [.forgetAccount]
         case .serverSaysRemoved:
-            title = String(localized: "The Server Says This Device Was Removed")
+            title = String(localized: "Server Says This Device Was Removed")
             message = String(
                 localized:
-                    "Only the server claims this, and Daze couldn’t confirm it with your other devices. Nothing here was changed. Look at the devices on another one of yours. If this one is really out, forget the account here and pair it anew."
+                    "Only the server claims this; your other devices haven’t confirmed it. Check another device, then forget the account here and pair it again if this device was removed."
             )
             remedies = [.forgetAccount]
         case .notRecognized:
-            title = String(localized: "The Server Doesn’t Know This Device")
+            title = String(localized: "Device Not Recognized")
             message = String(
                 localized:
-                    "Most likely the account was deleted on another device. Everything on this one is still here. Forget the account here to create or join another."
+                    "The account may have been deleted on another device. Local data remains; forget the account here to create or join another."
             )
             remedies = [.forgetAccount]
         case .pairAgain:
-            title = String(localized: "This Device Has to Be Paired Again")
+            title = String(localized: "Pair This Device Again")
             message = String(
                 localized:
-                    "The account’s keys changed too often while this device was away. Nothing on it is lost. Forget the account here, then pair it anew."
+                    "Account keys changed too many times while this device was offline. Forget the account here and pair it again to resume syncing."
             )
             remedies = [.forgetAccount]
         case .removalNeeded:
-            title = String(localized: "A Device Left the Account")
+            title = String(localized: "Device Signed Out")
             message = String(
                 localized:
-                    "It signed out, but it still has the account’s keys. Finish by removing it, which replaces them."
+                    "A signed-out device still holds account keys. Remove it to replace your keys."
             )
             remedies = [.removeLeftDevice]
         case .removalUnfinished:
-            title = String(localized: "A Removal Isn’t Finished")
+            title = String(localized: "Incomplete Device Removal")
             message =
                 knowsRemoval
                 ? String(
                     localized:
-                        "Something changed after you agreed to it, so Daze stopped. The devices may be locked out already, but the account’s keys weren’t replaced. Look at it again, or drop it."
+                        "Account state changed mid-removal, so account keys weren’t replaced. Review the removal again or cancel it."
                 )
                 : String(
                     localized:
-                        "Something changed after you agreed to it, so Daze stopped, and the account’s keys weren’t replaced. Remove the device again from the list below, or drop the removal."
+                        "Account state changed mid-removal, so account keys weren’t replaced. Remove the device again below or cancel the removal."
                 )
             remedies = knowsRemoval ? [.planRemovalAgain, .abandonRemoval] : [.abandonRemoval]
         case .devicesLeftOut(let names):
             title = String(localized: "Devices Lost Access")
             message = String(
                 localized:
-                    "When the device list was repaired, these were left out: \(Self.list(names)). Pair your own again. If you don’t know one, it is right that it’s out."
+                    "Repairing the device list removed: \(Self.list(names)). Pair your own devices again. If you don’t recognize a device, leave it removed."
             )
             remedies = [.confirmDevices]
         case .newDevices(let names):
-            title = String(localized: "New in Your Account")
+            title = String(localized: "New Devices")
             message = String(
                 localized:
-                    "These are new to this device: \(Self.list(names)). Remove any you don’t know from the list below."
+                    "Added since your last check: \(Self.list(names)). Remove any you don’t recognize below."
             )
             remedies = [.confirmDevices]
         case .updateNeeded:
-            title = String(localized: "Daze Needs an Update")
+            title = String(localized: "Update Required")
             message = String(
                 localized:
-                    "Another of your devices has a newer version, and some of what it synced can’t be read here until you update Daze on this one."
+                    "Another device is running a newer version of Daze. Update Daze on this device to read all synced changes."
             )
             remedies = []
         case .tooManyCalendars:
             title = String(localized: "Too Many Calendars")
             message = String(
                 localized:
-                    "The account has no room for the alerts of more calendars, so some won’t reach your iPhone unless Daze is open there. Removing calendars you don’t need makes room."
+                    "Alert sync has reached the calendar limit, so some alerts won’t reach your iPhone in the background. Remove unused calendars to free space."
             )
             remedies = [.showCalendars]
         }
@@ -153,7 +153,7 @@ nonisolated struct SyncAttentionNotice: Equatable, Sendable {
 }
 
 nonisolated enum DeviceWording {
-    /// What the device that this runs on is called in a sentence.
+    /// Phrase for this device within a sentence.
     #if os(macOS)
         static let thisDevice = String(localized: "this Mac")
         static let thisDeviceFirst = String(
@@ -164,18 +164,18 @@ nonisolated enum DeviceWording {
             localized: "This iPhone", comment: "At the beginning of a sentence")
     #endif
 
-    /// A device is without a name until it has told it.
+    /// Fallback name before a device reports its own.
     static func name(_ name: String) -> String {
         name.isEmpty ? String(localized: "Unnamed device") : name
     }
 
-    /// Who let it in, as the end of a line that begins with when.
+    /// Describes how a device joined the account.
     static func origin(_ addedBy: AddedByView) -> String {
         switch addedBy {
-        case .itself: String(localized: "It created the account")
+        case .itself: String(localized: "Created account")
         case .device(_, let name?): String(localized: "Added by \(Self.name(name))")
-        case .device(_, nil): String(localized: "Added by a device that is gone")
-        case .recoveryKey: String(localized: "Joined with the recovery key")
+        case .device(_, nil): String(localized: "Added by a removed device")
+        case .recoveryKey: String(localized: "Joined with recovery key")
         }
     }
 }

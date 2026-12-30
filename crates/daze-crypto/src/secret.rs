@@ -1,4 +1,4 @@
-//! Secret bytes that wipe themselves, never print and compare in constant time.
+//! Zeroizing, redacted, constant-time-compared secret byte wrapper.
 
 use hkdf::Hkdf;
 use rand_core::CryptoRng;

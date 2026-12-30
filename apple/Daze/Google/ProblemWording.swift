@@ -1,9 +1,9 @@
 import DazeFFI
 import Foundation
 
-/// The person's decision about a conflict, one for each field that differs.
+/// Per-field conflict resolution selections.
 nonisolated struct ConflictChoices: Equatable, Sendable {
-    /// True keeps this device's version.
+    /// True keeps the local Daze version.
     private var kept: [FieldView: Bool] = [:]
     let fields: [FieldView]
 
@@ -19,7 +19,7 @@ nonisolated struct ConflictChoices: Equatable, Sendable {
         for field in fields { kept[field] = mine }
     }
 
-    /// What to tell the engine, or nil while a field has no choice.
+    /// Engine payload, or nil until every field has a selection.
     var decision: [FieldChoice]? {
         let choices = fields.compactMap { field in
             kept[field].map { FieldChoice(field: field, keepMine: $0) }
@@ -28,11 +28,11 @@ nonisolated struct ConflictChoices: Equatable, Sendable {
     }
 }
 
-/// One side of a conflict in words.
+/// Formatted representation of one side of a conflict.
 nonisolated struct ConflictSide: Equatable, Sendable {
     struct Line: Equatable, Sendable {
         var text: String
-        /// The other side doesn't have this. Only set in lists, such as guests.
+        /// Highlighted because this item is absent on the other side (used for lists like guests).
         var isOnlyHere = false
     }
 
@@ -41,7 +41,7 @@ nonisolated struct ConflictSide: Equatable, Sendable {
     var color: String?
 }
 
-/// Puts problems into words, with dates and times in the person's format.
+/// Formats conflict fields using the user's locale and date settings.
 nonisolated struct ProblemWording: Sendable {
     let context: DateContext
 
@@ -72,7 +72,7 @@ nonisolated struct ProblemWording: Sendable {
         )
     }
 
-    /// The person's own version alone, for an event that was deleted elsewhere.
+    /// Formats only the local version for an event deleted remotely.
     func mine(of field: ConflictFieldView) -> ConflictSide {
         side(field.mine, beside: field.mine, of: field.field)
     }
@@ -83,14 +83,13 @@ nonisolated struct ProblemWording: Sendable {
         switch field {
         case .time:
             var lines = value.time.map(time) ?? []
-            // A rule that neither side has isn't worth a line.
+            // Omit the repeat line when neither side repeats.
             if let repeats = value.repeat, repeats != .none || (other.repeat ?? .none) != .none {
                 lines.append(self.repeats(repeats, start: value.time.map(Self.startDay)))
             }
             return ConflictSide(lines: lines.map { .init(text: $0) })
         case .guests, .attachments:
-            // The engine joins a list with commas, which neither an address nor a link has
-            // followed by a space.
+            // Engine joins list items with ", ", which cannot appear inside addresses or URLs.
             let (here, there) = (Self.items(value.text), Set(Self.items(other.text)))
             guard !here.isEmpty else { return Self.nothing(field) }
             return ConflictSide(
@@ -112,7 +111,7 @@ nonisolated struct ProblemWording: Sendable {
             switch field {
             case .title: String(localized: "No title")
             case .guests: String(localized: "No guests")
-            default: String(localized: "Nothing")
+            default: String(localized: "None")
             }
         return ConflictSide(lines: [.init(text: text)])
     }
@@ -126,8 +125,7 @@ nonisolated struct ProblemWording: Sendable {
         }
     }
 
-    /// The date, the time, and the zone when it isn't the device's. All on the event's own
-    /// clock, which is what was changed.
+    /// Formats date, time, and time zone (when different from the device) in the event's clock.
     private func time(_ time: EventTimeView) -> [String] {
         let clock = context.wallClock
         let date = clock.style.weekday(.abbreviated).month(.abbreviated).day().year()

@@ -13,7 +13,7 @@ nonisolated enum SettingsDestination: Hashable, Sendable {
     /// The changes that Google didn't take and that wait for a decision.
     case problems
     case alerts
-    /// The Daze account that keeps the person's devices in step.
+    /// The Daze account that keeps the user's devices in sync.
     case sync
 }
 

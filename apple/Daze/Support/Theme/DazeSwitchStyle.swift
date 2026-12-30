@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// A switch with the squarer corners of the calendar swatches. It draws no label; the row it
-/// is in does.
+/// Custom switch style with rounded-square corners matching calendar swatches. Label is rendered by its container row.
 struct DazeSwitchStyle: ToggleStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -70,7 +69,7 @@ struct SwitchFace: View {
             }
             .opacity(isEnabled ? 1 : 0.4)
             .focusRing(track)
-            // Clicks count a little way around it.
+            // Expand the clickable hit target slightly around the track.
             .padding(Theme.Space.xs)
             .contentShape(.interaction, .rect)
     }
@@ -80,7 +79,7 @@ extension ToggleStyle where Self == DazeSwitchStyle {
     static var dazeSwitch: DazeSwitchStyle { .init() }
 }
 
-/// One of a row of days that can be on or off.
+/// Toggle button style for selecting days of the week.
 struct DazeDayToggleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button {

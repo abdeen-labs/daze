@@ -6,46 +6,49 @@
 //!
 //! # Conventions
 //!
-//! - Bodies are JSON in UTF-8, both ways, at most [`MAX_BODY_BYTES`] for a request. A request
-//!   with nothing to say has an empty body and so does a `204` response.
+//! - Bodies are UTF-8 JSON, up to [`MAX_BODY_BYTES`] for requests. Requests with no payload
+//!   and `204` responses have empty bodies.
 //! - IDs are 32 lowercase hexadecimal characters. Other binary data is standard Base64 with
-//!   padding, the form Swift's `Data(base64Encoded:)` reads.
-//! - Times are whole Unix seconds.
-//! - **Unknown fields are ignored** by both sides, so fields can be added within version 1. A
-//!   new field must be safe to ignore; anything else needs a new path prefix.
-//! - Anything but a 2xx carries an [`ErrorResponse`].
-//! - The server calls `validate` on every request body that has one, before anything else.
-//! - Every row the server stores is keyed by account, and every lookup includes the account
-//!   of the device that signed the request. Another account's data is `not_found`.
+//!   padding (the format Swift's `Data(base64Encoded:)` accepts).
+//! - Timestamps are whole Unix seconds.
+//! - **Unknown fields are ignored** by both sides, allowing additive changes within version 1.
+//!   New fields must be safe to ignore; breaking changes require a new path prefix.
+//! - Every non-2xx response carries an [`ErrorResponse`].
+//! - The server calls `validate` on every request body that defines it before any further
+//!   processing.
+//! - Every stored row is scoped to an account, and every lookup filters by the signing device's
+//!   account. Data belonging to another account returns `not_found`.
 //!
-//! # Signing in
+//! # Authentication
 //!
-//! There are no sessions or tokens. Every request except Google's carries the four headers
-//! in [`headers`] and is signed as `daze_crypto::RequestToSign` describes, which also lists
-//! what the server must do to stop replays. The endpoint table says whose key signs:
+//! There are no sessions or bearer tokens. Every request except Google notifications carries
+//! the four headers in [`headers`] and is signed as specified by `daze_crypto::RequestToSign`,
+//! which also defines the server's replay protection requirements. The endpoint table lists
+//! which key signs each request:
 //!
-//! - **member**: a registered device of an account.
-//! - **newcomer**: a device in no account. The body carries its public keys, and the server
-//!   checks that the signature and the `Daze-Device` header match them. Later requests about
-//!   the same pairing session are checked against the keys the session holds.
+//! - **member**: a device registered in an account.
+//! - **newcomer**: a device not yet registered in any account. The request body carries its
+//!   public keys, and the server verifies that the signature and `Daze-Device` header match
+//!   them. Subsequent requests for the same pairing session are verified against the keys
+//!   stored on that session.
 //!
 //! # The roster
 //!
-//! The server's list of devices decides who may call it. Who may have the account key is
-//! decided by the **roster**: a log of signed entries (additions, removals, recovery keys)
-//! that `daze_crypto::roster` defines and devices verify. It is stored as one encrypted
-//! record, so the server sees neither entries nor signatures. The server knows which record
-//! it is, and passes it along wherever a device needs it to check something:
+//! The server's device table controls API access. Account key access is controlled by the
+//! **roster**: an append-only log of signed entries (additions, removals, and recovery key
+//! updates) defined by `daze_crypto::roster` and verified by devices. It is stored as a single
+//! encrypted record so the server cannot read its entries or signatures. The server tracks
+//! which record ID holds the roster and returns it wherever a device needs to verify it:
 //!
-//! - It is written, in the same transaction, by every request that changes who has access:
+//! - It is updated atomically in the same transaction by every request that changes access:
 //!   creating an account, approving a pairing, replacing the recovery key, and committing a
-//!   rotation. A device that joins by recovery, or names itself, writes it with
+//!   rotation. A device that joins via recovery or renames itself updates it via
 //!   `POST /v1/records`.
-//! - The *roster version* is that record's version. A write based on an old one is refused, so
-//!   two devices can't extend the log in two directions. The client verifies the current
-//!   roster, makes its change again, and retries.
-//! - Any roster received goes through `VerifiedRoster::verify` or a `finish` method before
-//!   anything in it is believed.
+//! - The *roster version* is that record's version. Writes based on a stale version are
+//!   rejected, preventing two devices from forking the log. On conflict, the client verifies
+//!   the current roster, reapplies its change, and retries.
+//! - Every received roster must pass `VerifiedRoster::verify` or a `finish` method before its
+//!   contents are trusted.
 //!
 //! # Endpoints
 //!
@@ -83,33 +86,34 @@
 //! | `DELETE /v1/rotations/{rotation_id}` | member | → `204` |
 //! | `POST /v1/google/notifications` | Google, by channel token | → `204`; see [`PutChannelRequest`] |
 //!
-//! # What the server can see
+//! # Server visibility
 //!
-//! From the spec's list:
+//! Per the privacy specification, the server observes:
 //!
-//! - when each alert is sent, and how many there are;
+//! - when each alert is sent and how many alerts exist;
 //! - push tokens and IP addresses;
 //! - record sizes;
-//! - the calendar ID in Google's notices, which it must drop on arrival: never read
-//!   `X-Goog-Resource-URI`, and never log the headers of that request.
+//! - the calendar ID in Google webhook headers, which must be dropped on arrival: never read
+//!   `X-Goog-Resource-URI` and never log the headers of that request.
 //!
-//! What this API reveals beyond that list. Each follows from something the spec asks for:
+//! Additional metadata exposed by this API as a consequence of protocol requirements:
 //!
-//! - **When an event with an alert ends**, because a push expires then and Apple is told so.
-//! - **Which alerts belong to one calendar**, and so how many calendars have alerts, because
-//!   alert sets and their revisions are kept per calendar. The IDs are opaque.
-//! - **That an alert was dismissed, when, and by which device.** Snoozing shows as a dismissal
-//!   followed by a new alert in one particular set, which can be guessed to be a snooze.
-//! - **Which calendars are Google's**, from the channels, and when each one changes.
-//! - **Which of three sizes an alert's text has** ([`SEALED_ALERT_LENS`]).
-//! - **The number of records, and when each changes**; the ID of the device list, from pairing.
-//! - **Devices**: public keys, whether each is a Mac or an iPhone, the push environment, when
-//!   it was added and when it calls. Not its name.
-//! - Key generation numbers, and so when devices were removed; which invite code was used; the
-//!   public key that recovery signs in with.
+//! - **When an event with an alert ends**, because `apns-expiration` is set to the event end time.
+//! - **Which alerts belong to the same calendar** (and thus how many calendars have alerts),
+//!   because alert sets and revisions are stored per calendar. Calendar IDs are opaque.
+//! - **That an alert was dismissed, when, and by which device.** Snoozing appears as a
+//!   dismissal followed by a new alert in a dedicated alert set, making snoozes identifiable.
+//! - **Which calendars are Google calendars** (from registered channels) and when each changes.
+//! - **Which of three size buckets an alert's ciphertext falls into** ([`SEALED_ALERT_LENS`]).
+//! - **The number of records, when each changes**, and which record ID holds the roster (known
+//!   from pairing and account creation).
+//! - **Device metadata**: public keys, platform (macOS or iOS), push environment, registration
+//!   time, and request timestamps—never device names.
+//! - Key generation numbers (revealing when devices were removed), which invite code was
+//!   redeemed, and the recovery login public key.
 //!
-//! It never receives event text, rules, settings, calendar names, account addresses, device
-//! names, any private key, the recovery key, or the secret in a pairing code.
+//! The server never receives event text, rules, settings, calendar names, account email
+//! addresses, device names, private keys, the recovery key, or pairing code secrets.
 
 #![forbid(unsafe_code)]
 
@@ -133,17 +137,17 @@ pub use push::*;
 pub use records::*;
 pub use rotation::*;
 
-/// The largest request body, in bytes. The largest valid batch of alerts fits.
+/// Maximum request body size in bytes (fits a maximum-size batch of alerts).
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 
-/// The headers of a signed request.
+/// HTTP headers required on signed requests.
 pub mod headers {
-    /// The signing device's ID.
+    /// Signing device ID.
     pub const DEVICE: &str = "Daze-Device";
-    /// Unix seconds, in decimal.
+    /// Unix timestamp in decimal seconds.
     pub const TIMESTAMP: &str = "Daze-Timestamp";
-    /// 16 random bytes as 32 lowercase hexadecimal characters, new for every attempt.
+    /// 16 random bytes encoded as 32 lowercase hex characters; fresh for every attempt.
     pub const NONCE: &str = "Daze-Nonce";
-    /// The 64-byte Ed25519 signature in Base64.
+    /// 64-byte Ed25519 signature encoded as Base64.
     pub const SIGNATURE: &str = "Daze-Signature";
 }

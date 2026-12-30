@@ -1,7 +1,7 @@
-//! Sending what is in the outbox, and reading what changed on Google.
+//! Outbox flushing and incremental/full Google Calendar event sync.
 //!
-//! No lock on the database's rows is held while Google is asked. Everything that depends on
-//! them is read again afterwards, because the user can edit in the meantime.
+//! No database editing lock is held across network calls. Local state is re-read afterward so
+//! concurrent user edits are preserved.
 //!
 //! https://developers.google.com/workspace/calendar/api/guides/sync
 
@@ -40,8 +40,7 @@ enum Sent {
     Calendar,
 }
 
-/// How long to wait after the given number of failed attempts: Google's formula, with its
-/// cap of 64 seconds, and a longer pause once that hasn't helped for a while.
+/// Exponential backoff with jitter (1s–64s per Google guidelines, then 15m for persistent errors).
 /// https://developers.google.com/workspace/calendar/api/guides/quota
 fn backoff(attempts: u32, asked: Option<Duration>) -> SignedDuration {
     let mut random = [0; 2];
@@ -179,8 +178,8 @@ impl GoogleProvider {
         queue.commit(self)
     }
 
-    /// Shows a calendar again that Google wouldn't delete. Its events were removed here, so
-    /// they are read anew.
+    /// Restores a calendar that Google refused to delete; clears its sync cursor so its
+    /// events are re-fetched.
     fn bring_back(&self, mut queue: Queue, id: OutboxId, error: &ApiError) -> Result<()> {
         let entry = queue.entries.iter().position(|entry| entry.row.id == id);
         if let Some(at) = entry {
@@ -778,7 +777,7 @@ impl GoogleProvider {
     }
 }
 
-/// What is known about an event that is gone.
+/// Minimal JSON representation of a canceled/deleted Google event.
 fn cancelled(id: &str) -> Value {
     json!({ "id": id, "status": "cancelled" })
 }

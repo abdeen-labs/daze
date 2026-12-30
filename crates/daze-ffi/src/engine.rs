@@ -1,8 +1,8 @@
-//! The one object the app talks to.
+//! Primary FFI entry point for the Swift app.
 //!
-//! Calls are synchronous unless they touch the network. They are quick (a local database
-//! read or write), but the app should still make them off the main thread. Any thread may
-//! call any method.
+//! Methods are synchronous unless they perform network I/O. Synchronous methods
+//! execute local database operations quickly, but should still be called off the
+//! main thread. All methods are thread-safe.
 
 use std::sync::Arc;
 
@@ -17,25 +17,25 @@ use crate::error::{DazeError, SecretError, bad_input};
 use crate::logging;
 use crate::types::*;
 
-/// Implemented by the app over the Keychain. Everything secret goes through here: feed
-/// addresses that carry a private token, account tokens, and encryption keys. None of it
-/// is ever written to the database.
+/// Keychain-backed secret store implemented by the host app. Stores feed URLs with
+/// private tokens, account credentials, and encryption keys; none of these are ever
+/// written to the SQLite database.
 #[uniffi::export(foreign)]
 pub trait SecretStore: Send + Sync {
-    /// The value stored under `key`, or `None` when there isn't one.
+    /// Returns the bytes stored under `key`, or `None` if absent.
     fn get(&self, key: String) -> Result<Option<Vec<u8>>, SecretError>;
-    /// Stores `value` under `key`, replacing any earlier value.
+    /// Stores `value` under `key`, overwriting any existing value.
     fn set(&self, key: String, value: Vec<u8>) -> Result<(), SecretError>;
-    /// Removes `key`. Removing a key that isn't there succeeds.
+    /// Deletes `key`. Succeeds if the key does not exist.
     fn delete(&self, key: String) -> Result<(), SecretError>;
 }
 
-/// Implemented by the app to hear about changes.
+/// Foreign callback notified when engine state changes.
 #[uniffi::export(foreign)]
 pub trait EngineListener: Send + Sync {
-    /// Something changed, whether the app caused it or a refresh did. Called on a
-    /// background thread; hop to the main actor before touching UI state. Don't call back
-    /// into the engine from inside this method; schedule the reload instead.
+    /// Invoked on a background thread after local mutations or sync refreshes.
+    /// Dispatch to the main actor before updating UI state, and do not re-enter
+    /// the engine synchronously inside this callback.
     fn engine_changed(&self, changes: ChangeSet);
 }
 
@@ -63,20 +63,21 @@ impl core::ChangeListener for Listener {
     }
 }
 
-/// Daze's calendar engine: calendars, events, alert rules and pending alerts.
+/// Calendar engine managing calendars, events, alert rules, pending alerts, and sync.
 #[derive(uniffi::Object)]
 pub struct DazeEngine {
-    /// Alerts and changes go through this, everything else through the engine in it.
+    /// Routes alert and sync operations; other operations delegate directly to `engine`.
     pub(crate) app: App,
     pub(crate) engine: Arc<Engine>,
 }
 
 #[uniffi::export]
 impl DazeEngine {
-    /// Opens (creating if needed) the database at `config.database_path`. `secrets` is
-    /// where the engine keeps anything that must not be in that file.
+    /// Opens (or creates) the database at `config.database_path`. Secrets are stored
+    /// exclusively in `secrets`.
     ///
-    /// `InvalidInput` if the server's host or the time zone isn't one. Then nothing was opened.
+    /// Fails with `InvalidInput` without opening the database if `sync_server.host`
+    /// or `device_zone` is invalid.
     #[uniffi::constructor]
     pub fn open(
         config: EngineConfig,
@@ -91,7 +92,7 @@ impl DazeEngine {
         Ok(Arc::new(Self { app, engine }))
     }
 
-    /// Replaces the listener. Only one is kept.
+    /// Replaces the active change listener (only one listener is retained).
     pub fn set_listener(&self, listener: Arc<dyn EngineListener>) {
         self.app.set_listener(Arc::new(Listener(listener)));
     }
@@ -100,7 +101,7 @@ impl DazeEngine {
         self.app.clear_listener();
     }
 
-    /// Call when the system time zone changes. All-day and floating events move with it.
+    /// Updates the system time zone; all-day and floating events adjust accordingly.
     pub fn set_device_zone(&self, zone: String) -> Result<(), DazeError> {
         self.engine.set_device_zone(&zone).map_err(bad_input)
     }
@@ -111,10 +112,10 @@ impl DazeEngine {
         Ok(self.engine.app_settings().map_err(bad_input)?.into())
     }
 
-    /// Chooses where new events go. The calendar must accept events. An iCloud calendar is
-    /// chosen for this device alone, and stays until another is chosen here; any other is for all
-    /// the user's devices. `None` goes back to the engine's own choice: the first calendar that
-    /// accepts events and is surely the user's own.
+    /// Sets the default calendar for new events (must be writable). An iCloud calendar
+    /// selection stays local to this device; local and Google calendar selections sync
+    /// across devices. Passing `None` reverts to automatic selection (the first writable
+    /// local or primary Google calendar).
     pub fn set_default_calendar(&self, calendar_id: Option<String>) -> Result<(), DazeError> {
         let id = calendar_id.map(m::CalendarId);
         self.engine
@@ -130,7 +131,7 @@ impl DazeEngine {
 
     // ----- Calendars -----
 
-    /// Every calendar, in sidebar order.
+    /// Returns all calendars in sidebar display order.
     pub fn calendars(&self) -> Result<Vec<CalendarView>, DazeError> {
         let calendars = self.engine.calendars().map_err(bad_input)?;
         Ok(calendars.into_iter().map(|one| self.shown(one)).collect())
@@ -156,7 +157,7 @@ impl DazeEngine {
         Ok(self.shown(calendar.map_err(bad_input)?))
     }
 
-    /// Sets or clears (`None`) a calendar's own default alerts.
+    /// Sets or clears (`None`) per-calendar default alerts.
     pub fn set_calendar_default_alerts(
         &self,
         calendar_id: String,
@@ -167,9 +168,9 @@ impl DazeEngine {
             .map_err(bad_input)
     }
 
-    /// Deletes a local calendar and its events, or unsubscribes from a link calendar. A Google
-    /// calendar is deleted for everyone if the user owns it, and otherwise leaves their list.
-    /// An iCloud calendar is deleted from iCloud.
+    /// Deletes a local calendar and its events, or unsubscribes from a link calendar.
+    /// For Google calendars, deletes the calendar if owned by the user or unsubscribes
+    /// otherwise. For iCloud calendars, deletes the calendar from iCloud.
     pub fn delete_calendar(&self, calendar_id: String) -> Result<(), DazeError> {
         self.engine
             .delete_calendar(&calendar_id.into())
@@ -184,8 +185,8 @@ impl DazeEngine {
 
     // ----- Occurrences -----
 
-    /// Every occurrence in visible calendars that overlaps `[start_ms, end_ms)`, sorted by
-    /// start. Cancelled occurrences are left out.
+    /// Returns all non-canceled occurrences in visible calendars overlapping
+    /// `[start_ms, end_ms)`, sorted by start time.
     pub fn occurrences(
         &self,
         start_ms: i64,
@@ -208,16 +209,14 @@ impl DazeEngine {
 
     // ----- Editing -----
 
-    /// A draft for a new event in the default calendar, covering `[start_ms, end_ms)`. A
-    /// timed draft whose end isn't after its start gets the default length.
+    /// Builds a draft for a new event in the default calendar covering `[start_ms, end_ms)`.
+    /// Timed drafts with `end_ms <= start_ms` use the default event duration.
     ///
-    /// For an all-day draft, pass local midnight of the first day as `start_ms` and local
-    /// midnight of the day after the last day as `end_ms`. The draft's `time` has those two
-    /// dates, so its `end` is exclusive. Where a clock change skips midnight, the first
-    /// moment of the day counts as its midnight.
+    /// For all-day drafts, pass local midnight of the first day as `start_ms` and local
+    /// midnight of the day after the last day as `end_ms` (exclusive end). On DST transitions
+    /// that skip midnight, the first valid instant of the day is treated as midnight.
     ///
-    /// Fails with `NotFound` when no calendar accepts events, which happens once the user has
-    /// deleted every calendar that does.
+    /// Fails with `NotFound` if no writable calendar exists.
     pub fn draft_for_new_event(
         &self,
         start_ms: i64,
@@ -230,7 +229,7 @@ impl DazeEngine {
         Ok(draft.map_err(bad_input)?.into())
     }
 
-    /// A draft holding one occurrence's current values.
+    /// Returns a draft populated with an existing occurrence's values.
     pub fn draft_for_editing(
         &self,
         event_id: String,
@@ -242,19 +241,19 @@ impl DazeEngine {
         Ok(draft.map_err(bad_input)?.into())
     }
 
-    /// Saves a draft and returns the saved event's ID. `scope` matters only when the event
-    /// already repeats; pass `AllEvents` otherwise.
+    /// Saves a draft and returns the saved event ID. `scope` applies only to recurring
+    /// events (pass `AllEvents` for non-recurring events).
     ///
-    /// With `ThisEvent`, a changed repeat rule is refused, and so is another calendar: one
-    /// occurrence can have neither. Saving a draft that changes nothing does nothing.
+    /// Under `ThisEvent`, changing the recurrence rule or target calendar is rejected.
+    /// Saving an unchanged draft is a no-op.
     pub fn save_event(&self, draft: EventDraft, scope: EditScope) -> Result<String, DazeError> {
         let saved = self.engine.save_event(&draft.try_into()?, scope.into());
         Ok(saved.map_err(bad_input)?.0)
     }
 
-    /// Moves or resizes an occurrence by wall-clock amounts, as a drag does. A move shifts
-    /// start and end by the same amount; a resize shifts one of them. All-day occurrences
-    /// move in whole days (multiples of 1440).
+    /// Moves or resizes an occurrence by wall-clock minute deltas (e.g., drag operations).
+    /// Moves shift start and end equally; resizes shift one bound. All-day occurrences
+    /// shift in whole-day increments (multiples of 1440).
     pub fn shift_occurrence(
         &self,
         event_id: String,
@@ -297,8 +296,8 @@ impl DazeEngine {
             .map_err(bad_input)
     }
 
-    /// Creates the rule when its `id` is empty, otherwise replaces it. Returns its ID. A
-    /// new rule gets the highest priority.
+    /// Creates a new rule when `rule.id` is empty, or updates the existing rule otherwise.
+    /// Returns the rule ID. New rules receive the highest priority.
     pub fn save_alert_rule(&self, rule: AlertRuleView) -> Result<String, DazeError> {
         Ok(self
             .engine
@@ -321,13 +320,12 @@ impl DazeEngine {
 
     // ----- Alerts to deliver -----
 
-    /// Alerts to show from `from_ms` (now) until `to_ms` that haven't been delivered or
-    /// dismissed, soonest first, at most `limit`. Snoozed alerts are included at their new
-    /// time.
+    /// Returns undelivered, undismissed alerts due in `[from_ms, to_ms)`, sorted soonest
+    /// first and capped at `limit`. Includes snoozed alerts at their snoozed fire time.
     ///
-    /// An alert that is overdue, because the Mac was asleep when it was due, is included
-    /// until its event ends, so `fire_at_ms` can be before `from_ms`. Show those at once.
-    /// Hidden calendars alert too. At most a year ahead is looked at.
+    /// Overdue alerts (for example, missed while the device slept) remain included until
+    /// their event ends, so `fire_at_ms` may precede `from_ms`; display them immediately.
+    /// Includes alerts from hidden calendars. Looks ahead at most one year.
     pub fn pending_alerts(
         &self,
         from_ms: i64,
@@ -340,20 +338,20 @@ impl DazeEngine {
         Ok(alerts?.into_iter().map(Into::into).collect())
     }
 
-    /// Records that the alert was shown, so it isn't shown again after a relaunch. Returns
-    /// whether this call was the one that did: call it just before showing an alert, and show
-    /// it only on `true`. This doesn't notify the listener.
+    /// Marks an alert as delivered so it is not shown again after relaunch. Returns `true`
+    /// only on the first call for this alert; call immediately before displaying and show
+    /// the notification only when `true`. Does not notify the change listener.
     pub fn mark_alert_delivered(&self, alert_id: String) -> Result<bool, DazeError> {
         Ok(self.app.mark_alert_delivered(&alert_id)?)
     }
 
-    /// Dismisses the alert, on all of the user's devices if there is an account.
+    /// Dismisses the alert locally and across all synced devices if signed in.
     pub fn dismiss_alert(&self, alert_id: String) -> Result<(), DazeError> {
         Ok(self.app.dismiss_alert(&alert_id)?)
     }
 
-    /// Dismisses the alert and creates a one-off alert for the same occurrence at
-    /// `until_ms`, on all of the user's devices if there is an account.
+    /// Dismisses the alert and schedules a one-off alert for the same occurrence at
+    /// `until_ms`, synced across all devices if signed in.
     pub fn snooze_alert(
         &self,
         alert_id: String,
@@ -370,33 +368,32 @@ impl DazeEngine {
     }
 }
 
-// Without uniffi's tokio support: that runs calls on one shared thread, and the engine has a
-// runtime of its own that it does all the work on.
+// Deliberately omit UniFFI's tokio runtime attribute: the engine runs async work
+// on its own internal runtime rather than UniFFI's shared thread.
 #[uniffi::export]
 impl DazeEngine {
-    /// Subscribes to an ICS feed. The feed is fetched once before this returns, so a bad
-    /// URL fails here. `name` of `None` uses the feed's own name.
+    /// Subscribes to an ICS feed, performing an initial fetch before returning so invalid
+    /// URLs fail immediately. Uses the feed's own name when `name` is `None`.
     pub async fn subscribe_link_calendar(
         &self,
         url: String,
         name: Option<String>,
         color: String,
     ) -> Result<CalendarView, DazeError> {
-        // Everything wrong up to here is the user's input; after it, it is the feed.
+        // Validation errors are user input; fetch/parse errors afterward belong to the feed.
         let request = LinkSubscription::new(&url, name.as_deref(), &color).map_err(bad_input)?;
         Ok(self.engine.subscribe(request).await?.into())
     }
 
-    /// Refreshes one calendar from its source now. Also what to call when a notice arrives
-    /// that the calendar changed.
+    /// Refreshes a single calendar immediately (also used when a change notification arrives).
     pub async fn refresh_calendar(&self, calendar_id: String) -> Result<(), DazeError> {
         Ok(self.engine.refresh_calendar(&calendar_id.into()).await?)
     }
 
-    /// Refreshes every calendar that is due (link calendars hourly, Google calendars about
-    /// every five minutes), after sending what is unsent and looking for new Google calendars.
-    /// Returns how many were refreshed. One calendar failing doesn't stop the others; its
-    /// error shows in its `LinkStatus` or `SyncStatusView`.
+    /// Flushes pending Google edits, discovers new Google calendars, and refreshes all
+    /// calendars due for polling (hourly for link feeds, ~5 minutes for Google). Returns
+    /// the number of calendars refreshed. Individual calendar failures do not abort the
+    /// batch and are surfaced in `LinkStatus` or `SyncStatusView`.
     pub async fn refresh_due_calendars(&self) -> Result<u32, DazeError> {
         Ok(self.engine.refresh_due_calendars().await?)
     }

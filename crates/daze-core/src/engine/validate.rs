@@ -1,4 +1,4 @@
-//! Checks on what the user entered. The messages say what to do about it.
+//! Validation for user-provided calendar, event, and alert inputs.
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -9,18 +9,17 @@ use crate::provider::WriteContext;
 
 const DAY_MINUTES: u32 = 24 * 60;
 
-/// How far ahead of its event an alert may be. Looking for pending alerts means expanding
-/// events this far past the time asked about, so the limit keeps that quick, and it is only
-/// right because no stored alert is further ahead. It is also Google's own limit.
+/// Maximum lead time for an alert. Alert queries expand events this far past the query
+/// window, so enforcing this cap keeps lookups fast. Matches Google Calendar's 4-week limit.
 pub(super) const MAX_ALERT_DAYS: u32 = 28;
 
-/// `#RRGGBB`.
+/// Validates a `#RRGGBB` hex color string.
 pub(crate) fn check_color(color: &str) -> Result<()> {
     if is_color(color) {
         return Ok(());
     }
     Err(Error::InvalidData(
-        "a color must be written as #RRGGBB".to_string(),
+        "color must be in #RRGGBB format".to_string(),
     ))
 }
 
@@ -33,7 +32,9 @@ pub(super) fn is_color(color: &str) -> bool {
 pub(super) fn check_name(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(Error::InvalidData("a calendar needs a name".to_string()));
+        return Err(Error::InvalidData(
+            "calendar name cannot be empty".to_string(),
+        ));
     }
     Ok(name.to_string())
 }
@@ -48,7 +49,7 @@ pub(super) fn check_alerts(specs: &[AlertSpec]) -> Result<()> {
             } => {
                 if u32::from(*minute_of_day) >= DAY_MINUTES {
                     return Err(Error::InvalidData(
-                        "an alert's time of day must be between 00:00 and 23:59".to_string(),
+                        "alert time of day must be between 00:00 and 23:59".to_string(),
                     ));
                 }
                 *days_before <= MAX_ALERT_DAYS
@@ -56,7 +57,7 @@ pub(super) fn check_alerts(specs: &[AlertSpec]) -> Result<()> {
         };
         if !in_range {
             return Err(Error::InvalidData(format!(
-                "an alert can be at most {MAX_ALERT_DAYS} days before its event"
+                "alerts can be set at most {MAX_ALERT_DAYS} days before an event"
             )));
         }
     }
@@ -76,10 +77,10 @@ pub(super) fn check_rule(rule: &AlertRule) -> Result<()> {
             to_minute,
         } = condition
         {
-            // The end is exclusive, so midnight at the end of the day is a fair choice.
+            // End minute is exclusive, so 24:00 (1440) is valid.
             if u32::from(*from_minute) >= DAY_MINUTES || u32::from(*to_minute) > DAY_MINUTES {
                 return Err(Error::InvalidData(
-                    "a rule's time of day must be between 00:00 and 24:00".to_string(),
+                    "rule time of day must be between 00:00 and 24:00".to_string(),
                 ));
             }
         }
@@ -87,8 +88,8 @@ pub(super) fn check_rule(rule: &AlertRule) -> Result<()> {
     Ok(())
 }
 
-/// An event's time as it should be stored: zones exist and have their proper names, dates are
-/// ones the engine can compute with, and the end isn't before the start.
+/// Normalizes and validates an event time: canonicalizes IANA zone names, checks year bounds,
+/// preserves duration across spring-forward DST gaps, and verifies end >= start.
 pub(super) fn check_time(time: &EventTime, context: &WriteContext<'_>) -> Result<EventTime> {
     let (first, last) = match time {
         EventTime::AllDay { start, end } => (*start, *end),
@@ -112,8 +113,8 @@ pub(super) fn check_time(time: &EventTime, context: &WriteContext<'_>) -> Result
         end: *end,
         end_zone: known_zone(end_zone)?,
     };
-    // On the night the clocks go forward, 02:30 to 03:00 starts at what the clock calls
-    // 03:30, after its own end. Storing the time it will be shown at keeps its length.
+    // On a spring-forward transition, 02:30–03:00 resolves its start to 03:30 (after the end).
+    // Shift both endpoints to the resolved start so the wall-clock duration is preserved.
     if start_zone == end_zone && end >= start {
         let zone = start_zone.resolve(context.device_zone)?;
         let shown = crate::model::to_civil(time.start_instant(context.device_zone)?, &zone);
@@ -135,12 +136,12 @@ pub(super) fn check_time(time: &EventTime, context: &WriteContext<'_>) -> Result
 }
 
 fn check_date(date: Date) -> Result<()> {
-    // The same limits as for feeds. They leave room to add days and apply a zone.
+    // Same year range as ICS feeds; leaves headroom for date arithmetic and timezone offsets.
     if (1..=9000).contains(&date.year()) {
         return Ok(());
     }
     Err(Error::InvalidTime(format!(
-        "the year {} is out of range",
+        "year {} is out of supported range",
         date.year()
     )))
 }
@@ -152,7 +153,7 @@ fn known_zone(zone: &Zone) -> Result<Zone> {
     })
 }
 
-/// A zone and its name as the time zone database spells it.
+/// Resolves a time zone name and returns its canonical IANA spelling.
 pub(super) fn find_zone(name: &str) -> Result<(TimeZone, String)> {
     let zone = Zone::named(name).resolve(&TimeZone::UTC)?;
     let name = zone.iana_name().unwrap_or(name).to_string();

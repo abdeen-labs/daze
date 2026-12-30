@@ -1,18 +1,16 @@
-//! Adding a device with a QR code. The iPhone always scans.
+//! QR-code device pairing (iPhone always scans).
 //!
-//! | | The device showing the code | The iPhone scanning it |
+//! | Flow | Device displaying QR code | iPhone scanning QR code |
 //! | --- | --- | --- |
-//! | **A new Mac** | [`SyncClient::show_joining_code`], then [`SyncClient::check_joining`] until it is [`JoinProgress::Joined`] | [`SyncClient::scan_mac_code`]; ask the user whether they are adding this Mac; [`SyncClient::approve_mac`] |
-//! | **A new iPhone** | [`SyncClient::show_invite`], then [`SyncClient::check_invite`] until it is [`InviteProgress::Added`] | [`SyncClient::scan_invite`], then [`SyncClient::check_joining`] |
+//! | **Add Mac** | [`SyncClient::show_joining_code`], poll [`SyncClient::check_joining`] until [`JoinProgress::Joined`] | [`SyncClient::scan_mac_code`], confirm with user, [`SyncClient::approve_mac`] |
+//! | **Add iPhone** | [`SyncClient::show_invite`], poll [`SyncClient::check_invite`] until [`InviteProgress::Added`] | [`SyncClient::scan_invite`], poll [`SyncClient::check_joining`] |
 //!
-//! Check about once a second while the code is on screen. Take the code off as soon as
-//! [`Joining::code`] or [`Invite::code`] is `None`. After a [temporary](Error::is_temporary)
-//! error keep checking; any other ends this attempt, and the user needs a new code. Tell the
-//! user about [alarms](Error::is_alarm): somebody else may have used the code, and the device
-//! list on the device that showed it says who.
+//! Poll roughly once per second while displaying a QR code, and hide the code as soon as
+//! [`Joining::code`] or [`Invite::code`] returns `None`. Retry on [temporary](Error::is_temporary)
+//! errors; any other error ends the session and requires generating a new code. Surface
+//! [security alarms](Error::is_alarm) so the user can check the displaying device's list.
 //!
-//! None of this survives a restart. A code is good for five minutes, and starting over is
-//! easier than resuming.
+//! Pairing sessions are ephemeral (5-minute TTL) and do not persist across app restarts.
 
 use daze_crypto::pairing::{
     CODE_LIFETIME_SECONDS, DELIVERY_GRACE_SECONDS, GenuineIphone, JoiningIphone, NewIphoneInvite,
@@ -37,15 +35,15 @@ fn path(session: PairingSessionId) -> String {
     format!("/v1/pairing/{}", session_out(session))
 }
 
-/// This device on its way into an account.
+/// Pending pairing state for a device joining an account.
 pub struct Joining {
     device: DeviceKeys,
     name: String,
     session: PairingSessionId,
     by: Option<JoiningBy>,
-    /// The server knows that this device wants to join.
+    /// True once the server has registered this device's claim/open request.
     announced: bool,
-    /// By this device's clock, for the last message.
+    /// Expiration timestamp (local clock) for final message delivery.
     ends_at: i64,
 }
 
@@ -55,8 +53,7 @@ enum JoiningBy {
 }
 
 impl Joining {
-    /// The text for the QR code, on a Mac. `None` on an iPhone, and once the code is used up.
-    /// Never log it or send it anywhere.
+    /// QR code payload on Mac; `None` on iPhone or once consumed. Never log or transmit.
     pub fn code(&self) -> Option<Zeroizing<String>> {
         match &self.by {
             Some(JoiningBy::Showing(mac)) => Some(mac.code()),
@@ -68,17 +65,17 @@ impl Joining {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JoinProgress {
     Waiting,
-    /// This device is a member now. Sync, then publish the alerts of every calendar.
+    /// Device is now a member; run a sync round and publish calendar alerts.
     Joined,
 }
 
-/// A Mac's code on an iPhone that is in the account.
+/// Scanned Mac pairing code held on an iPhone already in the account.
 pub struct ScannedMacCode {
     mac: ScannedMac,
     sent: Option<Approving>,
 }
 
-/// A code with which a Mac lets an iPhone into its account.
+/// Active invite created by a Mac to admit a new iPhone.
 pub struct Invite {
     session: PairingSessionId,
     generation: u32,
@@ -89,8 +86,7 @@ pub struct Invite {
 }
 
 impl Invite {
-    /// The text for the QR code, or `None` once an iPhone has used it. Never log it or send it
-    /// anywhere.
+    /// QR code payload, or `None` once claimed. Never log or transmit.
     pub fn code(&self) -> Option<Zeroizing<String>> {
         self.waiting.as_ref().map(NewIphoneInvite::code)
     }
@@ -102,8 +98,7 @@ pub enum InviteProgress {
     Added(DeviceId),
 }
 
-/// An approval that may have reached the server. It has to be sent again as it is: another one
-/// would look like somebody else's.
+/// Cached approval payload resent byte-for-byte on retries so the server recognizes duplicates.
 struct Approving {
     session: PairingSessionId,
     request: ApprovePairingRequest,
@@ -111,8 +106,7 @@ struct Approving {
 }
 
 impl SyncClient {
-    /// On a new Mac: opens a session and makes the code for an iPhone to scan. `name` is what
-    /// the other devices will call this one.
+    /// On a new Mac: opens a pairing session and generates a QR code for an iPhone to scan.
     pub async fn show_joining_code(&self, name: &str) -> Result<Joining> {
         self.refuse_if_member()?;
         self.expect(ThisDevice::Mac)?;
@@ -134,8 +128,8 @@ impl SyncClient {
         })
     }
 
-    /// On a new iPhone: reads the code on a Mac's screen. Sends nothing yet; the first
-    /// [`SyncClient::check_joining`] does.
+    /// On a new iPhone: parses a Mac's invite QR code without network I/O (the first
+    /// [`SyncClient::check_joining`] call claims the session).
     pub fn scan_invite(&self, code: &str, name: &str) -> Result<Joining> {
         self.refuse_if_member()?;
         self.expect(ThisDevice::Iphone)?;
@@ -152,7 +146,7 @@ impl SyncClient {
         })
     }
 
-    /// On the new device: whether it was let in.
+    /// Polls whether this joining device has been approved.
     pub async fn check_joining(&self, joining: &mut Joining) -> Result<JoinProgress> {
         let _turn = self.turn.lock().await;
         self.refuse_if_member()?;
@@ -200,7 +194,7 @@ impl SyncClient {
                 return Err(error);
             }
         };
-        // From here on the code is used up, whatever comes of it.
+        // Consume the pairing state regardless of verification outcome.
         let received = match joining.by.take() {
             Some(JoiningBy::Showing(mac)) => mac.accept(&grant, &joining.device, now),
             Some(JoiningBy::Scanned(iphone)) => iphone.accept(&grant, &joining.device, now),
@@ -212,8 +206,7 @@ impl SyncClient {
             key,
             device: DeviceKeys::from_bytes(&joining.device.expose_bytes()[..])?,
             sync_pin: trusted.head(),
-            // The device that let this one in is trusted for what the list is, but who the devices
-            // in it are is for the user to say here.
+            // Trust the approver for roster integrity, but require explicit local review for device membership.
             reviewed_pin: trusted.head(),
             never_reviewed: true,
         };
@@ -221,7 +214,7 @@ impl SyncClient {
         Ok(JoinProgress::Joined)
     }
 
-    /// Gives up. Not needed, but the server then forgets the session at once.
+    /// Cancels the pairing session on the server immediately (optional).
     pub async fn cancel_joining(&self, joining: &Joining) -> Result<()> {
         let path = path(joining.session);
         Ok(self
@@ -230,8 +223,8 @@ impl SyncClient {
             .await?)
     }
 
-    /// On an iPhone in the account: reads the code on a new Mac's screen. **Ask the user** if
-    /// they want to add this Mac before [`SyncClient::approve_mac`]: it gets to see everything.
+    /// On an iPhone in the account: parses a new Mac's QR code. **Confirm with the user**
+    /// before calling [`SyncClient::approve_mac`], as the Mac gains full account access.
     pub fn scan_mac_code(&self, code: &str) -> Result<ScannedMacCode> {
         self.expect(ThisDevice::Iphone)?;
         let identity = self.identity()?;
@@ -242,7 +235,7 @@ impl SyncClient {
         })
     }
 
-    /// Lets the Mac in. Call it again after a temporary error. Returns the new device's ID.
+    /// Approves the scanned Mac and returns its device ID. Safe to retry on temporary errors.
     pub async fn approve_mac(&self, code: &mut ScannedMacCode) -> Result<DeviceId> {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;
@@ -261,7 +254,7 @@ impl SyncClient {
             .await
     }
 
-    /// On a Mac in the account: opens a session and makes the code for a new iPhone to scan.
+    /// On a Mac in the account: opens a pairing session and generates a QR code for a new iPhone.
     pub async fn show_invite(&self) -> Result<Invite> {
         self.expect(ThisDevice::Mac)?;
         let turn = self.turn.lock().await;
@@ -287,8 +280,7 @@ impl SyncClient {
         })
     }
 
-    /// On the Mac that shows the code: whether an iPhone has used it. If one has and it proves
-    /// that it saw the code, this lets it in.
+    /// Polls whether an iPhone claimed the invite, verifies its proof, and approves it.
     pub async fn check_invite(&self, invite: &mut Invite) -> Result<InviteProgress> {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;
@@ -305,7 +297,7 @@ impl SyncClient {
             let (device, proof) = match status {
                 Ok(PairingStatus::Claimed { device, proof }) => (device, proof),
                 Ok(PairingStatus::Open) => return Ok(InviteProgress::Waiting),
-                // This device hasn't approved anything.
+                // Session was already approved without this device's action.
                 Ok(_) => {
                     invite.waiting = None;
                     return Err(Error::PairingCodeUsed);
@@ -331,7 +323,7 @@ impl SyncClient {
             match genuine {
                 Ok(genuine) => invite.genuine = Some(genuine),
                 Err(error) => {
-                    // So that whoever it was isn't kept waiting. Nothing depends on it.
+                    // Best-effort cleanup of the rejected session on the server.
                     let path = path(invite.session);
                     let _ = self.transport.delete(&session.identity.device, &path).await;
                     return Err(error);
@@ -364,7 +356,7 @@ impl SyncClient {
         added.map(InviteProgress::Added)
     }
 
-    /// Takes the code back.
+    /// Cancels the invite session on the server immediately (optional).
     pub async fn cancel_invite(&self, invite: &Invite) -> Result<()> {
         let identity = self.identity()?;
         let path = path(invite.session);
@@ -414,7 +406,7 @@ impl SyncClient {
                 Ok(()) => {
                     let version = approving.request.roster.base_version + 1;
                     let roster = approving.roster.clone();
-                    // Another device may have added to it since, if this is a repetition.
+                    // Skip advancing local roster if a newer version arrived before this retry completed.
                     if version > session.roster_version {
                         self.trust(session, roster, version, true)?;
                     }
@@ -422,7 +414,7 @@ impl SyncClient {
                     return Ok(new);
                 }
                 Err(failure) if failure.is(ErrorCode::StaleVersion) => {
-                    // Refused, so there is nothing to repeat.
+                    // Rejected by server; rebuild approval against the updated roster.
                     *sent = None;
                     self.update_roster(session).await?;
                 }
@@ -453,7 +445,7 @@ impl SyncClient {
         let answer: Call<OpenPairingResponse> =
             self.transport.ask(device, "/v1/pairing", &request).await;
         match answer {
-            // The ID is random, so the session is the one that the lost attempt opened.
+            // Session ID is random, so `AlreadyExists` on an uncertain retry means our first request succeeded.
             Err(failure) if failure.uncertain && failure.is(ErrorCode::AlreadyExists) => Ok(()),
             answer => answer.map(drop).map_err(Error::from),
         }
@@ -510,7 +502,7 @@ fn finish(
     received.finish(&content)
 }
 
-/// What is wrong with a code that was scanned: the user picked the wrong one or was too late.
+/// Maps QR-code parsing errors to user-facing pairing errors.
 fn scanning(error: daze_crypto::Error) -> Error {
     match error {
         daze_crypto::Error::Malformed
@@ -520,7 +512,8 @@ fn scanning(error: daze_crypto::Error) -> Error {
     }
 }
 
-/// What is wrong with an answer to a code. Unless time ran out, somebody made it up.
+/// Maps pairing handshake verification failures; anything other than expiry or clock skew
+/// indicates an unauthenticated response.
 fn answering(error: daze_crypto::Error) -> Error {
     match error {
         daze_crypto::Error::CodeExpired | daze_crypto::Error::ClockSkew => error.into(),

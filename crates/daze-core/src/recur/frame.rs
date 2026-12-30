@@ -216,15 +216,13 @@ impl Frame {
             .map_err(|e| Error::InvalidTime(e.to_string()))
     }
 
-    /// The real start and end of the occurrence at a slot.
+    /// Computes the real start and end instants for a slot.
     ///
-    /// The end keeps the series' length on the clock rather than its length in real time:
-    /// a 22:00 to 06:00 event ends at 06:00 on the night the clocks change, too. The length
-    /// is measured from the time the occurrence actually shows, so 02:30 to 03:30 pushed to
-    /// 03:30 by a gap ends at 04:30 instead of vanishing. When the slot isn't what the clock
-    /// time on its own means (the second 01:30 of a night the clocks go back, reached by an
-    /// hourly rule), clock arithmetic could end it before it starts, so the real length is
-    /// used. The same goes for rules finer than daily, which count real time throughout.
+    /// Preserves wall-clock duration across DST transitions (e.g. 22:00–06:00 still ends at
+    /// 06:00 on a transition night). Duration is measured from the displayed start time so a
+    /// spring-forward gap push (02:30–03:30 -> 03:30) ends at 04:30 rather than collapsing.
+    /// For ambiguous fall-back slots that do not match the first occurrence (e.g. the second
+    /// 01:30 reached by an hourly rule) or sub-daily rules, exact elapsed duration is used.
     pub fn instants(
         &self,
         slot: i64,
@@ -248,8 +246,8 @@ impl Frame {
         Ok((start, end.max(start)))
     }
 
-    /// The span of slots whose occurrences could overlap a span of real time. Generous: the
-    /// caller checks the real overlap afterwards.
+    /// Returns a conservative slot range that may overlap `[from, to]`; the caller checks
+    /// exact overlap afterward.
     pub fn reach(&self, from: Timestamp, to: Timestamp) -> (i64, i64) {
         // Two days cover any difference between zones, on both ends.
         let length = self.length.as_secs().max(self.exact_length).max(0);

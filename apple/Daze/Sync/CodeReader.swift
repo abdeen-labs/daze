@@ -5,17 +5,17 @@ import Foundation
     import VisionKit
 #endif
 
-/// Whether the camera can read a code here.
+/// Camera availability for scanning a pairing code.
 enum CameraPermission {
-    /// There's no camera that can, as in the simulator, or it is restricted.
+    /// Camera scanning is unavailable (for example, in the simulator or when restricted).
     case unsupported
     case notAsked, denied, allowed
 }
 
-/// Access to the camera, which tests replace.
+/// Camera permission and request hooks, replaceable in tests.
 struct CameraAccess {
     let permission: () -> CameraPermission
-    /// Shows the system's request and returns whether it was granted.
+    /// Prompts for camera access and returns whether it was granted.
     let request: () async -> Bool
 
     #if os(iOS)
@@ -33,18 +33,18 @@ struct CameraAccess {
     #endif
 }
 
-/// Gets a code from the other device: scanned, or typed where that isn't possible.
+/// Reads a pairing code from another device via the camera or manual entry.
 @Observable
 final class CodeReader {
     enum Mode: Equatable {
-        /// Nothing is asked for yet.
+        /// Waiting for the user to choose scanning or manual entry.
         case ready
         case scanning
         case typing
     }
 
     private(set) var mode = Mode.ready
-    /// Why the last code wasn't accepted. The next one can still be right.
+    /// Error from the last submitted code; subsequent attempts can still succeed.
     private(set) var failure: String?
     private(set) var isReading = false
     private(set) var permission: CameraPermission
@@ -61,7 +61,7 @@ final class CodeReader {
 
     var canScan: Bool { permission == .notAsked || permission == .allowed }
 
-    /// Only from a tap, because it may ask for the camera.
+    /// Starts scanning; call only from a user action since it may request camera permission.
     func scan() async {
         permission = camera.permission()
         if permission == .notAsked {
@@ -76,14 +76,13 @@ final class CodeReader {
         mode = .typing
     }
 
-    /// The camera stopped working.
+    /// Falls back to manual entry if the camera becomes unavailable.
     func cameraFailed() {
         permission = .unsupported
         if mode == .scanning { mode = .typing }
     }
 
-    /// Hands a code on. If it is refused, reading goes on. The camera sees the same code many
-    /// times, so what comes while one is being looked at is left out.
+    /// Submits a code. Ignores duplicate camera reads while a submission is in progress.
     func read(_ code: String, _ accept: (String) async throws -> Void) async {
         guard !isReading else { return }
         isReading = true

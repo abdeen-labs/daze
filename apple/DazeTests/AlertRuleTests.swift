@@ -30,13 +30,13 @@ struct RuleWordingTests {
         (.hasVideoLink(value: false), "Events with no video link"),
         (.rsvp(statuses: [.accepted]), "Events with the reply “Going”"),
         (.rsvp(statuses: [.tentative, .needsAction]), "Events with the reply “Maybe” or “Not answered”"),
-        (.rsvp(statuses: []), "Events with a reply you haven’t chosen"),
+        (.rsvp(statuses: []), "Events with no reply selected"),
         (.eventType(types: [.focusTime, .outOfOffice, .birthday]), "Events with the type “Focus time”, “Out of office”, or “Birthday”"),
-        (.eventType(types: []), "Events with a type you haven’t chosen"),
+        (.eventType(types: []), "Events with no type selected"),
         (.titleContains(text: " standup "), "Events with “standup” in the title"),
-        (.titleContains(text: " "), "Events with title text you haven’t entered"),
-        (.duration(comparison: .atLeast, minutes: 90), "Events with a length of at least 1 hour, 30 minutes"),
-        (.duration(comparison: .atMost, minutes: 15), "Events with a length of at most 15 minutes"),
+        (.titleContains(text: " "), "Events with empty title filter"),
+        (.duration(comparison: .atLeast, minutes: 90), "Events with duration at least 1 hour, 30 minutes"),
+        (.duration(comparison: .atMost, minutes: 15), "Events with duration at most 15 minutes"),
         (.timeOfDay(fromMinute: 540, toMinute: 1020), "Events with a start between 9:00 AM and 5:00 PM"),
         (.timeOfDay(fromMinute: 1320, toMinute: 1440), "Events with a start between 10:00 PM and 12:00 AM"),
     ])
@@ -177,7 +177,7 @@ struct RuleEditorTests {
         let temporary = try TemporaryEngine()
         let editor = RuleEditorModel(.test(id: "gone"), engine: temporary.client)
         #expect(await editor.save() == false)
-        #expect(editor.failure?.message == "This rule or calendar no longer exists.")
+        #expect(editor.failure?.message == "This alert rule or calendar no longer exists.")
         #expect(!editor.isSaving)
     }
 }

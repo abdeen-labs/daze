@@ -1,4 +1,4 @@
-//! Sync's state, kept in the engine's database.
+//! Sync state persistence backed by `daze-core`'s SQLite key-value table.
 
 use std::sync::Arc;
 
@@ -8,28 +8,28 @@ use daze_sync::{State, StateStore};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// The spaces of this crate. `daze-sync` has its own, which all start with `sync.`.
+/// Key-value namespaces owned by `daze-app` (`daze-sync` uses `sync.*`).
 pub(crate) mod space {
-    /// Single values: see [`super::key`].
+    /// Singleton app sync flags: see [`super::key`].
     pub const APP: &str = "app";
-    /// The stable key that each calendar on this device last had, by its ID.
+    /// Last known stable key per calendar ID.
     pub const KEYS: &str = "app.keys";
-    /// The stable keys of link calendars, by ID.
+    /// Cached stable keys for link calendars, keyed by calendar ID.
     pub const FEEDS: &str = "app.feeds";
-    /// The titles that more than one iCloud calendar has, here or on another device.
+    /// iCloud calendar titles observed with duplicates on any device.
     pub const TITLES: &str = "app.titles";
-    /// What was last published for each calendar, by stable key.
+    /// Last published alert fingerprints per stable calendar key.
     pub const PLANS: &str = "app.plans";
-    /// Calendars whose alerts another device changed, by stable key.
+    /// Stable keys of calendars whose alerts were modified by another device.
     pub const RECHECK: &str = "app.recheck";
 }
 
 pub(crate) mod key {
-    /// There while this device is in an account. The database's triggers look for it.
+    /// Present while this device is a sync account member; checked by SQLite triggers.
     pub const ON: &str = "on";
-    /// There until everything that was on this device when it joined has been uploaded.
+    /// Present during initial join until pre-existing local records have been uploaded.
     pub const JOINING: &str = "joining";
-    /// What the last sync found that the user has to know.
+    /// Persisted user-facing sync attention items.
     pub const FINDINGS: &str = "findings";
 }
 
@@ -47,7 +47,7 @@ impl StateStore for EngineState {
     }
 }
 
-/// One transaction on the engine's database, as `daze-sync` sees it.
+/// Adapts a `StoreTransaction` to `daze_sync::State`.
 pub(crate) struct TransactionState<'a>(pub &'a StoreTransaction<'a>);
 
 impl State for TransactionState<'_> {
@@ -72,7 +72,8 @@ impl State for TransactionState<'_> {
     }
 }
 
-/// `None` also if the value makes no sense: everything this crate stores can be found out again.
+/// Reads and deserializes a JSON state entry, returning `None` if missing or malformed
+/// (all `daze-app` state can be reconstructed).
 pub(crate) fn read<T: DeserializeOwned>(
     tx: &StoreTransaction,
     space: &str,
@@ -89,7 +90,7 @@ pub(crate) fn write<T: Serialize>(
     value: &T,
 ) -> daze_core::Result<()> {
     let bytes = serde_json::to_vec(value)
-        .map_err(|_| daze_core::Error::Other("a value can't be stored".to_string()))?;
+        .map_err(|_| daze_core::Error::Other("failed to serialize sync state value".to_string()))?;
     tx.put_state(space, key, &bytes)
 }
 

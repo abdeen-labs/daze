@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// The Sync page: how the person's devices are kept in step, or how to begin.
+/// Sync settings: account onboarding or active sync status and device management.
 struct SyncSettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var sheet: SyncSheet?
@@ -27,10 +27,10 @@ struct SyncSettingsView: View {
     }
 }
 
-/// Everything the page asks about in a sheet.
+/// Modal sheets presented from Sync settings.
 enum SyncSheet: Identifiable {
     case create, recover
-    /// Let this device in, and let another one in: a Mac shows the code and an iPhone scans it.
+    /// Pair this device (`join`) or another device (`addDevice`).
     case join, addDevice
     case remove([String])
     case unlisted(UnlistedDeviceView)
@@ -91,16 +91,15 @@ private struct SyncSheetContent: View {
 private struct NoSyncServerView: View {
     var body: some View {
         SyncIntroduction(
-            title: "Sync Isn’t Set Up",
-            message:
-                "This copy of Daze was built without a sync server, so your devices can’t be kept in step and no alerts are sent to your iPhone. Everything else works as usual."
+            title: "Sync Unavailable",
+            message: "This build has no sync server configured."
         )
         .syncPageLayout()
     }
 }
 
 extension View {
-    /// The page without an account: in the middle of the window, or on iPhone a page to scroll.
+    /// Centers onboarding content on macOS and makes it scrollable on iOS.
     @ViewBuilder fileprivate func syncPageLayout() -> some View {
         #if os(macOS)
             frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -142,32 +141,32 @@ private struct StartSyncView: View {
 
     #if os(macOS)
         private static let joining: LocalizedStringKey =
-            "Let this Mac in with an iPhone that already syncs."
+            "Pair with an iPhone that already syncs."
     #else
         private static let joining: LocalizedStringKey =
-            "Let this iPhone in with a Mac that already syncs."
+            "Pair with a Mac that already syncs."
     #endif
 
     var body: some View {
         VStack(spacing: Theme.Space.xxl) {
             SyncIntroduction(
-                title: "Keep Your Devices in Step",
+                title: "Sync",
                 message:
-                    "Daze syncs your rules, settings and local calendars, and sends alerts to your iPhone. Everything is encrypted on your devices, so the server can’t read it. There’s no name and no password."
+                    "End-to-end encrypted sync for rules, settings, local calendars, and iPhone alerts."
             )
             VStack(spacing: Theme.Space.l) {
                 StartRow(
-                    title: "Create an account",
-                    detail: "For your first device.", button: "Create…", isPrimary: true
+                    title: "Create account",
+                    detail: "Start syncing on this device.", button: "Create…", isPrimary: true
                 ) { show(.create) }
                 Divider()
                 StartRow(
-                    title: "Join your account", detail: Self.joining, button: "Join…"
+                    title: "Join account", detail: Self.joining, button: "Join…"
                 ) { show(.join) }
                 Divider()
                 StartRow(
-                    title: "Use your recovery key",
-                    detail: "If you have none of your other devices at hand.",
+                    title: "Use recovery key",
+                    detail: "Recover access without another device.",
                     button: "Recover…"
                 ) { show(.recover) }
             }
@@ -175,7 +174,7 @@ private struct StartSyncView: View {
             if trouble == .failed {
                 SettingsWarning(
                     message: Text(
-                        "The account couldn’t be set up. Try again, and check the invite code if you used one."
+                        "Couldn’t set up the account. Check your invite code, if used, and try again."
                     )
                 )
                 .frame(maxWidth: 440, alignment: .leading)
@@ -219,7 +218,7 @@ private struct SyncAccountView: View {
     let commands: SettingsCommands
     let show: (SyncSheet) -> Void
 
-    /// Reads the devices again after every sync and whenever something new needs the person.
+    /// Triggers a device list reload after each sync or change in attention state.
     private struct Moment: Equatable {
         let phase: SyncPhase
         let synced: Int64?
@@ -234,7 +233,7 @@ private struct SyncAccountView: View {
             #if os(iOS)
                 PushPermissionSection(isOnSyncPage: true)
             #endif
-            // Everything below would fail while the server doesn't let this device in.
+            // Hide account management sections while the server rejects this device.
             if state.phase == .member, !state.isOut {
                 DevicesSection(sync: sync, commands: commands, show: show)
                 RecoveryKeySection(show: show)
@@ -265,7 +264,7 @@ private struct SyncStateSection: View {
                     if !state.isOut { SyncStatusLine(progress: SyncProgress(state)) }
                     if state.phase == .settingUp {
                         Text(
-                            "What’s on \(DeviceWording.thisDevice) is being combined with your account. You can leave this page; Daze goes on by itself."
+                            "Merging local data with your account. Sync continues in the background."
                         )
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -282,7 +281,7 @@ private struct SyncStateSection: View {
     }
 }
 
-/// One message for each thing that needs the person, the most serious first.
+/// Renders one section per sync attention item, highest severity first.
 private struct AttentionSections: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -315,7 +314,7 @@ private struct AttentionSections: View {
                             }
                         }
                         .rowButtons()
-                        // In line with the text above.
+                        // Align buttons with the notice text above.
                         .padding(
                             .leading,
                             typeSize.isAccessibilitySize
@@ -357,7 +356,7 @@ private struct AttentionText: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
-            // The largest text needs the whole width.
+            // Hide the leading icon at accessibility text sizes to maximize width.
             if !typeSize.isAccessibilitySize {
                 Image(systemName: "exclamationmark.circle")
                     .foregroundStyle(.dazeAccentInk)
@@ -440,17 +439,17 @@ private struct DevicesSection: View {
         } footer: {
             #if os(macOS)
                 Text(
-                    "To add another Mac, open this page there, click Join, and scan its code with an iPhone that’s already in the account."
+                    "To add another Mac, open Settings > Sync on that Mac, click Join, and scan the code with a synced iPhone."
                 )
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             #else
                 Text(
-                    "To add another iPhone, open this page on a Mac that’s in the account, click Add iPhone, and scan its code with the new iPhone."
+                    "To add another iPhone, open Settings > Sync on a synced Mac, click Add iPhone, and scan the code on the new iPhone."
                 )
             #endif
         }
-        .alert("Rename This Device", isPresented: $isRenaming) {
+        .alert("Rename Device", isPresented: $isRenaming) {
             TextField("Name", text: $name)
             Button("Rename") {
                 Task {
@@ -460,9 +459,7 @@ private struct DevicesSection: View {
             .disabled(name.allSatisfy(\.isWhitespace))
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(
-                "Your other devices show this name. It doesn’t change what the device itself is called."
-            )
+            Text("Shown on your other synced devices. Doesn’t change the system device name.")
         }
     }
 }
@@ -487,7 +484,7 @@ private struct RecoveryKeySection: View {
         Section("Recovery Key") {
             TextWithActions {
                 Text(
-                    "The key you wrote down is the only way back in if you lose every device. Daze can’t show it again, but it can give you a new one."
+                    "Required to recover your account if you lose all devices. Daze can’t show your current key, only replace it."
                 )
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -518,8 +515,7 @@ private struct LeavingSection: View {
 #if os(macOS)
     // MARK: - In the main window
 
-    /// A line in the sidebar while something about the account needs the person. A click goes
-    /// to where it is dealt with.
+    /// Sidebar row for an active sync attention item; clicking opens Sync settings.
     struct SyncAttentionRow: View {
         @Environment(AppModel.self) private var model
         @Environment(\.openSettings) private var openSettings
@@ -541,7 +537,7 @@ private struct LeavingSection: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help("Open the Sync settings")
+            .help("Open Sync settings")
         }
     }
 #endif

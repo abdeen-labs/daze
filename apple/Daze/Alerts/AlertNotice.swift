@@ -1,19 +1,19 @@
 import DazeFFI
 import Foundation
 
-/// One notification, ready to post.
+/// Prepared notification payload ready to post.
 nonisolated struct AlertNotice: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
-        /// About one event. `isUpcoming` offers to snooze until it starts.
+        /// Notification for a single event. `isUpcoming` adds a "Snooze Until Start" action.
         case event(AlertTarget, isUpcoming: Bool)
-        /// Several overdue alerts in one.
+        /// Summary combining multiple overdue alerts.
         case summary
     }
 
     var id: String
     var title: String
     var body: String
-    /// Notification Center groups notifications that share this.
+    /// Thread identifier used by Notification Center to group notifications.
     var threadID: String
     var kind: Kind
 }
@@ -28,7 +28,7 @@ nonisolated extension AlertNotice {
             AlertTarget(alert), isUpcoming: alert.allDay == nil && alert.startMs > nowMs)
     }
 
-    /// One notification for alerts that came due while none could be shown.
+    /// Summary notification for alerts that became due while notifications could not be shown.
     init(summarizing alerts: [AlertView], nowMs: Int64) {
         id = "summary-\(nowMs)"
         title = String(

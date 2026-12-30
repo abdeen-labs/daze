@@ -1,23 +1,23 @@
-//! Deletes what isn't needed anymore. Nothing depends on it running on time: every query that
-//! reads something with an end checks the end itself.
+//! Periodic garbage collection of expired rows. Correctness does not depend on timely runs
+//! because all read queries filter expired rows directly.
 
 use sqlx::PgPool;
 
 use crate::routes::pairing::RETENTION_SECONDS as PAIRING_RETENTION_SECONDS;
 
-/// How long the server remembers that an alert was sent once its event is over. If the event is
-/// then made longer, its alerts are uploaded again with the same ID and time.
+/// Retention period for completed alert deliveries past event expiration, so extending an
+/// event's end time does not re-trigger an already-sent alert.
 const DELIVERY_RETENTION_SECONDS: i64 = 7 * 24 * 60 * 60;
 
-/// How long removals from alert sets are remembered; the contract asks for 30 days.
+/// Retention period for alert set removal tombstones (protocol requires at least 30 days).
 const REMOVAL_RETENTION_SECONDS: i64 = 31 * 24 * 60 * 60;
 
-/// A dismissal that couldn't be pushed for this long, for want of a push token.
+/// Retention period for queued dismissal pushes whose target device lacks a push token.
 const DISMISS_PUSH_RETENTION_SECONDS: i64 = 60 * 60;
 
 pub async fn run(pool: &PgPool, now: i64) -> Result<(), sqlx::Error> {
-    // Each deletes what ended by its parameter. Rows that someone is working with are skipped
-    // until next time, so that this never waits for a request, or a request for it.
+    // Delete expired rows using `FOR UPDATE SKIP LOCKED` so cleanup never blocks active
+    // requests or vice versa.
     for (query, ended_by) in [
         (
             "DELETE FROM request_nonces WHERE nonce_hash IN (
@@ -73,7 +73,7 @@ pub async fn run(pool: &PgPool, now: i64) -> Result<(), sqlx::Error> {
                  FOR UPDATE SKIP LOCKED)",
             now - DISMISS_PUSH_RETENTION_SECONDS,
         ),
-        // Whoever has a copy older than what is forgotten here is sent the whole set.
+        // Clients syncing from before `forgotten_revision` receive a full snapshot.
         (
             "WITH gone AS (
                  DELETE FROM alert_removals WHERE ctid = ANY(ARRAY(

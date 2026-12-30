@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// The alerts page: how alerts are chosen, the app's defaults, and the rules.
+/// Alert rules and default alerts for timed and all-day events.
 struct AlertSettingsView: View {
     @Environment(AppModel.self) private var app
     @State private var model: AlertSettingsModel
@@ -16,7 +16,6 @@ struct AlertSettingsView: View {
             #if os(iOS)
                 PushPermissionSection()
             #endif
-            AlertOrderSection()
             if let settings = model.settings.value {
                 RulesSection(
                     rules: settings.rules, calendars: app.calendars, model: model,
@@ -45,24 +44,6 @@ struct AlertSettingsView: View {
     }
 }
 
-private struct AlertOrderSection: View {
-    var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("How Daze Chooses Alerts").font(.headline)
-                Group {
-                    Text("1. The event’s own alerts, if it has any. Nothing else applies then.")
-                    Text("2. The rules below, from the top. The first match that replaces the default alerts is used instead of them, and every match that adds alerts adds its own.")
-                    Text("3. The calendar’s default alerts.")
-                    Text("4. The app default, for calendars without their own.")
-                }
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
 private struct RulesSection: View {
     @Environment(\.locale) private var locale
 
@@ -77,7 +58,7 @@ private struct RulesSection: View {
         let known = Set(calendars.map(\.id))
         Section {
             if rules.isEmpty {
-                Text("No rules yet. A rule can, for example, add an earlier alert to every event with a location.")
+                Text("No rules.")
                     .foregroundStyle(.secondary)
             } else {
                 #if os(macOS)
@@ -110,11 +91,11 @@ private struct RulesSection: View {
         } header: {
             Text("Rules")
             #if os(macOS)
-                Text("From the highest priority to the lowest. Drag to change the order.")
+                Text("Applied top to bottom. Drag to reorder.")
             #endif
         } footer: {
             #if os(iOS)
-                Text("From the highest priority to the lowest. Touch and hold a rule to drag it.")
+                Text("Applied top to bottom. Hold and drag to reorder.")
             #endif
         }
     }
@@ -155,8 +136,8 @@ fileprivate struct RuleRow: View {
                 if missing > 0 {
                     SettingsWarning(
                         message: missing == rule.calendarIds?.count
-                            ? Text("This rule does nothing, because its calendars no longer exist.")
-                            : Text("This rule names a calendar that no longer exists."))
+                            ? Text("All calendars for this rule were deleted.")
+                            : Text("One or more calendars in this rule were deleted."))
                         .font(.callout)
                 }
             }

@@ -1,7 +1,7 @@
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-/// A text as a QR code, always black on white, with the empty margin that scanners need.
+/// Renders a string as a black-on-white QR code with a quiet zone margin.
 struct QRCode: View {
     let text: String
     var side: CGFloat = 248
@@ -21,7 +21,7 @@ struct QRCode: View {
         }
     }
 
-    /// One pixel for each square.
+    /// Generates a raw 1-pixel-per-module QR code image.
     static func image(of text: String) -> CGImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)

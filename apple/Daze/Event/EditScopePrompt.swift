@@ -23,7 +23,7 @@ final class EditScopePrompter {
     fileprivate var request: Request?
     @ObservationIgnored private var answer: CheckedContinuation<EditScope?, Never>?
 
-    /// Returns the scope to pass to the engine, or nil when the person cancels.
+    /// Returns the scope to pass to the engine, or nil when canceled.
     ///
     /// An event that doesn't repeat gets `.allEvents` at once, except that deleting asks for
     /// confirmation because it can't be undone. `scopes` narrows the choices: changing the
@@ -89,13 +89,13 @@ private struct EditScopePromptModifier: ViewModifier {
             Button("Cancel", role: .cancel) { prompter.respond(nil) }
         } message: { request in
             if request.scopes.isEmpty {
-                Text("You can’t undo this.")
+                Text("This cannot be undone.")
             } else if request.change == .delete {
-                Text("This event repeats. Choose which events to delete. You can’t undo this.")
+                Text("This event repeats. This cannot be undone.")
             } else if request.change == .reply {
-                Text("This event repeats. Choose which events your reply is for.")
+                Text("This event repeats. Apply reply to:")
             } else {
-                Text("This event repeats. Choose which events to change.")
+                Text("This event repeats. Apply changes to:")
             }
         }
     }

@@ -214,7 +214,7 @@
             ContentUnavailableView {
                 Label("No Calendars", systemImage: "calendar")
             } description: {
-                Text("Create a calendar on this Mac, or subscribe to one with its link.")
+                Text("Create a local calendar or subscribe to a URL.")
             } actions: {
                 Button("Add Calendar…", action: add).formButtonStyle()
                 ICloudStatusView(connection: iCloud).formButtonStyle()

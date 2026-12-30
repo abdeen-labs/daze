@@ -1,34 +1,34 @@
-//! What the server sends through Apple, and the notification extension and app parse.
+//! APNs push payloads sent by the server and parsed by the notification service extension and app.
 //!
 //! | Push | `apns-push-type` | `apns-priority` | `apns-expiration` | `apns-collapse-id` |
 //! | --- | --- | --- | --- | --- |
-//! | Alert | `alert` | 10 | the alert's `expires_at` | the alert ID's text |
-//! | Dismiss | `background` | 5 | an hour from now | none |
-//! | Sync | `background` | 5 | an hour from now | `sync` |
+//! | Alert | `alert` | 10 | alert's `expires_at` | alert ID hex string |
+//! | Dismiss | `background` | 5 | 1 hour from now | none |
+//! | Sync | `background` | 5 | 1 hour from now | `sync` |
 //!
-//! The collapse ID becomes the notification's identifier on the device. A repeated send
-//! therefore replaces the first instead of showing twice, and the app can find a delivered
-//! notification to clear it. A Mac must use the same identifier for the alerts it posts itself.
+//! The collapse ID becomes the notification identifier on the device: a retried delivery
+//! replaces the earlier notification in place instead of stacking, and the app can clear a
+//! delivered notification by ID. macOS must use the same identifier for locally posted alerts.
 //!
-//! Apple doesn't promise to deliver background pushes. They only save time: a device also
-//! learns everything they say from `GET /v1/changes`.
+//! APNs does not guarantee delivery of background pushes. They serve only as latency hints;
+//! clients also retrieve all changes via `GET /v1/changes`.
 
 use serde::{Deserialize, Serialize};
 
 use crate::{AccountId, AlertId, Blob, CalendarId, Dismissal};
 
-/// Apple's limit on the whole JSON payload.
+/// APNs maximum JSON payload size in bytes.
 pub const MAX_PUSH_BYTES: usize = 4096;
-/// More than this go out in several pushes.
+/// Maximum dismissals per push; larger batches are split across multiple pushes.
 pub const MAX_DISMISSALS_PER_PUSH: usize = 40;
-/// With more than this, leave the list empty, which means all of them.
+/// Maximum calendar IDs per sync push; exceeding this sends an empty list (sync all calendars).
 pub const MAX_CALENDARS_PER_SYNC: usize = 50;
-/// What an alert says if the extension can't decrypt it or runs out of time.
+/// Fallback title shown if the notification service extension cannot decrypt the alert or times out.
 pub const PLACEHOLDER_TITLE: &str = "Upcoming event";
-/// The notification category whose actions are snoozing and dismissing.
+/// Notification category providing snooze and dismiss actions.
 pub const ALERT_CATEGORY: &str = "alert";
 
-/// The payload: Apple's part and Daze's.
+/// APNs payload envelope containing `aps` and Daze-specific data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Push {
     pub aps: Aps,
@@ -61,25 +61,27 @@ pub struct ApsAlert {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PushBody {
     Alert(AlertPush),
-    /// Clear these from the screen if they are showing.
+    /// Remove matching delivered notifications from the notification center.
     Dismiss {
         alerts: Vec<Dismissal>,
     },
-    /// Something changed. Call `GET /v1/changes`, and sync the listed calendars with Google.
+    /// Server or Google state changed. Call `GET /v1/changes` and sync any listed Google calendars.
     Sync {
-        /// Calendars Google says have changed. Empty with `google` set means any of them; so
-        /// does an ID the device doesn't know.
+        /// Calendars reported changed by Google. An empty list with `google == true` (or any
+        /// unrecognized calendar ID) means sync all Google calendars.
         calendars: Vec<CalendarId>,
-        /// Whether Google reported a change. If not, only the server has news.
+        /// True when triggered by a Google change notification; false when only server state
+        /// changed.
         google: bool,
     },
-    /// One this build doesn't know. Treat it as a `Sync` without calendars.
+    /// Unrecognized push body from a newer server version. Treat as a `Sync` with no calendars.
     #[serde(other)]
     Unknown,
 }
 
-/// Everything the extension needs to decrypt an alert, together with the alert key in the
-/// Keychain. All of it is bound to the ciphertext, so a wrong value shows the placeholder.
+/// Parameters required by the notification service extension to decrypt an alert using the
+/// alert key in the Keychain. Every field is authenticated as associated data, so any mismatch
+/// causes decryption to fail and falls back to [`PLACEHOLDER_TITLE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertPush {
     pub account_id: AccountId,
@@ -87,9 +89,9 @@ pub struct AlertPush {
     pub alert_id: AlertId,
     /// [`crate::EncryptedAlert::version`].
     pub version: u64,
-    /// For dismissing it.
+    /// Scheduled delivery timestamp, used for dismissal tracking.
     pub send_at: i64,
-    /// Starts with a format version and the key generation, which picks the key.
+    /// Ciphertext prefixed with format version and key generation (used to select the key).
     pub sealed: Blob,
 }
 

@@ -1,4 +1,4 @@
-//! What an alert says, and what identifies it.
+//! Alert payload content and deterministic cross-device alert IDs.
 
 use daze_core::model::{AlertSpec, OccurrenceKey};
 use daze_crypto::{AlertPayload, EventRef, IdKey};
@@ -9,18 +9,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::convert::{alert_out, calendar_out};
 
-/// What to show for an alert. The app words the rest ("in 10 minutes") itself.
+/// Display payload for an alert notification (relative timing copy is formatted by the UI).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertContent {
-    /// Shortened if it was very long.
+    /// Truncated if excessively long.
     pub title: String,
     pub location: Option<String>,
     pub time: AlertTime,
-    /// `None` if a part of it was too long to send.
+    /// `None` if an event identifier exceeded the payload size limit.
     pub event: Option<AlertedEvent>,
 }
 
-/// Prints nothing of the event, so that it can't end up in a log.
+/// Redacts event fields to prevent leaking private calendar data in logs.
 impl std::fmt::Debug for AlertContent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("AlertContent(..)")
@@ -31,19 +31,18 @@ impl std::fmt::Debug for AlertContent {
 pub enum AlertTime {
     /// Unix seconds.
     Timed { start: i64, end: i64 },
-    /// `end` is the day after the last.
+    /// Exclusive end date (day after the last day).
     AllDay { start: Date, end: Date },
 }
 
-/// Which alert of which event this is.
+/// Stable reference identifying a specific alert of an event across devices.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct AlertedEvent {
-    /// The calendar's stable key: the same on every device. For a Google calendar, the account's
-    /// address and the calendar's ID; never an ID that was made on this device, except for a
-    /// local calendar, whose ID is synced.
+    /// Cross-device stable calendar key (never a device-local identifier except for synced
+    /// local calendars).
     pub calendar: String,
     pub uid: String,
-    /// The occurrence key's text.
+    /// Serialized occurrence key.
     pub occurrence: String,
     pub timing: AlertTiming,
 }
@@ -56,15 +55,14 @@ impl std::fmt::Debug for AlertedEvent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AlertTiming {
-    /// As a rule or the event says.
+    /// Derived from event alerts, alert rules, or defaults.
     Planned(AlertSpec),
     /// Unix seconds.
     Snoozed { until: i64 },
 }
 
-/// Computes the IDs that all of an account's devices give their alerts. They are what keeps two
-/// devices from sending the same alert twice, so the app has to use these for the alerts it
-/// shows itself too. They change when a device is removed.
+/// Derives deterministic cross-device alert and calendar IDs under the account key.
+/// Rotates whenever a device is removed.
 #[derive(Clone)]
 pub struct AlertIds(IdKey);
 
@@ -73,7 +71,7 @@ impl AlertIds {
         Self(key)
     }
 
-    /// `None` if the occurrence isn't valid.
+    /// Returns `None` if `event.occurrence` is not a valid occurrence key.
     pub fn id(&self, event: &AlertedEvent) -> Option<AlertId> {
         match event.timing {
             AlertTiming::Planned(spec) => {
@@ -87,19 +85,19 @@ impl AlertIds {
         }
     }
 
-    /// The key itself, for the engine, which makes the IDs of planned alerts too. It can't
-    /// decrypt anything, but whoever has it can recognize alerts on the server.
+    /// Raw ID derivation key passed to `daze-core`. Cannot decrypt payloads, but allows
+    /// correlating opaque alert IDs on the server.
     pub fn key(&self) -> &[u8] {
         self.0.expose_bytes()
     }
 
-    /// The opaque ID under which the server knows a calendar.
+    /// Derives the opaque server-side calendar ID from a stable calendar key.
     pub fn calendar(&self, stable_key: &str) -> daze_proto::CalendarId {
         calendar_out(self.0.calendar_id(stable_key))
     }
 }
 
-/// The ID under any key, such as the one the engine had before sync was set up.
+/// Computes a planned alert ID under an arbitrary key (e.g., pre-sync local key).
 pub(crate) fn planned_id(
     id_key: &[u8],
     uid: &str,
@@ -186,7 +184,7 @@ impl From<&AlertContent> for AlertPayload {
 }
 
 impl AlertContent {
-    /// `None` if it has a day that doesn't exist.
+    /// Returns `None` if an all-day date offset is out of range.
     pub(crate) fn from_payload(payload: AlertPayload) -> Option<Self> {
         Some(Self {
             title: payload.title,

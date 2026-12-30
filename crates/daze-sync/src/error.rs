@@ -1,134 +1,132 @@
-//! The one error type of this crate.
+//! Sync client error types.
 
 use daze_core::platform::SecretError;
 use daze_proto::{ErrorBody, ErrorCode};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// What can go wrong. No variant's text contains a key, an ID or anything a user wrote, and
-/// none repeats what the server said, so all of them may be logged.
+/// Sync client error. No variant message embeds keys, IDs, user input, or raw server
+/// error text, so every error is safe to log.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    /// This device isn't in an account.
+    /// Device is not signed into a sync account.
     #[error("sync is not set up on this device")]
     NotSetUp,
     #[error("sync is already set up on this device")]
     AlreadySetUp,
 
-    /// The server couldn't be reached. Whatever was asked for is still queued, if it can be.
-    #[error("the server could not be reached")]
+    /// Server could not be reached. Queued operations remain pending where supported.
+    #[error("server unreachable")]
     Offline,
-    /// The server is having trouble or has had too many requests.
-    #[error("the server is busy")]
+    /// Server is overloaded, rate-limiting, or temporarily unavailable.
+    #[error("server is busy")]
     Busy { retry_after: Option<u32> },
-    /// Another device is replacing the account key. It takes seconds.
-    #[error("the account key is being replaced")]
+    /// Another device is rotating the account key; completes within seconds.
+    #[error("account key rotation in progress")]
     Frozen { retry_after: Option<u32> },
-    /// The answer isn't one the contract allows.
-    #[error("the server gave an unexpected answer")]
+    /// Server response violated the protocol contract.
+    #[error("unexpected server response")]
     UnexpectedAnswer,
-    /// A refusal that no variant here is about. Most are bugs.
-    #[error("the server refused the request: {0:?}")]
+    /// Unhandled server error code (typically a client/server bug).
+    #[error("server refused request: {0:?}")]
     Refused(ErrorCode),
-    /// The server doesn't know this device's signature: the account was deleted, or the app is
-    /// built for another host name.
-    #[error("the server does not recognize this device")]
+    /// Server rejected this device's signature (account deleted or server hostname mismatch).
+    #[error("server does not recognize this device")]
     NotRecognized,
 
-    /// The server says this device was removed. Tell the user, and keep everything until they
-    /// agree to [`crate::SyncClient::forget`]: the server could be lying.
-    #[error("the server says this device was removed from the account")]
+    /// Server claims this device was removed without a signed roster confirming it.
+    /// Retain local state until the user explicitly confirms [`crate::SyncClient::forget`].
+    #[error("server reports device was removed from account")]
     DeviceRemoved,
-    /// The signed roster no longer has this device. Another device removed it; that is certain.
-    #[error("this device was removed from the account")]
+    /// Signed device roster no longer contains this device (confirmed removal).
+    #[error("device was removed from the account")]
     RemovedFromRoster,
-    /// The account key was replaced by a device this one has never heard of, or while it was
-    /// joining. Pairing again is the way back; local data stays.
-    #[error("this device has to be paired again")]
+    /// Account key was rotated by an unknown device or while joining. Local data stays
+    /// intact; forget and re-pair to rejoin.
+    #[error("device must be paired again")]
     PairAgain,
-    /// **An alarm.** The server's device list isn't a continuation of the one this device
-    /// trusts. It is an old one, or somebody's own, or unreadable. Keep working, don't approve
-    /// devices, and warn the user. [`crate::SyncClient::plan_removal`] can repair the list. If it
-    /// fails with this too, this device has no list to go on from: pair it again.
-    #[error("the device list is not a continuation of the trusted one")]
+    /// **Security alarm.** The server's device list does not descend from this device's
+    /// trusted list (rolled back, forged, or unreadable). Continue operating, refuse to
+    /// approve new devices, and warn the user. [`crate::SyncClient::plan_removal`] can
+    /// repair the list; if that also fails with this error, re-pair this device.
+    #[error("device list does not descend from trusted list")]
     RosterNotTrusted,
 
-    #[error("the invite code is not valid")]
+    #[error("invalid invite code")]
     InvalidInvite,
-    #[error("the recovery key is incomplete or has a character that cannot be in one")]
+    #[error("invalid recovery key format")]
     RecoveryKeyFormat,
-    #[error("the recovery key has a typo")]
+    #[error("recovery key checksum mismatch")]
     RecoveryKeyTypo,
-    /// Well formed, but no account has it. It may have been replaced.
-    #[error("no account has this recovery key")]
+    /// Well-formed, but no account matches it (it may have been replaced).
+    #[error("unknown recovery key")]
     RecoveryKeyUnknown,
-    /// What the user typed back isn't what was shown.
-    #[error("that is not what the recovery key says")]
+    /// Confirmation groups do not match the generated recovery key.
+    #[error("recovery key mismatch")]
     RecoveryKeyMismatch,
 
-    #[error("the pairing code has expired")]
+    #[error("pairing code expired")]
     PairingExpired,
-    /// Not a Daze code, for the other kind of device, or this device's own.
-    #[error("that is not a code this device can use")]
+    /// Not a Daze pairing code, intended for the other device type, or this device's own code.
+    #[error("invalid pairing code for this device")]
     WrongCode,
-    /// The two devices' clocks disagree by over a minute.
-    #[error("the clocks of the two devices disagree")]
+    /// Device clocks differ by more than one minute.
+    #[error("device clocks differ by too much")]
     ClocksDisagree,
-    /// **An alarm.** Someone else answered the code first. Tell the user to look at the device
-    /// list on the device that showed it and to remove what they don't recognize.
-    #[error("the pairing code was already used by another device")]
+    /// **Security alarm.** Another device claimed the pairing code first. Direct the user
+    /// to inspect the device list on the displaying device and remove unrecognized devices.
+    #[error("pairing code already used by another device")]
     PairingCodeUsed,
-    /// **An alarm.** The answer to the code didn't come from a device that saw it. Nothing was
-    /// shared. Make a new code.
-    #[error("the answer to the pairing code is not genuine")]
+    /// **Security alarm.** Pairing response did not originate from a device that observed
+    /// the code. No secrets were shared; generate a new code.
+    #[error("invalid pairing response")]
     PairingNotGenuine,
-    /// This code has done its work or failed. Make a new one.
-    #[error("the pairing is over")]
+    /// Pairing session has already completed or failed; start a new one.
+    #[error("pairing session ended")]
     PairingOver,
 
-    /// A device that was in the account wrote so much into the signed device list that nothing
-    /// but removals fits anymore. No device can be paired; recovering may still work.
-    #[error("the device list is full")]
+    /// Signed device roster is at maximum capacity; only removals fit. Pairing is blocked,
+    /// though recovery may still succeed.
+    #[error("device list is full")]
     DeviceListFull,
     #[error("too large to sync")]
     TooLarge,
-    /// The account can't have alerts for any more calendars. Trying again won't help.
-    #[error("the account has alerts for too many calendars")]
+    /// Account reached the server's calendar alert-set limit; retrying will not succeed.
+    #[error("too many calendars with alerts")]
     TooManyCalendars,
-    /// The removal can't go ahead without a new recovery key; see [`crate::Removal::recovery`].
-    #[error("the removal needs a new recovery key")]
+    /// Removal requires a new recovery key; see [`crate::Removal::recovery`].
+    #[error("new recovery key required for removal")]
     NewRecoveryKeyNeeded,
-    /// The removal keeps the present recovery key, so a new one would never open anything. Tell
-    /// the user that the old one still counts.
-    #[error("the removal doesn't replace the recovery key")]
+    /// Removal preserves the current recovery key, so supplying a new key is rejected to
+    /// prevent the user from recording an unused key.
+    #[error("removal does not require a new recovery key")]
     RecoveryKeyNotNeeded,
-    /// The app was given something else than a host name, with a port or without.
-    #[error("that is not the host name of an alert server")]
+    /// Server address was not a valid `host` or `host:port`.
+    #[error("invalid sync server hostname")]
     InvalidAddress,
-    /// The record was written by a newer version of Daze in a form this one can't change
-    /// without losing something.
-    #[error("a newer version of Daze is needed to change this")]
+    /// Record was written by a newer Daze version in a schema this version cannot safely edit.
+    #[error("newer version of Daze required")]
     NeedsUpdate,
 
-    /// The Keychain can't be read now, such as before the first unlock. Try again later, and
-    /// never take it to mean that there is no account.
+    /// Keychain is temporarily unavailable (e.g., before first unlock). Retry later and
+    /// never treat this as signed out.
     #[error("secret storage is unavailable")]
     SecretsUnavailable,
     #[error("secret storage failed")]
     SecretsFailed,
-    /// What the Keychain or the database holds makes no sense.
+    /// Persisted Keychain or database sync state is corrupted.
     #[error("stored sync data is damaged")]
     Damaged,
-    /// The app's database failed. The text is the app's own; keep user data out of it.
-    #[error("the sync state could not be stored: {0}")]
+    /// Host database error; message is supplied by the host and must not contain user data.
+    #[error("failed to persist sync state: {0}")]
     State(String),
-    /// Something from the server or another device didn't pass a check.
-    #[error("a cryptographic check failed: {0}")]
+    /// Cryptographic verification or decryption failed.
+    #[error("cryptographic check failed: {0}")]
     Crypto(daze_crypto::Error),
 }
 
 impl Error {
-    /// Whether somebody may be tampering, so that the user has to be told.
+    /// Returns true if this error indicates possible tampering requiring a user alert.
     pub fn is_alarm(&self) -> bool {
         matches!(
             self,
@@ -136,7 +134,7 @@ impl Error {
         )
     }
 
-    /// Whether the same call may well succeed a little later, with nothing changed.
+    /// Returns true if retrying the same call later may succeed without state changes.
     pub fn is_temporary(&self) -> bool {
         matches!(
             self,
@@ -150,7 +148,7 @@ impl Error {
             ErrorCode::BadSignature => Self::NotRecognized,
             ErrorCode::DeviceRemoved => Self::DeviceRemoved,
             ErrorCode::InvalidInvite => Self::InvalidInvite,
-            // The next call notices the new key and fetches it first.
+            // Next call will observe the new generation and fetch the rotated key first.
             ErrorCode::RotationInProgress | ErrorCode::StaleGeneration => {
                 Self::Frozen { retry_after }
             }
@@ -180,9 +178,8 @@ impl From<daze_crypto::Error> for Error {
     }
 }
 
-/// For an app whose database is the engine's.
 impl From<daze_core::Error> for Error {
-    // Without the message, which could quote what the user wrote.
+    // Omit inner message text so user data cannot leak into logs.
     fn from(error: daze_core::Error) -> Self {
         Self::State(
             match error {
@@ -196,7 +193,7 @@ impl From<daze_core::Error> for Error {
 }
 
 impl From<SecretError> for Error {
-    // The platform's text is left out: it isn't ours to vouch for.
+    // Omit platform error strings to avoid logging uncontrolled OS messages.
     fn from(error: SecretError) -> Self {
         match error {
             SecretError::Unavailable(_) => Self::SecretsUnavailable,

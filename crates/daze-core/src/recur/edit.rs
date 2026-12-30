@@ -51,8 +51,8 @@ fn unsupported(why: &str) -> Error {
 ///   for 6. A changed `COUNT` counts from this occurrence.
 /// - When the user picks a new pattern that this start doesn't match, the series starts at
 ///   the pattern's first match instead of keeping a stray first occurrence.
-/// - An occurrence that had been moved on its own keeps its own time; the series moves only
-///   by what the user changed in this edit.
+/// - A detached occurrence keeps its custom time; the series shifts only by the delta made
+///   in this edit.
 pub fn edit_occurrence(
     series: &Event,
     overrides: &[Event],
@@ -622,7 +622,9 @@ impl<'a> Context<'a> {
                 let rule = Rule::parse(text)?;
                 if split {
                     if rule.count.is_some() {
-                        return Err(unsupported("this series can't be split"));
+                        return Err(unsupported(
+                            "cannot split a series with a counted exclusion rule",
+                        ));
                     }
                     *text = self.detach(text, &rule, shift)?;
                 }
@@ -688,14 +690,14 @@ impl<'a> Context<'a> {
         };
         // The interval would be counted from the new start and hit other dates.
         if elapsed % interval != 0 || off_step {
-            return Err(unsupported("this series can't be split at this occurrence"));
+            return Err(unsupported("cannot split this series at this occurrence"));
         }
         if rule.freq.is_sub_daily() {
             return Ok(text.to_string());
         }
         if !shift.is_none {
             return Err(unsupported(
-                "this occurrence can't be moved together with the ones after it",
+                "cannot move this occurrence along with following occurrences",
             ));
         }
         let filled = rule.filled(start);
@@ -890,11 +892,12 @@ impl Shift {
         })
     }
 
-    /// Rewrites a rule the user left alone so that it falls on the moved dates.
+    /// Rewrites an unchanged rule so it follows shifted dates.
     fn follow(&self, text: &str, rule: &Rule) -> Result<String> {
         let cant = || {
             Err(unsupported(
-                "this repeat rule can't be moved; change the rule or edit only this event",
+                "this repeat rule cannot be shifted automatically; update the rule or edit only \
+                 this occurrence",
             ))
         };
         let mut changes: Vec<(&str, Option<String>)> = Vec::new();

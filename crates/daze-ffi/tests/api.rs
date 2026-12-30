@@ -328,7 +328,7 @@ fn a_failed_subscription_says_only_what_to_show() {
     let engine = folder.open(Arc::default());
     let url = "https://127.0.0.1:9/secret-token.ics".to_string();
     let failed = wait(engine.subscribe_link_calendar(url, None, "#123456".to_string()));
-    let message = "The calendar's server couldn't be reached.".to_string();
+    let message = "Couldn't reach the calendar server.".to_string();
     assert_eq!(failed.unwrap_err(), DazeError::Network { message });
 }
 

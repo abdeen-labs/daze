@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// Lets this iPhone into the account of a Mac, whose code it scans.
+    /// Pairs this iPhone with an existing account by scanning a code from a Mac.
     struct JoinByScanningSheet: View {
         @Environment(\.dismiss) private var dismiss
         @State private var name: String
@@ -20,31 +20,31 @@
         }
 
         var body: some View {
-            SyncSheetFrame(title: "Join Your Account") {
+            SyncSheetFrame(title: "Join Account") {
                 if let pairing {
                     ScannedPairing(
-                        model: pairing, done: "This iPhone is in your account.",
+                        model: pairing, done: "iPhone added to your account.",
                         again: { self.pairing = nil })
                     if pairing.phase == .done {
-                        // The engine takes every other device for new until then.
-                        Text("Now look at the list of your devices, and say whether you know them all.")
+                        // The engine marks existing devices as new until reviewed.
+                        Text("Review your devices in Sync settings and confirm you recognize them.")
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if pairing.phase == .done, let pushes, pushes.permission == .notAsked {
-                        Text("Your alerts can come to this iPhone now, if you let Daze send notifications.")
+                        Text("Allow notifications to receive alerts on this iPhone.")
                             .fixedSize(horizontal: false, vertical: true)
-                        Button("Turn On Alerts") { Task { await pushes.askPermission() } }
+                        Button("Allow Notifications") { Task { await pushes.askPermission() } }
                     }
                 } else {
                     Text(
-                        "You need a Mac that’s already in the account. Open Daze there, go to Settings > Sync, and click Add iPhone."
+                        "On a Mac already synced with your account, open Daze > Settings > Sync and click Add iPhone."
                     )
                     .fixedSize(horizontal: false, vertical: true)
                     DeviceNameField(name: $name)
                     CodeReaderView(
                         reader: reader, canRead: !name.allSatisfy(\.isWhitespace), accept: join)
                     Text(
-                        "If you have only another iPhone, use your recovery key instead."
+                        "If you only have another iPhone, sign in with your recovery key instead."
                     )
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -61,8 +61,7 @@
         }
     }
 
-    /// Lets a Mac into the account by scanning its code, after asking whether the person is
-    /// adding it.
+    /// Pairs a Mac with this account by scanning its code and confirming approval.
     struct AddMacSheet: View {
         @Environment(\.dismiss) private var dismiss
         @State private var reader: CodeReader
@@ -78,27 +77,27 @@
         }
 
         var body: some View {
-            SyncSheetFrame(title: "Add a Mac") {
+            SyncSheetFrame(title: "Add Mac") {
                 if let pairing {
-                    ScannedPairing(model: pairing, done: "The Mac is in your account.") {
+                    ScannedPairing(model: pairing, done: "Mac added to your account.") {
                         mac = nil
                         self.pairing = nil
                     }
                 } else if let mac {
-                    // The engine doesn't tell the Mac's name before it is in.
-                    Text("Are You Adding This Mac?")
+                    // The Mac's name isn't available until after approval.
+                    Text("Approve This Mac?")
                         .font(Theme.Typeface.detailTitle)
                         .accessibilityAddTraits(.isHeader)
                     Text(
-                        "Go on only if the code is on a Mac in front of you that belongs to you. It gets everything that’s in your account."
+                        "Only continue if this code is on your own Mac. It will receive all synced account data."
                     )
                     .fixedSize(horizontal: false, vertical: true)
-                    SyncSheetButtons(confirm: "Add This Mac", cancel: { dismiss() }) {
+                    SyncSheetButtons(confirm: "Add Mac", cancel: { dismiss() }) {
                         pairing = PairingModel(.addMac) { sync.approve(mac) }
                     }
                 } else {
                     Text(
-                        "On the Mac, open Daze, go to Settings > Sync, and click Join. Then scan the code it shows."
+                        "On your Mac, open Daze > Settings > Sync, click Join, and scan the QR code."
                     )
                     .fixedSize(horizontal: false, vertical: true)
                     CodeReaderView(reader: reader) { mac = try await sync.scanMac($0) }
@@ -110,7 +109,7 @@
         }
     }
 
-    /// What comes after a code was accepted. A failure needs a new code from the other device.
+    /// Tracks a pairing attempt after scanning a code. Failures require generating a new code.
     private struct ScannedPairing: View {
         @Environment(\.dismiss) private var dismiss
 
@@ -129,7 +128,7 @@
                     DoneButton { dismiss() }
                 case .failed(let failure):
                     PairingFailure(failure: failure)
-                    SyncSheetButtons(confirm: "Scan a New Code", cancel: { dismiss() }, action: again)
+                    SyncSheetButtons(confirm: "Scan New Code", cancel: { dismiss() }, action: again)
                 }
             }
             .task { await model.run() }

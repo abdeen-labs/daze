@@ -1,4 +1,4 @@
-//! The HTTP API of `daze_proto`, one module per part of it.
+//! HTTP router and middleware for the `daze_proto` API.
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
@@ -28,8 +28,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 const DONE: StatusCode = StatusCode::NO_CONTENT;
 
-/// The whole HTTP side. Serve it with `into_make_service_with_connect_info::<SocketAddr>()`, or
-/// all clients whose address no proxy names share one rate limit.
+/// Builds the complete HTTP router. Serve with
+/// `into_make_service_with_connect_info::<SocketAddr>()` so clients without a trusted proxy
+/// header get distinct per-IP rate-limit buckets.
 pub fn router(app: App) -> Router {
     let api = Router::new()
         .route("/v1/accounts", post(accounts::create))
@@ -92,7 +93,7 @@ pub fn router(app: App) -> Router {
         .layer(from_fn(time_out))
         .layer(from_fn_with_state(app.clone(), note_address))
         .layer(from_fn(log))
-        // Outermost, so that nothing else ever has Google's calendar ID.
+        // Outermost layer so no downstream middleware or handler can see Google's calendar ID.
         .layer(from_fn(google::strip_headers))
         .with_state(app)
 }
@@ -101,7 +102,7 @@ async fn nothing_here() -> ApiError {
     ApiError::not_found()
 }
 
-/// Whether this instance can do its work, which takes the database.
+/// Liveness/readiness check verifying database connectivity.
 async fn health(State(app): State<App>) -> StatusCode {
     let check = sqlx::query("SELECT 1").execute(app.pool());
     match tokio::time::timeout(Duration::from_secs(3), check).await {
@@ -148,12 +149,12 @@ async fn note_address(State(app): State<App>, mut request: Request, next: Next) 
     next.run(request).await
 }
 
-/// What the proxy itself wrote: the last value of the last such header. A client can send the
-/// header too. A proxy that replaces it leaves one value, and one that adds to it, on the same
-/// line or a new one, puts its own at the end. Everything before that is the client's word.
+/// Extracts the client IP written by the trusted reverse proxy: the last comma-separated value
+/// in the last occurrence of `name`. Any preceding values may have been spoofed by the client
+/// and are ignored.
 ///
-/// If the end isn't an address, the proxy isn't doing what it should, and the values before it
-/// are no better.
+/// Returns `None` if the trailing entry is not a valid IP address rather than falling back to
+/// untrusted client-supplied values.
 fn address_from_proxy(headers: &HeaderMap, name: &HeaderName) -> Option<IpAddr> {
     let last = headers.get_all(name).iter().next_back()?.to_str().ok()?;
     last.rsplit(',').next()?.trim().parse().ok()
@@ -181,7 +182,7 @@ impl<T: std::str::FromStr, S: Send + Sync> FromRequestParts<S> for PathId<T> {
             .ok()
             .and_then(|Path(text)| text.parse().ok())
             .map(Self)
-            .ok_or_else(|| ApiError::invalid("the ID in the path is not valid"))
+            .ok_or_else(|| ApiError::invalid("invalid path ID"))
     }
 }
 

@@ -1,24 +1,24 @@
 import DazeFFI
 import Foundation
 
-/// Whether Daze can see the person's iCloud calendars, and the one place that asks.
+/// Tracks iCloud calendar authorization state and requests access when initiated by the user.
 @Observable
 final class ICloudConnection {
     enum State: Equatable, Sendable {
-        /// Runs without the system's calendars, as tests and sample data do.
+        /// System calendars disabled (tests and sample data).
         case unavailable
         case notAsked
         case connected
-        /// Daze may look, but this device has no iCloud account with calendars.
+        /// Access granted, but no iCloud calendar account exists on this device.
         case noAccount
-        /// The person said no, or only allowed adding events.
+        /// The user denied access or granted write-only access.
         case denied
-        /// A policy on this device decided.
+        /// Restricted by device policy.
         case restricted
     }
 
     private(set) var state = State.unavailable
-    /// The system's request is on screen.
+    /// Whether the system permission prompt is currently presented.
     private(set) var isAsking = false
 
     @ObservationIgnored private let bridge: SystemCalendarBridge?
@@ -31,7 +31,7 @@ final class ICloudConnection {
 
     isolated deinit { watching?.cancel() }
 
-    /// Follows changes from now on. Never asks for access.
+    /// Observes EventKit changes without prompting for access.
     func start(engine: EngineClient) async {
         guard let bridge, watching == nil else { return }
         self.engine = engine
@@ -39,15 +39,14 @@ final class ICloudConnection {
         watching = Task { [weak self] in
             for await _ in changes {
                 await self?.changed()
-                // A sync reports many changes in a row. The stream keeps one of those that
-                // arrive in the meantime.
+                // Debounce rapid change bursts during sync.
                 try? await Task.sleep(for: .milliseconds(300))
             }
         }
         state = await Self.state(of: bridge)
     }
 
-    /// Asks the person for access to their calendars. Call it only when they chose to connect.
+    /// Requests EventKit calendar access when the user chooses to connect.
     func connect() async {
         guard let bridge, state == .notAsked, !isAsking else { return }
         isAsking = true
@@ -56,7 +55,7 @@ final class ICloudConnection {
         await changed()
     }
 
-    /// The person may have changed the answer in System Settings.
+    /// Rechecks authorization state after a change in System Settings.
     func recheck() async {
         guard let bridge, state != .unavailable else { return }
         if await Self.state(of: bridge) != state { await changed() }
@@ -64,7 +63,7 @@ final class ICloudConnection {
 
     private func changed() async {
         guard let bridge else { return }
-        // The engine tells the app what to reload. If it can't read them, it has none.
+        // Notify the engine so it reloads or clears system calendars.
         _ = try? await engine?.run { try $0.systemCalendarsChanged() }
         state = await Self.state(of: bridge)
     }

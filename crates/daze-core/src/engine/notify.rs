@@ -6,8 +6,7 @@ use std::time::Duration;
 use super::{ChangeListener, ChangeSet};
 use crate::error::{Error, Result};
 
-/// How long to wait for more changes before telling the listener. Short enough that an edit
-/// still seems to show at once.
+/// Coalescing window before notifying the listener. Short enough to feel immediate.
 const GATHER: Duration = Duration::from_millis(30);
 
 #[derive(Default)]
@@ -58,7 +57,7 @@ impl Shared {
     }
 }
 
-/// Tells the listener about changes from a thread of its own, one call for each burst.
+/// Delivers coalesced change notifications to the listener on a dedicated background thread.
 pub(super) struct Notifier {
     shared: Arc<Shared>,
 }
@@ -98,8 +97,7 @@ impl Notifier {
 
 impl Drop for Notifier {
     fn drop(&mut self) {
-        // The thread isn't waited for: the engine can be dropped from inside the listener,
-        // and the thread would then be waiting for itself.
+        // Do not join the thread: Engine may be dropped from inside the listener callback.
         self.shared.lock().closed = true;
         self.shared.wake.notify_all();
     }

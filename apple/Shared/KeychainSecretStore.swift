@@ -2,30 +2,28 @@ import DazeFFI
 import Foundation
 import Security
 
-/// The engine's `SecretStore`, kept in the Keychain as generic passwords under the app's
-/// bundle ID. Items never sync through iCloud, can't be restored to another device, and are
-/// readable after the first unlock, so alerts and syncing work while the screen is locked.
+/// Keychain-backed `SecretStore` using generic passwords under the app's bundle ID.
+/// Items do not sync through iCloud, cannot be restored to another device, and are accessible
+/// after first unlock so alerts and syncing work while the screen is locked.
 ///
-/// **One item is shared.** `sync-alert-keys` is in a Keychain group of its own, which the
-/// iPhone's notification extension is in too and reads through `AlertKeySecrets`. The item opens
-/// the text of alerts and nothing else. Every other item is in the app's own group, which the
-/// entitlements list first because that is where the system puts an item that names no group.
+/// **Shared item:** `sync-alert-keys` lives in a dedicated Keychain access group shared with the
+/// iOS notification service extension (`AlertKeySecrets`), exposing only alert decryption keys.
+/// All other items stay in the app's primary access group.
 ///
-/// **On the Mac** all of this takes the data protection keychain, which a build only gets with
-/// the entitlements in `Config/Daze.entitlements` and a provisioning profile that allows them.
-/// A build without them, such as one without a team, uses the login keychain instead:
-/// - The login keychain ignores the accessibility class and the group. It is unlocked at login,
-///   and moves to a new Mac along with the rest of the person's files.
-/// - It ties each item to the signature of the build that made it, so macOS may ask for
-///   permission when a build with another signature reads an item.
+/// **macOS:** Uses the data protection keychain when signed with the entitlements in
+/// `Config/Daze.entitlements` and a matching provisioning profile. Unsigned/ad-hoc builds fall back
+/// to the login keychain:
+/// - The login keychain ignores accessibility class and access groups, unlocks at login, and
+///   migrates with the user's files.
+/// - Items are bound to the creating build's code signature, so macOS may prompt when another
+///   signature reads them.
 ///
-/// The two keychains don't see each other's items, so a build that changes from one to the
-/// other starts without any.
+/// The data protection and login keychains do not share items.
 nonisolated final class KeychainSecretStore: SecretStore {
-    /// Which keychain this build can use.
+    /// Keychain configuration available to this build.
     struct Access: Equatable, Sendable {
         var usesDataProtection: Bool
-        /// The group for what the notification extension reads, with the team's prefix.
+        /// Shared access group (with team prefix) readable by the notification service extension.
         var sharedGroup: String?
 
         static let ofThisBuild: Access = {
@@ -48,9 +46,9 @@ nonisolated final class KeychainSecretStore: SecretStore {
         #endif
     }
 
-    /// The app's items are under this name, also when its notification extension reads one.
+    /// Service identifier shared by the app and its notification service extension.
     static let appService = "dev.abdeen.calendar"
-    /// The items that go in the shared group.
+    /// Keys stored in the shared Keychain access group.
     static let sharedKeys: Set<String> = ["sync-alert-keys"]
 
     private let service: String
@@ -73,7 +71,7 @@ nonisolated final class KeychainSecretStore: SecretStore {
         if status == errSecItemNotFound { return nil }
         try check(status)
         guard let data = result as? Data else {
-            // The item is there, so this must not look as if it were missing.
+            // Item exists, so throw an error rather than returning nil.
             throw SecretError.Failed(message: "an item has no data")
         }
         return data
@@ -94,7 +92,7 @@ nonisolated final class KeychainSecretStore: SecretStore {
         try check(status)
     }
 
-    /// Finds the item.
+    /// Base query dictionary for locating an item.
     func item(_ key: String) -> [CFString: Any] {
         var item: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
@@ -109,7 +107,7 @@ nonisolated final class KeychainSecretStore: SecretStore {
         return item
     }
 
-    /// Creates the item.
+    /// Attribute dictionary for adding a new item.
     func newItem(_ key: String, value: Data) -> [CFString: Any] {
         var item = item(key)
         item[kSecValueData] = value
@@ -123,8 +121,8 @@ nonisolated final class KeychainSecretStore: SecretStore {
         if let error = Self.error(for: status) { throw error }
     }
 
-    /// Nil for success. A keychain that is locked or that the person didn't unlock is
-    /// `Unavailable`: the engine then waits, and doesn't take what it can't read for missing.
+    /// Returns nil on success. Maps locked/unavailable keychain states to `.Unavailable` so the
+    /// engine retries later instead of treating secrets as missing.
     static func error(for status: OSStatus) -> SecretError? {
         guard status != errSecSuccess else { return nil }
         let message = SecCopyErrorMessageString(status, nil) as String? ?? "OSStatus \(status)"

@@ -1,4 +1,4 @@
-//! What tests put in the place of Apple, the clock and a deployed database.
+//! Test doubles for APNs, the system clock, and ephemeral PostgreSQL databases.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -78,8 +78,8 @@ impl OutgoingPush {
     }
 }
 
-/// A database of its own for one test, on the server that `DATABASE_URL` names, with the schema
-/// in place. It is dropped with this value.
+/// Ephemeral per-test PostgreSQL database created on the server specified by `DATABASE_URL`
+/// and dropped on drop.
 pub struct TestDatabase {
     admin_url: String,
     pub name: String,

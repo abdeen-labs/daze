@@ -4,7 +4,7 @@ import Foundation
 nonisolated extension AlertSpecView {
     /// The engine's limit.
     static let maxDaysBefore = 28
-    /// When an alert for an all-day event goes off unless the person picks another time.
+    /// Default alert time for all-day events (9:00 AM).
     static let defaultMinuteOfDay: UInt32 = 9 * 60
 
     /// The same alert as a time of day some days before. Minutes before an all-day event

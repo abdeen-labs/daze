@@ -1,25 +1,21 @@
-//! Unsent edits, field by field.
+//! Field-level outbox edits and three-way rebase against Google Calendar state.
 //!
-//! An edit is stored in the outbox as what it changes: for each [`Field`], the value it had
-//! when the user changed it (`base`) and the value they gave it (`mine`). That is all it takes
-//! to compare with whatever Google has by the time the edit is sent. For each field:
+//! Each queued edit records, per [`Field`], its pre-edit value (`base`) and desired value
+//! (`mine`). When reconciling against the current server state:
 //!
-//! | Google has      | then                                                             |
-//! |-----------------|------------------------------------------------------------------|
-//! | `base`          | nobody else touched it, and `mine` is sent                       |
-//! | `mine`          | it is done: the other side made the same change, or this edit    |
-//! |                 | arrived before and Daze never heard                              |
-//! | something else  | both sides changed it, and the user is asked                     |
+//! | Server value   | Action                                                              |
+//! |----------------|---------------------------------------------------------------------|
+//! | `base`         | Unchanged remotely; send `mine`                                     |
+//! | `mine`         | Already applied (same remote edit or prior retry succeeded); done   |
+//! | anything else  | Conflict; prompt the user to resolve                                |
 //!
-//! Fields the user left alone take Google's value. This one comparison ([`Chain::rebase`]) is
-//! used when Google refuses a write (412), when a sync brings a newer version of an event with
-//! unsent edits, and after a crash.
+//! Unmodified fields take the server value. [`Chain::rebase`] handles HTTP 412 conflicts,
+//! incoming sync updates for events with pending edits, and post-crash reconciliation.
 //!
-//! What counts as one field follows what makes sense together. Start, end and repeat rule are
-//! one, because "every Tuesday" and "moved to Wednesday" can't both be applied. Guests are
-//! compared one by one, so two people can each invite someone. The user's own reply is apart
-//! from the guest list, and other people's replies are never written at all. Reminders and
-//! attachments are compared as whole lists.
+//! Field grouping preserves invariants: start, end, and recurrence form one [`Field::Time`];
+//! guests merge per email so concurrent invitations combine; the user's own RSVP is separate
+//! from the guest list (other attendees' RSVPs are never overwritten); reminders and
+//! attachments are compared as lists.
 
 use std::collections::BTreeMap;
 
@@ -31,7 +27,7 @@ use crate::error::{Error, Result};
 use crate::model::{CalendarId, Event, EventStatus, EventTime, EventType, Visibility};
 use crate::store::{EditState, QueuedEdit};
 
-/// One thing about an event that can change on its own.
+/// Individually mergeable event field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Field {
     Title,
@@ -168,7 +164,8 @@ impl Entry {
 }
 
 pub fn payload(edit: &Edit) -> Result<Value> {
-    serde_json::to_value(edit).map_err(|e| Error::Other(format!("couldn't write an edit: {e}")))
+    serde_json::to_value(edit)
+        .map_err(|e| Error::Other(format!("failed to serialize outbox edit: {e}")))
 }
 
 // ----- Values that can be compared ---------------------------------------------------------

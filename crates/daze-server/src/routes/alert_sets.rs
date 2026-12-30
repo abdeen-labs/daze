@@ -18,22 +18,18 @@ use crate::auth::Member;
 use crate::error::{ApiError, Result};
 use crate::store::{self, Write, from_db, to_db};
 
-/// How long a dismissal is remembered beyond its time when the alert isn't known, and with it
-/// when it would have expired.
+/// Fallback retention beyond `send_at` when dismissing an alert not currently known to the server.
 const UNKNOWN_ALERT_SECONDS: i64 = 24 * 60 * 60;
 
-/// Removals that are remembered for each set: as many as a set has alerts, so that replacing a
-/// full one can still be told as a difference.
+/// Maximum removal tombstones retained per set (matches `MAX_ALERTS_PER_SET` so replacing a
+/// full set can still be synced as a delta).
 const MAX_REMOVALS_PER_SET: i64 = MAX_ALERTS_PER_SET as i64;
 
-/// Sets in one account. There is one for each calendar, and far fewer of those.
+/// Maximum alert sets per account (one per calendar).
 pub(super) const MAX_SETS: i64 = 1000;
 
 pub(super) fn too_many_sets() -> ApiError {
-    ApiError::new(
-        ErrorCode::TooLarge,
-        "the account would have too many alert sets",
-    )
+    ApiError::new(ErrorCode::TooLarge, "too many alert sets for account")
 }
 
 pub async fn list(State(app): State<App>, member: Member) -> Result<Json<AlertSetsResponse>> {
@@ -211,10 +207,7 @@ pub async fn publish(
         .fetch_one(&mut *write.tx)
         .await?;
         if count > MAX_ALERTS_PER_SET as i64 {
-            return Err(ApiError::new(
-                ErrorCode::TooLarge,
-                "the set would have too many alerts",
-            ));
+            return Err(ApiError::new(ErrorCode::TooLarge, "too many alerts in set"));
         }
     }
     write.commit().await?;
@@ -246,8 +239,8 @@ async fn remove_alerts(
     .bind(write.now)
     .execute(&mut *write.tx)
     .await?;
-    // Whole revisions are forgotten, starting with the oldest. Whoever has a copy from before
-    // one of them is sent the whole set.
+    // Prune whole revisions starting from the oldest; clients older than `forgotten_revision`
+    // fall back to a full snapshot.
     sqlx::query(
         "WITH newest_forgotten AS (
              SELECT revision FROM alert_removals WHERE account_id = $1 AND calendar_id = $2
@@ -266,8 +259,7 @@ async fn remove_alerts(
     Ok(())
 }
 
-/// Also takes alerts that have expired. They are never shown to anyone and soon cleaned up,
-/// but one that replaces an older version must replace it.
+/// Upserts alerts (including expired ones so they still overwrite older versions before cleanup).
 async fn put_alerts(
     write: &mut Write,
     calendar: CalendarId,
@@ -307,8 +299,8 @@ async fn put_alerts(
     .bind(&ids)
     .execute(&mut *write.tx)
     .await?;
-    // What is being sent takes the new end of the event, and an alert that was gone for a
-    // moment, because it went from one calendar's set to another's, is sent after all.
+    // Update expiration on in-flight deliveries and revive canceled deliveries if an alert
+    // moved between calendar sets.
     sqlx::query(
         "UPDATE deliveries d SET expires_at = new.expires_at, state = 'pending'
          FROM unnest($2::bytea[], $3::bigint[], $4::bigint[]) AS new (id, send_at, expires_at)

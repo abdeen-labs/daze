@@ -1,30 +1,29 @@
-//! The recovery key: the way back in when every device is lost.
+//! Recovery key for regaining account access when all devices are lost.
 //!
-//! # Text form
+//! # Text representation
 //!
-//! 20 random bytes (160 bits) and a 20-bit checksum, as 36 characters of Crockford Base32 in
-//! nine groups of four: `XXXX-XXXX-…-XXXX`. The checksum is the first 20 bits of the SHA-256
-//! of the fields `daze recovery checksum v1`, the key; it misses a typo about once in a
-//! million. Reading ignores case, spaces and hyphens, and takes I and L as 1 and O as 0.
+//! 20 random bytes (160 bits) plus a 20-bit checksum, encoded as 36 Crockford Base32
+//! characters in nine groups of four (`XXXX-XXXX-…-XXXX`). The checksum is the first 20 bits
+//! of SHA-256 over the field list `daze recovery checksum v1` and the raw key (~1-in-a-million
+//! undetected typo rate). Parsing ignores case, whitespace, and hyphens, and maps `I`/`L` to
+//! `1` and `O` to `0`.
 //!
-//! # The backup copy
+//! # Backup copy
 //!
-//! A rotation has to renew the backup copy, but the recovery key was shown once and isn't on
-//! any device. So the copy is sealed to a public key derived from the recovery key, using
-//! HPKE as in pairing. Devices keep that [`RecoveryRecipient`] in the roster. It has three
-//! parts, each for one job:
+//! Key rotations must re-wrap the backup copy without access to the recovery key itself (which
+//! is shown once at setup and never stored on devices). Instead, devices store the derived
+//! [`RecoveryRecipient`] in the roster and seal backup copies using HPKE (as in pairing):
 //!
-//! - The **X25519 public key** receives the copy. A removed device has seen it, and still
-//!   can't open later copies.
-//! - The **PSK** is mixed in to show that a device of the account made the copy. Without it
-//!   the server, if it learned the public key, could hand a recovering user an account key
-//!   of its own choosing and read everything stored from then on.
-//! - The **Ed25519 login key** lets a new device, knowing only the recovery key, find the
-//!   account and register. This is the only part the server gets.
+//! - **X25519 public key**: encrypts the backup copy; a removed device that observed this
+//!   public key cannot decrypt future copies.
+//! - **PSK**: authenticates the backup copy as device-originated, preventing a server that
+//!   learns the public key from substituting an attacker-chosen account key during recovery.
+//! - **Ed25519 login key**: lets a recovering device authenticate to the server and locate its
+//!   account using only the recovery key. This is the only component sent to the server.
 //!
-//! What is sealed is the account key (32) and the head of the roster (40), as in
-//! [`crate::share`]. `info` is the field list `daze recovery account key v1`, account ID (16), generation
-//! (`u32`), login public key (32), X25519 public key (32).
+//! The HPKE plaintext is the account key (32 bytes) followed by the roster head (40 bytes), as
+//! in [`crate::share`]. `info` is the field list `daze recovery account key v1`, account ID
+//! (16), generation (`u32`), login public key (32), and X25519 public key (32).
 
 use ed25519_dalek::{Signer, SigningKey};
 use rand_core::CryptoRng;
@@ -103,11 +102,11 @@ impl RecoveryKey {
         }
     }
 
-    /// Which two groups to ask the user to type back, counted from 0 and in order. Random, so
-    /// that the user can't learn to write down only the part that will be asked for.
+    /// Selects two distinct 0-based group indices in ascending order for the user to confirm.
+    /// Randomized so users cannot memorize or transcribe only fixed positions.
     pub fn groups_to_confirm(rng: &mut impl CryptoRng) -> [usize; 2] {
         let mut pick = |count: u64| {
-            // The bias of a 64-bit number modulo 9 is far too small to matter here.
+            // Modulo bias over u64 mod 9 is negligible (< 2^-60).
             (rng.next_u64() % count) as usize
         };
         let first = pick(RECOVERY_GROUPS as u64);
@@ -116,7 +115,8 @@ impl RecoveryKey {
         [first.min(second), first.max(second)]
     }
 
-    /// Whether `typed` is the given group, as forgiving as [`RecoveryKey::from_text`].
+    /// Returns whether `typed` matches `group`, using the same normalization as
+    /// [`RecoveryKey::from_text`].
     pub fn confirms(&self, group: usize, typed: &str) -> bool {
         let characters = self.characters();
         let Some(expected) = characters.get(group * GROUP_LEN..(group + 1) * GROUP_LEN) else {
@@ -188,12 +188,12 @@ impl RecoveredKey {
         self.key.id_key().record_id(RecordKind::ROSTER, "")
     }
 
-    /// Checks the roster, adds this device to it with the recovery key's signature, and
-    /// releases the account key. Upload the new roster before anything else. If another
-    /// device changed it meanwhile, fetch it and call this again.
+    /// Verifies the roster, appends this device signed by the recovery key, and releases the
+    /// account key. Upload the updated roster before performing other writes; if another device
+    /// updated it concurrently, refetch and call this again.
     ///
-    /// The roster must contain the head that was sealed with the key, and `recovery` must be
-    /// its current recovery key.
+    /// The roster must contain the head sealed with the key, and `recovery` must match the
+    /// roster's current recovery key.
     pub fn finish(
         &self,
         roster: &RecordContent,

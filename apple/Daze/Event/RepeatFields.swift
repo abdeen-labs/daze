@@ -60,7 +60,7 @@ private struct KeptRule: View {
                 Text(text)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-                Text("Daze keeps this rule as it is unless you replace it.")
+                Text("Preserved until replaced.")
                     .font(Theme.Typeface.note)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

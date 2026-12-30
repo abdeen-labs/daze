@@ -28,7 +28,7 @@
         ) -> Bool {
             _ = model
             guard !EngineBootstrap.isAutomated else { return true }
-            // This asks the person nothing. The token can change from one launch to the next.
+            // Does not prompt the user; the APNs token can change across launches.
             if Self.isRealRun { application.registerForRemoteNotifications() }
             Task { await model.start() }
             return true
@@ -63,7 +63,7 @@
             return model.pushes
         }
 
-        /// Not a test, a preview or sample data.
+        /// Not a test, a preview, or sample data.
         private static var isRealRun: Bool {
             #if DEBUG
                 !EngineBootstrap.isAutomated

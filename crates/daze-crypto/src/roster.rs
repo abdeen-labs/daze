@@ -1,183 +1,180 @@
-//! The account's own list of its devices, which the server can't change.
+//! Authoritative signed device roster that the server cannot modify.
 //!
-//! The server also has a list of devices, but believing it would let the server add a device
-//! of its own and be handed the next account key. An account key is only ever sealed to a
-//! device in this roster, and only accepted from one.
+//! The server maintains its own device table for API access, but trusting it would allow the
+//! server to inject an attacker device and receive rotated account keys. Account keys are
+//! sealed only to devices in this roster and accepted only from devices in it.
 //!
-//! # A signed log
+//! # Signed append-only log
 //!
-//! The roster is a log of changes. Each entry is signed by the device that made the change
-//! and contains the hash of the entry before it, so entries can't be inserted, left out,
-//! reordered or edited. The log is stored as one record, sealed under the record key
-//! ([`RecordKind::ROSTER`]). The sealing keeps it from the server. The signatures protect it
-//! from someone who has the record key but shouldn't be in the account anymore: a removed
-//! device.
+//! The roster is a hash-chained log of signed entries. Each entry is signed by the authoring
+//! device and commits to the previous entry's hash, preventing insertion, omission, reordering,
+//! or tampering. The log is stored as an encrypted record ([`RecordKind::ROSTER`]): AEAD hides
+//! it from the server, while signatures protect it from removed devices that still know the old
+//! record key.
 //!
-//! | Tag | Change | Value | Who may sign |
+//! | Tag | Change | Value | Authorized signer |
 //! | --- | --- | --- | --- |
-//! | 1 | the account is created | first device's keys 64, [`RecoveryRecipient`] 96 | that device; only as entry 0 |
-//! | 2 | a device is added | its keys 64 | a member |
-//! | 3 | devices are removed | their IDs, 16 each | a member not among them |
-//! | 4 | the recovery key is replaced | [`RecoveryRecipient`] 96, with a login key the log hasn't had | a member |
-//! | 5 | a device names itself | UTF-8 | a member |
-//! | 6 | a device joins by recovery | its keys 64 | the current recovery login key |
-//! | 7 | the roster is repaired | the new [`RecoveryRecipient`] 96, as for tag 4, then the IDs of the devices removed, 16 each, or none | a member not among them |
+//! | 1 | account creation | first device's keys 64, [`RecoveryRecipient`] 96 | first device; entry 0 only |
+//! | 2 | device addition | device keys 64 | active member |
+//! | 3 | device removal | removed device IDs, 16 each | active member not in the removed list |
+//! | 4 | recovery key replacement | [`RecoveryRecipient`] 96 (unused login key) | active member |
+//! | 5 | device rename | UTF-8 name | active member (renames itself) |
+//! | 6 | recovery join | joining device's keys 64 | current recovery login key |
+//! | 7 | roster repair | new [`RecoveryRecipient`] 96 (as tag 4), then removed device IDs (16 each, may be empty) | active member not in the removed list |
 //!
-//! A member is a device added before the entry and not removed before it. A device ID that was
-//! removed can never come back; a device that returns makes new keys. Nor can a recovery key
-//! that was replaced, whoever asks for it: it may have been replaced because it leaked.
+//! A *member* is a device added prior to the entry and not yet removed. Removed device IDs can
+//! never be re-added (a returning device generates new keys). Replaced recovery login keys can
+//! never be reused, preventing rollback to a leaked recovery key.
 //!
 //! The signed message is the field list `daze roster entry v1`, account ID (16), sequence
-//! number (`u64`, from 0), previous entry's hash (32, zeros for entry 0), time (`i64` Unix
-//! seconds), signer's device ID (16; the joining device's for tag 6), tag (1), value. An
-//! entry's hash is the SHA-256 of the fields `daze roster hash v1`, the signed message, the
-//! signature (64).
+//! number (`u64`, starting at 0), previous entry hash (32, all zeros for entry 0), timestamp
+//! (`i64` Unix seconds), signer device ID (16; joining device ID for tag 6), tag (1), and
+//! value. An entry's hash is SHA-256 over the field list `daze roster hash v1`, the signed
+//! message, and the 64-byte signature.
 //!
-//! The record's body is version `1`, a `u16` count, then for each entry: time 8, signer 16,
-//! tag 1, value length `u16`, value, signature 64. An unknown tag makes the roster unreadable:
-//! skipping a change nobody understands wouldn't be safe.
+//! The record body layout is version `1`, big-endian `u16` entry count, then for each entry:
+//! timestamp (8), signer (16), tag (1), value length (`u16`), value, signature (64). Unknown
+//! tags fail verification because skipping unrecognized authorization changes is unsafe.
 //!
-//! # Limits
+//! # Growth limits
 //!
-//! The log only grows, and the server takes records up to a certain size. Without limits a
-//! member could fill it, with new names for itself for instance, until no entry that removes
-//! that member fits. So room is kept for the entries that matter in such a case. An entry
-//! that breaks these limits makes the log invalid. The size is that of the record's body, with
-//! the entry in it.
+//! Because the log is append-only and records have a maximum server size, an unbounded log
+//! would let a malicious member fill it (e.g. via renames) until no removal entry fits. Size
+//! and membership budgets therefore reserve space for removals and recovery. Any entry
+//! violating these limits invalidates the log. Sizes refer to the record body including the
+//! entry:
 //!
-//! | Entry | Largest size | Members before it |
+//! | Entry | Max body size | Active members before entry |
 //! | --- | --- | --- |
-//! | a device is added, or names itself | 160 KiB | for an addition, fewer than 64 |
-//! | the recovery key is replaced, a device joins by recovery, a repair that removes nobody | 192 KiB | for joining, fewer than 80 |
-//! | devices are removed, also by a repair; the recovery key is replaced right after that, by the same device | any | any |
+//! | device addition or rename | 160 KiB | < 64 (for additions) |
+//! | recovery key replacement, recovery join, or zero-removal repair | 192 KiB | < 80 (for recovery joins) |
+//! | device removal (or repair removing >= 1 device), plus an immediately following recovery key replacement by the same signer | unbounded | unbounded |
 //!
-//! **A removal always fits.** Past 192 KiB each entry is a removal or the one new recovery key
-//! after it, and nobody can come in. There are at most 80 members then. Each removal takes away
-//! at least one, and never the last, as nobody can remove themselves. For each device it
-//! removes, a removal has 16 bytes, and with its other 91 and a new recovery key of 187 it
-//! can't take more than 294 per device; a repair takes less. So the body never exceeds 192 KiB + 79 × 294 bytes,
-//! about 215 KiB, whatever the members do.
+//! **Removals always fit.** Beyond 192 KiB, only removals (and the single recovery key
+//! replacement immediately following each) are allowed, and no new devices can join. At most
+//! 80 members can exist at that point. Each removal removes at least one member and never the
+//! last (a device cannot remove itself), costing at most 16 bytes per removed device plus 91
+//! bytes overhead plus 187 bytes for a follow-up recovery replacement (294 bytes per device;
+//! repairs cost less). The total body size therefore never exceeds 192 KiB + 79 × 294 bytes
+//! (~215 KiB), regardless of malicious member behavior.
 //!
-//! **Nor can a member keep the user from recovering**, unless it replaces the recovery key,
-//! which a member may do anyway. While it doesn't, it can only remove devices beyond 160 KiB:
-//! at most 63 of them, as it can add none, which takes 7 KiB of the 32 that joining has. And it
-//! can't add members beyond 64, which leaves places for 16 that join.
+//! **Recovery cannot be blocked** unless the malicious member replaces the recovery key (which
+//! any member may do regardless). Without replacing the recovery key, a member can only append
+//! removals past 160 KiB—at most 63 removals (~7 KiB out of the 32 KiB reserved for recovery)
+//! —and cannot add past 64 members, leaving 16 slots for recovery joins.
 //!
-//! What a hostile member used up stays used up. If it was all of it, no device can be added
-//! after its removal except by recovery, and the user needs a new account in the long run.
+//! Space consumed by a malicious member is not reclaimed. If it exhausts the 160 KiB budget,
+//! new devices can only join via recovery until the user migrates to a new account.
 //!
-//! # Trust
+//! # Pinning and trust
 //!
-//! Signatures alone prove little, since anyone can create a log. A device therefore keeps a
-//! [`RosterPin`], the number and hash of the last entry it accepted, in its Keychain, and
-//! accepts only a log that contains it. An older log lacks the entry, and a different one has
-//! another hash there. The first pin arrives with the account key: whoever seals the key
-//! seals the roster's head with it ([`crate::ReceivedKey`]). The first device pins the log it
-//! creates.
+//! Signatures alone do not prevent history replacement, since any party can create a fresh
+//! log. Each device stores a [`RosterPin`] (sequence number and hash of the latest accepted
+//! entry) in its Keychain and accepts only logs containing that pin—rejecting rollbacks and
+//! forks. The initial pin arrives sealed inside the account key ([`crate::ReceivedKey`]); the
+//! creating device pins the log it creates.
 //!
-//! Move the pin forward whenever a longer log is verified. Keep a second one, the *reviewed*
-//! pin, that moves only when the app has shown the user the devices in that log. Tell the
-//! user about every device that appears after it.
+//! Advance the pin whenever a longer log verifies. Maintain a second *reviewed* pin that
+//! advances only after the user has explicitly reviewed the device list; surface every device
+//! added after the reviewed pin.
 //!
-//! # Whom a removal trusts
+//! # Removal trust model
 //!
-//! A stolen device can, before it is removed, add an accomplice, replace the recovery key, or
-//! remove honest devices to make *them* look suspect. [`VerifiedRoster::plan_removal`] sorts
-//! this out for everything after the reviewed pin; what is at or before it stands.
+//! Before being removed, a compromised device could add an accomplice, replace the recovery
+//! key, or remove legitimate devices to shift suspicion. [`VerifiedRoster::plan_removal`]
+//! evaluates all entries after the reviewed pin (entries at or before the pin stand).
 //!
-//! The device that makes the plan is trusted: it is the one in the user's hands.
+//! The planning device itself is trusted (it is currently in the user's hands).
 //!
-//! A device was *brought in* by the one that added it or, if it joined by recovery, by the one
-//! that set the recovery key it used. This counts only if that addition, or that setting of
-//! the key, came after the pin.
+//! A device was *brought in* by the device that added it or, for recovery joins, by the device
+//! that set the recovery key used—provided that addition or recovery key update occurred after
+//! the reviewed pin.
 //!
-//! 1. **Untrusted** are the devices being removed now, every device removed before, and any
-//!    brought in by an untrusted one, except the device that makes the plan. All others are **trusted**. The untrusted that are still
-//!    members are removed; the trusted are what remains, for the user to confirm.
-//! 2. **Distrusted**, among the untrusted, are the devices being removed now, those whose
-//!    removal a trusted device signed, and any brought in by a distrusted one. Whether such a
-//!    device was retired or compromised can't be told.
-//! 3. The other untrusted ones are **in doubt**: they were removed by an untrusted device, or
-//!    brought in by a device in doubt. Nothing says that they are hostile, and nothing says
-//!    that they aren't. They are reported, never reinstated and never kept.
-//! 4. The **recovery key** is kept only if trusted devices made every change to it since the
-//!    pin. If not, the user must get a new one. No earlier key is ever made valid again:
-//!    otherwise, whoever got an honest device removed could bring back a leaked key that this
-//!    device had replaced.
+//! 1. **Untrusted**: devices being removed now, all previously removed devices, and any device
+//!    brought in by an untrusted device (excluding the planning device). All other members are
+//!    **trusted**. Active untrusted devices are removed; trusted devices remain for user
+//!    confirmation.
+//! 2. **Distrusted** (subset of untrusted): devices being removed now, devices whose removal
+//!    was signed by a trusted device, and any device brought in by a distrusted device.
+//!    Retired and compromised devices cannot be distinguished automatically.
+//! 3. **In doubt** (untrusted minus distrusted): devices removed by an untrusted device or
+//!    brought in by an in-doubt device. They cannot be proven benign or malicious; they are
+//!    reported to the user and neither reinstated nor retained.
+//! 4. **Recovery key**: retained only if every post-pin recovery key change was signed by a
+//!    trusted device; otherwise the user must generate a new recovery key. Earlier recovery
+//!    keys are never reactivated, preventing an attacker who removes an honest device from
+//!    reinstating a previously leaked key.
 //!
-//! A removal of no device at all replaces only the keys, and always needs a new recovery key.
-//! It is for a device that has the account key without being in the roster. A likely way to
-//! get there is to log in with the recovery key and never sign itself in. Such a device could
-//! open the next backup copy too, and with it the new account key, if the recovery key stayed.
+//! Removing an empty list of devices rotates keys without removing any roster member, and
+//! always requires a new recovery key. Use this when an unlisted device may hold the account
+//! key (e.g. a device that completed recovery login without appending itself to the roster)
+//! and could otherwise unwrap the next backup copy.
 //!
-//! The result doesn't depend on the order in which the rules are applied. Rule 1 doesn't ask
-//! who signed a removal, so it needs nothing from rule 2, and rule 2 takes the outcome of
-//! rule 1 as given. Each only ever adds devices to its set, so each has one smallest
-//! solution. A device is brought in by one that was there before it, so a single pass through
-//! the log finds that solution, even where two devices account for each other: one that
-//! added its own remover is in doubt, and so is the remover.
+//! Rule evaluation is order-independent: rule 1 does not depend on who signed removals, and
+//! rule 2 consumes rule 1's output. Both are monotone, yielding a unique minimal fixed point.
+//! Because any device can only be brought in by a predecessor in the log, a single forward
+//! pass computes this fixed point—even in mutual cases where a device added its own remover
+//! (both become in doubt).
 //!
-//! # Repairing a spoiled roster
+//! # Repairing a corrupted roster
 //!
-//! Every member has the record key and can overwrite the roster's record with garbage, or with
-//! a log that the others refuse. Nobody could then add a removal to it. So a member may go on
-//! from the last roster that it verified itself: [`VerifiedRoster::plan_repair`]. A repair is
-//! always part of a [`crate::Rotation`], confirmed by the user like any removal, and always
-//! has a new recovery key. In the log it is one entry of its own kind.
+//! Because every member holds the record key, a malicious member (or server) can overwrite the
+//! roster record with garbage or an unverifiable log, blocking ordinary removals. In that case
+//! a member may branch from the last roster it verified using [`VerifiedRoster::plan_repair`].
+//! A repair is always part of a [`crate::Rotation`], requires user confirmation like any
+//! removal, always sets a new recovery key, and is recorded as a dedicated tag-7 entry.
 //!
-//! To a device that had seen no more than the repairing one, the repaired log simply is a
-//! continuation. But another may have verified entries that were added before the record was
-//! spoiled and that the repairing device never saw. These are missing in the repaired log, and
-//! to this device it looks like a rollback. [`crate::ReceivedKey::finish_after_repair`] accepts
-//! it only if all of this holds, and otherwise it is an alarm:
+//! For devices whose pin is at or before the repairing device's base log, the repaired log is
+//! a normal continuation. Devices that had verified entries added after that point (before
+//! corruption) will see a rollback; [`crate::ReceivedKey::finish_after_repair`] accepts the
+//! repaired log only if all four conditions hold (otherwise it raises an alarm):
 //!
-//! 1. It came with a new account key, signed by a device in the roster that this one trusts.
-//! 2. The two logs are the same up to some entry, and the next one in the new log is a repair,
-//!    signed by a member *of the roster that this device trusts*, not just of the older one.
-//! 3. No device that this one knows to be removed is in the new roster or signed anything
-//!    since the two logs parted.
-//! 4. No recovery key set since then is one that this device has seen in its own log.
+//! 1. It arrived with a rotated account key signed by a device in this device's trusted roster.
+//! 2. Both logs share a non-empty prefix, and the first diverging entry in the new log is a
+//!    repair entry signed by a member of *this device's trusted roster* (not merely the common
+//!    prefix).
+//! 3. No device known to this device as removed appears in the new roster or signed any entry
+//!    after the divergence point.
+//! 4. No recovery key set at or after the divergence point previously appeared in this device's
+//!    log.
 //!
-//! **This gives a hostile member nothing that it can't do anyway.** It can make a repair that
-//! drops entries, and what follows for the others is that some devices are out, that the
-//! recovery key is one the member chose, and that names are lost. Ordinary entries do all of
-//! that. What they can't do, a repair can't either: a removed device can't sign one, by rule 2,
-//! and can't be brought back by an accomplice, by rule 3; and a recovery key that was replaced
-//! doesn't return, by rule 4. An ordinary entry signed for another occasion, such as a removal
-//! that lost a race, can't pass for a repair, as the kind of entry is signed.
+//! **Repair grants no additional capability to a malicious member.** A malicious member can
+//! drop unseen entries (evicting newly added devices, replacing the recovery key, losing
+//! renames), all of which it could already accomplish with ordinary entries. Conversely, a
+//! repair cannot violate existing invariants: removed devices cannot sign a repair (rule 2) or
+//! be re-admitted by an accomplice (rule 3), and replaced recovery keys cannot be reinstated
+//! (rule 4). Ordinary entries cannot be replayed as repairs because the tag byte is signed.
 //!
-//! What the repairing device never saw is lost, and nothing of it silently:
+//! Effects of unseen entries dropped by a repair (none occur silently):
 //!
-//! - A device that was added there **loses access**. The repairing device can't tell it from an
-//!   intruder. It shows up there as one that only the server lists, and on devices that knew it
-//!   in [`AcceptedRepair::dropped`]. It has to be paired again.
-//! - A recovery key that was set there is replaced by the new one, like any other.
-//! - The *reviewed* pin moves back to the last common entry if it was after it. So everything
-//!   that comes with the repair counts as not yet seen by the user.
-//! - A removal there can't be an ordinary one, since that comes with a new account key, without
-//!   which nobody can repair anything. If a hostile member wrote one into the record alone,
-//!   the devices that saw it refuse, by rule 3, a repair that keeps the device. They have to
-//!   be paired again. Undoing removals would be worse.
+//! - **Dropped devices lose access**: the repairing device cannot distinguish them from
+//!   intruders. They appear as server-only devices on the repairing device and in
+//!   [`AcceptedRepair::dropped`] on devices that knew them, and must be paired again.
+//! - **Dropped recovery key updates**: superseded by the repair's mandatory new recovery key.
+//! - **Reviewed pin**: rolls back to the last common entry if it was past the divergence point,
+//!   requiring the user to review all changes introduced by the repair.
+//! - **Dropped unrotated removals**: ordinary removals always accompany a key rotation (which
+//!   the repairing device would need in order to rotate). If a malicious member wrote a bare
+//!   removal without rotating, devices that observed it reject (by rule 3) any repair that
+//!   retains the removed device and must be re-paired rather than silently undoing removals.
 //!
-//! Who spoiled the record can't be told: any member could have, and the server too. Removing
-//! nobody leaves the culprit in, to do it again. And a device can repair only if it verified a
-//! roster under the present account key; one that missed the last rotation has to wait for
-//! another to do it.
+//! Because any member or the server could have corrupted the record, repairing without removing
+//! any device leaves a malicious member able to corrupt it again. A device can only initiate a
+//! repair if it verified a roster under the current account key; a device that missed the last
+//! rotation must wait for another device to repair.
 //!
-//! # What remains a matter of trust
+//! # Residual trust assumptions
 //!
-//! - All members are equal. A stolen, unlocked device can remove the others before they remove
-//!   it. The recovery key is the answer to that, or a new account.
-//! - The server can withhold new entries. A device then acts on an old roster, though never
-//!   one older than its pin. Removing a device through [`crate::Rotation`] can't go wrong
-//!   this way unnoticed: the server refuses a roster that isn't based on its latest version,
-//!   and a server that lies about that only splits the account's history, after which the
-//!   devices refuse each other's rosters ([`Error::RosterNotTrusted`]).
-//! - A device that was offline trusts, on its next sync, any continuation of its pinned log
-//!   that is signed by the members it knew. See [`crate::rotation`] for what a removed device
-//!   and the server can do together with that.
-//! - A new device trusts the device that approved it, and one that recovers trusts whoever
-//!   made the backup copy: a device that knew the recovery PSK.
+//! - All active members have equal privileges. A stolen unlocked device can remove other
+//!   devices before they remove it; recovery requires the recovery key or a new account.
+//! - The server can withhold recent entries so a device operates on an older (still pinned)
+//!   roster. This cannot silently corrupt a [`crate::Rotation`]: the server rejects stale
+//!   roster versions, and a server that lies about the version splits the log history, causing
+//!   devices to reject each other's rosters ([`Error::RosterNotTrusted`]).
+//! - An offline device trusts any continuation of its pinned log signed by members it knew;
+//!   see [`crate::rotation`] for collusion between a removed device and the server.
+//! - A joining device trusts its approver; a recovering device trusts whoever wrapped the
+//!   backup copy (a device holding the recovery PSK).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -384,9 +381,9 @@ pub struct RosterEntry {
     pub events: Vec<RosterEvent>,
 }
 
-/// A roster whose every signature was checked and which contains the entries this device
-/// already trusted. The only ways to get one are to create an account, to verify a log
-/// against a pin, and to add an entry to one that is verified.
+/// A roster whose signatures have all been verified and that descends from this device's
+/// trusted pin(s). Constructible only via account creation, pin verification, or extending an
+/// existing verified roster.
 #[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedRoster {
     account: AccountId,
@@ -600,8 +597,8 @@ impl VerifiedRoster {
         self.with(signer, Change::SetRecovery(recovery), now)
     }
 
-    /// Adds a device whose keys a pairing proved genuine. One that is already there stays as
-    /// it is, so that a pairing can be repeated.
+    /// Adds a device whose keys were authenticated by pairing. Idempotent if the device is
+    /// already present so interrupted pairings can be retried.
     pub(crate) fn with_device(
         &self,
         signer: &DeviceKeys,
@@ -800,17 +797,15 @@ impl VerifiedRoster {
         Ok(())
     }
 
-    /// Works out what removing `remove` leaves, for the user to confirm. The [module
-    /// documentation](self) has the rules.
+    /// Computes the remaining devices and recovery key impact of removing `remove`, for user
+    /// confirmation. See the [module documentation](self) for the trust rules.
     ///
-    /// `remove` may be empty, to replace only the keys because a device that isn't in the
-    /// roster may have them. The plan can still remove devices then, if one that was removed
-    /// earlier had brought them in, and it needs a new recovery key.
+    /// `remove` may be empty to rotate keys without removing a roster member (e.g. when an
+    /// unlisted device may hold the keys). The plan may still remove devices brought in by
+    /// previously removed devices and always requires a new recovery key.
     ///
-    /// This can undo something harmless, done by a device that was simply retired. The user
-    /// sees that in the plan and can do it again.
-    ///
-    /// Sync first, so that the roster is the latest one.
+    /// This can revert benign changes made by a retired device; the user sees those in the
+    /// plan and can reapply them. Sync first so this operates on the latest roster.
     pub fn plan_removal(
         &self,
         me: DeviceId,
@@ -922,13 +917,13 @@ impl VerifiedRoster {
         })
     }
 
-    /// Plans a repair: like [`VerifiedRoster::plan_removal`], but to be written over a roster on
-    /// the server that can't be opened or verified. See the [module documentation](self).
+    /// Plans a repair to overwrite a server roster record that cannot be decrypted or verified.
+    /// See the [module documentation](self).
     ///
-    /// Call it on the last roster that this device verified, and only if the user wants it:
-    /// a device that was added since then loses access. `remove` may be empty, but
-    /// then whoever spoiled the roster can do it again. It always needs a new recovery key, as
-    /// the present one may have been replaced in what this device can't see.
+    /// Call on the last locally verified roster only after user confirmation, as any device
+    /// added since then loses access. `remove` may be empty, though the party that corrupted
+    /// the roster may still have access. Always requires a new recovery key since the current
+    /// key may have been replaced in unseen entries.
     pub fn plan_repair(
         &self,
         me: DeviceId,

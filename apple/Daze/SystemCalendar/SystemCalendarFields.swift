@@ -1,7 +1,7 @@
 import DazeFFI
 import EventKit
 
-// Copies EventKit's values to and from the engine's records, field by field.
+// Conversions between EventKit types and engine FFI records.
 
 nonisolated extension SystemAccess {
     init(_ status: EKAuthorizationStatus) {
@@ -18,7 +18,7 @@ nonisolated extension SystemAccess {
 }
 
 nonisolated extension SystemCalendarError {
-    /// The message holds only the code: EventKit's own wording can name an event.
+    /// Stores only the error domain and code to avoid leaking EventKit event titles.
     init(_ error: any Error) {
         let error = error as NSError
         let message = "\(error.domain) \(error.code)"
@@ -51,7 +51,7 @@ nonisolated extension SystemCalendar {
 }
 
 nonisolated extension SystemEvent {
-    /// Nil for an event that was deleted while it was being read.
+    /// Returns nil if the event was deleted while being read.
     init?(_ event: any StoreEvent) {
         guard let calendar = event.home else { return nil }
         self.init(
@@ -157,7 +157,7 @@ nonisolated extension SystemFrequency {
 
 nonisolated extension EKRecurrenceRule {
     convenience init(_ rule: SystemRule) {
-        // EventKit wants nil, not an empty list, for a part the rule doesn't have.
+        // EventKit expects nil rather than an empty array for omitted recurrence parts.
         func numbers(_ values: [Int32]) -> [NSNumber]? {
             values.isEmpty ? nil : values.map { NSNumber(value: $0) }
         }

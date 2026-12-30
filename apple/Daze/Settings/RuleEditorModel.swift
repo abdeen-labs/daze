@@ -78,9 +78,9 @@ final class RuleEditorModel: Identifiable {
             case .noCalendars: "Choose at least one calendar."
             case .noReply: "Choose at least one reply."
             case .noEventType: "Choose at least one event type."
-            case .noTitleText: "Enter the text to look for in the title."
-            case .emptyTimeSpan: "Choose a start time and an end time that are different."
-            case .noAlerts: "Add at least one alert, or replace the default alerts instead."
+            case .noTitleText: "Enter title text to match."
+            case .emptyTimeSpan: "Start and end times must be different."
+            case .noAlerts: "Add at least one alert, or replace the default alerts."
             }
         }
     }

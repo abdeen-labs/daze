@@ -1,48 +1,48 @@
 import Foundation
 
-/// Whether Daze may show notifications.
+/// Current notification authorization state for Daze.
 nonisolated enum AlertPermission: Equatable, Sendable {
-    /// Not read yet, or this launch doesn't deliver alerts (tests, previews).
+    /// Not read yet, or alerts are disabled in this launch (tests, previews).
     case unavailable
     case notAsked
     case denied
-    /// Notifications go straight to Notification Center, without a banner.
+    /// Notifications deliver to Notification Center without banners.
     case quiet
     case allowed
 
     var canShow: Bool { self == .allowed || self == .quiet }
 }
 
-/// What the person did with a notification.
+/// User action taken on a notification.
 nonisolated enum AlertResponse: Equatable, Sendable {
-    /// Clicked it.
+    /// User clicked or tapped the notification.
     case open
     case dismiss
     case snooze(minutes: Int)
     case snoozeUntilStart
 
-    /// What the plain Snooze button does.
+    /// Default snooze duration in minutes.
     static let defaultSnoozeMinutes = 5
 }
 
-/// Where notifications go. A protocol so that the scheduler's logic is tested without the
-/// system's notification center, which belongs to the person at the Mac.
+/// Abstraction over system notifications so `AlertScheduler` can be tested without touching
+/// `UNUserNotificationCenter`.
 protocol AlertCenter: AnyObject {
-    /// Receives answers. Ones that arrive before this is set wait for it, because the system
-    /// can launch Daze just to deliver one. The target is nil for a summary.
+    /// Handler for user responses. Responses received before this is set are buffered because the
+    /// system may launch Daze to deliver one. `AlertTarget` is nil for summary notifications.
     var onResponse: ((AlertResponse, AlertTarget?) async -> Void)? { get set }
 
     func permission() async -> AlertPermission
-    /// Shows the system's permission request the first time. Returns once it is answered.
+    /// Requests notification authorization on first call and waits for the user's response.
     func requestPermission() async throws
     func post(_ notice: AlertNotice) async throws
-    /// The event notifications still on screen or in Notification Center.
+    /// Event notifications currently on screen or in Notification Center.
     func displayed() async -> [AlertTarget]
     func withdraw(_ ids: [String])
 }
 
-/// Delivers nothing and never touches the system: for unit tests, previews and the iPhone,
-/// whose alerts come from the server; see `PushedAlerts`.
+/// No-op alert center used in unit tests, previews, and iOS (where alerts arrive via push; see
+/// `PushedAlerts`).
 final class SilentAlertCenter: AlertCenter {
     var onResponse: ((AlertResponse, AlertTarget?) async -> Void)?
 

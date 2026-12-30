@@ -1,18 +1,17 @@
 import DazeFFI
 import Foundation
 
-/// Checks a calendar link's address the way the engine will, to say what is wrong before
-/// anything is sent.
+/// Validates calendar subscription URLs client-side before sending them to the engine.
 nonisolated enum LinkAddress {
     enum Problem: Equatable, Sendable {
         case empty, unsupportedScheme, noSite, containsPassword
 
         var message: LocalizedStringResource {
             switch self {
-            case .empty: "Enter the calendar’s address."
-            case .unsupportedScheme: "The address has to start with https:// or webcal://."
-            case .noSite: "This address isn’t complete. Copy the whole link and try again."
-            case .containsPassword: "Links with a user name or password in them aren’t supported."
+            case .empty: "Enter a calendar URL."
+            case .unsupportedScheme: "URL must start with https:// or webcal://."
+            case .noSite: "Incomplete calendar URL."
+            case .containsPassword: "URLs with a username or password aren’t supported."
             }
         }
     }
@@ -72,7 +71,7 @@ final class AddCalendarModel {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Adds the calendar. Returns its ID, or nil when it failed or was cancelled.
+    /// Adds the calendar. Returns its ID, or nil when it failed or was canceled.
     func submit() async -> String? {
         guard canSubmit else { return nil }
         failure = nil
@@ -86,7 +85,7 @@ final class AddCalendarModel {
         do {
             let id = try await kind == .link ? subscribe() : create(inICloud: kind == .iCloud)
             guard current == attempt else {
-                // Cancelled, but the engine can't be interrupted and had finished anyway.
+                // Canceled after the engine had already finished; remove the created calendar.
                 _ = try? await engine.run { try $0.deleteCalendar(calendarId: id) }
                 return nil
             }
@@ -104,8 +103,8 @@ final class AddCalendarModel {
         }
     }
 
-    /// Stops waiting and forgets the address. If the engine still adds the calendar, it is
-    /// taken away again.
+    /// Cancels the in-flight request and clears the address. If the engine still finishes
+    /// creating the calendar, `submit()` deletes it.
     func cancel() {
         attempt += 1
         isWorking = false

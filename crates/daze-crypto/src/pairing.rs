@@ -1,90 +1,84 @@
-//! Adding a device, with the iPhone always scanning.
+//! Device pairing via QR code, with the iPhone always acting as the scanner.
 //!
-//! The QR code is the one channel the server can't see or touch, so everything rests on it.
-//! Both codes carry a random 32-byte secret that is never sent to the server in any form.
+//! The QR code is the sole out-of-band channel hidden from the server, so pairing security
+//! rests on it. Both flows embed a random 32-byte secret that is never sent to the server.
 //!
-//! # The code
+//! # QR code format
 //!
-//! `DAZE:` followed by Crockford Base32 (only characters from QR's compact alphanumeric
-//! mode) of:
+//! `DAZE:` followed by Crockford Base32 (using only characters in QR alphanumeric mode) of:
 //!
 //! | Bytes | Field |
 //! | --- | --- |
 //! | 1 | version `1` |
 //! | 1 | flow: `1` adds a Mac, `2` adds an iPhone |
-//! | 16 | session ID, random |
-//! | 8 | when it was made, `i64` Unix seconds |
-//! | 64 | public keys of the device showing it, Ed25519 then X25519 |
-//! | 32 | the one-time secret |
-//! | 16 | account ID, only in flow 2 |
+//! | 16 | random session ID |
+//! | 8 | creation timestamp, `i64` Unix seconds |
+//! | 64 | public keys of the displaying device, Ed25519 then X25519 |
+//! | 32 | one-time secret |
+//! | 16 | account ID (flow 2 only) |
 //!
-//! The *transcript* is the field list `daze pairing v1`, flow, session ID, time, public keys,
-//! account ID (empty in flow 1). Everything either side sends is bound to it.
+//! The *transcript* is the field list `daze pairing v1`, flow, session ID, timestamp, public
+//! keys, and account ID (empty in flow 1). Every message exchanged is bound to this transcript.
 //!
-//! # Adding a Mac
+//! # Adding a Mac (flow 1)
 //!
-//! 1. The new Mac calls [`NewMac::start`], opens a session on the server with its public keys,
-//!    and shows the code.
-//! 2. The iPhone scans it ([`ScannedMac::scan`]), checks the age, and asks the user to
-//!    confirm. [`ScannedMac::approve`] signs the Mac into the roster, seals the account key
-//!    and that roster's head to the keys *in the code*, with a PSK derived from the secret,
-//!    and signs the result.
-//! 3. The Mac calls [`NewMac::accept`]. It checks the code's age, the iPhone's signature, that
-//!    the sealed key was made with the PSK, and that it names this Mac, this session and the
-//!    account ID delivered with it. Then [`crate::ReceivedKey::finish`] checks that the
-//!    server's roster contains the head that came with the key, and both devices.
+//! 1. The new Mac calls [`NewMac::start`], opens a server session with its public keys, and
+//!    displays the QR code.
+//! 2. The iPhone scans the code ([`ScannedMac::scan`]), checks its age, and prompts the user
+//!    to confirm. [`ScannedMac::approve`] appends the Mac to the roster, seals the account key
+//!    and roster head to the public keys *from the QR code* using a PSK derived from the
+//!    secret, and signs the ciphertext.
+//! 3. The Mac calls [`NewMac::accept`], verifying code age, the iPhone's signature, the PSK,
+//!    and binding to this Mac, session, and account ID. [`crate::ReceivedKey::finish`] then
+//!    verifies that the server's roster contains the sealed head and both devices.
 //!
-//! The spec's code holds only the public key. The secret is added because public keys are no
-//! secret from the server: with them alone it could seal an account key *it* chose to the new
-//! Mac, which would then encrypt the user's data under a key the server knows.
+//! Including the out-of-band secret closes an attack where a server holding only the public
+//! keys seals a server-chosen account key to the new Mac.
 //!
-//! # Adding an iPhone
+//! # Adding an iPhone (flow 2)
 //!
-//! 1. The Mac calls [`NewIphoneInvite::start`], opens a session, and shows the code.
-//! 2. The new iPhone scans it ([`JoiningIphone::scan`]), checks the age, and posts its public
-//!    keys with a proof: an HMAC-SHA256, under a key derived from the secret, of the fields
-//!    `daze pairing claim v1`, the transcript, its public keys (64).
-//! 3. The Mac calls [`NewIphoneInvite::verify`], which checks the code's age and the proof,
-//!    then [`GenuineIphone::approve`], which does what the iPhone does in the other flow.
-//! 4. The iPhone calls [`JoiningIphone::accept`]. It checks that the sender is the Mac whose
-//!    keys were in the code, that the account is the one in the code, and the same things the
-//!    Mac checks in the other flow.
+//! 1. The Mac calls [`NewIphoneInvite::start`], opens a server session, and displays the QR code.
+//! 2. The new iPhone scans the code ([`JoiningIphone::scan`]), checks its age, and posts its
+//!    public keys with an HMAC-SHA256 proof (keyed from the secret) over `daze pairing claim v1`,
+//!    the transcript, and its 64-byte public keys.
+//! 3. The Mac calls [`NewIphoneInvite::verify`] to check code age and the HMAC proof, then
+//!    [`GenuineIphone::approve`] to seal the account key and update the roster.
+//! 4. The iPhone calls [`JoiningIphone::accept`], verifying that the sender matches the Mac
+//!    from the QR code, the account ID matches the QR code, and all checks from flow 1 pass.
 //!
-//! # Once, and for five minutes
+//! # Single-use and expiration
 //!
-//! The server lets a session be claimed once and approved once, and ends it after five
-//! minutes. The devices don't rely on it. The code's age is checked by the device that
-//! scans it and, against its own clock, by the one that made it. The device that made a code
-//! gives it up to look at an answer, good or bad, and then has to show a new one. Approving
-//! can be repeated, for the same new device only, in case the roster changed meanwhile. The wait for the last message gets [`DELIVERY_GRACE_SECONDS`] more, so
-//! that an approval in the last second isn't lost on the way.
+//! Although the server limits each session to one claim, one approval, and five minutes,
+//! devices enforce these bounds locally. Both the scanner and the displaying device check code
+//! age against their own clocks. The displaying device consumes its session state upon handling
+//! a response (valid or invalid), requiring a fresh QR code for any retry. Approval may be
+//! retried for the same new device if the roster changed concurrently. Waiting for the final
+//! message allows [`DELIVERY_GRACE_SECONDS`] beyond code expiration so a last-second approval
+//! is not dropped in flight.
 //!
-//! # What a hostile server can try
+//! # Threat model (malicious server)
 //!
-//! - **Swap the new device's keys.** In flow 1 the iPhone uses only the keys in the code. In
-//!   flow 2 the proof covers the keys, and the server lacks the secret to make another.
-//! - **Swap the account key.** The PSK and the signature both cover it. The server has neither
-//!   the secret nor, in flow 2, the Mac's private key.
-//! - **Swap the approving device's keys**, to pose as a device later. They are in the signed
-//!   and PSK-bound `info`.
-//! - **Name another account.** The account ID is in `info`, and in flow 2 in the code.
-//! - **Show the new device a different roster**, such as an old one or one with a device of
-//!   its own. The right head comes with the account key.
-//! - **Replay a message from an earlier session.** Every message is bound to the transcript
-//!   and to a secret that is new each time.
-//! - **Mix up the flows.** The flow is in the transcript.
-//! - **Race the real device.** Without the secret it can only post a bad proof. That uses up
-//!   the code and stops the pairing, which the server could do anyway by not answering.
-//! - **Hold a message back.** The clocks above end the attempt.
+//! - **Key substitution on the joining device**: flow 1 uses only keys from the QR code; flow
+//!   2 authenticates the joining keys with the secret-keyed HMAC.
+//! - **Account key substitution**: protected by both the PSK and the approver's signature
+//!   (and the server lacks both the secret and, in flow 2, the Mac's private key).
+//! - **Approver key substitution**: approver public keys are bound into signed, PSK-bound `info`.
+//! - **Cross-account injection**: account ID is bound into `info` (and the QR code in flow 2).
+//! - **Roster substitution**: the expected roster head is sealed inside the account key grant.
+//! - **Cross-session replay**: every message is bound to the transcript and a fresh secret.
+//! - **Cross-flow confusion**: the flow discriminator is included in the transcript.
+//! - **Racing the real device**: without the secret, the server can only submit an invalid
+//!   proof, which aborts the session (no worse than denial of service).
+//! - **Delayed delivery**: local expiration checks bound session lifetime.
 //!
-//! # What this doesn't stop
+//! # Out-of-scope threats
 //!
-//! Someone who can photograph the screen has the secret. If they claim an iPhone code before
-//! the real iPhone does, they get the account key. The real iPhone is then told the code was
-//! already used, and the app must treat that as an alarm: tell the user to look at the device
-//! list on the Mac and remove what they don't recognize. Hide the code as soon as the session
-//! is claimed. In flow 1 the user must be sure whose Mac they are scanning; ask before
-//! approving.
+//! Anyone who photographs the QR code obtains the secret. If an attacker claims an `add_iphone`
+//! code before the real iPhone, they receive the account key; the real iPhone receives
+//! `pairing_already_used`, which the app must treat as a security alert instructing the user
+//! to inspect the device list on the Mac and remove any unrecognized device. Hide the QR code
+//! as soon as a claim arrives. In flow 1, the user must verify which Mac they are scanning
+//! before approving.
 
 use hmac::{Hmac, KeyInit, Mac};
 use rand_core::CryptoRng;
@@ -190,8 +184,7 @@ impl Code {
         Ok(code)
     }
 
-    /// Reads a code this device scanned and refuses one that is old, for the other flow, or
-    /// its own.
+    /// Parses a scanned code and rejects expired, mismatched-flow, or self-generated codes.
     fn scan(text: &str, flow: Flow, scanner: &DeviceKeys, now: i64) -> Result<Self> {
         let code = Self::parse(text)?;
         if code.flow != flow || code.shown_by == *scanner.public() {
@@ -301,9 +294,9 @@ pub struct PairingGrant {
     pub sealed_key: SealedAccountKey,
 }
 
-/// What the approving device does next: post the grant, register the new device's keys, and
-/// store the roster, in one request. If the roster was changed by another device meanwhile,
-/// verify the current one and approve again.
+/// Output of approving a pairing: submit the grant, register the new device's keys, and store
+/// the updated roster in one request. If the roster changed concurrently, verify the current
+/// roster and approve again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approval {
     pub session: PairingSessionId,
@@ -313,9 +306,7 @@ pub struct Approval {
     pub roster: VerifiedRoster,
 }
 
-/// Flow 1, on the new Mac.
-///
-/// A code works once. The compiler sees to it:
+/// Flow 1 state on the new Mac. Single-use is enforced by move semantics:
 ///
 /// ```compile_fail,E0382
 /// # use daze_crypto::{DeviceKeys, pairing::{NewMac, PairingGrant}};

@@ -1,227 +1,72 @@
 # Daze
 
-A native calendar for macOS and iPhone with a Rust core and an end-to-end encrypted alert
-server. The build spec is `docs/spec.md`; read it before changing behavior. Research briefs
-with library versions, API facts and known pitfalls are in `docs/research/`.
+A native calendar for macOS and iPhone with a Rust core and an end-to-end encrypted alert server. The build spec is `docs/spec.md`; read it before changing behavior. Research briefs with library versions, API details, and known pitfalls are in `docs/research/`.
 
 ## Layout
-- `crates/daze-core`: all calendar logic. `src/model` is the shared vocabulary; change it
-  deliberately, because every other module and the Swift app depend on it. `src/engine` is
-  the facade everything goes through, `src/provider` holds the calendar sources and says how
-  a new one fits, and `src/platform.rs` has the traits the app implements.
-- `crates/daze-core/src/google`: the Google source: sign-in, sync, the outbox and conflict
-  handling. Its tests in `tests/google` run against the stand-in in `tests/google/fake.rs`;
-  nothing in the repo may contact Google. The exported calls are in
-  `crates/daze-ffi/src/google.rs`.
-- `crates/daze-crypto`: encryption, pairing, recovery and request signing, without I/O. Its
-  formats are fixed by known-answer tests; `tests/vectors.py` computes the expected values.
-- `crates/daze-proto`: the HTTP API and push payloads shared by the server and the devices.
-  Its doc comments are the contract, including what the server can see.
-- `crates/daze-server`: the alert server (axum, sqlx, Postgres). It stores only ciphertext and
-  metadata; its `testing` feature gives other crates an in-process server with fakes.
-- `crates/daze-sync`: the device side of the alert server: accounts, pairing, recovery,
-  device removal, encrypted records and alert upload. Only its `transport` module talks to the
-  server, and no key or device list goes into the database unencrypted.
-- `crates/daze-app`: the engine and sync as one. It turns rules, settings, local calendars and
-  events into records, gives alerts the account's IDs, publishes them, and decides when to sync.
-  Local changes are marked by database triggers (`store/migrations/005_sync.sql`), so a new
-  table that should sync needs triggers and a kind of mark. `src/keys.rs` says what a calendar
-  is called on every device alike. Never hold a transaction across an `await`.
-- `crates/daze-ffi`: the only crate Swift sees, exported with `uniffi` proc-macros.
-- `crates/uniffi-bindgen`: the binding generator binary.
-- `apple/`: the Xcode project and the local Swift package that wraps the Rust library.
-- `docs/google.md`: how Google sign-in works and where the client ID goes.
-- `scripts/build-ffi.sh`: builds the Rust library for Apple targets and regenerates the
-  Swift bindings. Run it after changing anything exported from `daze-ffi`.
+- `crates/daze-core`: All calendar logic. `src/model` is the shared domain model; modify it deliberately, as every other module and the Swift app depend on it. `src/engine` is the facade all callers go through, `src/provider` holds calendar sources and defines how providers integrate, and `src/platform.rs` defines the traits implemented by the app.
+- `crates/daze-core/src/google`: Google calendar provider (sign-in, sync, outbox, and conflict handling). Its tests in `tests/google` run against the fake server in `tests/google/fake.rs`; nothing in the repo may contact Google directly. Exported calls live in `crates/daze-ffi/src/google.rs`.
+- `crates/daze-crypto`: Encryption, pairing, recovery, and request signing, with no I/O. Formats are locked by known-answer tests; `tests/vectors.py` computes the expected test vectors.
+- `crates/daze-proto`: HTTP API and push payloads shared by the server and clients. Its doc comments define the protocol contract, including what metadata the server can observe.
+- `crates/daze-server`: Alert server (`axum`, `sqlx`, Postgres). Stores only ciphertext and metadata; its `testing` feature provides an in-process server with fakes for other crates.
+- `crates/daze-sync`: Client side of the alert server: accounts, pairing, recovery, device removal, encrypted records, and alert upload. Only its `transport` module communicates with the server, and no key or device list is stored unencrypted in SQLite.
+- `crates/daze-app`: Combines the engine and sync layer. Serializes rules, settings, local calendars, and events into encrypted records, assigns account-scoped alert IDs, publishes alerts, and schedules syncs. Local changes are tracked via SQLite triggers (`store/migrations/005_sync.sql`), so any new synced table needs triggers and a change-tracking marker. `src/keys.rs` defines canonical cross-device calendar keys. Never hold a transaction across an `await`.
+- `crates/daze-ffi`: The only crate exposed to Swift, exported via `uniffi` proc-macros.
+- `crates/uniffi-bindgen`: Binding generator binary.
+- `apple/`: Xcode project and local Swift package wrapping the Rust library.
+- `docs/google.md`: Google sign-in flow and OAuth client ID configuration.
+- `scripts/build-ffi.sh`: Builds the Rust library for Apple targets and regenerates Swift bindings. Run after changing anything exported from `daze-ffi`.
 
 ## Rules
-- All calendar logic lives in Rust. Swift draws the UI and wraps Apple-only APIs (EventKit,
-  Keychain, notifications, background tasks), which it passes into Rust as traits. The core
-  never touches them directly.
+- All calendar logic lives in Rust. Swift renders the UI and wraps Apple-only APIs (EventKit, Keychain, notifications, background tasks), injecting them into Rust as traits. The core never touches them directly.
 - `daze-ffi` exposes view-ready data and commands, never SQL rows or provider JSON.
-- Every calendar source implements the one `CalendarProvider` trait and declares what it
-  supports, so the UI can hide what a calendar can't do.
-- Events keep wall-clock time plus a zone. Convert to instants only through
-  `model::time::to_instant`, which holds the one daylight saving policy.
-- Tokens and keys live in the Keychain, never in SQLite, logs or the repo.
-- Nothing tied to one person's accounts goes into git: no team ID, client ID, host name,
-  account name or setup notes for someone's own accounts. Build settings of that kind go in
-  `apple/Config/Local.xcconfig` and notes in `docs/private/`, both git-ignored.
-- An edit in Daze must never wipe a provider field Daze doesn't show: keep `Event::raw`.
-- No analytics, ads or third-party crash reporting.
+- Every calendar source implements the `CalendarProvider` trait and declares its supported capabilities so the UI can hide unsupported features.
+- Events store wall-clock time plus a time zone. Convert to instants only through `model::time::to_instant`, which centralizes the daylight saving policy.
+- Tokens and keys live in the Keychain, never in SQLite, logs, or the repository.
+- Never commit anything tied to an individual's accounts: no team ID, client ID, hostname, account name, or personal setup notes. Put those build settings in `apple/Config/Local.xcconfig` and private notes in `docs/private/` (both git-ignored).
+- An edit in Daze must never wipe a provider field Daze does not display: preserve `Event::raw`.
+- No analytics, ads, or third-party crash reporting.
 - Declare dependency versions as ranges (`"1"`, `"0.14"`), never exact pins. Keep lockfiles.
-- Prefer well-established libraries over obscure ones, and check current docs rather than
-  memory for anything version-sensitive.
+- Prefer well-established libraries over obscure ones, and verify version-sensitive details against current documentation rather than memory.
 - Write American English everywhere, including identifiers and UI text.
 - App chrome uses no wordmark and no letterform icon.
-- Test on the Mac and in the iOS Simulator only. Report anything that only a physical
-  device could show as not tested.
-- A test checks behavior: something the code does that a mistake could break, observed
-  through the code's own interface. Don't write, and delete on sight, tests that assert a
-  constant equals itself, restate a literal or a default, check that a type can be built or
-  a getter returns what was just set, exercise only a fake or the standard library, or
-  repeat what the compiler already guarantees. Reason: such tests cost build and run time
-  and attention, and they can't fail when the product is wrong.
+- Test on macOS and in the iOS Simulator only. Report anything verifiable only on a physical device as not tested.
+- Tests must verify observable behavior through the code's interface—logic that a real bug could break. Do not write (and delete on sight) tautological tests that assert constants or defaults, check trivial getters or constructors, exercise only fakes or the standard library, or duplicate compiler guarantees.
 
 ## Commands
-- `cargo test --workspace --exclude daze-server` runs the Rust tests that need no database.
-  `scripts/test-server.sh` runs the server's tests against a throwaway Postgres in Docker
-  (start Docker first; with OrbStack, `orb start`). Without `DATABASE_URL` the server's
-  database tests fail rather than skip. `scripts/test-sync.sh` does the same for `daze-sync` and
-  for whole devices in `daze-app`, running them against the real server in-process. `docs/server.md` covers running it.
-- `cargo clippy --workspace --all-targets` must be clean, and run `cargo fmt --all` before
-  committing.
-- `scripts/build-ffi.sh` then build the `Daze` scheme in `apple/Daze.xcodeproj`. The script
-  builds the Mac, iPhone and simulator libraries in release; `--mac` builds only the Mac one
-  in debug for quick work, and iOS builds fail until the full build runs again.
-- `xcodebuild -project apple/Daze.xcodeproj -scheme Daze -derivedDataPath apple/build
-  -destination 'platform=macOS' test` builds and runs the Swift tests. For the simulator use
-  `-destination 'platform=iOS Simulator,name=iPhone 18 Pro'`.
-- Change `Daze.xcodeproj` with the Xcode MCP tools, or `xcrun xcodeproj` (its `pkg`, `target`
-  and `setting` subcommands) for what they can't do. Build before closing an MCP workspace:
-  closing it right after a settings change discards the change.
+- `cargo test --workspace --exclude daze-server` runs Rust tests that require no database. `scripts/test-server.sh` runs server tests against a temporary Postgres container in Docker (start Docker first; with OrbStack, `orb start`). Without `DATABASE_URL`, server database tests fail rather than skip. `scripts/test-sync.sh` does the same for `daze-sync` and full-device tests in `daze-app`, running them against the real server in-process. See `docs/server.md` for details.
+- `cargo clippy --workspace --all-targets` must be clean, and run `cargo fmt --all` before committing.
+- Run `scripts/build-ffi.sh`, then build the `Daze` scheme in `apple/Daze.xcodeproj`. The script builds macOS, iPhone, and simulator libraries in release mode; `--mac` builds only the macOS library in debug mode for fast iteration, after which iOS builds fail until a full build runs again.
+- `xcodebuild -project apple/Daze.xcodeproj -scheme Daze -derivedDataPath apple/build -destination 'platform=macOS' test` builds and runs Swift tests. For the simulator use `-destination 'platform=iOS Simulator,name=iPhone 18 Pro'`.
+- Modify `Daze.xcodeproj` via Xcode MCP tools, or `xcrun xcodeproj` (`pkg`, `target`, and `setting` subcommands) for operations they do not support. Build before closing an MCP workspace; closing immediately after a settings change discards the change.
 
 ## App architecture (`apple/Daze/`)
-- `App/`: scenes, `AppModel`, engine bootstrap, Keychain store, toolbar and menu commands.
-  `Support/`: dates (`Day`, `DateContext`, `SystemClock`), event colors and wording, error
-  wording. `Sidebar/`, `Calendar/`, `Event/`, `Settings/`, `Alerts/` and
-  `SystemCalendar/` (iCloud, through EventKit) hold one area each.
-  `Sample/` is the debug-only `SampleEngine`; wrap anything that uses it, previews included,
-  in `#if DEBUG`.
-- `AppModel` is the one state object, in the environment as `@Environment(AppModel.self)`.
-  Views read it and call its commands (`AppModel+Events`, `AppModel+Calendars`).
-- **Calling the engine:** only through the `EngineClient` actor, which keeps calls off the main
-  thread and in order. Use `await model.perform(.saveEvent) { try $0.saveEvent(…) }`, which
-  shows a failure as an alert, or `try await model.engine.run { … }` to handle the error where
-  you are. `runAsync` is for the network methods. Take values in and out of the closure.
-- **Reloading:** don't reload after a command. The engine reports a `ChangeSet`, and `AppModel`
-  reloads calendars and visible occurrences. Views that show alert settings use
-  `.task(id: model.alertsRevision)`.
-- **Errors:** `UserNotice(error, during: activity)` is the only place `DazeError` becomes
-  wording. Add an `EngineActivity` case for a new kind of action.
-- **Repeating events:** get the `EditScope` from an `EditScopePrompter`. `model.delete` and
-  `model.shift` already ask. A sheet owns its own prompter and attaches `.editScopePrompt(_:)`,
-  because a dialog can't appear on the window beneath a sheet.
-- **Dates:** use `Day` for dates and column math and `DateContext` for zone, locale and first
-  weekday, never `Calendar.current` directly. Layout math stays in plain functions with tests.
-- **Where pieces plug in:** `EventDetailPopover(occurrence:)`, `EventEditorView(request:)` (shown
-  by setting `model.editorRequest`), `SettingsView` (reads `model.settingsDestination`),
-  `AlertScheduler.start()` and `alertsMayHaveChanged()`, `MenuBarItem(model:)`, and `WeekView`
-  and `DayView` in `CalendarContentView.swift`. Put `.eventInteraction(…)` on any drawn event to
-  get selection, the popover, double-click, the context menu and VoiceOver.
-- **Mac lifecycle:** on the Mac the model belongs to `AppDelegate` (`Alerts/AppDelegate.swift`),
-  which starts the engine without a window so alerts work when none is open. Open the window
-  from non-view code with `MainWindowOpener.open()` and an event with
-  `model.show(eventID:key:startMs:)`. Don't set the main window's launch behavior to
-  `.suppressed`: SwiftUI also applies it to Dock clicks when no window is open.
-- **Alerts:** Daze posts each notification itself when it is due and never schedules one with
-  the system, so quitting stops alerts and nothing stale fires. Decisions go in `AlertPlan`,
-  wording in `AlertWording`, and only `SystemAlertCenter` touches `UNUserNotificationCenter`.
-  Test with `AlertBench`, which also accepts the real engine.
-- **Editor:** form rules live in `EventForm`, never in its views. Send untouched values back
-  unchanged, because the engine compares the draft with what is stored. Date pickers run in
-  GMT over `WallTime`, so times a zone skips can still be entered. Word alerts and repeat
-  rules with `AlertSpecView.description` and `RepeatRuleView.summary`.
-- **iCloud:** `SystemCalendar/` holds everything that touches EventKit. `SystemCalendarBridge`
-  copies fields and forwards calls; what they mean is decided in `provider/icloud`, whose docs
-  explain event identity and edit scopes. Treat every identifier and field from EventKit as
-  chosen by someone else, because shared calendars and invitations are. Only
-  `ICloudConnection.connect()` may ask for access, and only from a click. Tests use
-  `FakeEventStore`; never make an `EventKitStore` in a test, because it would reach the
-  person's own calendars. Daze ignores the alarms on iCloud events and never writes any.
-  Guests, the video call, visibility and the kind of event go in `EventForm.extras`, where nil
-  means the person left it alone; the editor gets them from `EventForm.Existing`.
-- **Links:** open a link that comes from an event only through `WebLink.url`, which allows
-  http and https and nothing else.
-- **Look:** take spacing, type, radii, lines and colors from `Support/Theme/`, never literals in
-  views, and draw a calendar's color only through `EventPalette`. Use Daze's own
-  controls from there too: `.buttonStyle(.dazePrimary)`, `.dazeSecondary`, `.dazeQuiet` and
-  `.dazeIcon`, `ChoiceMenu` instead of a menu `Picker`, `.toggleStyle(.dazeSwitch)` and
-  `.fieldSurface(_:)`. Rows in the editor are `EditorRow`, or
-  `EditorChoiceRow` for one that is a single menu. `design/ui/README.md` has the
-  reasoning.
-- **Time grid:** drag and layout math are plain functions in `Calendar/TimeGrid`. Gestures only
-  pass positions to `GridDragSession`; new drag behavior goes in `TimeDrag` with a test. The
-  grid uses clock time (`WallSpan`), never elapsed time. Views that show the current time
-  use `clock.now(_:)` so tests can fix it.
-- **Gotchas:** Swift file names must be unique across the whole app target, even in different
-  folders. `KeyEquivalent.delete` doesn't match the Delete key in a button shortcut; use
-  `"\u{7F}"`. To look at a view from a test, record an image with Swift Testing's
-  `Attachment.record` and export it with `xcrun xcresulttool export attachments`; the app's
-  sandbox container can't be read from outside.
-- **On-screen checks:** launch with `open -g` so Daze never takes focus. Clicks, drags and
-  sheets can be driven in the background; popovers open in a separate window that a
-  background capture doesn't show.
-- **Settings:** pages run commands through `SettingsCommands` and `OptimisticValue`, not
-  `AppModel.perform`, whose alert would appear on the main window. `settingsDestination` both
-  opens a page and tracks where the settings window is. `AlertListEditor` is the alert-list
-  control for settings. `LoginItem.service()` returns an inert stand-in in tests and sample
-  runs, so neither touches the Mac's login items; `TemporaryEngine` gives tests a real engine.
-- **Engine protocol:** `SampleEngine` conforms to the generated `DazeEngineProtocol`, so every
-  method added to `DazeEngine` needs a counterpart there (`Sample/SampleEngine+Google.swift`
-  shows the shape), or the app stops compiling.
-- **Google** (`Google/`): `GoogleAccounts`, at `model.google`, holds accounts, sync status and
-  problems, and is the only place that signs in. It rereads on every `ChangeSet`. Views take what
-  a calendar allows from `google.rights(to:)`, not from its capabilities, because those don't
-  know which permissions the person withheld. The client ID is the build setting
-  `DAZE_GOOGLE_CLIENT_ID` (`docs/google.md`); without one, hide or explain, never fail on a
-  click. Resolve a sync problem with `google.settle`. Never contact Google from a test: use
-  `GoogleBench`, or the real engine only for answers it gives before it uses the network.
-- **Sync:** `DazeEngine` syncs by itself once `EngineConfig.syncServer` is set and there is an
-  account; without a server every sync call throws `SyncError.NoServer`. Pass a push to
-  `handlePush` before acting on its notification. The notification extension calls only
-  `openPushedAlert`.
-- **iPhone** (`Phone/`): `PhoneRoot` holds the one navigation stack and the sheets.
-  `PhonePosition` decides what each view's pages cover and `PhoneCalendar` moves through them,
-  loads their days and saves the view and day; both compile and are tested on the Mac, as does
-  `Agenda`. Lay out by width (`PhonePosition.wideWidth`), never by device or orientation.
-  `DayPager` places pages by exact offset, because a lazy stack opened on the wrong one. Touches on
-  the grid and the all-day row go through `TouchDrag` to the same `GridDragSession` as the pointer, and
-  `EdgeScroll` decides when a drag scrolls the grid. A list whose rows open on a tap needs
-  `.gesture(SidewaysSwipe())`, because a button in a vertical list takes a sideways swipe for a
-  tap. Give every sheet with buttons in its bar `.keepsBarButtons()`, because a short screen hides
-  the bar while its content scrolls. Give sheets their
-  environment by setting it last in `PhoneRoot`. Settings pages open through
-  `SettingsDestination.phonePath`. `AppModel.becameActive()` is what runs when the app comes back.
-- **Shared with the extension** (`apple/Shared/`): compiled into the app and the notification
-  extension, so nothing there may need the engine, a database or the network. Dates, alert
-  wording and the Keychain store are there.
-- **Notification extension** (`apple/DazeNotifications/`, iPhone only): calls `openPushedAlert`
-  and nothing else in the engine, and reads `sync-alert-keys` and nothing else in the Keychain;
-  `AlertKeySecrets` refuses the rest. What it does is in `PushedAlertContent`, which tests reach.
-  If anything fails or time runs out it delivers the notification as the server sent it.
-- **Pushed alerts** (`Alerts/PushedAlerts.swift`, at `model.pushes`, iPhone only): the iPhone posts
-  no alerts itself. This tells the server the push token, or to forget it when notifications are
-  off, and passes every push to `handlePush` before anything acts on it. Only a tap may call
-  `askPermission()`. `PhoneAppDelegate` leaves pushes out of tests, previews and sample runs. Keep
-  the delegate methods in `SystemPushCenter` on the main actor: UIKit stops the app when a
-  notification's completion handler is called anywhere else.
-- **Scanning** (`Sync/CodeReader.swift`): scanner and typed entry in one model. Ask for the camera
-  only from a tap, and call `approve` on a scanned Mac only after the person said they are adding
-  it. `simctl push` skips the notification extension, and the simulator has no camera.
-- **Views on both platforms:** share a view and put what differs in
-  `Support/PlatformControls.swift`: Daze's own buttons, menus and switch are sized for a pointer,
-  so its helpers give iPhone the system's. The editor's rows are shared (`EditorRow`); only
-  their container differs. For a menu in Settings use
-  `FormPicker`, or `PhrasePicker` inside a phrase, not `Picker`: at the largest text sizes the
-  iPhone's cuts long choices short. Wrap a view in `#if` only when its layout is different.
-- **Sync** (`Sync/`): `SyncModel`, at `model.sync`, is the only place that calls the engine's
-  sync methods; it rereads the state on every report. `PairingModel`, `RecoveryKeyModel` and
-  `RemovalModel` hold each flow's steps and are shared by both platforms, as are the views
-  outside `#if os(macOS)`. Show a removal exactly as `Removal.view` has it, and ask for a new
-  recovery key only when it says so. Confirm devices only through `reviewDevices()` and
-  only on the person's word, because that ends the engine's doubts about them and vouches for a
-  replaced recovery key, which has to be asked about first (`keyChanges` on the device
-  list). A recovery
-  key counts as working only after the engine took it (`installedNewKey`), not once it is
-  written down. Attention wording is in `SyncAttentionNotice`. Tests use `SyncBench`.
-- **Sync server address:** the build setting `DAZE_SYNC_HOST`; `docs/server.md` also has the
-  launch argument for a local server. Without one, sync is off and nothing else changes.
-- **Keychain:** only `sync-alert-keys` goes in the shared access group, because the iPhone's
-  notification extension reads that and nothing else. A Mac build uses the data protection
-  keychain only if it carries `Config/Daze.entitlements`, which needs a provisioning profile;
-  otherwise it falls back to the login keychain. Report a locked keychain as
-  `SecretError.Unavailable`, never as a missing item.
-- **Sample data:** run a debug build with `-DazeSampleData YES`:
-  `open -n apple/build/Build/Products/Debug/Daze.app --args -DazeSampleData YES`. Previews use
-  `.sampleModel()`. Unit tests run inside the app on an empty sample engine, with no window.
+- `App/`: Scenes, `AppModel`, engine bootstrap, Keychain store, toolbar, and menu commands. `Support/`: dates (`Day`, `DateContext`, `SystemClock`), event colors, formatting, and error text. `Sidebar/`, `Calendar/`, `Event/`, `Settings/`, `Alerts/`, and `SystemCalendar/` (iCloud via EventKit) each own one feature area. `Sample/` holds the debug-only `SampleEngine`; wrap anything using it (including previews) in `#if DEBUG`.
+- `AppModel` is the shared state object, injected via `@Environment(AppModel.self)`. Views read from it and invoke its commands (`AppModel+Events`, `AppModel+Calendars`).
+- **Calling the engine:** Route all calls through the `EngineClient` actor, which serializes calls off the main thread. Use `await model.perform(.saveEvent) { try $0.saveEvent(…) }` to surface errors as alerts, or `try await model.engine.run { … }` to handle errors locally. Use `runAsync` for network methods. Pass values into and out of the closure.
+- **Reloading:** Do not manually reload after a command. The engine emits a `ChangeSet`, and `AppModel` reloads calendars and visible occurrences. Views displaying alert settings use `.task(id: model.alertsRevision)`.
+- **Errors:** `UserNotice(error, during: activity)` is the single mapping from `DazeError` to user-facing text. Add an `EngineActivity` case for any new action type.
+- **Repeating events:** Obtain `EditScope` from an `EditScopePrompter`. `model.delete` and `model.shift` already prompt. Sheets own their own prompter and attach `.editScopePrompt(_:)` because a dialog cannot present over the window beneath a sheet.
+- **Dates:** Use `Day` for date arithmetic and columns, and `DateContext` for time zone, locale, and first weekday—never `Calendar.current` directly. Keep layout math in plain testable functions.
+- **Key entry points:** `EventDetailPopover(occurrence:)`, `EventEditorView(request:)` (presented by setting `model.editorRequest`), `SettingsView` (reads `model.settingsDestination`), `AlertScheduler.start()` and `alertsMayHaveChanged()`, `MenuBarItem(model:)`, and `WeekView` / `DayView` in `CalendarContentView.swift`. Attach `.eventInteraction(…)` to any rendered event for selection, popover, double-click, context menu, and VoiceOver support.
+- **Mac lifecycle:** On macOS, `AppDelegate` (`Alerts/AppDelegate.swift`) owns `AppModel` and starts the engine without a window so alerts fire even with no window open. Open the window from non-view code via `MainWindowOpener.open()`, and jump to an event via `model.show(eventID:key:startMs:)`. Do not set the main window's launch behavior to `.suppressed`; SwiftUI also applies it to Dock clicks when no window is open.
+- **Alerts:** Daze posts each notification itself when due rather than pre-scheduling with the system, so quitting stops alerts and stale alerts never fire. Scheduling logic lives in `AlertPlan`, notification copy in `AlertWording`, and only `SystemAlertCenter` interacts with `UNUserNotificationCenter`. Test with `AlertBench`, which also accepts the real engine.
+- **Editor:** Form validation and state logic live in `EventForm`, never in views. Send untouched values back unchanged because the engine diffs the draft against stored state. Date pickers run in GMT over `WallTime` so skipped DST times remain enterable. Format alerts and repeat rules with `AlertSpecView.description` and `RepeatRuleView.summary`.
+- **iCloud:** `SystemCalendar/` contains all EventKit integration. `SystemCalendarBridge` copies fields and forwards calls; semantics live in `provider/icloud`, whose docs explain event identity and edit scopes. Treat all EventKit identifiers and fields as untrusted external input, since shared calendars and invitations come from other users. Only `ICloudConnection.connect()` may request permission, and only from an explicit user action. Tests use `FakeEventStore`; never instantiate `EventKitStore` in tests, as it accesses the user's real calendars. Daze ignores alarms on iCloud events and never writes them. Guests, video calls, visibility, and event type live in `EventForm.extras`, where `nil` means the user did not modify the field; the editor populates them from `EventForm.Existing`.
+- **Links:** Open links originating from events only through `WebLink.url`, which permits only `http` and `https`.
+- **UI & Theme:** Read spacing, typography, radii, lines, and colors from `Support/Theme/` rather than hardcoding literals in views, and render calendar colors only through `EventPalette`. Use Daze's controls from the same directory: `.buttonStyle(.dazePrimary)`, `.dazeSecondary`, `.dazeQuiet`, `.dazeIcon`, `ChoiceMenu` instead of a menu `Picker`, `.toggleStyle(.dazeSwitch)`, and `.fieldSurface(_:)`. Editor rows use `EditorRow`, or `EditorChoiceRow` for single-menu rows. See `design/ui/README.md` for details.
+- **Time grid:** Drag and layout math are plain functions in `Calendar/TimeGrid`. Gestures forward coordinates to `GridDragSession`; add new drag behavior to `TimeDrag` with tests. The grid uses wall-clock time (`WallSpan`), never elapsed time. Views displaying the current time use `clock.now(_:)` so tests can control it.
+- **Gotchas:** Swift filenames must be unique across the entire app target, even in different folders. `KeyEquivalent.delete` does not match the Delete key in button shortcuts; use `"\u{7F}"`. To inspect a view from a test, record an image with Swift Testing's `Attachment.record` and export it via `xcrun xcresulttool export attachments` (the app's sandbox container cannot be read directly from outside).
+- **On-screen checks:** Launch with `open -g` so Daze does not steal focus. Clicks, drags, and sheets can be driven in the background; popovers open in a separate window not captured by background screenshots.
+- **Settings:** Pages execute commands via `SettingsCommands` and `OptimisticValue`, not `AppModel.perform` (which presents alerts on the main window). `settingsDestination` both navigates to a page and tracks the active settings tab. `AlertListEditor` is the alert-list control for settings. `LoginItem.service()` returns a no-op stub in tests and sample runs so neither modifies macOS login items; `TemporaryEngine` provides tests with a real engine.
+- **Engine protocol:** `SampleEngine` conforms to the generated `DazeEngineProtocol`, so every method added to `DazeEngine` requires a counterpart there (`Sample/SampleEngine+Google.swift` shows the pattern), or the app will not compile.
+- **Google** (`Google/`): `GoogleAccounts`, at `model.google`, holds accounts, sync status, and errors, and is the only place that initiates sign-in. It reloads on every `ChangeSet`. Views check calendar permissions via `google.rights(to:)` rather than raw capabilities, which do not reflect OAuth scopes the user declined. The client ID comes from the `DAZE_GOOGLE_CLIENT_ID` build setting (`docs/google.md`); when unset, hide or explain the state and never fail on click. Resolve sync conflicts via `google.settle`. Never contact Google from a test: use `GoogleBench`, or the real engine only for pre-network checks.
+- **iPhone** (`Phone/`): `PhoneRoot` holds the single navigation stack and sheet presentations. `PhonePosition` computes page date ranges and `PhoneCalendar` handles paging, loading days, and persisting view/day state; both compile and run tests on macOS, as does `Agenda`. Adapt layout by width (`PhonePosition.wideWidth`), never by device type or orientation. `DayPager` positions pages by explicit offset because a lazy stack opened on the wrong page. Touches on the grid and all-day row route through `TouchDrag` into the same `GridDragSession` as pointer input, and `EdgeScroll` handles drag auto-scrolling. Lists with tappable rows need `.gesture(SidewaysSwipe())` so a button inside a vertical list does not treat a horizontal swipe as a tap. Apply `.keepsBarButtons()` to every sheet with toolbar buttons so short screens do not hide the bar during scrolling. Inject sheet environment objects last in `PhoneRoot`. Settings pages navigate via `SettingsDestination.phonePath`. `AppModel.becameActive()` runs when the app returns to the foreground.
+- **Shared with the extension** (`apple/Shared/`): Compiled into both the app and the notification extension, so code here must not depend on the engine, database, or network. Contains date utilities, alert copy, and the Keychain store.
+- **Notification extension** (`apple/DazeNotifications/`, iPhone only): Calls only `openPushedAlert` in the engine and reads only `sync-alert-keys` from the Keychain (`AlertKeySecrets` rejects all other keys). Logic lives in `PushedAlertContent` for testability. On failure or timeout, it delivers the notification unmodified as sent by the server.
+- **Pushed alerts** (`Alerts/PushedAlerts.swift`, at `model.pushes`, iPhone only): iPhone never schedules local alerts. This type registers the APNs token with the server (or clears it when notifications are disabled) and passes every push to `handlePush` before acting on it. Only an explicit tap may call `askPermission()`. `PhoneAppDelegate` disables push registration in tests, previews, and sample runs. Keep delegate methods in `SystemPushCenter` on the main actor; UIKit terminates the app if a notification completion handler is invoked off the main thread.
+- **Scanning** (`Sync/CodeReader.swift`): Combines QR scanning and manual code entry in one model. Request camera permission only on an explicit tap, and call `approve` on a scanned Mac only after the user confirms they are adding it. `simctl push` bypasses the notification extension, and the simulator has no camera.
+- **Cross-platform views:** Share views across platforms and isolate differences in `Support/PlatformControls.swift`: Daze's custom buttons, menus, and switches are sized for pointer input, so these helpers fall back to native system controls on iPhone. Editor rows are shared (`EditorRow`); only their container differs. For Settings menus, use `FormPicker` (or `PhrasePicker` inline) instead of `Picker`, because iOS `Picker` truncates long options at the largest Dynamic Type sizes. Use `#if` wrappers only when layouts diverge.
+- **Sync** (`Sync/`): `DazeEngine` syncs automatically once `EngineConfig.syncServer` is set and an account exists; without a server, every sync call throws `SyncError.NoServer`. Pass incoming pushes to `handlePush` before acting on them; the notification extension calls only `openPushedAlert`. `SyncModel`, at `model.sync`, is the sole caller of the engine's sync methods and reloads state on every report. `PairingModel`, `RecoveryKeyModel`, and `RemovalModel` manage flow state and are shared across platforms, along with views outside `#if os(macOS)`. Display device removal exactly as `Removal.view` specifies, and prompt for a new recovery key only when it indicates one is needed. Confirm devices only through `reviewDevices()` after explicit user confirmation, because that clears device warnings and confirms any replaced recovery key (which must be confirmed first via `keyChanges` on the device list). A recovery key counts as active only after the engine accepts it (`installedNewKey`), not when the user records it. Status and warning copy lives in `SyncAttentionNotice`. Tests use `SyncBench`.
+- **Sync server address:** Configured via the `DAZE_SYNC_HOST` build setting; `docs/server.md` documents the launch argument for a local server. When unset, sync is disabled with no effect on other features.
+- **Keychain:** Only `sync-alert-keys` belongs in the shared access group, as the iPhone notification extension reads nothing else. A macOS build uses the data protection keychain only when built with `Config/Daze.entitlements` (which requires a provisioning profile); otherwise it falls back to the login keychain. Report a locked keychain as `SecretError.Unavailable`, never as a missing item.
+- **Sample data:** Launch a debug build with `-DazeSampleData YES`: `open -n apple/build/Build/Products/Debug/Daze.app --args -DazeSampleData YES`. Previews use `.sampleModel()`. Unit tests run inside the app against an empty sample engine with no window.

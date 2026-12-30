@@ -1,8 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Removes devices, or with none replaces the account's keys, after showing exactly what
-/// that does.
+/// Removes devices, or rotates account keys when no devices are selected, after showing the impact.
 struct RemovalSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model: RemovalModel
@@ -18,7 +17,7 @@ struct RemovalSheet: View {
         SyncSheetFrame(title: title) {
             switch model.phase {
             case .planning:
-                RemovalProgress(text: "Working out what this changes…")
+                RemovalProgress(text: "Checking devices…")
                 CancelButton { dismiss() }
             case .reviewing:
                 if let view = model.view {
@@ -47,20 +46,18 @@ struct RemovalSheet: View {
                     ) { written in Task { await model.finish(with: written) } }
                 }
             case .removing:
-                RemovalProgress(text: "Replacing the account’s keys. This can take a moment…")
+                RemovalProgress(text: "Updating account keys…")
             case .done:
                 Label(doneMessage, systemImage: "checkmark.circle")
                     .fixedSize(horizontal: false, vertical: true)
                 DoneButton { dismiss() }
             case .goesOnLater:
-                Text(
-                    "The sync server can’t be reached or is busy. Daze finishes this by itself, as you agreed to it."
-                )
-                .fixedSize(horizontal: false, vertical: true)
+                Text("The sync server is unavailable or busy. Completing removal automatically.")
+                    .fixedSize(horizontal: false, vertical: true)
                 UnsettledKeyNote(model: model)
                 DoneButton { dismiss() }
             case .keyNotInstalled(let message):
-                Text("The removal is done, but your new recovery key isn’t in force yet.")
+                Text("Removal complete, but your new recovery key isn’t active yet.")
                     .fontWeight(.medium)
                     .fixedSize(horizontal: false, vertical: true)
                 SettingsWarning(message: Text(message))
@@ -81,11 +78,11 @@ struct RemovalSheet: View {
     }
 
     private var title: LocalizedStringKey {
-        if model.phase == .writingKey { return "Your New Recovery Key" }
-        if model.view?.isRepair == true { return "Repair the Device List" }
+        if model.phase == .writingKey { return "New Recovery Key" }
+        if model.view?.isRepair == true { return "Repair Device List" }
         return switch model.requested.count {
-        case 0: "Replace the Account’s Keys"
-        case 1: "Remove a Device"
+        case 0: "Replace Account Keys"
+        case 1: "Remove Device"
         default: "Remove Devices"
         }
     }
@@ -98,8 +95,8 @@ struct RemovalSheet: View {
 
     private var doneMessage: LocalizedStringKey {
         model.installedNewKey
-            ? "Done. The account has new keys. Your new recovery key works now, and the former one doesn’t."
-            : "Done. The account has new keys, and only the devices you kept have them."
+            ? "Account keys updated. Your new recovery key is active and the old key no longer works."
+            : "Account keys updated for your remaining devices."
     }
 }
 
@@ -110,8 +107,8 @@ private struct UnsettledKeyNote: View {
         if model.hasUnsettledKey {
             Text(
                 model.phase == .goesOnLater && !model.submittedNewKey
-                    ? "Keep both your former recovery key and the new one: it isn’t certain which works. Once this is finished, choose Replace on the Sync page to get one that does."
-                    : "Keep both your former recovery key and the new one until this is finished. Only then is it certain that the new one works."
+                    ? "Keep both your old and new recovery keys until this completes, then replace your recovery key in Sync settings."
+                    : "Keep both your old and new recovery keys until this completes."
             )
             .fontWeight(.medium)
             .fixedSize(horizontal: false, vertical: true)
@@ -144,7 +141,7 @@ private struct CancelButton: View {
     }
 }
 
-// MARK: - The plan
+// MARK: - Plan review
 
 private struct RemovalReview: View {
     @Bindable var model: RemovalModel
@@ -156,41 +153,41 @@ private struct RemovalReview: View {
             if model.changedMeanwhile {
                 SettingsWarning(
                     message: Text(
-                        "Something in the account changed meanwhile, so this isn’t finished. Look at it again."
+                        "Your account changed while reviewing. Confirm the updated list below."
                     ))
                 UnsettledKeyNote(model: model)
             }
             if view.isRepair {
                 Text(
-                    "The server’s list of your devices can’t be trusted. This writes a new one from the last list \(DeviceWording.thisDevice) trusts. Devices you added recently may be missing from it and have to be paired again."
+                    "Rebuilds the device list from the last version \(DeviceWording.thisDevice) trusted. Recently added devices may need to be paired again."
                 )
                 .fixedSize(horizontal: false, vertical: true)
             }
             if !leaving.isEmpty {
-                PlanSection(title: "These lose access") {
+                PlanSection(title: "Will lose access") {
                     ForEach(leaving, id: \.id) { row($0) }
                 }
             }
             if !view.inDoubt.isEmpty {
                 PlanSection(
-                    title: leaving.isEmpty ? "These lose access" : "These lose access too",
+                    title: "Will lose access",
                     note:
-                        "A device that was itself removed had added them. If one is yours, pair it again afterward."
+                        "Added by a removed device. If any belong to you, pair them again afterward."
                 ) {
                     ForEach(view.inDoubt, id: \.id) { row($0) }
                 }
             }
             if !view.unlisted.isEmpty {
                 PlanSection(
-                    title: "Locked out: devices only the server lists",
+                    title: "Unapproved devices",
                     note: view.isRepair
-                        ? "One of them may be yours, if you added it recently. Pair it again afterward."
-                        : "None of your devices approved them."
+                        ? "Only reported by the server. Recently added devices may appear here and can be paired again afterward."
+                        : "Not approved by any of your devices."
                 ) {
                     ForEach(view.unlisted, id: \.id) { UnlistedDeviceLabel(device: $0) }
                 }
             }
-            PlanSection(title: "These stay and get the new keys") {
+            PlanSection(title: "Remaining devices") {
                 ForEach(view.remaining, id: \.id) { device in
                     if model.canAlsoRemove(device.id) {
                         TextWithActions {
@@ -198,7 +195,7 @@ private struct RemovalReview: View {
                         } actions: {
                             Button("Not Mine") { Task { await model.alsoRemove(device.id) } }
                                 .formButtonStyle(small: true)
-                                .help("Remove this device too")
+                                .help("Remove this device")
                         }
                     } else {
                         row(device)
@@ -206,14 +203,14 @@ private struct RemovalReview: View {
                 }
             }
             if !model.others.isEmpty {
-                Toggle("I know every device that stays", isOn: $model.knowsAll)
+                Toggle("I recognize every remaining device", isOn: $model.knowsAll)
             }
             WronglyRemovedSections(view: view)
             RecoveryAdviceSection(model: model, recovery: view.recovery, sync: sync)
         }
     }
 
-    /// Without the ones that have a section of their own.
+    /// Devices being removed that aren't already listed under `inDoubt`.
     private var leaving: [ListedDeviceView] {
         view.leaving.filter { device in !view.inDoubt.contains { $0.id == device.id } }
     }
@@ -230,18 +227,18 @@ private struct WronglyRemovedSections: View {
     var body: some View {
         if !view.wronglyRemoved.isEmpty {
             PlanSection(
-                title: "Removed earlier, perhaps wrongly",
+                title: "Previously removed",
                 note:
-                    "A device that is leaving had removed them. If one is yours, pair it again afterward."
+                    "Removed by a device now losing access. Pair any of yours again afterward."
             ) {
                 ForEach(view.wronglyRemoved, id: \.id) { DeviceLabel($0) }
             }
         }
         if !view.perhapsWronglyRemoved.isEmpty {
             PlanSection(
-                title: "Are these yours?",
+                title: "Removed by past devices",
                 note:
-                    "They were removed at some time by a device that’s no longer in the account. There needn’t be anything wrong. If you still use one, pair it again afterward."
+                    "Removed by a device no longer in your account. Pair any you still use again afterward."
             ) {
                 ForEach(view.perhapsWronglyRemoved, id: \.id) { DeviceLabel($0) }
             }
@@ -249,7 +246,7 @@ private struct WronglyRemovedSections: View {
     }
 }
 
-/// Only what the engine says about the recovery key. An ordinary removal has nothing here.
+/// Shows recovery key requirements from the engine plan, if any.
 private struct RecoveryAdviceSection: View {
     @Bindable var model: RemovalModel
     let recovery: RecoveryAdviceView
@@ -260,34 +257,34 @@ private struct RecoveryAdviceSection: View {
         case .keep:
             EmptyView()
         case .askAboutChange(let by, let atMs):
-            PlanSection(title: "Was that you?") {
+            PlanSection(title: "Recovery Key Replaced") {
                 Text(
-                    "\(RecoveryKeyWording.change(by, atMs, on: sync.thisDeviceID)) If that wasn’t you, someone else has a key to your account."
+                    "\(RecoveryKeyWording.change(by, atMs, on: sync.thisDeviceID)) If you didn’t make this change, someone else may have access to your account."
                 )
                 .fixedSize(horizontal: false, vertical: true)
-                Toggle("Yes, I replaced the recovery key", isOn: $model.ownsChange)
+                Toggle("I replaced the recovery key", isOn: $model.ownsChange)
                 if let suspect = model.suspect {
-                    Button("That Wasn’t Me. Remove That Device Too") {
+                    Button("Not Me — Remove Device") {
                         Task { await model.alsoRemove(suspect.id) }
                     }
                     .formButtonStyle()
                 }
             }
         case .mustReplace(let by, let atMs):
-            PlanSection(title: "You need a new recovery key") {
+            PlanSection(title: "New Recovery Key Required") {
                 Text(
-                    "\(RecoveryKeyWording.change(by, atMs, on: sync.thisDeviceID)) That device is out or on its way out, so someone else may know the key you have now. You’ll write down a new one next."
+                    "\(RecoveryKeyWording.change(by, atMs, on: sync.thisDeviceID)) Because that device is being removed, you’ll create a new recovery key next."
                 )
                 .fixedSize(horizontal: false, vertical: true)
             }
         case .mustReplaceAnyway:
-            PlanSection(title: "You need a new recovery key") {
+            PlanSection(title: "New Recovery Key Required") {
                 Text(
                     model.view?.isRepair == true
-                        ? "A repair always needs one. You’ll write it down next."
+                        ? "Repairing the device list requires a new recovery key. You’ll create one next."
                         : model.requested.isEmpty
-                            ? "New keys for the account include a new recovery key. You’ll write it down next."
-                            : "A device that you never confirmed as yours has used the one you have now. You’ll write down a new one next."
+                            ? "Replacing account keys includes a new recovery key. You’ll create one next."
+                            : "An unconfirmed device used your current recovery key. You’ll create a new recovery key next."
                 )
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -315,7 +312,7 @@ private struct PlanSection<Content: View>: View {
         }
     }
 
-    /// On iPhone a row's button is below it, and has to stay closer to it than to the next.
+    /// On iPhone, row actions sit below each row and need extra spacing between rows.
     private var rowSpacing: CGFloat {
         #if os(macOS)
             Theme.Space.m

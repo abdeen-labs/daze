@@ -1,15 +1,13 @@
 #if os(macOS)
     import SwiftUI
 
-    /// The menu bar item, which keeps Daze reachable after its window closes. It shows today's
-    /// date and opens a small panel with what is coming up.
+    /// Persistent menu bar extra displaying today's date and opening the upcoming-events panel.
     struct MenuBarItem: Scene {
         let model: AppModel
         let mainWindow: MainWindowOpener
 
         var body: some Scene {
-            // The binding ignores removal: without the item, a closed window would be the only
-            // sign that Daze runs. The initializer without one would quit the app instead.
+            // Constant true keeps the item inserted; omitting `isInserted` would let closing windows quit the app.
             MenuBarExtra(isInserted: .constant(true)) {
                 MenuBarPanel(mainWindow: mainWindow)
                     .environment(model)
@@ -21,7 +19,7 @@
         }
     }
 
-    /// A calendar page with today's date. A system symbol, so it follows the menu bar's tint.
+    /// System calendar SF Symbol showing today's day of the month.
     private struct MenuBarGlyph: View {
         @Environment(AppModel.self) private var model
         @Environment(\.openWindow) private var openWindow

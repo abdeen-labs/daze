@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Controls that read as one phrase, such as “15 minutes before”. One line on the Mac; on
-/// iPhone it wraps, because there the phrase may not fit, above all with large text.
+/// Horizontal control group on macOS; wraps across lines on iOS (especially at large text sizes).
 struct ControlRow<Content: View>: View {
     var spacing: CGFloat = Theme.Space.s
     @ViewBuilder let content: Content
@@ -15,21 +14,19 @@ struct ControlRow<Content: View>: View {
     }
 }
 
-/// A menu in a form, with its label in front. The system's on both platforms, until iPhone's
-/// text is so large that the system would cut the choice short: then the choice goes on lines of
-/// its own. On iPhone the whole row opens the menu, and VoiceOver reads it as one button.
+/// Form picker that falls back to a wrapping multiline menu at iOS accessibility text sizes.
 struct FormPicker<Value: Hashable, Choices: View>: View {
     #if os(iOS)
         @Environment(\.dynamicTypeSize) private var typeSize
     #endif
 
     let label: LocalizedStringKey
-    /// More about the choice, under the label.
+    /// Optional secondary note shown below the label.
     let note: Text?
     @Binding var selection: Value
-    /// The current choice in words.
+    /// Text for the currently selected value.
     let current: Text
-    /// The color of the current choice, for when the system doesn't draw the choice itself.
+    /// Optional swatch color for the selected value when rendering a custom menu label.
     let swatch: Color?
     @ViewBuilder let choices: Choices
 
@@ -61,7 +58,7 @@ struct FormPicker<Value: Hashable, Choices: View>: View {
                             .foregroundStyle(Color.primary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    // The menu reaches into the margins the form puts around a row.
+                    // Extend the tap target into the form row's padding.
                     .padding(Theme.Space.xl)
                     .contentShape(.rect)
                 }
@@ -84,12 +81,11 @@ struct FormPicker<Value: Hashable, Choices: View>: View {
     }
 }
 
-/// A menu among the words of a `ControlRow`. The system's on the Mac; on iPhone one that wraps a
-/// choice too long for its line.
+/// Inline picker used inside a `ControlRow`; uses a wrapping `ChoiceMenu` on iOS.
 struct PhrasePicker<Value: Hashable, Choices: View>: View {
     let label: LocalizedStringKey
     @Binding var selection: Value
-    /// The current choice in words.
+    /// Text for the currently selected value.
     let current: Text
     @ViewBuilder let choices: Choices
 
@@ -114,9 +110,9 @@ struct PhrasePicker<Value: Hashable, Choices: View>: View {
     }
 }
 
-/// Puts views next to each other and starts a new line when the next one doesn't fit.
+/// Flow layout that arranges subviews horizontally and wraps onto new lines when needed.
 nonisolated struct WrappingLine: Layout {
-    /// Set on a view that takes whatever is left of its line, such as a text field.
+    /// Expands a subview (such as a text field) to fill remaining width on its line.
     fileprivate struct FillsLine: LayoutValueKey {
         static let defaultValue = false
     }
@@ -178,9 +174,7 @@ nonisolated struct WrappingLine: Layout {
     }
 }
 
-/// Words in a list between the controls that act on them, one before and some after. On one line,
-/// until iPhone's text is so large that the controls would leave the words a few letters: then
-/// the words have the whole width, and the controls a line below.
+/// Row with leading and trailing controls around text; stacks controls below text at iOS accessibility sizes.
 struct WordsBetweenControls<Leading: View, Words: View, Trailing: View>: View {
     #if os(iOS)
         @Environment(\.dynamicTypeSize) private var typeSize
@@ -219,8 +213,7 @@ struct WordsBetweenControls<Leading: View, Words: View, Trailing: View>: View {
     }
 }
 
-/// Words with the buttons that act on them: beside each other on the Mac, and below the
-/// words on iPhone.
+/// Content paired with action buttons: horizontal on macOS, stacked vertically on iOS.
 struct TextWithActions<Content: View, Actions: View>: View {
     @ViewBuilder let content: Content
     @ViewBuilder let actions: Actions
@@ -243,15 +236,14 @@ struct TextWithActions<Content: View, Actions: View>: View {
 }
 
 extension View {
-    /// Takes the rest of its line in a `ControlRow` on iPhone.
+    /// Expands to fill remaining width on its line inside a `ControlRow` on iOS.
     func fillsControlRow() -> some View {
         layoutValue(key: WrappingLine.FillsLine.self, value: true)
     }
 
-    // Daze's own buttons, menus and switch are sized for a pointer. On iPhone these give the
-    // system's, which are large enough to touch.
+    // Custom macOS controls are pointer-sized; on iOS use touch-sized system styles.
 
-    /// A button among the fields of a form or sheet. A row of its own on iPhone.
+    /// Secondary button style for forms and sheets.
     @ViewBuilder func formButtonStyle(small: Bool = false) -> some View {
         #if os(macOS)
             buttonStyle(DazeButtonStyle(kind: .secondary, size: small ? .small : .regular))
@@ -260,7 +252,7 @@ extension View {
         #endif
     }
 
-    /// The one thing a page is for.
+    /// Primary action button style.
     @ViewBuilder func mainButtonStyle() -> some View {
         #if os(macOS)
             buttonStyle(.dazePrimary)
@@ -269,7 +261,7 @@ extension View {
         #endif
     }
 
-    /// Buttons in a row of a list. On iPhone the whole row would press each of them otherwise.
+    /// Isolates button tap targets inside list rows on iOS.
     @ViewBuilder func rowButtons() -> some View {
         #if os(macOS)
             self
@@ -278,7 +270,7 @@ extension View {
         #endif
     }
 
-    /// A field in a sheet that isn't a form, where iPhone draws nothing around it.
+    /// Styled text field for non-form sheets.
     @ViewBuilder func sheetField(_ label: LocalizedStringKey) -> some View {
         #if os(macOS)
             fieldSurface(label)
@@ -290,8 +282,7 @@ extension View {
         #endif
     }
 
-    /// Letters and digits that are copied from somewhere: nothing corrects them, and iPhone's
-    /// keyboard starts with capitals.
+    /// Disables autocorrection and uses uppercase ASCII input on iOS for pairing/recovery codes.
     @ViewBuilder func codeEntry() -> some View {
         #if os(macOS)
             autocorrectionDisabled()
@@ -302,7 +293,7 @@ extension View {
         #endif
     }
 
-    /// A small symbol without words, such as the one that removes a row.
+    /// Icon-only button style.
     @ViewBuilder func iconButtonStyle() -> some View {
         #if os(macOS)
             buttonStyle(DazeButtonStyle(kind: .quiet, size: .small, isIcon: true))
@@ -311,7 +302,7 @@ extension View {
         #endif
     }
 
-    /// A menu that adds one of several things.
+    /// Style for menus that add items.
     @ViewBuilder func addMenuStyle() -> some View {
         #if os(macOS)
             menuStyle(.button)
@@ -322,7 +313,7 @@ extension View {
         #endif
     }
 
-    /// A button under a menu in the event editor, in line with it.
+    /// Quiet button aligned under an editor menu.
     @ViewBuilder func editorButtonStyle() -> some View {
         #if os(macOS)
             buttonStyle(.dazeQuiet).padding(.leading, -Theme.Space.l)
@@ -331,7 +322,7 @@ extension View {
         #endif
     }
 
-    /// Moves a menu's words, rather than its edge, in line with what is above.
+    /// Outdents a macOS menu so its label aligns with surrounding text.
     @ViewBuilder func menuOutdent() -> some View {
         #if os(macOS)
             padding(.leading, -Theme.Space.m)
@@ -340,7 +331,7 @@ extension View {
         #endif
     }
 
-    /// The switch in an `EditorRow`, which shows the label itself.
+    /// Switch style for an `EditorRow`, which renders its own label.
     @ViewBuilder func editorSwitchStyle() -> some View {
         #if os(macOS)
             toggleStyle(.dazeSwitch)
@@ -349,7 +340,7 @@ extension View {
         #endif
     }
 
-    /// A menu's choice with a `MenuPicture`, read as its name alone and not as a picture.
+    /// Presents a menu item with an icon as a single text element to VoiceOver on iOS.
     @ViewBuilder func readsAsMenuChoice(_ name: String) -> some View {
         #if os(macOS)
             self
@@ -360,7 +351,7 @@ extension View {
         #endif
     }
 
-    /// A menu among other controls: as wide as its words, and on iPhone no wider than its line.
+    /// Uses intrinsic width on macOS while allowing wrapping on iOS.
     @ViewBuilder func menuWidth() -> some View {
         #if os(macOS)
             fixedSize()
@@ -369,7 +360,7 @@ extension View {
         #endif
     }
 
-    /// A menu as wide as its choice on the Mac, where that fits. On iPhone the choice wraps.
+    /// Optionally fixes horizontal size on macOS while always allowing wrapping on iOS.
     @ViewBuilder func fitsOneLineOnMac(_ fits: Bool) -> some View {
         #if os(macOS)
             fixedSize(horizontal: fits, vertical: true)
@@ -378,7 +369,7 @@ extension View {
         #endif
     }
 
-    /// One line on the Mac, where the pointer shows the rest. On iPhone it wraps.
+    /// Truncates to one line on macOS (where tooltips show full text) and wraps on iOS.
     @ViewBuilder func shortenedOnMac(_ mode: Text.TruncationMode = .tail) -> some View {
         #if os(macOS)
             lineLimit(1).truncationMode(mode)
@@ -387,7 +378,7 @@ extension View {
         #endif
     }
 
-    /// A button that looks like a link in text.
+    /// Link-styled button.
     @ViewBuilder func linkButtonStyle() -> some View {
         #if os(macOS)
             buttonStyle(.link)
@@ -396,7 +387,7 @@ extension View {
         #endif
     }
 
-    /// A checkbox on the Mac. The iPhone has only switches.
+    /// Checkbox on macOS, switch on iOS.
     @ViewBuilder func checkboxStyle() -> some View {
         #if os(macOS)
             toggleStyle(.checkbox)
@@ -405,7 +396,7 @@ extension View {
         #endif
     }
 
-    /// The keyboard for a web address. Nothing on the Mac, which has one keyboard.
+    /// URL keyboard configuration on iOS.
     @ViewBuilder func webAddressEntry() -> some View {
         #if os(macOS)
             self
@@ -414,7 +405,7 @@ extension View {
         #endif
     }
 
-    /// The keyboard for an email address.
+    /// Email keyboard configuration on iOS.
     @ViewBuilder func emailEntry() -> some View {
         #if os(macOS)
             self
@@ -423,7 +414,7 @@ extension View {
         #endif
     }
 
-    /// A keyboard that starts with digits and, unlike the number pad, has a Return key.
+    /// Numeric keyboard with a Return key on iOS.
     @ViewBuilder func numberEntry() -> some View {
         #if os(macOS)
             self
@@ -433,7 +424,7 @@ extension View {
     }
 }
 
-/// A form's text field. A field on iPhone shows no label of its own, so it gets one beside it.
+/// Form text field that pairs with `LabeledContent` on iOS.
 struct LabeledTextField: View {
     private let label: LocalizedStringKey
     @Binding private var text: String
@@ -457,10 +448,9 @@ struct LabeledTextField: View {
     }
 }
 
-/// A picture beside the words of a menu's choice.
+/// Layout and VoiceOver helpers for icons inside menu items.
 enum MenuPicture {
-    /// Empty space at the sides of the picture itself. The iPhone's menu picker sets the current
-    /// choice's picture right against its words and lays out nothing else that could part them.
+    /// Horizontal padding around custom menu item images on iOS to separate them from adjacent text.
     static var sideSpace: CGFloat {
         #if os(macOS)
             0
@@ -469,8 +459,7 @@ enum MenuPicture {
         #endif
     }
 
-    /// The picture's own label. The iPhone takes a drawn picture without one for decoration, and
-    /// then hides from VoiceOver the choice it is in, and the whole menu while that is chosen.
+    /// Explicit accessibility label for custom menu images on iOS so VoiceOver does not hide the choice.
     static func label(_ name: String) -> Text? {
         #if os(macOS)
             nil

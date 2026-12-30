@@ -3,41 +3,37 @@
     import DazeFFI
     import SwiftUI
 
-    /// A pairing code while it waits to be scanned, and what comes after. The surrounding sheet has
-    /// the instructions and the buttons.
+    /// Displays a pairing QR code while waiting to be scanned and tracks subsequent pairing states.
     struct PairingCodeView: View {
         let model: PairingModel
-        /// What to say once the other device is in.
+        /// Confirmation text shown once pairing completes.
         let done: LocalizedStringKey
 
         var body: some View {
             Group {
                 switch model.phase {
                 case .preparing:
-                    PairingProgress(text: "Making a code…")
+                    PairingProgress(text: "Generating code…")
                 case .showing(let code):
                     HStack(alignment: .center, spacing: Theme.Space.xl) {
                         QRCode(text: code)
                         VStack(alignment: .leading, spacing: Theme.Space.s) {
-                            Text("If it can’t be scanned, enter this instead:")
+                            Text("Or enter this code manually:")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            // In lines of its own: Text would break it with hyphens, which aren't
-                            // part of it.
+                            // Insert manual line breaks so Text does not hyphenate the code.
                             Text(Self.lines(of: code))
                                 .font(.caption.monospaced())
                                 .privacySensitive()
-                            // No Copy button: the clipboard is shared with other apps and,
-                            // through Universal Clipboard, with other devices.
-                            Text("The code works once, for five minutes. Don’t send it to anyone.")
+                            // Omit a Copy button so the code isn't exposed to other apps or
+                            // Universal Clipboard.
+                            Text("Single-use code, valid for 5 minutes. Don’t share it.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             if model.isWaitingForServer {
-                                Text(
-                                    "The sync server can’t be reached right now. Daze keeps trying."
-                                )
-                                .font(.caption)
-                                .foregroundStyle(.dazeAccentInk)
+                                Text("Can’t reach the sync server. Retrying automatically.")
+                                    .font(.caption)
+                                    .foregroundStyle(.dazeAccentInk)
                             }
                         }
                         .fixedSize(horizontal: false, vertical: true)

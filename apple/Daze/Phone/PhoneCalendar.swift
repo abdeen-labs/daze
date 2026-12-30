@@ -87,7 +87,7 @@ final class PhoneCalendar {
         go(to: new)
     }
 
-    /// The zone, locale or first weekday changed.
+    /// The time zone, locale, or first weekday changed.
     func datesChanged() {
         load()
     }
@@ -103,7 +103,7 @@ final class PhoneCalendar {
     }
 
     private func moved() {
-        // Going somewhere else is the person's answer to whatever was still being looked for.
+        // Navigating elsewhere cancels any pending notification lookup.
         search?.cancel()
         defaults.set(position.mode.rawValue, forKey: Self.modeKey)
         // With no day stored, the next launch opens on whatever is today then.

@@ -2,13 +2,13 @@ import DazeFFI
 import Foundation
 import UserNotifications
 
-/// A push as the engine takes it: its `userInfo` as JSON.
+/// Push notification `userInfo` serialized as JSON for the engine.
 nonisolated struct PushPayload: Equatable, Sendable {
     let json: Data
 
     init(json: Data) { self.json = json }
 
-    /// Nil for what can't have come from a server.
+    /// Returns nil if `userInfo` cannot be serialized as JSON.
     init?(userInfo: [AnyHashable: Any]) {
         guard JSONSerialization.isValidJSONObject(userInfo),
             let json = try? JSONSerialization.data(withJSONObject: userInfo)
@@ -17,20 +17,19 @@ nonisolated struct PushPayload: Equatable, Sendable {
     }
 }
 
-/// The names of the notification categories, which decide the buttons.
+/// Notification category identifiers controlling available action buttons.
 nonisolated enum AlertCategory {
-    /// Offers to snooze until the event starts.
+    /// Includes "Snooze Until Start".
     static let upcoming = "event-upcoming"
     static let started = "event-started"
-    /// What the server gives a pushed alert, before the extension knows more about it.
+    /// Default category assigned by the server before the extension decrypts the alert.
     static let pushed = "alert"
 }
 
-/// Everything the iPhone's notification extension does, apart from being one. It is in the app
-/// too, so that tests reach it.
+/// Decryption and formatting logic shared between the iOS notification service extension and tests.
 nonisolated enum PushedAlertContent {
-    /// The notification with what the alert really says, or nil if it can't be opened. Then the
-    /// notification stays as the server sent it.
+    /// Decrypts and formats notification content, or returns nil to fall back to the server's
+    /// placeholder content.
     static func opened(
         _ content: UNNotificationContent, secrets: any SecretStore, now: Date = .now,
         in context: DateContext = .current
@@ -67,8 +66,7 @@ nonisolated extension PushedAlertTime {
     }
 }
 
-/// The secrets as the notification extension sees them: the one item that opens alerts, to
-/// read. It refuses everything else, whatever the engine may ask for one day.
+/// Read-only `SecretStore` for the notification service extension restricted to alert decryption keys.
 nonisolated final class AlertKeySecrets: SecretStore {
     private let keychain: any SecretStore
 

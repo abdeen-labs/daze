@@ -66,7 +66,7 @@ import Testing
     @Test func confirmingTheDevicesConfirmsTheOnesOnScreen() async throws {
         let bench = await SyncBench()
         await bench.sync.loadDevices()
-        // One joins after the person looked. It must stay new.
+        // A device joins after the user opened the list; it must remain marked new.
         bench.engine.updateSync {
             $0.list.devices.append(
                 .sample(id: "late", name: "Late", by: .recoveryKey, addedMs: 0, isNew: true))
@@ -85,7 +85,7 @@ import Testing
             by: ListedDeviceView(id: id, name: id, addedBy: .itself, addedMs: 0), atMs: atMs)
     }
 
-    /// Confirming the devices would otherwise vouch for a change the person never heard of.
+    /// Confirming devices must not implicitly approve an unreviewed recovery key change.
     @Test func everyReplacedRecoveryKeyIsAskedAboutBeforeTheDevicesAreConfirmed() async throws {
         let changes = [Self.change(by: "studio", atMs: 1), Self.change(by: "phone", atMs: 2)]
         let bench = await SyncBench {
@@ -103,7 +103,7 @@ import Testing
         }
         #expect(question.changes == changes)
 
-        // One joins while the person thinks about it. It must stay new.
+        // A device joins while the user reviews the prompt; it must remain marked new.
         bench.engine.updateSync {
             $0.list.devices.append(
                 .sample(id: "late", name: "Late", by: .recoveryKey, addedMs: 0, isNew: true))
@@ -281,7 +281,7 @@ import Testing
             return
         }
         #expect(failure.isAlarm)
-        #expect(failure.message.contains("Look at your devices"))
+        #expect(failure.message.contains("Review your devices"))
     }
 
     @Test func anExpiredCodeIsNoAlarmAndANewOneCanBeMade() async {

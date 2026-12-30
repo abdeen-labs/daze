@@ -145,7 +145,7 @@ struct GoogleEventTests {
         #expect(
             form.extras.details
                 == .focusTime(
-                    decline: .newConflicts, declineMessage: "I’m heads down until noon.",
+                    decline: .newConflicts, declineMessage: "Focused work until noon.",
                     doNotDisturb: false))
     }
 

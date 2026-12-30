@@ -1,20 +1,17 @@
-//! Finding the dates a rule falls on, with the `rrule` crate.
+//! Date generation for recurrence rules using the `rrule` crate.
 //!
-//! The crate only ever sees midnights in UTC and the rule's date parts. That avoids its
-//! trouble with daylight saving changes, and four more of its limits are worked around
-//! here and in [`super::rule`]:
+//! `rrule` is given UTC midnights and only date-level rule parts to avoid its DST issues,
+//! along with four workarounds implemented here and in [`super::rule`]:
 //!
-//! - It intersects a mixed `BYDAY` such as `TH,-2SA` instead of joining the two, and it
-//!   rejects some legal positions (`-5MO`). It gets the plain weekdays, and the positions
-//!   are checked afterwards.
-//! - It misses the days in January that belong to the last week of some years, so
-//!   `BYWEEKNO` is checked afterwards as well.
-//! - It counts `BYSETPOS` in a first week cut short by the series start, so `BYSETPOS` is
-//!   applied by the caller to whole periods.
-//! - It always starts from `DTSTART`. Since the dates of a rule that has been
-//!   [filled](super::rule::Rule::filled) only depend on the start through the phase of
-//!   `INTERVAL`, a rule without `COUNT` can begin at any period in phase, close to the
-//!   window. That is what makes an old daily series cheap.
+//! - It intersects mixed `BYDAY` lists (e.g. `TH,-2SA`) instead of taking their union, and
+//!   rejects some valid positions (`-5MO`). We pass bare weekdays and filter positions afterward.
+//! - It misses January days belonging to the last ISO week of the prior year, so `BYWEEKNO`
+//!   is filtered afterward as well.
+//! - It evaluates `BYSETPOS` over a partial first week clipped by `DTSTART`, so `BYSETPOS` is
+//!   applied by the caller over full periods.
+//! - It always iterates from `DTSTART`. Because a [filled](super::rule::Rule::filled) rule's
+//!   dates depend on `DTSTART` only via `INTERVAL` phase, rules without `COUNT` start at an
+//!   in-phase period near the query window.
 
 use chrono::{Datelike, TimeZone as _};
 use jiff::ToSpan;

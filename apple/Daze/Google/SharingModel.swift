@@ -1,9 +1,9 @@
 import DazeFFI
 import Foundation
 
-/// An email address someone typed, checked the way the engine will.
+/// Validates an email address using the same rules as the engine.
 nonisolated enum EmailAddress {
-    /// The address without the spaces around it, or nil when it can't be one.
+    /// Returns the trimmed address, or nil if invalid.
     static func checked(_ text: String) -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = text.split(separator: "@", omittingEmptySubsequences: false)
@@ -20,8 +20,7 @@ nonisolated enum EmailAddress {
     }
 }
 
-/// Who a calendar is shared with. Every change needs Google's answer, so it is shown at once
-/// and taken back if Google refuses.
+/// Manages calendar sharing rules with optimistic UI updates rolled back on error.
 @Observable
 final class SharingModel {
     enum Phase: Equatable {
@@ -33,20 +32,20 @@ final class SharingModel {
 
     private(set) var phase = Phase.loading
     private(set) var rules: [SharingRuleView] = []
-    /// Rules with a change on its way.
+    /// Rule IDs with an in-flight update.
     private(set) var busy: Set<String> = []
     private(set) var isAdding = false
-    /// Why the last change didn't work.
+    /// Error message from the most recent failed action.
     private(set) var failure: String?
 
     var newAddress = "" { didSet { if newAddress != oldValue { failure = nil } } }
     var newKind = Kind.person
     var newRole = AccessRoleView.reader
-    /// Whether Google emails people about their access.
+    /// Whether Google emails people about access changes.
     var notifies = true
 
     let calendarID: String
-    /// The signed-in person, whose own access can't be changed here.
+    /// Signed-in user's email; their own access cannot be modified here.
     private let ownAddress: String?
     @ObservationIgnored private let engine: EngineClient
 
@@ -67,7 +66,7 @@ final class SharingModel {
         }
     }
 
-    /// The person themselves first, then as Google lists them.
+    /// Places the user's own rule first, preserving Google's order for the rest.
     private func show(_ rules: [SharingRuleView]) {
         self.rules = rules.filter(isOwn) + rules.filter { !isOwn($0) }
     }
@@ -76,11 +75,11 @@ final class SharingModel {
         if case .user(let email) = rule.grantee { EmailAddress.areSame(email, ownAddress) } else { false }
     }
 
-    /// Taking away one's own access would lock the person out of this very list.
+    /// Prevents the user from removing or downgrading their own access.
     func canChange(_ rule: SharingRuleView) -> Bool { !isOwn(rule) }
 
-    /// The roles to offer. The public and whole organizations only get to look, but a role
-    /// they were given elsewhere stays among the choices.
+    /// Roles available for a rule. Public and domain entries are limited to read-only roles unless
+    /// another role is already set.
     static func roles(for rule: SharingRuleView) -> [AccessRoleView] {
         switch rule.grantee {
         case .user, .group: return allRoles
@@ -100,7 +99,7 @@ final class SharingModel {
     func add() async {
         guard canAdd else { return }
         guard let address = EmailAddress.checked(newAddress) else {
-            failure = String(localized: "Enter a full email address, such as name@example.com.")
+            failure = String(localized: "Enter a valid email address, such as name@example.com.")
             return
         }
         failure = nil
@@ -113,7 +112,7 @@ final class SharingModel {
                 try await $0.shareCalendar(
                     calendarId: id, grantee: grantee, role: role, notify: notifies)
             }
-            // Sharing with someone again changes the access they have.
+            // Re-sharing with an existing grantee updates their rule.
             show(rules.filter { $0.id != rule.id } + [rule])
             newAddress = ""
         } catch {
@@ -136,7 +135,7 @@ final class SharingModel {
         await change(rule, nil) { try await $0.removeSharingRule(calendarId: id, ruleId: rule.id) }
     }
 
-    /// Shows a change to a rule, or its removal without `edit`, while it is sent.
+    /// Optimistically applies an edit (or removal when `edit` is nil) while sending the request.
     private func change(
         _ rule: SharingRuleView, _ edit: ((inout SharingRuleView) -> Void)?,
         _ send: @escaping @Sendable (EngineClient.Engine) async throws -> Void

@@ -1,6 +1,4 @@
-//! The outbox as a source with several calendars and repeated attempts needs it: entries
-//! that wait for each other, for a time, or for the user, and one transaction for everything
-//! that a sent edit or a sync changes.
+//! Per-event ordered outbox queue and atomic batch commits for two-way synced providers.
 
 use jiff::Timestamp;
 use rusqlite::{Connection, Row, params};
@@ -13,13 +11,13 @@ use crate::model::{Calendar, CalendarId, Changes, Event, EventId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditState {
-    /// Waiting for its turn.
+    /// Ready to send once earlier entries for the same event complete.
     Queued,
-    /// Being sent now, or it was when the app stopped. It may have arrived.
+    /// In flight (or was in flight when the app exited); may have already reached the server.
     Sending,
-    /// Someone changed the same thing elsewhere, and the user has to choose.
+    /// Conflicting remote edit; requires user resolution.
     Conflict,
-    /// Refused for good, until the user tries again or gives it up.
+    /// Permanently rejected by the server until retried or discarded by the user.
     Failed,
 }
 

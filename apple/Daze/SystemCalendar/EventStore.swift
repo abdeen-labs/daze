@@ -1,16 +1,15 @@
 import DazeFFI
 import EventKit
 
-/// The part of `EKEventStore` that Daze uses, so tests can stand in for the real one. The
-/// types below cover what EventKit's own classes don't let a test create.
+/// Abstraction over `EKEventStore` so tests can substitute a fake store.
 nonisolated protocol EventStore: Sendable {
     var access: SystemAccess { get }
-    /// Shows the system's request for access, if the person hasn't answered it before.
+    /// Prompts the user for calendar access if not yet determined.
     func requestAccess() async
-    /// Yields when anything may have changed, access included.
+    /// Yields when calendar data or authorization may have changed.
     var changes: AsyncStream<Void> { get }
 
-    /// Every account of the calendar app, not only iCloud.
+    /// All accounts in the system calendar store, not only iCloud.
     var accounts: [any StoreAccount] { get }
     /// In no particular order.
     func events(in calendars: [any StoreCalendar], from start: Date, to end: Date) -> [any StoreEvent]
@@ -19,7 +18,7 @@ nonisolated protocol EventStore: Sendable {
     func makeEvent() -> any StoreEvent
     func makeCalendar(in account: any StoreAccount) throws -> any StoreCalendar
 
-    // Nothing is kept until `commit`. `discard` drops what wasn't, and every object with it.
+    // Changes are staged until `commit()`; `discard()` drops staged edits and resets cached objects.
     func save(_ event: any StoreEvent, span: EKSpan) throws
     func remove(_ event: any StoreEvent, span: EKSpan) throws
     func save(_ calendar: any StoreCalendar) throws
@@ -31,7 +30,7 @@ nonisolated protocol EventStore: Sendable {
 nonisolated protocol StoreAccount: AnyObject {
     var kind: EKSourceType { get }
     var name: String { get }
-    /// Another person's account, which they let this one see.
+    /// Delegated account belonging to another user.
     var isDelegated: Bool { get }
     var eventCalendars: [any StoreCalendar] { get }
 }
@@ -47,11 +46,11 @@ nonisolated protocol StoreCalendar: AnyObject {
     var supportsFreeAndBusy: Bool { get }
 }
 
-/// An event's fields in EventKit's own terms.
+/// Event fields exposed in EventKit's model.
 nonisolated protocol StoreEvent: AnyObject {
     var localID: String { get }
     var externalID: String? { get }
-    /// Where its rule put it. Doesn't move with the occurrence.
+    /// Original recurrence date; does not move when an occurrence is rescheduled.
     var scheduledStart: Date? { get }
     var wasChangedAlone: Bool { get }
     var status: EKEventStatus { get }

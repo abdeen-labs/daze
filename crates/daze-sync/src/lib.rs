@@ -1,43 +1,40 @@
-//! The device side of Daze's alert server: accounts, pairing, encrypted records and alerts.
+//! Client-side sync engine for Daze: accounts, pairing, encrypted records, and alerts.
 //!
-//! The contract with the server is `daze_proto`, and the encryption is `daze_crypto`. This
-//! crate puts the two together, carries out what they leave to "the app", and survives lost
-//! answers, being offline and being killed at any moment.
+//! Combines `daze_proto` (server wire contract) and `daze_crypto` (end-to-end encryption)
+//! into a crash-safe, offline-tolerant client resilient to dropped network responses.
 //!
-//! # What the app supplies
+//! # Host responsibilities
 //!
-//! - a [`daze_core::platform::SecretStore`], for the items [`custody`] lists;
-//! - a [`StateStore`] over its database;
-//! - a [`RecordSink`] that takes over changed records, and an [`AlertPlanner`] that syncs a
-//!   calendar and plans its alerts;
-//! - the user's answers, wherever the documentation says to ask or show something in bold.
+//! - a [`daze_core::platform::SecretStore`] storing the Keychain items listed in [`custody`];
+//! - a [`StateStore`] backed by the host SQLite database;
+//! - a [`RecordSink`] for applying incoming records and an [`AlertPlanner`] for syncing
+//!   calendars and planning alerts;
+//! - user confirmations wherever documentation notes required prompts in bold.
 //!
-//! # Where to start
+//! # Module map
 //!
-//! | For | See |
+//! | Area | Entry points |
 //! | --- | --- |
-//! | creating, recovering, leaving and deleting an account | [`SyncClient::create_account`] and the methods after it |
-//! | adding a device | [`pairing`] |
-//! | the device list and the recovery key | [`SyncClient::devices`], [`SyncClient::replace_recovery_key`] |
-//! | removing a device | [`removal`] |
-//! | rules, settings and local calendars | [`kinds`], [`records`], [`SyncClient::sync`] |
-//! | alerts | [`alerts`], [`handled`] |
-//! | pushes, also in the notification extension | [`receive`] |
-//! | Google's change notices | [`channels`] |
+//! | Account lifecycle (create, recover, leave, delete) | [`SyncClient::create_account`] and related methods |
+//! | Device pairing | [`pairing`] |
+//! | Device list and recovery key | [`SyncClient::devices`], [`SyncClient::replace_recovery_key`] |
+//! | Device removal and key rotation | [`removal`] |
+//! | Encrypted sync records | [`kinds`], [`records`], [`SyncClient::sync`] |
+//! | Scheduled alerts, snoozes, dismissals | [`alerts`], [`handled`] |
+//! | Push decryption (main app and notification extension) | [`receive`] |
+//! | Google Calendar watch channels | [`channels`] |
 //!
-//! # A device that was away
+//! # Offline key rotation catch-up
 //!
-//! Every call first asks which account key is current. A device that missed a rotation gets the
-//! new key, encrypted to it by the device that did the removal, and moves everything over
-//! before going on. It can also have missed several: only the latest key counts, as long as
-//! this device already knew the one that made it. If not, nobody can vouch for it, and the call
-//! fails with [`Error::PairAgain`]. Local data stays, and after [`SyncClient::forget`] and a new
-//! pairing everything is as before.
+//! Every network call first checks the current account key generation. A device that missed
+//! one or more rotations fetches the latest wrapped account key sealed to it and migrates
+//! local state before continuing, provided the rotating device was already in its trusted
+//! roster. Otherwise it fails with [`Error::PairAgain`]; local data remains intact and
+//! [`SyncClient::forget`] plus re-pairing restores sync.
 //!
-//! # Errors
+//! # Privacy and error invariants
 //!
-//! Nothing that has gone wrong is ever kept quiet, except where a comment says why. No error
-//! and no line in the log contains a key, a code, an ID or anything the user wrote.
+//! No error message or log line ever includes keys, pairing codes, IDs, or user-authored text.
 
 #![forbid(unsafe_code)]
 

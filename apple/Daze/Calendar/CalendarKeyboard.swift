@@ -2,8 +2,8 @@
     import SwiftUI
 
     extension View {
-        /// The keys that work while a calendar view has the keyboard focus. Arrows do what the
-        /// view says, Tab steps through events, Return opens one, Delete deletes it and Escape
+        /// Keyboard navigation while a calendar view is focused. Arrows delegate to `onArrow`,
+        /// Tab steps through events, Return opens the selection, Delete deletes it, and Escape
         /// deselects it.
         ///
         /// `onEscape` can use Escape for something better by returning true. `onMove` runs

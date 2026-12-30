@@ -1,8 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// What a list says about one device, whether it comes from the account's devices or from a
-/// removal's plan.
+/// Displays a device's icon, name, origin, and optional status badge.
 struct DeviceLabel<Badge: View>: View {
     let name: String
     let addedBy: AddedByView
@@ -42,7 +41,7 @@ extension DeviceLabel where Badge == EmptyView {
     }
 }
 
-/// A device that only the server lists, of which nobody knows a name.
+/// Displays an unapproved device reported only by the server.
 struct UnlistedDeviceLabel: View {
     let device: UnlistedDeviceView
 
@@ -52,7 +51,7 @@ struct UnlistedDeviceLabel: View {
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                 Text(device.kind == .mac ? "Unapproved Mac" : "Unapproved iPhone")
                 Text(
-                    "Since \(Date(ms: device.addedMs), format: .dateTime.year().month().day().hour().minute()), says the server"
+                    "Reported by server since \(Date(ms: device.addedMs), format: .dateTime.year().month().day().hour().minute())"
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -83,7 +82,7 @@ private struct DeviceSymbol: View {
     }
 }
 
-/// A word that sets a device apart.
+/// Accent badge highlighting a device's status.
 struct DeviceBadge: View {
     let text: LocalizedStringKey
 

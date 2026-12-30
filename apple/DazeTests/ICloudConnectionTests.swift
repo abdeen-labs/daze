@@ -55,11 +55,11 @@ struct ICloudConnectionTests {
         await model.iCloud.connect()
         #expect(model.iCloud.state == state)
         #expect(iCloudCalendars.isEmpty)
-        // The system answers a second request by itself, so there is no point in one.
+        // System permission prompts are only shown once; avoid redundant requests.
         await model.iCloud.connect()
         #expect(store.requests == 1)
 
-        // They turn it on in System Settings and come back.
+        // Access granted in System Settings and app returns to foreground.
         store.access = .full
         await model.iCloud.recheck()
         #expect(model.iCloud.state == .connected)

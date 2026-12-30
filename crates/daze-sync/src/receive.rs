@@ -1,11 +1,11 @@
-//! What a push from the server says.
+//! Parsing and decrypting incoming server push notifications.
 //!
-//! [`open_alert`] is for the iPhone's notification extension. It needs only the item
-//! [`crate::custody::ALERT_KEYS_SECRET`]: no database, no network and no [`crate::SyncClient`].
-//! If it fails for any reason, the extension leaves the notification as it came, which reads
-//! “Upcoming event”.
+//! [`open_alert`] serves the iOS Notification Service Extension using only
+//! [`crate::custody::ALERT_KEYS_SECRET`] (no database, network, or [`crate::SyncClient`]).
+//! On any error, the extension leaves the notification's fallback text ("Upcoming event").
 //!
-//! Everything else is for the app: [`read_push`], then [`crate::SyncClient::handle_push`].
+//! In the main app, parse payloads with [`read_push`] and dispatch to
+//! [`crate::SyncClient::handle_push`].
 
 use daze_core::platform::SecretStore;
 use daze_crypto::AlertKey;
@@ -15,20 +15,20 @@ use crate::convert::{account_in, alert_in, calendar_in};
 use crate::custody::AlertKeys;
 use crate::{AlertContent, Error, Result};
 
-/// An alert that arrived, decrypted.
+/// Decrypted pushed alert notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceivedAlert {
-    /// Also the notification's identifier.
+    /// Alert and notification identifier.
     pub id: AlertId,
     /// Unix seconds.
     pub send_at: i64,
     pub content: AlertContent,
 }
 
-/// Decrypts the alert in a push, given the push's JSON and the time in Unix seconds.
+/// Decrypts an alert push payload given its raw JSON bytes and current time in Unix seconds.
 ///
-/// Right after a device was removed, alerts that were already due still come under the former
-/// key, which that device knows. They are accepted for a day, and only if they were due by then.
+/// For 24 hours after a key rotation, accepts alerts encrypted under the previous key only
+/// if they were already due before rotation.
 pub fn open_alert(secrets: &dyn SecretStore, push: &[u8], now: i64) -> Result<ReceivedAlert> {
     match parse(push)?.daze {
         PushBody::Alert(alert) => {
@@ -58,27 +58,27 @@ pub(crate) fn open(keys: &AlertKeys, alert: &AlertPush, now: i64) -> Result<Rece
     })
 }
 
-/// A push, sorted out but not yet acted on.
+/// Parsed push notification payload prior to handling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushNotice {
     Alert(AlertPush),
-    /// Another device dismissed these.
+    /// Alerts dismissed on another device.
     Dismissed(Vec<Dismissal>),
-    /// Something changed.
+    /// Trigger a sync round (and refresh Google calendars when `google` is true).
     Sync {
         calendars: Vec<CalendarId>,
-        /// Google said so, and the calendars in question have to be fetched from it.
+        /// True when triggered by a Google Calendar webhook.
         google: bool,
     },
 }
 
-/// Reads the JSON of any push from the server.
+/// Parses raw JSON from any server push notification.
 pub fn read_push(push: &[u8]) -> Result<PushNotice> {
     Ok(match parse(push)?.daze {
         PushBody::Alert(alert) => PushNotice::Alert(alert),
         PushBody::Dismiss { alerts } => PushNotice::Dismissed(alerts),
         PushBody::Sync { calendars, google } => PushNotice::Sync { calendars, google },
-        // Of a later server. Syncing finds out whatever it is about.
+        // Treat unknown future push types as a generic sync trigger.
         PushBody::Unknown => PushNotice::Sync {
             calendars: Vec::new(),
             google: false,

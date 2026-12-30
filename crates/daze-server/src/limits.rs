@@ -1,8 +1,8 @@
-//! Rate limits: token buckets in memory.
+//! In-memory token-bucket rate limiters.
 //!
-//! They are per instance, so two instances during a deploy allow twice as much for a moment,
-//! and a restart forgets them. That is fine for keeping one client from drowning the others;
-//! nothing else relies on them.
+//! State is per server instance, so limits briefly double across two instances during a deploy
+//! and reset on restart. This is sufficient for abuse/overload protection; no security
+//! invariant depends on cross-instance accuracy.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -14,35 +14,35 @@ use daze_crypto::DeviceId;
 
 use crate::error::{ApiError, Result};
 
-/// Never more than this many buckets, each of which takes a few dozen bytes.
+/// Maximum tracked buckets per limiter to bound memory usage.
 const MAX_BUCKETS: usize = 50_000;
 
-/// How often a map that is full may be searched for buckets that aren't needed anymore.
+/// Minimum interval between full-map pruning sweeps for refilled buckets.
 const PRUNE_INTERVAL_SECONDS: i64 = 10;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Rate {
-    /// How many requests may come at once.
+    /// Maximum burst size.
     pub burst: u32,
     pub per_second: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct RateLimits {
-    /// Every request but Google's and health checks, by address.
+    /// All requests except Google notifications and health checks, keyed by client address.
     pub per_address: Rate,
-    /// Signed requests, by device.
+    /// Authenticated requests, keyed by device ID.
     pub per_device: Rate,
-    /// Creating accounts, opening pairing sessions and recovering, by address. These need no
-    /// account, or an account's secret could be guessed at.
+    /// Unauthenticated account creation, pairing, and recovery endpoints, keyed by client
+    /// address.
     pub newcomers: Rate,
-    /// Google's notices, by address.
+    /// Google notification webhooks, keyed by client address.
     pub google: Rate,
 }
 
 impl Default for RateLimits {
-    /// Sized for one user's few devices behind one home address, with room for a rotation
-    /// or a first sync, which are the largest bursts there are.
+    /// Sized for a household's devices behind one NAT address with headroom for key rotation
+    /// and initial sync bursts.
     fn default() -> Self {
         Self {
             per_address: Rate {
@@ -80,8 +80,8 @@ struct Buckets<K> {
 
 struct State<K> {
     levels: HashMap<K, Level>,
-    /// Shared by all keys that there is no room for. Only during an attack from very many
-    /// addresses do strangers share a limit, while everyone who was there before keeps theirs.
+    /// Shared fallback bucket used when the map is at capacity, isolating existing clients
+    /// during high-cardinality floods.
     overflow: Level,
     pruned_at: i64,
 }
@@ -141,12 +141,13 @@ impl<K: Hash + Eq> Buckets<K> {
     }
 }
 
-/// An IPv4 address, or an IPv6 /56.
+/// Normalized client address: an IPv4 address or an IPv6 `/56` prefix.
 ///
-/// A single IPv6 host can use any address of its /64, and home connections usually get a /56,
-/// so anything narrower would let one person have hundreds of limits. A mobile carrier gives
-/// each phone its own /64, so here up to 256 phones may share a limit, which the limits have
-/// room for. Whoever has a wider network, such as a /48, gets 256 limits and no more.
+/// A single IPv6 host can rotate addresses across its `/64`, and residential connections
+/// typically receive a `/56`, so bucketing more narrowly would let one client evade rate
+/// limits. Mobile carriers assign `/64` per handset, so up to 256 handsets may share a `/56`
+/// bucket, which the default limits accommodate; wider `/48` allocations are capped at 256
+/// buckets.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ClientAddress([u8; 8]);
 

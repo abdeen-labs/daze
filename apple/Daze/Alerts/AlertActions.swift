@@ -1,9 +1,9 @@
 import Foundation
 import UserNotifications
 
-/// The buttons on notifications, on both platforms.
+/// Notification action categories shared across platforms.
 nonisolated extension AlertCategory {
-    /// Only the first two buttons fit where space is short; the others are in the menu.
+    /// The first two actions appear inline; the rest appear in the overflow menu.
     static var all: Set<UNNotificationCategory> {
         func action(_ response: AlertResponse, _ title: String) -> UNNotificationAction {
             UNNotificationAction(identifier: response.actionID, title: title)

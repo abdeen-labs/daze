@@ -1,4 +1,4 @@
-//! The server, and the command that makes invite codes.
+//! Server binary and `create-invite` CLI subcommand.
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -16,8 +16,8 @@ type AnyError = Box<dyn std::error::Error + Send + Sync>;
 
 const USAGE: &str = "usage: daze-server [serve | create-invite]";
 
-/// How long requests and pushes under way may take after a signal to stop. Less than the 30
-/// seconds that `docs/server.md` has Railway wait before it kills the process.
+/// Graceful shutdown timeout for in-flight requests and pushes (below Railway's 30s SIGKILL
+/// grace period documented in `docs/server.md`).
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(25);
 
 const DATABASE_CONNECTIONS: u32 = 10;
@@ -56,7 +56,7 @@ async fn create_invite() -> Result<(), AnyError> {
     Ok(())
 }
 
-/// Stands in for Apple when pushes are turned off. The sender doesn't run then.
+/// No-op pusher used when `PUSH=off` (the sender task does not run in this mode).
 struct NoPushes;
 
 impl daze_server::Pusher for NoPushes {
@@ -83,7 +83,7 @@ async fn serve() -> Result<(), AnyError> {
 
     let stop = stop_on_signal()?;
     let listener = TcpListener::bind(environment.listen).await?;
-    tracing::info!(address = %environment.listen, pushes, "the server is running");
+    tracing::info!(address = %environment.listen, pushes, "server started");
     let service = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let mut server = tokio::spawn(
         axum::serve(listener, service)
@@ -95,24 +95,24 @@ async fn serve() -> Result<(), AnyError> {
         if pushes {
             Sender::new(app).run(sender_stop).await;
         } else {
-            tracing::warn!("pushes are off: no alert will be sent");
+            tracing::warn!("APNs disabled; alerts will not be sent");
             sender_stop.cancelled().await;
         }
     });
 
-    // Neither ends by itself. If one does, the process must go down with it and be restarted,
-    // not carry on as a server that sends no alerts.
+    // Neither task exits normally on its own; if either terminates unexpectedly, fail fast so
+    // the supervisor restarts the process instead of serving without alert delivery.
     tokio::select! {
-        // First, because both also end when told to stop, which is no failure.
+        // Check shutdown first since both tasks also exit cleanly on cancellation.
         biased;
         () = stop.cancelled() => {}
         ended = &mut server => {
             ended??;
-            return Err("the HTTP server ended".into());
+            return Err("HTTP server exited unexpectedly".into());
         }
         ended = &mut sender => {
             ended?;
-            return Err("the sender ended".into());
+            return Err("sender exited unexpectedly".into());
         }
     }
     tracing::info!("stopping");
@@ -122,7 +122,7 @@ async fn serve() -> Result<(), AnyError> {
             server??;
             sender?;
         }
-        Err(_) => tracing::warn!("stopped before everything was finished"),
+        Err(_) => tracing::warn!("shutdown timed out with tasks still running"),
     }
     pool.close().await;
     Ok(())

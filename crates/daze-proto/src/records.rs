@@ -1,7 +1,7 @@
-//! Encrypted records: rules, settings, local calendars and their events, and the roster.
+//! Encrypted records: rules, settings, local calendars and events, and the roster.
 //!
-//! The server can't tell these apart. Deleting one is an ordinary write whose encrypted
-//! content says so; the server keeps such records until the next rotation drops them.
+//! Record types are opaque to the server. Deletions are encrypted tombstones written like any
+//! other update and retained until dropped during the next key rotation.
 
 use serde::{Deserialize, Serialize};
 
@@ -43,14 +43,14 @@ pub(crate) fn check_sealed_record(sealed: &Blob) -> Result<(), Invalid> {
     )
 }
 
-/// `POST /v1/records`. Each write succeeds or fails by itself, so that one conflict doesn't
-/// hold up the rest of an outbox. The whole request fails with `stale_generation` or
-/// `rotation_in_progress`, and with `too_large` if the current versions of its stale records come
-/// to more than 4 MiB: nothing was stored, so send it again in smaller parts. A single record
-/// always fits.
+/// `POST /v1/records`. Each record write succeeds or fails independently so a single conflict
+/// does not block the rest of an outbox. The entire request fails with `stale_generation`,
+/// `rotation_in_progress`, or `too_large` (if the current versions of stale records exceed
+/// 4 MiB, in which case nothing is written and the client should retry in smaller batches; a
+/// single record always fits).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PutRecordsRequest {
-    /// The key generation the records are sealed under. Must be the current one.
+    /// Account key generation under which the records are sealed. Must match the current generation.
     pub generation: u32,
     pub records: Vec<PutRecord>,
 }
@@ -80,22 +80,22 @@ pub struct PutRecordsResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum PutRecordResult {
-    /// Also the answer when the record already is at that version with exactly these bytes:
-    /// a retry after a lost answer.
+    /// Also returned when the record is already at `base_version + 1` with identical bytes
+    /// (idempotent retry after a lost response).
     Stored { version: u64 },
-    /// Another device was faster. Merge with `current` and write again on top of it.
-    /// `current` is absent if the record doesn't exist.
+    /// Another device updated the record first. Merge with `current` and retry on top of it.
+    /// `current` is absent if the record does not exist.
     Stale {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         current: Option<EncryptedRecord>,
     },
 }
 
-/// A record as stored. Also the response of `GET /v1/records/{record_id}`.
+/// Stored encrypted record, also returned by `GET /v1/records/{record_id}`.
 ///
-/// A client remembers the highest version it has seen of every record and refuses a lower
-/// one. The encryption stops the server from passing an old version off as new, but not from
-/// serving it as what it is.
+/// Clients must track the highest version observed per record and reject lower versions.
+/// AEAD binds the version to the ciphertext so the server cannot relabel an old ciphertext as
+/// a newer version, but it can still replay an old ciphertext with its original version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncryptedRecord {
     pub id: RecordId,
@@ -103,15 +103,15 @@ pub struct EncryptedRecord {
     pub sealed: Blob,
 }
 
-/// The query of `GET /v1/changes`: everything that changed in the account after a point.
+/// Query parameters for `GET /v1/changes`: incremental account changes after a cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangesQuery {
-    /// The `cursor` of the last response, or 0 for everything. Cursors belong to a
-    /// generation: after adopting a new key, start from 0 again.
+    /// `cursor` from the previous response, or 0 to fetch all current state. Cursors are
+    /// scoped to a key generation; reset to 0 after adopting a rotated key.
     pub since: u64,
-    /// The generation the cursor belongs to. If it isn't current: `stale_generation`.
+    /// Key generation for `since`. Fails with `stale_generation` if outdated.
     pub generation: u32,
-    /// At most [`MAX_CHANGES_PER_PAGE`], which is also the default.
+    /// Maximum changes per page, up to and defaulting to [`MAX_CHANGES_PER_PAGE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
 }
@@ -127,23 +127,23 @@ impl ChangesQuery {
     }
 }
 
-/// What changed, oldest first. This is what makes a lost push harmless, so a device asks
-/// whenever it wakes up.
+/// Changes ordered oldest-first. Clients poll this on wake so missed background pushes are
+/// harmless.
 ///
-/// A cursor must never skip a change. A plain sequence can: a transaction with a lower number
-/// may commit after one with a higher number was already read. Number the changes under a lock
-/// on the account's row.
+/// Cursors must never skip changes. A bare sequence generator can skip entries when a
+/// transaction with a lower sequence commits after a higher sequence has already been read;
+/// therefore sequence numbers must be assigned while holding a lock on the account row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangesResponse {
-    /// Each changed record once, in its latest version.
+    /// Each modified record once, at its latest version.
     pub records: Vec<EncryptedRecord>,
-    /// Alert sets with a new revision since, whoever published it.
+    /// Alert sets whose revision increased since `since`, regardless of uploader.
     pub alert_sets: Vec<AlertSetRevision>,
-    /// Alerts dismissed since, by any device. Kept until the alert would have expired.
+    /// Alerts dismissed since `since` by any device. Retained until the alert expires.
     pub dismissals: Vec<Dismissal>,
-    /// Pass as the next `since`.
+    /// Cursor value to pass as `since` on the next request.
     pub cursor: u64,
-    /// There is more; ask again right away.
+    /// True when more changes are available; fetch the next page immediately.
     pub more: bool,
 }
 
@@ -153,8 +153,8 @@ pub struct AlertSetRevision {
     pub revision: u64,
 }
 
-/// One sending of one alert. The time is part of it because the same alert can be due again:
-/// an occurrence that is moved keeps its alert ID.
+/// A single scheduled delivery of an alert. `send_at` is included because a rescheduled
+/// occurrence retains its `alert_id` and can become due again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Dismissal {
     pub alert_id: AlertId,

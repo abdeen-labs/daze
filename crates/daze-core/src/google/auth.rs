@@ -1,15 +1,14 @@
-//! Signing in: OAuth 2.0 for installed apps, with PKCE.
+//! Google OAuth 2.0 sign-in for installed apps with PKCE.
 //!
-//! 1. [`Auth::begin`] makes the address of Google's sign-in page, which the app opens in the
-//!    system browser. Google refuses to sign anyone in inside an embedded one.
-//! 2. Google sends the browser to an address whose scheme is the client ID backwards. The app
-//!    has registered that scheme, receives the address and passes it to [`Auth::complete`].
-//! 3. The code in it is exchanged for tokens. Only this process can do that, because only it
-//!    has the verifier the sign-in started with.
+//! 1. [`Auth::begin`] builds the Google authorization URL, which the app opens in the system
+//!    browser (Google blocks OAuth in embedded webviews).
+//! 2. Google redirects to a custom URL scheme formed by reversing the client ID. The app
+//!    receives the callback URL and passes it to [`Auth::complete`].
+//! 3. The authorization code is exchanged for tokens using the PKCE verifier stored in memory.
 //!
-//! The refresh token, and whose account it is, go to the secret store. The access token that
-//! it buys for an hour stays in memory. Neither logs nor errors ever contain a token, a code,
-//! a verifier, or the redirect that carries a code.
+//! The refresh token and account identity are stored in the secret store; short-lived access
+//! tokens stay in memory only. Logs and errors never contain tokens, authorization codes,
+//! verifiers, or redirect URLs.
 //!
 //! https://developers.google.com/identity/protocols/oauth2/native-app
 
@@ -36,19 +35,16 @@ pub const CALENDAR_LIST_SCOPE: &str = "https://www.googleapis.com/auth/calendar.
 pub const CALENDARS_SCOPE: &str = "https://www.googleapis.com/auth/calendar.calendars";
 pub const SHARING_SCOPE: &str = "https://www.googleapis.com/auth/calendar.acls";
 
-/// The narrowest set that covers what Daze does:
+/// Minimal OAuth scopes needed by Daze:
 ///
-/// - `openid` and `email` say which account this is. `sub` is the only thing about an account
-///   that never changes.
-/// - `calendar.events`: events on every calendar the user can open. `calendar.events.owned`
-///   would leave out calendars that others share with them.
-/// - `calendar.calendarlist`: the list, its colors and hidden flags, unsubscribing, and the
-///   palette of event colors.
-/// - `calendar.calendars`: creating, renaming and deleting calendars.
-/// - `calendar.acls`: sharing.
+/// - `openid` and `email`: account identity (`sub` is stable across email changes).
+/// - `calendar.events`: read/write events across all accessible calendars (`calendar.events.owned`
+///   would exclude shared calendars).
+/// - `calendar.calendarlist`: calendar list, colors, visibility, unsubscribing, and event palette.
+/// - `calendar.calendars`: creating, renaming, and deleting calendars.
+/// - `calendar.acls`: calendar sharing rules.
 ///
-/// The one `calendar` scope covers all of these and more. Settings aren't read, so their
-/// scope isn't asked for.
+/// The broad `calendar` scope is avoided; user settings are not read, so their scope is omitted.
 pub const SCOPES: [&str; 6] = [
     "openid",
     "email",
@@ -61,19 +57,19 @@ pub const SCOPES: [&str; 6] = [
 const CLIENT_ID_SUFFIX: &str = ".apps.googleusercontent.com";
 const REDIRECT_PATH: &str = "/oauth2redirect";
 
-/// How long the user has to finish signing in.
+/// Maximum lifetime of a pending sign-in session.
 const SIGN_IN_TIME: SignedDuration = SignedDuration::from_mins(30);
-/// Sign-ins under way at once. An abandoned one is only forgotten, so there can be several.
+/// Maximum concurrent pending sign-in flows kept in memory.
 const MOST_PENDING: usize = 8;
-/// An access token is replaced this long before it expires, so that it lasts for the request.
+/// Refresh access tokens this far ahead of expiration.
 const EARLY: SignedDuration = SignedDuration::from_mins(2);
 
-/// What the app needs to start a sign-in.
+/// Data needed by the app to launch an OAuth sign-in flow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignInRequest {
-    /// To open in the system browser.
+    /// Authorization URL to open in the system browser.
     pub url: String,
-    /// The scheme of the address that Google sends the browser to at the end.
+    /// Custom redirect URI scheme Google navigates back to on completion.
     pub callback_scheme: String,
 }
 
@@ -84,10 +80,10 @@ struct Pending {
     since: Timestamp,
 }
 
-/// What the secret store holds for an account. No `Debug`, because of the token.
+/// Account credentials stored in the secret store. Omits `Debug` to protect tokens.
 #[derive(Clone, Serialize, Deserialize)]
 struct Login {
-    /// `None` once Google has refused it.
+    /// `None` once Google revokes or rejects the refresh token.
     refresh_token: Option<String>,
     sub: String,
     email: Option<String>,
@@ -108,7 +104,7 @@ pub struct Auth {
     client_id: RwLock<Option<String>>,
     pending: Mutex<Vec<Pending>>,
     access: Mutex<HashMap<AccountId, AccessSlot>>,
-    /// So that showing the sidebar doesn't ask the Keychain each time.
+    /// Cached emails to avoid querying the Keychain on every sidebar render.
     emails: Mutex<HashMap<AccountId, Option<String>>>,
 }
 
@@ -122,12 +118,13 @@ fn invalid(message: &str) -> Error {
 
 pub(super) fn random(bytes: usize) -> Result<String> {
     let mut random = vec![0; bytes];
-    getrandom::fill(&mut random).map_err(|e| Error::Other(format!("no random numbers: {e}")))?;
+    getrandom::fill(&mut random)
+        .map_err(|e| Error::Other(format!("failed to generate random bytes: {e}")))?;
     Ok(URL_SAFE_NO_PAD.encode(random))
 }
 
-/// The client ID backwards: `123-abc.apps.googleusercontent.com` becomes
-/// `com.googleusercontent.apps.123-abc`.
+/// Reverses the client ID into the iOS/macOS redirect URI scheme:
+/// `123-abc.apps.googleusercontent.com` -> `com.googleusercontent.apps.123-abc`.
 fn callback_scheme(client_id: &str) -> Result<String> {
     let id = client_id
         .strip_suffix(CLIENT_ID_SUFFIX)
@@ -137,7 +134,7 @@ fn callback_scheme(client_id: &str) -> Result<String> {
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         })
-        .ok_or_else(|| invalid("this isn't a Google client ID for an installed app"))?;
+        .ok_or_else(|| invalid("invalid Google client ID for an installed app"))?;
     Ok(format!("com.googleusercontent.apps.{id}"))
 }
 
@@ -174,19 +171,19 @@ impl Auth {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .ok_or_else(|| invalid("Google sign-in isn't set up in this copy of Daze"))
+            .ok_or_else(|| invalid("Google sign-in is not configured in this build"))
     }
 
-    /// Starts a sign-in. `account` is one that needs it again, to save the user from choosing.
+    /// Starts a sign-in flow. Pass `account` when re-authenticating an existing account.
     pub fn begin(&self, account: Option<&AccountId>) -> Result<SignInRequest> {
         let client_id = self.client_id()?;
         let scheme = callback_scheme(&client_id)?;
         let now = (self.clock)();
-        // 32 random bytes give 43 characters, the least that is allowed.
+        // 32 random bytes base64url-encode to 43 characters (PKCE minimum).
         let (state, verifier) = (random(32)?, random(32)?);
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         let mut url = Url::parse(&self.http.endpoints.authorize)
-            .map_err(|_| Error::Other("the sign-in address is wrong".to_string()))?;
+            .map_err(|_| Error::Other("invalid authorization endpoint URL".to_string()))?;
         url.query_pairs_mut()
             .append_pair("client_id", &client_id)
             .append_pair("redirect_uri", &format!("{scheme}:{REDIRECT_PATH}"))
@@ -197,12 +194,12 @@ impl Auth {
             .append_pair("state", &state);
         match account {
             Some(id) => {
-                // `sub` rather than the address, so that no address is put in a URL.
+                // Pass `sub` instead of email so email addresses do not appear in URLs.
                 if let Some(login) = self.login(id)? {
                     url.query_pairs_mut().append_pair("login_hint", &login.sub);
                 }
             }
-            // Someone who adds a second account is signed in to the first in the browser.
+            // Prompt for account selection so adding a second account doesn't auto-pick the first.
             None => {
                 url.query_pairs_mut()
                     .append_pair("prompt", "select_account");
@@ -225,11 +222,11 @@ impl Auth {
         })
     }
 
-    /// Ends the sign-in that `redirect` belongs to, and stores the account.
+    /// Completes the sign-in matching `redirect` and saves the account.
     pub async fn complete(&self, redirect: &str) -> ApiResult<Account> {
         let (code, pending) = self.read_redirect(redirect)?;
         let redirect_uri = format!("{}:{REDIRECT_PATH}", callback_scheme(&pending.client_id)?);
-        // Without a secret: clients for Apple's platforms have none.
+        // Installed Apple clients use PKCE without a client secret.
         let answer = self
             .token_request(&[
                 ("client_id", &pending.client_id),
@@ -240,11 +237,8 @@ impl Auth {
             ])
             .await
             .map_err(|error| match error {
-                // The code was used already or is too old. There is no account to sign in to
-                // again yet, so the usual sentence would make no sense.
-                ApiError::SignIn => {
-                    ApiError::Local(invalid("this sign-in is no longer valid; start again"))
-                }
+                // The authorization code was already used or expired.
+                ApiError::SignIn => ApiError::Local(invalid("sign-in session expired; try again")),
                 error => error,
             })?;
         let granted: Vec<String> = answer["scope"]
@@ -253,14 +247,10 @@ impl Auth {
             .split_whitespace()
             .map(str::to_string)
             .collect();
-        // The user can untick single permissions on Google's page.
+        // Users can uncheck individual scopes on Google's consent screen.
         let has = |scope: &str| granted.iter().any(|one| one == scope);
         if !has(EVENTS_SCOPE) || !has(CALENDAR_LIST_SCOPE) {
-            return Err(invalid(
-                "Daze needs permission to see your calendars and to change their events; sign in \
-                 again and leave both selected",
-            )
-            .into());
+            return Err(invalid("missing required Google Calendar permissions").into());
         }
         let now = (self.clock)();
         let (sub, email) =
@@ -290,17 +280,16 @@ impl Auth {
         Ok(account)
     }
 
-    /// Checks that the redirect ends a sign-in begun here, and takes the code out of it.
+    /// Validates the redirect callback against pending requests and extracts the auth code.
     fn read_redirect(&self, redirect: &str) -> Result<(String, Pending)> {
-        let unknown = || invalid("this isn't the end of a sign-in that Daze started; start again");
+        let unknown = || invalid("sign-in callback does not match an active request; try again");
         let url = Url::parse(redirect).map_err(|_| unknown())?;
         let parameter = |name: &str| {
             url.query_pairs()
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value.into_owned())
         };
-        // The state comes first. Without the right one, nothing else in here was asked for,
-        // and a stranger's page must not be able to end the user's own sign-in either.
+        // Validate state first to prevent CSRF and reject unsolicited callbacks.
         let state = parameter("state").ok_or_else(unknown)?;
         let now = (self.clock)();
         let pending = {
@@ -319,10 +308,10 @@ impl Auth {
             return Err(invalid(match error.as_str() {
                 "access_denied" => "sign-in was canceled",
                 "admin_policy_enforced" => {
-                    "this account's administrator doesn't allow Daze to use its calendars"
+                    "account administrator blocked access to Google Calendar"
                 }
-                "org_internal" => "this Google account isn't allowed to use this copy of Daze",
-                _ => "Google refused the sign-in; start again",
+                "org_internal" => "this Google account is not allowed to sign in",
+                _ => "Google refused sign-in; try again",
             }));
         }
         let code = parameter("code").ok_or_else(unknown)?;
@@ -338,7 +327,7 @@ impl Auth {
         if answer.status == 200 {
             return Ok(answer.json);
         }
-        // Not the Calendar API's shape: `error` is a word (RFC 6749, section 5.2).
+        // OAuth token endpoint uses RFC 6749 section 5.2 error codes rather than Calendar API JSON.
         Err(match (answer.status, answer.json["error"].as_str()) {
             (429, _) => ApiError::Busy(None),
             (500..=599, _) => ApiError::Server,
@@ -350,13 +339,13 @@ impl Auth {
         })
     }
 
-    /// A token for the API, bought anew when the last one is about to expire. Everyone who
-    /// needs one at the same time waits for a single request.
+    /// Returns a valid access token, refreshing it when near expiration. Concurrent callers
+    /// serialize on the account's lock so only one refresh request is sent.
     pub async fn access_token(&self, id: &AccountId) -> ApiResult<String> {
         let slot = self.slot(id);
         let mut access_now = slot.lock().await;
         let now = (self.clock)();
-        // Read under the lock: the one before may have learned that the login is dead.
+        // Re-check under the lock in case a previous caller marked the account invalid.
         let account = self.store.account(id)?.ok_or(ApiError::SignIn)?;
         if account.needs_sign_in {
             return Err(ApiError::SignIn);
@@ -404,7 +393,7 @@ impl Auth {
         Ok(token)
     }
 
-    /// Google refused this access token. The next caller buys another, unless someone has.
+    /// Clears a rejected access token if it has not already been replaced.
     pub async fn forget_access_token(&self, id: &AccountId, refused: &str) {
         let slot = self.slot(id);
         let mut access = slot.lock().await;
@@ -413,12 +402,12 @@ impl Auth {
         }
     }
 
-    /// Notes that the user has to sign in again. Nothing else is touched.
+    /// Marks the account as needing sign-in again without removing its local data.
     pub fn reject(&self, id: &AccountId) -> Result<()> {
         if let Some(login) = self.login(id)?
             && login.refresh_token.is_some()
         {
-            // Who it is stays, to show the account and to offer it when signing in.
+            // Keep sub and email so the UI can display the account and prefill login_hint.
             self.save_login(
                 id,
                 &Login {
@@ -437,15 +426,14 @@ impl Auth {
         }
     }
 
-    /// Withdraws everything Google ever granted the app for this account, which signs the
-    /// user's other devices out too: revoking "removes all OAuth 2.0 scopes previously granted
-    /// to a project" (the page above).
+    /// Revokes the OAuth grant for this account across all devices (Google revokes all scopes
+    /// previously granted to the OAuth project).
     pub async fn revoke(&self, id: &AccountId) -> ApiResult<()> {
         let Some(token) = self.login(id)?.and_then(|login| login.refresh_token) else {
             return Ok(());
         };
         let url = Url::parse(&self.http.endpoints.revoke).map_err(|_| ApiError::Unexpected)?;
-        // In the body, because addresses end up in logs along the way.
+        // Send the token in the POST body so it does not appear in URL logs.
         let form = [("token", token.as_str())];
         let answer = self
             .http
@@ -453,13 +441,13 @@ impl Auth {
             .await?;
         match answer.status {
             200 => Ok(()),
-            // Already withdrawn, which is just as good.
+            // Already revoked.
             400 if answer.json["error"] == "invalid_token" => Ok(()),
             _ => answer.into_result().map(|_| ()),
         }
     }
 
-    /// Removes what the secret store and memory hold.
+    /// Deletes stored credentials and in-memory caches for the account.
     pub async fn forget(&self, id: &AccountId) -> Result<()> {
         self.secrets.delete(&google_login_key(id))?;
         *self.slot(id).lock().await = None;
@@ -468,7 +456,7 @@ impl Auth {
         Ok(())
     }
 
-    /// The account's address, or `None` when it isn't known or the Keychain is locked.
+    /// Returns the account's email address, or `None` if unknown or the Keychain is locked.
     pub fn email(&self, id: &AccountId) -> Option<String> {
         if let Some(email) = lock(&self.emails).get(id) {
             return email.clone();
@@ -480,13 +468,13 @@ impl Auth {
 
     fn login(&self, id: &AccountId) -> Result<Option<Login>> {
         let stored = self.secrets.get(&google_login_key(id))?;
-        // A damaged one is as good as none, and what is wrong with it could quote it.
+        // Treat corrupt credentials as missing; serde errors could quote secret data.
         Ok(stored.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
     }
 
     fn save_login(&self, id: &AccountId, login: &Login) -> Result<()> {
         let bytes = serde_json::to_vec(login)
-            .map_err(|_| Error::Other("the login couldn't be written".to_string()))?;
+            .map_err(|_| Error::Other("failed to serialize account credentials".to_string()))?;
         self.secrets.set(&google_login_key(id), &bytes)?;
         lock(&self.emails).insert(id.clone(), login.email.clone());
         Ok(())
@@ -505,8 +493,8 @@ fn access(answer: &Value, now: Timestamp) -> Option<Access> {
     })
 }
 
-/// Reads `sub` and `email` out of an ID token. Its signature isn't checked, which Google
-/// allows for one that comes straight from its token endpoint over HTTPS.
+/// Extracts `sub` and `email` from a Google ID token received directly from the token
+/// endpoint over HTTPS (signature verification is not required per Google OIDC docs).
 /// https://developers.google.com/identity/openid-connect/openid-connect
 fn identity(token: &Value, client_id: &str, now: Timestamp) -> Option<(String, Option<String>)> {
     let payload = token.as_str()?.split('.').nth(1)?;
@@ -514,7 +502,7 @@ fn identity(token: &Value, client_id: &str, now: Timestamp) -> Option<(String, O
     let issuer = claims["iss"].as_str()?;
     if !matches!(issuer, "https://accounts.google.com" | "accounts.google.com")
         || claims["aud"].as_str() != Some(client_id)
-        // An hour's grace for a clock that is wrong; the token is seconds old.
+        // Allow 1 hour of clock skew; tokens are freshly issued.
         || claims["exp"].as_i64()? + 3600 < now.as_second()
     {
         return None;

@@ -1,7 +1,7 @@
-//! Google's event resource and Daze's [`Event`], in both directions.
+//! Bidirectional conversion between Google Calendar API event JSON and [`Event`].
 //!
-//! Reading never fails on a field it doesn't understand: the original stays in
-//! [`Event::raw`], and only what the user changes is ever sent back.
+//! Unrecognized fields never fail parsing: the raw JSON is preserved in [`Event::raw`], and
+//! only user-modified fields are patched back.
 //!
 //! https://developers.google.com/workspace/calendar/api/v3/reference/events
 
@@ -704,7 +704,7 @@ impl Reader<'_> {
         let series = series_of(resource);
         let key = read_key(&resource["originalStartTime"]);
         let time = self.time(resource).or_else(|| {
-            // A cancelled occurrence may have only its ID, its series and the time it had.
+            // A canceled occurrence may include only its ID, series ID, and originalStartTime.
             let time = json!({
                 "start": resource["originalStartTime"],
                 "end": resource["originalStartTime"],
@@ -798,7 +798,7 @@ pub fn color_id(color: &str, palette: &Palette) -> Result<String> {
         let part = |at: usize| i32::from_str_radix(hex.get(at..at + 2)?, 16).ok();
         Some([part(0)?, part(2)?, part(4)?])
     };
-    let wanted = parts(color).ok_or_else(|| Error::InvalidData("not a color".to_string()))?;
+    let wanted = parts(color).ok_or_else(|| Error::InvalidData("invalid hex color".to_string()))?;
     palette
         .iter()
         .filter_map(|(id, color)| {
@@ -809,7 +809,7 @@ pub fn color_id(color: &str, palette: &Palette) -> Result<String> {
         .min()
         .map(|(_, id)| id.clone())
         .ok_or_else(|| {
-            Error::InvalidData("Google's event colors aren't loaded yet; try again".to_string())
+            Error::InvalidData("Google event colors are not loaded yet; try again".to_string())
                 .about(DraftField::Color)
         })
 }

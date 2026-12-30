@@ -15,9 +15,9 @@ use crate::model::{
 use crate::recur::{self, EditScope};
 use crate::store::Store;
 
-/// Calls `found` with every occurrence in the window, the event whose content it shows, and
-/// its series. Cancelled occurrences are left out. An event that can't be expanded goes to
-/// `failed` instead, and the rest are still reported.
+/// Calls `found` for every non-canceled occurrence overlapping `window`, along with the
+/// event supplying its content and its parent series (if repeating). Events that fail
+/// recurrence expansion are passed to `failed` instead of aborting the query.
 pub fn for_each_occurrence(
     store: &Store,
     calendars: &[CalendarId],
@@ -211,7 +211,7 @@ pub fn plan_delete(
 pub(super) fn occurrence_cant_move() -> Error {
     Error::InvalidDraft {
         field: DraftField::Calendar,
-        message: "one occurrence can't move to another calendar without the rest of its series"
+        message: "cannot move a single occurrence to another calendar without its series"
             .to_string(),
     }
 }

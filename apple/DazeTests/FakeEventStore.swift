@@ -12,7 +12,7 @@ nonisolated final class FakeEventStore: EventStore, @unchecked Sendable {
     }
 
     var access: SystemAccess
-    /// What the person answers when asked.
+    /// Access level returned when permission is requested.
     var answer = SystemAccess.full
     private(set) var requests = 0
     var accountList: [FakeAccount] = []

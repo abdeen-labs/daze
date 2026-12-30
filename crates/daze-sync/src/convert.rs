@@ -1,4 +1,4 @@
-//! Between the contract's plain bytes and `daze_crypto`'s types.
+//! Conversions between `daze_proto` wire types and `daze_crypto` types.
 
 use daze_crypto as crypto;
 use daze_proto::{
@@ -44,12 +44,12 @@ pub fn keys_in(keys: &DeviceKeys) -> Result<crypto::DevicePublicKeys> {
     )?)
 }
 
-/// For what `daze_crypto` makes in a fixed size.
+/// Converts a fixed-length slice into `Bytes<N>`, failing with `Error::Damaged` on length mismatch.
 pub fn fixed<const N: usize>(bytes: &[u8]) -> Result<Bytes<N>> {
     bytes.try_into().map(Bytes).map_err(|_| Error::Damaged)
 }
 
-/// Seals the version after `base_version`.
+/// Encrypts `content` as version `base_version + 1`.
 pub fn seal_record(
     key: &crypto::AccountKey,
     content: &crypto::RecordContent,
@@ -65,7 +65,7 @@ pub fn seal_record(
     })
 }
 
-/// Opens a record and checks that it is stored under the ID its own content calls for.
+/// Decrypts a record and verifies that its derived `(kind, key)` ID matches `record.id`.
 pub fn open_record(
     key: &crypto::AccountKey,
     record: &EncryptedRecord,

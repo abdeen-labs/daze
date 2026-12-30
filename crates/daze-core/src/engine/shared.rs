@@ -1,9 +1,7 @@
-//! What an engine offers to the crate that keeps the user's devices in step (`daze-app`).
+//! Engine hooks used by `daze-app` for cross-device sync and push notifications.
 //!
-//! The engine doesn't know the alert server. It lets that crate read and change what is stored,
-//! in one transaction with sync's own state, plan alerts under the key that all devices share,
-//! and watch Google calendars with somebody else's server. The app itself has no use for any
-//! of this.
+//! Exposes transactional access to the local store alongside sync state, alert planning under
+//! a shared account key, and Google Calendar watch channel registration.
 
 use std::sync::Arc;
 
@@ -49,8 +47,8 @@ impl Engine {
         (self.core.clock)()
     }
 
-    /// Runs `work` in one transaction, while no edit is under way, and then tells the app what
-    /// `work` says it changed. See [`Store::transaction`](crate::store::Store::transaction).
+    /// Runs `work` in a single store transaction under the editing lock, then announces the
+    /// returned [`ChangeSet`]. See [`Store::transaction`](crate::store::Store::transaction).
     pub fn transaction<T, E: From<Error>>(
         &self,
         work: impl FnOnce(&StoreTransaction) -> std::result::Result<(T, ChangeSet), E>,
@@ -150,8 +148,8 @@ impl Engine {
             .collect())
     }
 
-    /// Makes Google tell `server` about changes to a calendar, over a new channel: the server
-    /// says that it has none it can use, so one that is left from before is worth nothing.
+    /// Registers a new Google push notification channel pointing at `server`, replacing any
+    /// previous channel for this calendar.
     pub async fn watch_google_calendar(
         &self,
         id: &CalendarId,

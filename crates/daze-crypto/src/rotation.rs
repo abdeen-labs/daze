@@ -1,53 +1,51 @@
-//! Removing a device: a new account key, and everything stored sealed again under it.
+//! Account key rotation: generates a new account key and re-encrypts all stored data.
 //!
-//! The same is done with nobody to remove when the account key may be known to a device that
-//! isn't in the roster, such as one that only the server lists. The steps are the same, with an
-//! empty list of devices.
+//! Also used with an empty removal list when an unlisted device (e.g. one known only to the
+//! server) may possess the account key.
 //!
-//! A removed device knows the old account key and everything derived from it, so refusing its
-//! requests isn't enough. The device doing the removing:
+//! Because a removed device retains the old account key and all derived keys, revoking server
+//! access alone is insufficient. The rotating device:
 //!
 //! 1. syncs, verifies the roster against its pin, calls [`VerifiedRoster::plan_removal`], and
-//!    **shows the user the devices that remain**, to confirm that they know every one;
-//! 2. has the server revoke every device the plan removes and open a rotation, which freezes
-//!    the account's data;
-//! 3. syncs and plans again, and calls [`crate::RemovalPlan::confirm`] with the devices the
-//!    user confirmed. That fails if the list is no longer the same: back to step 1. If the
-//!    result is [`crate::Confirmed::NeedsRecoveryKey`], it makes a new recovery key, has the
-//!    user write it down and confirm it, and adds it;
-//! 4. calls [`Rotation::start`] and saves the new key in the Keychain as pending;
-//! 5. calls [`Rotation::record`] for every record and [`Rotation::alert`] for every alert;
-//! 6. calls [`Rotation::roster`], [`Rotation::seal_to_devices`] and
-//!    [`Rotation::wrap_for_recovery`], which all act on the confirmed roster;
-//! 7. uploads it all and commits. The server swaps everything at once or nothing at all.
-//!    Then it pins the new roster, as the reviewed one too since the user has just confirmed
-//!    it, and starts using the new key.
+//!    **displays the remaining devices to the user** for explicit confirmation;
+//! 2. instructs the server to revoke every device removed by the plan and open a rotation
+//!    (freezing account writes);
+//! 3. syncs and re-plans, then calls [`crate::RemovalPlan::confirm`] with the user-confirmed
+//!    device list (restarting at step 1 if the list changed). If this returns
+//!    [`crate::Confirmed::NeedsRecoveryKey`], generates a new recovery key, has the user record
+//!    and confirm it, and attaches it;
+//! 4. calls [`Rotation::start`] and persists the new key in the Keychain as pending;
+//! 5. re-encrypts every record via [`Rotation::record`] and every alert via [`Rotation::alert`];
+//! 6. seals the updated roster, device keys, and recovery backup via [`Rotation::roster`],
+//!    [`Rotation::seal_to_devices`], and [`Rotation::wrap_for_recovery`];
+//! 7. uploads staged data and commits atomically, then pins the new roster (advancing both
+//!    current and reviewed pins) and activates the new key.
 //!
-//! If the roster on the server can't be opened or verified, the device plans with
-//! [`VerifiedRoster::plan_repair`] on the last one it verified. The rest is the same, and the
-//! version in step 6 is that of the record it writes over.
+//! If the server's roster cannot be decrypted or verified, plan with
+//! [`VerifiedRoster::plan_repair`] on the last locally verified roster; the remaining steps are
+//! identical, using the server record's version in step 6.
 //!
-//! If a record or an alert can't be opened or is [`Error::Misplaced`], leave it out and go on.
-//! A removed device could have stored it to stop its own removal.
+//! Skip any record or alert that fails to open or returns [`Error::Misplaced`], since a
+//! malicious member could plant corrupt items to block its own removal.
 //!
-//! Every ID the server sees is derived from the account key, so they all change too. Clients
-//! match records across a rotation by the kind and key inside them.
+//! Because all server-visible IDs are derived from the account key, all IDs change on rotation.
+//! Clients correlate records across rotations using the encrypted kind and key inside each
+//! record.
 //!
-//! The generation is in every blob and in its associated data. A blob from before the
-//! rotation is refused as [`Error::WrongGeneration`], and
-//! changing the number makes it fail to open: the keys differ as well.
+//! Each blob carries its key generation in both header and associated data: pre-rotation blobs
+//! return [`Error::WrongGeneration`], and altering the generation header causes AEAD
+//! authentication to fail.
 //!
-//! # What this doesn't stop
+//! # Residual threat: collusion with an offline device
 //!
-//! A removed device *working together with the server* can't read anything new and can't get
-//! back in. But a device that was offline during the rotation still trusts the removed one,
-//! as its pinned roster says it should. The two could hide the real rotation from it and show
-//! it a continuation of the log that the removed device signed, splitting it off onto a key
-//! they know. They could also forge the backup copy, with such a log, since the removed
-//! device has seen the recovery PSK. Someone who hears only from the server can't tell either
-//! from the truth. The split shows on the other devices, whose own changes stop arriving
-//! there. After removing a device that was stolen and not just retired, the app should advise
-//! making a new recovery key.
+//! A removed device colluding with the server cannot read new data or rejoin. However, a device
+//! that was offline during the rotation still trusts the removed device per its pinned roster.
+//! The server and removed device could withhold the real rotation and present a forged
+//! continuation signed by the removed device, partitioning the offline device onto a key they
+//! know (or forging a recovery backup copy using the recovery PSK the removed device saw).
+//! A device communicating only via the server cannot distinguish this fork, though it becomes
+//! visible when changes stop syncing with other devices. After removing a stolen (rather than
+//! retired) device, advise the user to replace the recovery key.
 
 use rand_core::CryptoRng;
 
@@ -138,12 +136,12 @@ impl Rotation {
         self.roster.wrap_for_recovery(&self.new, rng)
     }
 
-    /// Seals one record again. [`Error::Misplaced`] if `id` isn't the ID of its kind and key:
-    /// under its new ID it would take the place of the record that does belong there.
+    /// Re-encrypts a single record under the new key. Returns [`Error::Misplaced`] if `id`
+    /// does not match the record's embedded kind and key (preventing it from shadowing the
+    /// legitimate record under the new ID).
     ///
-    /// `None` means it isn't carried over: a deleted record has done
-    /// its job, and the roster must go through [`Rotation::roster`], which has the
-    /// removal in it.
+    /// Returns `Ok(None)` for records omitted from the rotation: deleted tombstones are
+    /// garbage-collected, and the roster must be sealed via [`Rotation::roster`].
     pub fn record(
         &self,
         id: RecordId,
@@ -180,16 +178,15 @@ impl Rotation {
         })
     }
 
-    /// Seals one alert again. `alert_id` computes an alert's ID under the ID key it is given:
-    /// with `daze_core::alerts::alert_id`, or [`IdKey::snoozed_alert_id`] for a snoozed one. It
-    /// is asked for the old ID too, to check it.
+    /// Re-encrypts a single alert under the new key. `alert_id` derives an alert ID for a given
+    /// [`IdKey`] (via `daze_core::alerts::alert_id`, or [`IdKey::snoozed_alert_id`] for snoozed
+    /// alerts) and is invoked for both the old and new keys to validate placement.
     ///
-    /// [`Error::Misplaced`] if `calendar` is neither the set of the event's calendar nor that of
-    /// [`ONE_OFF_CALENDAR_KEY`], or if `alert` isn't the ID that `alert_id` computes, or if it
-    /// computes none.
+    /// Returns [`Error::Misplaced`] if `calendar` matches neither the event's calendar nor
+    /// [`ONE_OFF_CALENDAR_KEY`], or if `alert` does not match the derived ID.
     ///
-    /// `None` means the alert carries no event reference to compute an ID from. Drop it; the
-    /// next sync of its calendar publishes it again.
+    /// Returns `Ok(None)` if the alert has no embedded event reference; drop it and let the
+    /// next calendar sync republish it.
     pub fn alert(
         &self,
         calendar: CalendarId,

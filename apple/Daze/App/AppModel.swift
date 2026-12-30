@@ -37,11 +37,9 @@ final class AppModel {
     private(set) var calendars: [CalendarView] = []
     /// Everything in `visibleDays`, sorted by start.
     private(set) var occurrences: [OccurrenceView] = []
-    /// Goes up whenever alert rules, defaults or pending alerts may have changed. Views that
-    /// show them reload with `.task(id: model.alertsRevision)`.
+    /// Incremented whenever alert rules, defaults, or pending alerts may have changed.
     private(set) var alertsRevision = 0
-    /// Goes up whenever what `appSettings` returns may have changed. Views that show it
-    /// reload with `.task(id: model.settingsRevision)`.
+    /// Incremented whenever `appSettings` may have changed.
     private(set) var settingsRevision = 0
 
     // MARK: What the window shows
@@ -54,8 +52,8 @@ final class AppModel {
     /// The days on screen. Occurrences are loaded for exactly these.
     private(set) var visibleDays: Range<Day>
 
-    /// Goes up each time the person asks for today, so the day and week views scroll to now
-    /// even when today is already on screen.
+    /// Incremented each time the user navigates to today so time grids scroll to now
+    /// even when today is already visible.
     private(set) var todayRequests = 0
 
     /// The day the keyboard and new events use.
@@ -71,7 +69,7 @@ final class AppModel {
     /// Which settings page to show the next time the settings window opens. The iPhone's
     /// settings go to it at once and set it back to `.general`.
     var settingsDestination = SettingsDestination.general
-    /// Set to tell the person about a failure.
+    /// Current error notice presented to the user.
     var notice: UserNotice?
 
     @ObservationIgnored private let relay = EngineChangeRelay()
@@ -113,8 +111,8 @@ final class AppModel {
 
     // MARK: Starting
 
-    /// Opens the engine, loads the window and starts the background work. Safe to call again
-    /// after a failure; does nothing once the app is running.
+    /// Opens the engine, loads initial data, and starts background tasks. Safe to call again
+    /// after a failure; no-op once running.
     func start() async {
         guard phase != .ready, background.isEmpty else { return }
         phase = .starting
@@ -157,9 +155,8 @@ final class AppModel {
         #endif
     }
 
-    /// The app came to the front. While it was suspended midnight may have passed, calendars
-    /// may have come due, the calendar permission may have changed and other devices may have
-    /// synced something.
+    /// Refreshes clock, iCloud permissions, sync state, push settings, and due calendars
+    /// when returning to the foreground.
     func becameActive() async {
         guard phase == .ready else { return }
         clock.catchUp()
@@ -173,9 +170,8 @@ final class AppModel {
 
     // MARK: Calling the engine
 
-    /// Runs a command or a read on the engine and shows the person a notice if it fails.
-    /// Returns nothing in that case. Changes made this way arrive back through the
-    /// engine's listener; don't reload by hand.
+    /// Runs an engine command and sets `notice` on failure. Mutations arrive back via
+    /// the engine listener; callers should not reload manually.
     @discardableResult
     func perform<T: Sendable>(
         _ activity: EngineActivity,
@@ -215,7 +211,7 @@ final class AppModel {
         let loaded = await perform(.loadEvents) {
             try $0.occurrences(startMs: instants.lowerBound, endMs: instants.upperBound)
         }
-        // The person may have moved on to another period while this was loading.
+        // Ignore stale results if the visible range changed while loading.
         guard let loaded, days == visibleDays else { return }
         occurrences = loaded
         if let id = selectedOccurrenceID, occurrence(id: id) == nil { selectedOccurrenceID = nil }
@@ -249,7 +245,7 @@ final class AppModel {
 
     func setViewMode(_ mode: ViewMode) {
         guard mode != viewMode else { return }
-        // Switching view keeps the day the person picked, or today when it is on screen.
+        // Preserve the selected day when switching views, falling back to today if visible.
         if let selectedDay, visibleDays.contains(selectedDay) {
             focusedDay = selectedDay
         } else if visibleDays.contains(clock.today) {
@@ -284,7 +280,7 @@ final class AppModel {
         updateVisibleDays()
     }
 
-    /// Moves by whole periods: days, weeks or months.
+    /// Moves by whole periods: days, weeks, or months.
     func movePeriod(by offset: Int) {
         closePopovers()
         selectedOccurrenceID = nil

@@ -1,12 +1,10 @@
-//! The engine: everything Daze does, behind one object. `daze-ffi` maps it to Swift and adds
-//! nothing of its own.
+//! Core calendar engine facade. `daze-ffi` exposes this directly to Swift.
 //!
-//! Any thread may call any method. The synchronous ones are quick (a local database read or
-//! write). The asynchronous ones do their work on the engine's own runtime, so they can be
-//! awaited from any executor and carry on if the caller stops waiting.
+//! All methods are thread-safe. Synchronous methods perform local database reads or writes;
+//! async methods run on the engine's internal tokio runtime so they can be awaited from any
+//! executor and complete even if the caller cancels.
 //!
-//! What goes wrong is logged with IDs and the kind of error only, never with event content,
-//! feed addresses or secrets.
+//! Error logs include only IDs and error categories—never event content, feed URLs, or secrets.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -53,45 +51,45 @@ pub use view::{
     EventExtras, Guest, OccurrenceItem, Repeat, SeriesStart,
 };
 
-/// A longer new event would need a day of its own.
+/// Maximum duration for a newly created default event (24 hours).
 const MAX_EVENT_MINUTES: u32 = 24 * 60;
-/// Set once the first calendar was made, so that deleting it doesn't bring it back.
+/// Persisted once the initial local calendar is created so deleting it doesn't recreate it.
 const IS_SET_UP: &str = "is_set_up";
 
 const FIRST_CALENDAR_NAME: &str = "Personal";
 const FIRST_CALENDAR_COLOR: &str = "#2F80ED";
 
-/// How many feeds are fetched at the same time.
+/// Maximum concurrent feed refreshes.
 const CONCURRENT_REFRESHES: usize = 4;
 
-/// Hears about changes. Called from a background thread, with no lock held.
+/// Observer for engine state changes. Invoked on a background thread with no internal locks held.
 pub trait ChangeListener: Send + Sync {
     fn engine_changed(&self, changes: ChangeSet);
 }
 
-/// Tells the time. Tests supply their own.
+/// Time source abstraction; tests inject a controllable clock.
 pub type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 
-/// What the engine works with. [`Engine::open`] fills this in for the app.
+/// Dependencies for [`Engine::with_parts`]. [`Engine::open`] constructs the production defaults.
 pub struct EngineParts {
     pub store: Store,
-    /// The device's zone as an IANA name.
+    /// Device time zone as an IANA identifier.
     pub device_zone: String,
     pub secrets: Arc<dyn SecretStore>,
     pub fetcher: Arc<dyn FeedFetcher>,
-    /// Google's servers, or a test's stand-in for them.
+    /// Google API endpoints (overridden in tests).
     pub google: Endpoints,
     pub clock: Clock,
 }
 
-/// Daze's calendar engine. See the module documentation.
+/// Calendar engine entry point.
 pub struct Engine {
     core: Arc<Core>,
-    /// Taken only when the engine is dropped.
+    /// Taken and shut down in `Drop`.
     runtime: Option<Runtime>,
 }
 
-/// The part that background work shares with the engine.
+/// Shared engine state used by both synchronous APIs and background tasks.
 struct Core {
     store: Arc<Store>,
     secrets: Arc<dyn SecretStore>,
@@ -103,13 +101,13 @@ struct Core {
     clock: Clock,
     notifier: Notifier,
     noted: Mutex<known::Noted>,
-    /// Held while an edit is worked out from stored rows and written, so that two edits of
-    /// one series can't overwrite each other.
+    /// Serializes read-modify-write event edits so concurrent edits to the same series cannot
+    /// overwrite each other.
     editing: Arc<Mutex<()>>,
     refreshing: Mutex<HashMap<CalendarId, Arc<tokio::sync::Mutex<()>>>>,
     id_key: Mutex<Option<Vec<u8>>>,
     last_prune: Mutex<Option<Timestamp>>,
-    /// Events already reported as unusable, so the log isn't filled by every redraw.
+    /// Event IDs already logged as unreadable, to avoid log spam on repeated queries.
     reported: Mutex<HashSet<EventId>>,
 }
 
@@ -124,7 +122,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Deleted by the user, and only still stored until its source has heard.
+/// Returns true if the calendar was deleted locally and is pending remote removal.
 fn is_removed(calendar: &Calendar) -> bool {
     calendar
         .google
@@ -132,7 +130,7 @@ fn is_removed(calendar: &Calendar) -> bool {
         .is_some_and(|google| google.removing)
 }
 
-/// Names an error for the log. Its message could quote what the user or a feed wrote.
+/// Returns a safe error category label for logging (avoids logging raw error details).
 fn kind(error: &Error) -> &'static str {
     match error {
         Error::UnknownTimeZone(_) => "unknown time zone",
@@ -250,14 +248,13 @@ impl Engine {
         })
     }
 
-    /// Chooses where new events go. `None` goes back to the first calendar that accepts them and
-    /// is surely the user's own.
+    /// Sets the default calendar for new events. Pass `None` to fall back to the first
+    /// writable calendar owned by the user.
     ///
-    /// The choice of an iCloud calendar is for this device alone, and stays until another is made
-    /// here, whatever is chosen on other devices. There is nothing to tell them: an iCloud
-    /// calendar has no identity that two devices share, only a title and color, which anyone who
-    /// shares a calendar with the user can copy. Any other choice is for all devices, and replaces
-    /// one that was made for this device alone.
+    /// Choosing an iCloud calendar is stored per-device only (`DEFAULT_CALENDAR_HERE`), because
+    /// EventKit calendars have no cross-device stable ID and matching by title/color could
+    /// target a shared calendar. Choosing any other calendar syncs across devices and clears
+    /// the device-local override.
     pub fn set_default_calendar(&self, id: Option<&CalendarId>) -> Result<()> {
         let before = self.app_settings()?;
         let store = &self.core.store;
@@ -267,7 +264,7 @@ impl Engine {
                 self.core.check_editable(&calendar)?;
                 if calendar.source == SourceKind::ICloud {
                     let here = calendar.remote_id.ok_or_else(|| {
-                        Error::InvalidData("the calendar has no identifier".to_string())
+                        Error::InvalidData("calendar has no remote identifier".to_string())
                     })?;
                     store.set_setting(DEFAULT_CALENDAR_HERE, &here)?;
                 } else {
@@ -286,7 +283,7 @@ impl Engine {
     pub fn set_default_event_minutes(&self, minutes: u32) -> Result<()> {
         if !Self::is_event_length(minutes) {
             return Err(Error::InvalidData(
-                "the default event length must be between 1 minute and 24 hours".to_string(),
+                "default event duration must be between 1 minute and 24 hours".to_string(),
             ));
         }
         let before = self.app_settings()?;
@@ -726,7 +723,7 @@ impl Core {
         for id in moved {
             match self.locate(id, None) {
                 Ok(located) => self.rearm_occurrence(&located, now)?,
-                // Cancelled, or gone again already.
+                // Canceled or already deleted.
                 Err(Error::NotFound(_)) => {}
                 Err(error) => return Err(error),
             }
@@ -735,14 +732,12 @@ impl Core {
     }
 }
 
-/// How long an occurrence without a length counts as under way, so that an alert at its
-/// start can still be found a moment later.
+/// Grace window for zero-duration events so at-start alerts can still fire slightly late.
 const INSTANT_EVENT: SignedDuration = SignedDuration::from_mins(5);
 
-/// Whether nobody else can be behind a calendar. New events go to no other unless the user says
-/// so, because whoever shares a calendar can read what is added to it. EventKit doesn't say whose
-/// an iCloud calendar is, and at Google an owner can make others owners too, but not of their main
-/// calendar.
+/// Returns true only for calendars guaranteed not to be shared with others (local calendars
+/// and Google primary calendars). Used for implicit default-calendar selection so new events
+/// are never silently added to a shared calendar.
 fn is_surely_own(calendar: &Calendar) -> bool {
     match calendar.source {
         SourceKind::Local => true,

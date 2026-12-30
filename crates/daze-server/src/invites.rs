@@ -4,14 +4,15 @@ use daze_proto::UnixSeconds;
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
-/// Without I, L, O and U, so that a code can be read out.
+/// Crockford Base32 alphabet omitting I, L, O, and U for readability.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-/// Makes a code that creates one account. This is the only time anyone sees it.
+/// Generates a single-use invite code and stores its SHA-256 hash. The plaintext code is
+/// returned once and never stored.
 pub async fn create(pool: &PgPool, now: UnixSeconds) -> Result<String, sqlx::Error> {
-    // 100 bits, so a plain hash is enough: nobody can try them all.
+    // 100 bits of entropy makes unsalted SHA-256 resistant to brute force.
     let mut random = [0u8; 20];
-    getrandom::fill(&mut random).expect("the system has randomness");
+    getrandom::fill(&mut random).expect("OS randomness unavailable");
     let code: String = random
         .iter()
         .enumerate()
@@ -31,7 +32,7 @@ pub async fn create(pool: &PgPool, now: UnixSeconds) -> Result<String, sqlx::Err
     Ok(code)
 }
 
-/// Forgives what goes wrong in typing: case, and missing or extra separators.
+/// Normalizes case, whitespace, and hyphens before hashing.
 fn hash(code: &str) -> [u8; 32] {
     let plain: String = code
         .chars()
@@ -41,8 +42,8 @@ fn hash(code: &str) -> [u8; 32] {
     Sha256::digest(plain).into()
 }
 
-/// Uses up a code for an account that exists already in this transaction. The row lock makes
-/// a second attempt with the same code wait and then find it used.
+/// Atomically redeems an invite code for an account created in this transaction. The row lock
+/// serializes concurrent attempts with the same code so only one succeeds.
 pub(crate) async fn redeem(
     connection: &mut PgConnection,
     code: &str,

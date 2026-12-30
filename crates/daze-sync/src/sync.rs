@@ -1,4 +1,4 @@
-//! Exchanging records, dismissals and snoozed alerts with the other devices.
+//! Record, dismissal, and snoozed-alert synchronization.
 
 use daze_crypto::{ONE_OFF_CALENDAR_KEY, RecordContent, RecordKind};
 use daze_proto::{
@@ -20,85 +20,76 @@ use crate::state::{meta, space};
 use crate::transport::Call;
 use crate::{Error, Result, SyncClient};
 
-/// Of encrypted bytes in one request. Base64 and the rest stay below the server's 8 MiB.
+/// Max raw encrypted payload bytes per batch request (keeps Base64 + JSON below server's 8 MiB limit).
 pub(crate) const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
 
-/// The app's side of a sync.
+/// Host callback invoked to apply incoming remote records.
 pub trait RecordSink: Send + Sync {
-    /// Changes from other devices are waiting. Open a transaction on the app's database and
-    /// call [`crate::records::receive`] in it. Called without any lock held, and more than once
-    /// if other devices are busy too.
+    /// Open a host database transaction and call [`crate::records::receive`]. Invoked with
+    /// no internal locks held; may fire multiple times per sync round under contention.
     fn receive(&self) -> Result<()>;
 }
 
-/// What a sync found out, for the app to act on.
+/// Summary of state changes and warnings discovered during a sync round.
 #[derive(Debug, Clone, Default)]
 pub struct SyncReport {
-    /// Remove these notifications.
+    /// Remote alert dismissals whose local notifications should be withdrawn.
     pub dismissed: Vec<DismissedAlert>,
-    /// Calendars whose alerts another device has changed. If one of them is on this device, its
-    /// alerts should be published from here too before long: the other device may have taken
-    /// away some that it only doesn't know of. Compare with [`crate::AlertIds::calendar`].
+    /// Opaque calendar IDs whose server alert sets changed remotely (compare via
+    /// [`crate::AlertIds::calendar`]); re-publish any matching local calendar soon.
     pub alert_sets_changed: Vec<CalendarId>,
-    /// Other devices snoozed something or took it back: see [`crate::alerts::one_offs`].
+    /// True if remote snoozed alerts changed; see [`crate::alerts::one_offs`].
     pub one_offs_changed: bool,
-    /// The account key was replaced since the last sync, and all alerts have new IDs. Ask for
-    /// [`SyncClient::alert_ids`] again, publish every calendar in
-    /// [`crate::alerts::unpublished`], and see to the Google channels.
+    /// True if the account key rotated since the last sync; refresh [`SyncClient::alert_ids`],
+    /// re-publish calendars in [`crate::alerts::unpublished`], and re-check Google channels.
     pub key_changed: bool,
-    /// Devices the user hasn't been shown yet, by name. Tell them.
+    /// Names of unreviewed devices to surface to the user.
     pub new_devices: Vec<String>,
     /// See [`crate::DeviceList::is_alarming`].
     pub roster_alarm: bool,
-    /// See [`crate::DeviceList::dropped`]. They are in every report until the user was told.
+    /// See [`crate::DeviceList::dropped`]; repeated until reviewed.
     pub dropped_devices: Vec<String>,
-    /// The server has devices that aren't in the signed list: see
-    /// [`crate::DeviceList::unlisted`]. **Warn the user.**
+    /// True if the server reports devices absent from the signed roster (see
+    /// [`crate::DeviceList::unlisted`]). **Warn the user.**
     pub unlisted_devices: bool,
-    /// A device that never was in the signed list knows the recovery key in force. **Tell the user**, and offer a removal of no device, or at least
-    /// [`SyncClient::replace_recovery_key`].
+    /// True if an unlisted device used the active recovery key. **Warn the user** and offer
+    /// a key-rotation-only removal (or at minimum [`SyncClient::replace_recovery_key`]).
     pub recovery_key_exposed: bool,
-    /// A device that is out still has the account key. Offer to remove those that
-    /// [`crate::DeviceInfo::has_left`]. If there are none, it was an unlisted one: offer a removal
-    /// of no device.
+    /// True if a removed/departed device still holds the account key; offer removal of devices
+    /// with [`crate::DeviceInfo::has_left`], or a key-rotation-only removal if none are listed.
     pub removal_needed: bool,
-    /// A removal was begun here and isn't done. Call [`SyncClient::resume_removal`].
+    /// True if a locally started removal is pending; call [`SyncClient::resume_removal`].
     pub removal_unfinished: bool,
-    /// That removal writes over a device list that can't be trusted.
+    /// True if that pending removal is a roster repair.
     pub repair_unfinished: bool,
-    /// Something can only be read by a newer version of Daze.
+    /// True if a record requires a newer version of Daze.
     pub needs_update: bool,
-    /// How many local changes are still not uploaded, because other devices kept changing the
-    /// same records. The next sync goes on.
+    /// Number of local record changes still queued after hitting conflict retry limits.
     pub waiting: usize,
-    /// How many of those wait because the server has something in their place that no device of
-    /// this account can have written. They are tried again with every sync, and never written over
-    /// it. Everything else goes on.
+    /// Number of local changes deferred because the server holds an unauthenticated record
+    /// in their slot (retried on future syncs, never blindly overwritten).
     pub unreadable: usize,
-    /// Why this sync didn't get through, for a reason that waiting won't change, such as the app
-    /// failing to take over a record. **Act on the rest of the report all the same**: whatever is
-    /// said about devices and keys was found out in spite of it.
+    /// Non-transient error encountered during exchange (e.g., host sink failure). **Still act
+    /// on all other fields of the report**, as device and security checks already ran.
     pub incomplete: Option<Error>,
 }
 
-/// How far this device has read the server's list of changes.
+/// Server change-feed pagination cursor.
 #[derive(Serialize, Deserialize, Clone, Copy)]
 struct Cursor {
     generation: u32,
     since: u64,
-    /// It began at the start, and records that don't turn up by the end are deleted.
+    /// True while performing a full scan from `since = 0` (allows tombstoning absent records).
     from_start: bool,
 }
 
 impl SyncClient {
-    /// Brings this device and the server up to date with each other: first what was queued
-    /// here, then what is new there, then the records changed here.
+    /// Runs a full sync round: drains queued mutations, pulls remote changes, and pushes
+    /// local record edits.
     ///
-    /// Call it at launch, after local changes, on a [`PushNotice::Sync`], when the app comes to
-    /// the front, and every few minutes while it runs: other devices' changes to records don't
-    /// announce themselves. If it fails, nothing is lost, and the next one goes on. A failure that
-    /// may come again each time is in [`SyncReport::incomplete`] instead, so that it can't hide
-    /// what the user has to be warned of.
+    /// Invoke on launch, after local edits, on [`PushNotice::Sync`], on app foreground, and
+    /// periodically while active. Non-transient exchange errors are returned via
+    /// [`SyncReport::incomplete`] so security warnings are never masked.
     pub async fn sync(&self, sink: &dyn RecordSink) -> Result<SyncReport> {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;
@@ -108,7 +99,7 @@ impl SyncClient {
             exchanged => exchanged.err(),
         };
         let server = match self.server_devices(&mut session).await {
-            // The first failure is likely why.
+            // Surface the root exchange failure if fetching devices also fails.
             Err(error) => return Err(failure.unwrap_or(error)),
             Ok(server) => server,
         };
@@ -122,10 +113,10 @@ impl SyncClient {
         self.state.within(|state| {
             handled::forget_old(state, now)?;
             report.waiting = state.list(space::OUTBOX)?.len();
-            // Whichever call it was that noticed.
+            // Consume key-change flag regardless of which earlier call triggered `catch_up`.
             report.key_changed = state.get(space::META, meta::KEY_CHANGED)?.is_some();
             state.delete(space::META, meta::KEY_CHANGED)?;
-            // One from this run counts even if a good roster came after it.
+            // Preserve any roster alarm triggered earlier in this round even if a valid roster followed.
             report.roster_alarm |= state
                 .read::<bool>(space::META, meta::ROSTER_ALARM)?
                 .unwrap_or_default();
@@ -156,9 +147,11 @@ impl SyncClient {
         self.pull(session, report).await?;
         self.push(session, sink, report).await?;
         match self.apply_name(session).await {
-            // The name can wait. The warning can't.
+            // Do not let name publishing obscure roster alarms or fail the round when full.
             Err(Error::RosterNotTrusted) => report.roster_alarm = true,
-            Err(Error::DeviceListFull) => log::warn!("there is no room for this device's name"),
+            Err(Error::DeviceListFull) => {
+                log::warn!("device list full; skipping device name update")
+            }
             done => done?,
         }
         Ok(())
@@ -191,7 +184,7 @@ impl SyncClient {
                 .iter()
                 .any(|set| set.calendar_id == one_offs)
             {
-                // Before the cursor moves on, or an interruption would hide the change.
+                // Fetch before advancing cursor so crashes cannot miss snooze changes.
                 report.one_offs_changed |= self.fetch_one_offs(session).await?;
             }
             let copies = self
@@ -215,7 +208,7 @@ impl SyncClient {
             let dismissed = self.state.within(|state| {
                 for record in &page.records {
                     if record.id == roster_id {
-                        // By its ID, so that one that can't be opened isn't overlooked.
+                        // Match by ID before decrypting so an unreadable roster still triggers verification/alarm.
                         roster = Some(record);
                         continue;
                     }
@@ -226,8 +219,8 @@ impl SyncClient {
                             report.needs_update |= entry.is_newer();
                             entry.save(state)?;
                         }
-                        // Nobody can do anything with it, so it mustn't stop the rest.
-                        Err(error) => log::error!("a record can't be read: {error}"),
+                        // Skip individual corrupted records so remaining records still sync.
+                        Err(error) => log::error!("failed to decrypt or parse record: {error}"),
                     }
                 }
                 if !page.more && cursor.from_start {
@@ -237,14 +230,14 @@ impl SyncClient {
                     }
                     cursor.from_start = false;
                 }
-                // As far as it goes: until the end is reached, reading begins again there.
+                // Checkpoint pagination progress after each page.
                 state.write(space::META, meta::CURSOR, &cursor)?;
                 handled::take_dismissals(state, &page.dismissals, now)
             })?;
             report.dismissed.extend(dismissed);
             if let Some(record) = roster {
                 match self.accept_roster(session, record) {
-                    // The rest of the data is as good as before.
+                    // Surface alarm without aborting remaining data sync.
                     Err(Error::RosterNotTrusted) => report.roster_alarm = true,
                     done => done?,
                 }
@@ -255,10 +248,10 @@ impl SyncClient {
         }
     }
 
-    /// Uploads the changes. One goes over what the server has only if this device has merged that
-    /// into it, or if a device of the account wrote it and it makes no sense. A record that can't
-    /// be authenticated is neither. Its change is set aside until the next sync, with the version
-    /// it was based on, so the server can't pass an edit over by showing garbage in its place.
+    /// Uploads queued local record edits. Only overwrites remote state after merging it (or
+    /// when an authenticated member wrote a malformed record); unauthenticated server payloads
+    /// are set aside without overwriting so a malicious server cannot trick clients into
+    /// discarding concurrent peer edits.
     async fn push(
         &self,
         session: &mut Session,
@@ -288,7 +281,7 @@ impl SyncClient {
                 .ask(&session.identity.device, "/v1/records", &request)
                 .await;
             let results = match answer {
-                // Too much would come back. Nothing was stored.
+                // Halve batch size when request/response exceeds server limits.
                 Err(failure) if failure.is(ErrorCode::TooLarge) && batch.len() > 1 => {
                     most = batch.len() / 2;
                     continue;
@@ -306,8 +299,8 @@ impl SyncClient {
         Ok(())
     }
 
-    /// The next changes to upload, oldest first. Their encrypted form is stored before it is
-    /// sent, so that every attempt sends the same.
+    /// Prepares the next batch of outbound edits in FIFO order, persisting sealed bytes
+    /// before transmission for retry idempotency.
     fn prepare_batch(
         &self,
         session: &Session,
@@ -343,7 +336,7 @@ impl SyncClient {
                     continue;
                 }
                 if entry.is_nothing() {
-                    // Made and deleted before anyone else heard of it.
+                    // Created and deleted locally before ever being uploaded.
                     entry.drop_change();
                     entry.save(state)?;
                     continue;
@@ -352,7 +345,7 @@ impl SyncClient {
                 let id = ids.record_id(kind, &entry.key);
                 if entry.prepared(generation).is_none() {
                     let Some(version) = entry.version.checked_add(1) else {
-                        log::error!("a record has no room for another version");
+                        log::error!("record version overflow; skipping upload");
                         continue;
                     };
                     let write = state.next_number(now)?;
@@ -413,13 +406,13 @@ impl SyncClient {
                     PutRecordResult::Stale {
                         current: Some(record),
                     } => {
-                        // Without something newer to merge with, this would go on forever.
+                        // Require strictly newer version for the same record ID to guarantee progress.
                         if record.id != sent.id || record.version <= sent.base_version {
                             return Err(Error::UnexpectedAnswer);
                         }
                         let (id, sealed) = (record_in(record.id), &record.sealed.0);
                         if !record_key.is_authentic(id, record.version, sealed) {
-                            log::error!("a record isn't from this account");
+                            log::error!("rejected unauthenticated record from server");
                             set_aside.insert(entry_id.clone());
                             continue;
                         }
@@ -429,7 +422,7 @@ impl SyncClient {
                             }
                             Err(daze_crypto::Error::UnsupportedVersion(_)) => entry.needs_update(),
                             Err(error) => {
-                                log::error!("a record makes no sense: {error}");
+                                log::error!("ignoring malformed authenticated record: {error}");
                                 entry.senseless(record.version);
                             }
                         }
@@ -441,8 +434,8 @@ impl SyncClient {
         })
     }
 
-    /// Acts on what [`receive::read_push`] made of a push. A `Sync` still needs a
-    /// [`SyncClient::sync`], and the calendars in question fetched from their source.
+    /// Processes a parsed [`PushNotice`]. On [`PushOutcome::Sync`], callers should run
+    /// [`SyncClient::sync`] and refresh any affected external calendars.
     pub async fn handle_push(&self, notice: &PushNotice) -> Result<PushOutcome> {
         let now = self.runtime.now();
         match notice {
@@ -461,7 +454,7 @@ impl SyncClient {
                 })
             }
             PushNotice::Dismissed(dismissals) => {
-                // A device that isn't a member has nothing to dismiss, nor a list to keep.
+                // Require active membership before mutating handled state.
                 self.identity()?;
                 self.state
                     .within(|state| handled::take_dismissals(state, dismissals, now))
@@ -471,9 +464,9 @@ impl SyncClient {
         }
     }
 
-    /// Which of these calendars, given by their stable keys, a [`PushNotice::Sync`] is about.
-    /// All of them, if it names one that isn't among them: it may be new, or have its ID from
-    /// before a rotation.
+    /// Maps opaque calendar IDs in a [`PushNotice::Sync`] back to matching stable keys.
+    /// Falls back to returning all `calendars` if any ID is unrecognized (e.g., new calendar
+    /// or pre-rotation ID).
     pub fn calendars_in(&self, notice: &PushNotice, calendars: &[String]) -> Result<Vec<String>> {
         let PushNotice::Sync {
             calendars: named,
@@ -499,16 +492,16 @@ impl SyncClient {
     }
 }
 
-/// What came of [`SyncClient::handle_push`].
+/// Outcome of [`SyncClient::handle_push`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushOutcome {
-    /// Noted as delivered.
+    /// Alert decrypted and marked delivered.
     Alert {
         alert: ReceivedAlert,
-        /// This device had shown or dismissed it before.
+        /// True if already delivered or dismissed on this device.
         already_handled: bool,
     },
-    /// Remove these notifications.
+    /// Withdraw matching notifications.
     Dismissed(Vec<DismissedAlert>),
     Sync,
 }
@@ -521,7 +514,7 @@ fn incoming(generation: u32, version: u64, content: RecordContent) -> Incoming {
     }
 }
 
-/// Records in parts that fit into requests.
+/// Splits records into request-sized batches bounded by count and byte size.
 pub(crate) fn in_batches(records: Vec<EncryptedRecord>) -> Vec<Vec<EncryptedRecord>> {
     let mut batches: Vec<Vec<EncryptedRecord>> = Vec::new();
     let mut bytes = 0;

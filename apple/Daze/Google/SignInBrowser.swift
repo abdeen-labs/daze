@@ -2,26 +2,24 @@ import AuthenticationServices
 import Foundation
 import Synchronization
 
-/// Shows a sign-in page in the person's own browser and brings back the address it ends at.
+/// Opens a sign-in URL in a browser session and returns the callback redirect URL.
 protocol SignInBrowser: AnyObject {
-    /// Returns the whole redirect. Throws `SignInBrowserError.canceled` when the person closes
-    /// the page or the calling task is canceled.
+    /// Returns the redirect URL. Throws `SignInBrowserError.canceled` if the user closes the page
+    /// or the calling task is canceled.
     func authenticate(at url: URL, callbackScheme: String) async throws -> URL
 }
 
 nonisolated enum SignInBrowserError: Error {
     case canceled
-    /// The system wouldn't show the page.
+    /// The system could not open the sign-in page.
     case unavailable
 }
 
-/// `ASWebAuthenticationSession`: the default browser on the Mac (Safari if that browser
-/// doesn't take part) and a secure browser sheet on iPhone. Either way it is a real browser,
-/// which Google insists on. The system hands the redirect to this session alone, so the app
-/// doesn't register the callback's scheme, and no other app can receive it.
+/// Uses `ASWebAuthenticationSession` (default browser on macOS, browser sheet on iOS) so Google
+/// receives a real browser session and the system routes the callback directly without registering
+/// a URL scheme.
 final class SystemSignInBrowser: SignInBrowser {
-    /// One sign-in's page and the window it belongs to. Each sign-in has its own, so that
-    /// ending one can't touch the next.
+    /// Holds a single session and its presentation anchor so sessions stay isolated.
     private final class Page: NSObject, ASWebAuthenticationPresentationContextProviding {
         var session: ASWebAuthenticationSession?
         let window: ASPresentationAnchor
@@ -67,7 +65,7 @@ final class SystemSignInBrowser: SignInBrowser {
         return .failure(isCanceled ? SignInBrowserError.canceled : .unavailable)
     }
 
-    /// The window the person asked from.
+    /// Active window to present the authentication sheet from.
     private static var window: ASPresentationAnchor? {
         #if os(macOS)
             NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible)
@@ -78,8 +76,7 @@ final class SystemSignInBrowser: SignInBrowser {
     }
 }
 
-/// Lets the first of several possible ends of a session count: its handler, a failed start,
-/// or a cancellation that may come before anyone waits.
+/// Ensures the continuation resolves once from the first completion, launch failure, or cancellation.
 private nonisolated final class OneAnswer: Sendable {
     private struct State {
         var waiting: CheckedContinuation<URL, any Error>?

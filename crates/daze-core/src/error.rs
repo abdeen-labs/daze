@@ -1,6 +1,6 @@
-//! The one error type the engine returns.
+//! Engine error types.
 
-/// Everything that can go wrong inside the engine. `daze-ffi` maps this to what Swift sees.
+/// Unified error type returned by the engine and mapped to Swift by `daze-ffi`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     #[error("unknown time zone: {0}")]
@@ -11,7 +11,7 @@ pub enum Error {
     InvalidRecurrence(String),
     #[error("invalid calendar data: {0}")]
     InvalidData(String),
-    /// A draft of an event that can't be saved, and the part of it to change.
+    /// Validation failure on an event draft, identifying the offending field.
     #[error("invalid event: {message}")]
     InvalidDraft { field: DraftField, message: String },
     #[error("not found: {0}")]
@@ -26,10 +26,10 @@ pub enum Error {
     Other(String),
 }
 
-/// The parts of a draft, with its extras, that can be refused.
+/// Identifies which part of an event draft failed validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftField {
-    /// None of the others, or more than one.
+    /// Multiple fields or no specific field.
     General,
     Calendar,
     Time,
@@ -39,15 +39,15 @@ pub enum DraftField {
     Color,
     Guests,
     Attachments,
-    /// What makes the event focus time, time away or a working location.
+    /// Focus time, out of office, or working location details.
     Details,
 }
 
 impl Error {
-    /// The message alone, without what kind of error it is.
+    /// Returns the inner message without the variant prefix.
     pub fn into_message(self) -> String {
         match self {
-            // Only a name, which says nothing without the kind.
+            // Keep the prefix because the payload is only the zone name.
             Error::UnknownTimeZone(_) => self.to_string(),
             Error::InvalidTime(message)
             | Error::InvalidRecurrence(message)
@@ -61,8 +61,8 @@ impl Error {
         }
     }
 
-    /// Says which part of a draft was refused. Errors that aren't about what was entered, and
-    /// those that name a part already, stay as they are.
+    /// Attaches a [`DraftField`] to validation errors; leaves non-validation and already
+    /// attributed errors unchanged.
     pub(crate) fn about(self, field: DraftField) -> Self {
         match self {
             Error::UnknownTimeZone(_)
@@ -76,7 +76,7 @@ impl Error {
         }
     }
 
-    /// The same for a draft whose refused part follows from the kind of error.
+    /// Infers a [`DraftField`] from the error variant for draft validation errors.
     pub(crate) fn about_draft(self) -> Self {
         let field = match self {
             Error::UnknownTimeZone(_) | Error::InvalidTime(_) => DraftField::Time,

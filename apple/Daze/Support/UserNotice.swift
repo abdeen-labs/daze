@@ -1,14 +1,13 @@
 import DazeFFI
 import Foundation
 
-/// A failure in words for the person using the app. This file is the only place engine
-/// errors turn into wording; the engine's own messages are for logs.
+/// User-facing error title and message. Engine error strings stay in logs.
 nonisolated struct UserNotice: Equatable, Sendable {
     let title: String
     let message: String
 }
 
-/// What the app was doing when a call failed. It picks the notice's title.
+/// Operation that failed; determines the notice title.
 nonisolated enum EngineActivity: Sendable {
     case openDatabase, loadEvents, openEvent, createEvent, saveEvent, deleteEvent
     case changeCalendar, deleteCalendar, refreshCalendar, subscribe, changeAlerts, changeSettings
@@ -21,47 +20,47 @@ nonisolated enum EngineActivity: Sendable {
 
     fileprivate var failureTitle: String {
         switch self {
-        case .openDatabase: String(localized: "Your Calendars Couldn’t Be Opened")
-        case .loadEvents: String(localized: "Your Events Couldn’t Be Loaded")
-        case .openEvent: String(localized: "This Event Couldn’t Be Opened")
-        case .createEvent: String(localized: "The New Event Couldn’t Be Created")
-        case .saveEvent: String(localized: "Your Changes Weren’t Saved")
-        case .deleteEvent: String(localized: "The Event Wasn’t Deleted")
-        case .changeCalendar: String(localized: "The Calendar Wasn’t Changed")
-        case .deleteCalendar: String(localized: "The Calendar Wasn’t Deleted")
-        case .refreshCalendar: String(localized: "The Calendar Couldn’t Be Refreshed")
-        case .subscribe: String(localized: "The Subscription Couldn’t Be Added")
-        case .changeAlerts: String(localized: "Your Alert Settings Weren’t Changed")
-        case .changeSettings: String(localized: "Your Settings Weren’t Changed")
-        case .loadSettings: String(localized: "Your Settings Couldn’t Be Loaded")
-        case .showAlerts: String(localized: "An Alert Couldn’t Be Shown")
-        case .answerAlert: String(localized: "An Alert Couldn’t Be Snoozed or Dismissed")
-        case .signIn: String(localized: "You Couldn’t Be Signed In")
-        case .signOut: String(localized: "You Weren’t Signed Out")
-        case .addGoogleCalendar: String(localized: "The Calendar Wasn’t Created")
-        case .loadSharing: String(localized: "The Sharing List Couldn’t Be Loaded")
-        case .changeSharing: String(localized: "Sharing Wasn’t Changed")
-        case .settleProblem: String(localized: "The Change Couldn’t Be Settled")
-        case .reply: String(localized: "Your Reply Wasn’t Saved")
-        case .createAccount: String(localized: "The Account Wasn’t Created")
-        case .recoverAccount: String(localized: "The Account Couldn’t Be Recovered")
-        case .joinAccount: String(localized: "This Device Couldn’t Join the Account")
-        case .addPhone: String(localized: "The iPhone Couldn’t Be Added")
-        case .addMac: String(localized: "The Mac Couldn’t Be Added")
-        case .loadDevices: String(localized: "Your Devices Couldn’t Be Loaded")
-        case .confirmDevices: String(localized: "Your Devices Weren’t Confirmed")
-        case .renameDevice: String(localized: "The Device Wasn’t Renamed")
-        case .removeDevice: String(localized: "The Removal Didn’t Go Through")
-        case .abandonRemoval: String(localized: "The Removal Wasn’t Dropped")
-        case .makeRecoveryKey: String(localized: "There’s No New Recovery Key")
-        case .replaceRecoveryKey: String(localized: "The Recovery Key Wasn’t Replaced")
-        case .leaveAccount: String(localized: "This Device Didn’t Leave the Account")
-        case .deleteAccount: String(localized: "The Account Wasn’t Deleted")
-        case .forgetAccount: String(localized: "The Account Wasn’t Forgotten")
+        case .openDatabase: String(localized: "Couldn’t Open Calendars")
+        case .loadEvents: String(localized: "Couldn’t Load Events")
+        case .openEvent: String(localized: "Couldn’t Open Event")
+        case .createEvent: String(localized: "Couldn’t Create Event")
+        case .saveEvent: String(localized: "Couldn’t Save Changes")
+        case .deleteEvent: String(localized: "Couldn’t Delete Event")
+        case .changeCalendar: String(localized: "Couldn’t Update Calendar")
+        case .deleteCalendar: String(localized: "Couldn’t Delete Calendar")
+        case .refreshCalendar: String(localized: "Couldn’t Refresh Calendar")
+        case .subscribe: String(localized: "Couldn’t Add Subscription")
+        case .changeAlerts: String(localized: "Couldn’t Update Alert Settings")
+        case .changeSettings: String(localized: "Couldn’t Save Settings")
+        case .loadSettings: String(localized: "Couldn’t Load Settings")
+        case .showAlerts: String(localized: "Couldn’t Show Alert")
+        case .answerAlert: String(localized: "Couldn’t Update Alert")
+        case .signIn: String(localized: "Couldn’t Sign In")
+        case .signOut: String(localized: "Couldn’t Sign Out")
+        case .addGoogleCalendar: String(localized: "Couldn’t Create Calendar")
+        case .loadSharing: String(localized: "Couldn’t Load Sharing")
+        case .changeSharing: String(localized: "Couldn’t Update Sharing")
+        case .settleProblem: String(localized: "Couldn’t Resolve Sync Issue")
+        case .reply: String(localized: "Couldn’t Save Reply")
+        case .createAccount: String(localized: "Couldn’t Create Account")
+        case .recoverAccount: String(localized: "Couldn’t Recover Account")
+        case .joinAccount: String(localized: "Couldn’t Join Account")
+        case .addPhone: String(localized: "Couldn’t Add iPhone")
+        case .addMac: String(localized: "Couldn’t Add Mac")
+        case .loadDevices: String(localized: "Couldn’t Load Devices")
+        case .confirmDevices: String(localized: "Couldn’t Confirm Devices")
+        case .renameDevice: String(localized: "Couldn’t Rename Device")
+        case .removeDevice: String(localized: "Couldn’t Remove Device")
+        case .abandonRemoval: String(localized: "Couldn’t Cancel Removal")
+        case .makeRecoveryKey: String(localized: "Couldn’t Create Recovery Key")
+        case .replaceRecoveryKey: String(localized: "Couldn’t Replace Recovery Key")
+        case .leaveAccount: String(localized: "Couldn’t Leave Account")
+        case .deleteAccount: String(localized: "Couldn’t Delete Account")
+        case .forgetAccount: String(localized: "Couldn’t Forget Account")
         }
     }
 
-    /// The other side of the call is Google rather than a calendar feed.
+    /// Whether this operation communicates with Google rather than a calendar subscription.
     fileprivate var isAboutGoogle: Bool {
         switch self {
         case .signIn, .signOut, .addGoogleCalendar, .loadSharing, .changeSharing, .settleProblem,
@@ -89,35 +88,35 @@ nonisolated extension UserNotice {
         case .NotFound:
             switch activity {
             case .createEvent:
-                String(localized: "There’s no default calendar for new events. Choose one in Settings, or add a calendar, then try again.")
+                String(localized: "No default calendar is selected. Choose one in Settings or add a calendar.")
             case .openEvent, .saveEvent, .deleteEvent, .answerAlert:
-                String(localized: "This event no longer exists. It may have been deleted or changed somewhere else.")
+                String(localized: "This event no longer exists. It may have been deleted or modified elsewhere.")
             case .changeAlerts:
-                String(localized: "This rule or calendar no longer exists.")
+                String(localized: "This alert rule or calendar no longer exists.")
             default:
                 String(localized: "This calendar no longer exists.")
             }
         case .ReadOnly:
-            String(localized: "This calendar is read-only, so its events can’t be changed in Daze.")
+            String(localized: "This calendar is read-only.")
         case .InvalidInput:
             switch activity {
             case .subscribe:
-                String(localized: "The address isn’t a valid calendar link. Check it and try again.")
+                String(localized: "Enter a valid calendar URL and try again.")
             case .createEvent, .saveEvent:
-                String(localized: "The event’s dates, times or repeat settings don’t work together. Check that it ends after it starts.")
+                String(localized: "Check the event’s dates, times, and repeat settings. Make sure it ends after it starts.")
             default:
-                String(localized: "One of the values can’t be used. Check what you entered and try again.")
+                String(localized: "Check your input and try again.")
             }
         case .Network:
-            String(localized: "The calendar’s server couldn’t be reached. Check your internet connection and try again.")
+            String(localized: "Couldn’t reach the calendar server. Check your internet connection and try again.")
         case .InvalidData:
-            String(localized: "The server’s answer isn’t a calendar. Check that the link points to a calendar file.")
+            String(localized: "The server didn’t return a valid calendar file. Check the subscription URL.")
         case .Internal, nil:
             switch activity {
             case .openDatabase:
-                String(localized: "Daze can’t read the file that holds your calendars. Try again, or quit and reopen Daze.")
+                String(localized: "Couldn’t read the calendar database. Try reopening Daze.")
             default:
-                String(localized: "Something went wrong in Daze. Try again, and if it keeps happening, quit and reopen Daze.")
+                String(localized: "An unexpected error occurred. Try again, or reopen Daze.")
             }
         }
     }
@@ -127,90 +126,90 @@ nonisolated extension UserNotice {
     ) -> String {
         switch error {
         case .NoServer:
-            String(localized: "This copy of Daze was built without a sync server.")
+            String(localized: "Sync isn’t configured in this build.")
         case .NoAccount:
-            String(localized: "This device isn’t in an account.")
+            String(localized: "This device isn’t signed in to a Sync account.")
         case .AlreadyInAccount:
-            String(localized: "This device is in an account already. Leave that one first.")
+            String(localized: "This device is already in a Sync account. Leave it first.")
         case .Offline:
-            String(localized: "The sync server couldn’t be reached. Check your internet connection and try again.")
+            String(localized: "Couldn’t reach the sync server. Check your internet connection and try again.")
         case .Busy:
-            String(localized: "The sync server is busy, or another of your devices is replacing the account’s keys. Try again in a few minutes.")
+            String(localized: "The sync server is busy or another device is rotating account keys. Try again shortly.")
         case .SecretsUnavailable:
-            String(localized: "The Keychain, where Daze keeps the account’s keys, is locked. Unlock this device and try again. Nothing is lost.")
+            String(localized: "The Keychain is locked. Unlock this device and try again.")
         case .InvalidInvite:
-            String(localized: "The sync server needs an invite code, and didn’t accept this one. Each works only once.")
+            String(localized: "Invalid invite code. Invite codes can only be used once.")
         case .RecoveryKeyFormat:
-            String(localized: "This isn’t a whole recovery key. It has nine groups of four letters and digits.")
+            String(localized: "Enter a complete recovery key (nine groups of four characters).")
         case .RecoveryKeyTypo:
-            String(localized: "There’s a typo in the recovery key. Compare it with what you wrote down.")
+            String(localized: "The recovery key contains a typo. Check it and try again.")
         case .RecoveryKeyUnknown:
-            String(localized: "No account has this recovery key. You may have replaced it with a newer one, or deleted its account.")
+            String(localized: "No account matches this recovery key. It may have been replaced or deleted.")
         case .RecoveryKeyMismatch:
-            String(localized: "This isn’t what the recovery key says. Check what you wrote down, or look at the key again.")
+            String(localized: "This doesn’t match the recovery key. Check it and try again.")
         case .NewRecoveryKeyNeeded:
-            String(localized: "This needs a new recovery key. Start again to write one down.")
+            String(localized: "A new recovery key is required. Start again to generate one.")
         case .PairingExpired:
-            String(localized: "The code has expired. Codes work once, for five minutes.")
+            String(localized: "This pairing code has expired. Codes are valid for five minutes.")
         case .WrongCode:
-            String(localized: "This device can’t use that code. Make sure it’s the one Daze shows on the other device.")
+            String(localized: "Invalid pairing code. Check the code shown on the other device.")
         case .ClocksDisagree:
-            String(localized: "The clocks of the two devices are more than a minute apart. Set both to the automatic time, then try again.")
+            String(localized: "The device clocks differ by more than a minute. Enable automatic date and time on both devices, then try again.")
         case .PairingCodeUsed:
             activity == .joinAccount
-                ? String(localized: "Another device used this code first. If that wasn’t you, someone else may have seen it. On a device that’s already in the account, look at the devices and remove any you don’t know.")
-                : String(localized: "Another device used this code first. If that wasn’t you, someone else may have seen it. Look at your devices and remove any you don’t know.")
+                ? String(localized: "This pairing code was already used by another device. On a device that’s already in the account, review your devices and remove any you don’t recognize.")
+                : String(localized: "This pairing code was already used by another device. Review your devices and remove any you don’t recognize.")
         case .PairingNotGenuine:
             activity == .joinAccount
-                ? String(localized: "The answer came from a device that hasn’t seen this code. Someone may be trying to get between your devices. Nothing was shared. On a device that’s already in the account, look at the devices and remove any you don’t know.")
-                : String(localized: "The answer came from a device that hasn’t seen this code. Someone may be trying to get into your account. Nothing was shared. Look at your devices and remove any you don’t know.")
+                ? String(localized: "The pairing response couldn’t be verified. On a device that’s already in the account, review your devices and remove any you don’t recognize.")
+                : String(localized: "The pairing response couldn’t be verified. Review your devices and remove any you don’t recognize.")
         case .DeviceListNotTrusted:
             activity == .removeDevice
-                ? String(localized: "This device can’t repair the device list. Try it on another of your devices. If you have none, forget the account here and pair this device again.")
-                : String(localized: "The server’s list of your devices can’t be trusted. Repair it first.")
+                ? String(localized: "This device can’t repair the device list. Try from another device, or forget the account and pair again.")
+                : String(localized: "The device list couldn’t be verified. Repair it first.")
         case .DeviceListFull:
-            String(localized: "The account’s list of devices is full. Remove devices you no longer use, then try again.")
+            String(localized: "This account has reached its device limit. Remove unused devices and try again.")
         case .OutOfAccount:
-            String(localized: "This device isn’t in the account anymore. Forget the account here, then pair it again. Everything on it stays.")
+            String(localized: "This device was removed from the account. Forget the account and pair again.")
         case .UpdateNeeded:
-            String(localized: "Another of your devices has a newer version of Daze. Update this one, then try again.")
+            String(localized: "Another device uses a newer version of Daze. Update Daze and try again.")
         case .TooLarge:
             switch activity {
             case .createAccount, .recoverAccount, .joinAccount, .renameDevice:
-                String(localized: "The device’s name is too long. Choose a shorter one.")
-            default: String(localized: "This is too large to sync.")
+                String(localized: "The device name is too long. Enter a shorter name.")
+            default: String(localized: "This item is too large to sync.")
             }
         case .Engine, .Internal:
-            String(localized: "Something went wrong in Daze or on the sync server. Try again, and if it keeps happening, quit and reopen Daze.")
+            String(localized: "A sync error occurred. Try again, or reopen Daze.")
         }
     }
 
-    /// Nil for what isn't particular to Google.
+    /// Returns a Google-specific error message, or nil to fall back to generic wording.
     private static func googleMessage(
         for error: any Error, during activity: EngineActivity
     ) -> String? {
         switch error as? DazeError {
         case .Network(let message):
             GoogleSentence.inNetworkError(message)
-                ?? String(localized: "Google couldn’t be reached. Check your internet connection and try again.")
+                ?? String(localized: "Couldn’t reach Google. Check your internet connection and try again.")
         case .ReadOnly:
-            String(localized: "Google didn’t allow this. The calendar’s owner may have changed what you can do with it.")
+            String(localized: "Google denied this change. Your calendar permissions may have changed.")
         case .NotFound:
             switch activity {
             case .settleProblem:
-                String(localized: "This change was settled in the meantime. Nothing else is needed.")
+                String(localized: "This sync issue has already been resolved.")
             case .reply:
-                String(localized: "This event no longer exists. It may have been deleted or changed somewhere else.")
+                String(localized: "This event no longer exists. It may have been deleted or modified elsewhere.")
             default:
-                String(localized: "This is no longer on Google. It may have been changed somewhere else.")
+                String(localized: "This item no longer exists on Google.")
             }
         case .InvalidInput, .InvalidData:
             switch activity {
-            case .signIn: String(localized: "Google didn’t accept the sign-in. Start again.")
+            case .signIn: String(localized: "Google rejected the sign-in. Try again.")
             case .changeSharing:
-                String(localized: "Google couldn’t share the calendar with this address. Check it and try again.")
-            case .reply: String(localized: "There’s no invitation to reply to any more.")
-            default: String(localized: "Google couldn’t use this change. Check what you entered and try again.")
+                String(localized: "Couldn’t share the calendar with this address. Check it and try again.")
+            case .reply: String(localized: "This invitation is no longer available.")
+            default: String(localized: "Google rejected this change. Check your input and try again.")
             }
         case .Internal, nil: nil
         }

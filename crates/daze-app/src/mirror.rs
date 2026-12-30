@@ -1,34 +1,31 @@
-//! Keeping the engine's rows and sync's records the same.
+//! Bidirectional mirroring between `daze-core` SQLite tables and `daze-sync` records.
 //!
-//! # Out
+//! # Outbound
 //!
-//! Every change to a row leaves a mark in the same transaction, made by a trigger (see
-//! `daze_core::store::StoreTransaction::marks`). [`Mirror::drain`] turns marks into changed
-//! records. So a change can't be lost, whichever part of the engine made it, and nothing in the
-//! engine has to think of sync. Every transaction here begins with a drain, so that a change from
-//! another device always meets the latest of this one, and the two are merged.
+//! SQLite triggers record a dirty mark in the same transaction whenever a synced row changes
+//! (see `daze_core::store::StoreTransaction::marks`). [`Mirror::drain`] converts marks into
+//! outbound sync records without coupling `daze-core` to sync. Every mirror transaction drains
+//! first so incoming remote records always merge against the latest local state.
 //!
-//! # In
+//! # Inbound
 //!
-//! [`Mirror::apply`] writes changed records into rows. The marks that leaves are cleared before
-//! the transaction ends: those rows already say what the records say.
+//! [`Mirror::apply`] writes incoming records into SQLite rows and clears the resulting trigger
+//! marks before committing.
 //!
-//! Records that mean nothing on this device are kept and left alone: preferences for a calendar
-//! that only another device has, or an event whose calendar hasn't arrived. When the calendar
-//! turns up, they are looked at again. Signing out of Google on one device therefore changes
-//! nothing on the others.
+//! Records referencing calendars not present on this device (or events whose calendar has not
+//! arrived yet) are preserved untouched and applied once the calendar appears. Signing out of
+//! Google on one device therefore does not affect other devices.
 //!
-//! A record that is damaged is left alone too, and logged: the row stays as it was, the other
-//! records go on, and nothing uploads it again. Changing or deleting the thing on any device
-//! replaces it.
+//! Damaged records are logged and skipped without blocking other records or being re-uploaded;
+//! a subsequent edit or deletion on any device replaces them.
 //!
-//! # What isn't synced
+//! # Non-synced local state
 //!
-//! Of what the engine stores, only what is about this one device: whether it was set up, how far
-//! each source was fetched, Google's channels and palette, edits on their way to Google, and what
-//! is known about alerts beyond those that were dismissed or snoozed. Google accounts and the
-//! addresses of feeds are secrets in this device's Keychain, so each device signs in and subscribes
-//! by itself; what the user set for those calendars is synced and waits for them.
+//! Device-local state stays local: onboarding flags, provider fetch cursors, Google watch
+//! channels and color palette, outbound Google edit queues, and local-only alert metadata.
+//! Google OAuth tokens and private ICS feed URLs live in Keychain and are not synced; each
+//! device signs in or subscribes independently while calendar preferences sync and apply once
+//! the calendar exists.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,7 +47,7 @@ use daze_sync::{Error, RecordChange, Result, merge_fields, records};
 use crate::keys::{self, Keys};
 use crate::state::{TransactionState, has, key, read, space, write};
 
-/// What the engine gives the calendar that it makes on the first run.
+/// Default name and color of the initial local calendar created on first launch.
 const FIRST_CALENDAR: (&str, &str) = ("Personal", "#2F80ED");
 const FALLBACK_COLOR: &str = FIRST_CALENDAR.1;
 
@@ -59,11 +56,11 @@ pub(crate) struct Mirror<'a> {
     state: TransactionState<'a>,
     pub keys: Keys,
     pub changes: ChangeSet,
-    /// What was on this device when it joined isn't uploaded yet.
+    /// True during initial join before pre-existing local data has been uploaded.
     joining: bool,
 }
 
-/// Brings the records up to date with the rows.
+/// Converts pending SQLite change marks into outbound sync records.
 pub(crate) fn drain(engine: &Engine) -> Result<()> {
     engine.transaction(|tx| {
         if !has(tx, key::ON)? || has(tx, key::JOINING)? {
@@ -75,7 +72,7 @@ pub(crate) fn drain(engine: &Engine) -> Result<()> {
     })
 }
 
-/// Takes over what other devices changed.
+/// Applies incoming remote record changes to the local database.
 pub(crate) fn receive(engine: &Engine) -> Result<()> {
     engine.transaction(|tx| {
         let joining = has(tx, key::JOINING)?;
@@ -89,8 +86,8 @@ pub(crate) fn receive(engine: &Engine) -> Result<()> {
             Ok(())
         })?;
         for change in &changes {
-            // One bad record mustn't keep all others away.
-            skip("take over a record", mirror.apply(change))?;
+            // Isolate individual bad records so the rest still apply.
+            skip("apply record", mirror.apply(change))?;
         }
         mirror.settle(&changes, joining)?;
         if !joining {
@@ -100,8 +97,8 @@ pub(crate) fn receive(engine: &Engine) -> Result<()> {
     })
 }
 
-/// Uploads what was on this device before it joined, once it has what the account had. Where
-/// both had the same thing, the account's was taken, except for events changed here later.
+/// Uploads pre-existing local data after initial sync completes. Existing account records
+/// take precedence except for local events with a newer `updated_at` timestamp.
 pub(crate) fn bootstrap(engine: &Engine) -> Result<()> {
     engine.transaction(|tx| {
         let mut mirror = Mirror::open(engine, tx)?;
@@ -114,11 +111,11 @@ pub(crate) fn bootstrap(engine: &Engine) -> Result<()> {
     })
 }
 
-/// Logs what can't be synced and goes on. Anything else is a failure.
+/// Logs non-fatal per-record errors (`TooLarge`, `NeedsUpdate`, `Damaged`) and continues.
 fn skip(what: &str, result: Result<()>) -> Result<()> {
     match result {
         Err(error @ (Error::TooLarge | Error::NeedsUpdate | Error::Damaged)) => {
-            log::warn!("couldn't {what}: {error}");
+            log::warn!("failed to {what}: {error}");
             Ok(())
         }
         result => result,
@@ -141,15 +138,15 @@ impl<'a> Mirror<'a> {
     }
 
     fn put<T: SyncRecord>(&self, record: &T) -> Result<()> {
-        skip("upload a change", records::put(&self.state, record))
+        skip("upload change", records::put(&self.state, record))
     }
 
     fn delete<T: SyncRecord>(&self, key: &str) -> Result<()> {
         let deleted = records::delete::<T>(&self.state, key);
-        skip("upload a deletion", deleted)
+        skip("upload deletion", deleted)
     }
 
-    /// The record, if there is one that this version can read.
+    /// Returns the record if present and readable by this app version.
     fn get<T: SyncRecord>(&self, key: &str) -> Result<Option<T>> {
         match records::get(&self.state, key) {
             Err(Error::NeedsUpdate | Error::Damaged) => Ok(None),
@@ -157,7 +154,7 @@ impl<'a> Mirror<'a> {
         }
     }
 
-    /// Whether there is a record, even a damaged one.
+    /// Returns true if a record exists, even if damaged or from a newer version.
     fn exists<T: SyncRecord>(&self, key: &str) -> Result<bool> {
         match records::get::<T>(&self.state, key) {
             Err(Error::NeedsUpdate | Error::Damaged) => Ok(true),
@@ -189,8 +186,8 @@ impl<'a> Mirror<'a> {
         Ok(self.tx.clear_marks()?)
     }
 
-    /// Looks for calendars that are new here or are called something else now, and lets them
-    /// have what the account knows about them.
+    /// Detects newly appeared or re-keyed calendars, migrates records across renames,
+    /// and applies any waiting account preferences or rules.
     fn note_keys(&mut self) -> Result<()> {
         let mut before: BTreeMap<CalendarId, String> = BTreeMap::new();
         for (id, _) in self.tx.states(space::KEYS)? {
@@ -205,7 +202,7 @@ impl<'a> Mirror<'a> {
         for key in before.values() {
             *holders.entry(key.clone()).or_default() += 1;
         }
-        // Also those that had to share their key until now.
+        // Include keys that were previously ambiguous and now resolve to a single calendar.
         let mut arrived: BTreeSet<String> = holders
             .into_iter()
             .filter(|(key, count)| *count > 1 && self.keys.only(key).is_some())
@@ -234,8 +231,8 @@ impl<'a> Mirror<'a> {
             self.rename_key(old, new)?;
         }
         for key in &arrived {
-            // What was set while it shared its key was never uploaded. If nothing was set, another
-            // device may know better.
+            // Upload custom iCloud settings accumulated while the key was ambiguous if no
+            // remote preference record exists yet.
             if let Some(calendar) = self.keys.only(key)
                 && calendar.source == SourceKind::ICloud
                 && (calendar.default_alerts.is_some() || !calendar.visible)
@@ -258,8 +255,8 @@ impl<'a> Mirror<'a> {
         if let Some(preferences) = self.get::<AppPreferences>(AppPreferences::KEY)?
             && let Some(key) = preferences.default_calendar
             && arrived.contains(&key)
-            // Unless the user has just chosen another here. While this device joins, a mark can
-            // come from what it took over.
+            // Skip if the user just changed the default calendar locally (during initial join,
+            // marks may reflect already-applied account settings).
             && (self.joining || !self.tx.marks()?.iter().any(|mark| {
                 mark.kind == MarkKind::Setting && mark.key == DEFAULT_CALENDAR
             }))
@@ -269,8 +266,8 @@ impl<'a> Mirror<'a> {
         Ok(())
     }
 
-    /// A calendar's key changed. If others here still have the old one, only this device can tell
-    /// which of them its rules are about.
+    /// Updates alert rules when one calendar's key changes while other local calendars
+    /// still hold the old key.
     fn move_choices(&self, id: &CalendarId, old: &str, new: &str) -> Result<()> {
         if self.keys.ids(old).is_empty() {
             return Ok(());
@@ -290,9 +287,8 @@ impl<'a> Mirror<'a> {
         Ok(())
     }
 
-    /// An iCloud calendar got another title or color, or its title isn't enough to go by anymore,
-    /// and then the key may have been that of several. Every device does this when it notices, with
-    /// the same result.
+    /// Migrates alert rules and preferences after an iCloud calendar rename or
+    /// title-collision key split. Deterministic so every device converges identically.
     fn rename_key(&mut self, old: &str, new: &BTreeSet<String>) -> Result<()> {
         for mut rule in records::list::<RuleRecord>(&self.state)? {
             if let Some(names) = &mut rule.calendars
@@ -307,7 +303,7 @@ impl<'a> Mirror<'a> {
         }
         if let Some(mut preferences) = self.get::<CalendarPreferences>(old)? {
             self.delete::<CalendarPreferences>(old)?;
-            // Also over what a device uploaded that came with two such calendars and knew nothing.
+            // Overwrites any preference record uploaded by a device that saw the split earlier.
             if let Some(new) = only(new) {
                 preferences.calendar = new.clone();
                 self.put(&preferences)?;
@@ -321,7 +317,7 @@ impl<'a> Mirror<'a> {
         if let Some(calendar) = self.keys.calendar(&id).cloned() {
             return self.put_calendar(&calendar);
         }
-        // Only Daze's own calendars are deleted for every device with this.
+        // Only local calendar deletions propagate to other devices.
         if self.exists::<LocalCalendar>(id.as_str())? {
             self.delete::<LocalCalendar>(id.as_str())?;
             self.delete::<CalendarPreferences>(id.as_str())?;
@@ -370,8 +366,7 @@ impl<'a> Mirror<'a> {
         let stored = self.get::<RuleRecord>(rule.id.as_str())?;
         let mut record = RuleRecord::from_rule(rule, |id| self.keys.of(id).cloned());
         if let Some(names) = &mut record.calendars {
-            // Calendars that only another device has. The user didn't see them here, and so
-            // can't have taken them out.
+            // Preserve calendar keys belonging to accounts only configured on other devices.
             let others = stored.and_then(|stored| stored.calendars).into_iter();
             names.extend(
                 others
@@ -393,11 +388,11 @@ impl<'a> Mirror<'a> {
     fn setting_changed(&self, name: &str) -> Result<()> {
         let stored = self.get::<AppPreferences>(AppPreferences::KEY)?;
         if self.joining && stored.is_some() {
-            // What the account has was taken over as far as it could be.
+            // Account preferences were already applied during initial join.
             return Ok(());
         }
-        // Only this one if there is a record: this device may not have the calendar that the other
-        // is about.
+        // Patch only the changed field when a record exists so we do not clobber a
+        // default calendar configured on another device that this device lacks.
         let names: &[&str] = match stored {
             Some(_) => &[name],
             None => &[DEFAULT_CALENDAR, DEFAULT_EVENT_MINUTES],
@@ -438,8 +433,8 @@ impl<'a> Mirror<'a> {
     }
 
     fn put_live_alerts(&self, uid: &str, alerts: LiveAlerts) -> Result<()> {
-        // Until iCloud has given the event an ID, no other device would know which one it is.
-        // Then it gets another `uid`, and that is a change too.
+        // Skip local-only iCloud events until EventKit assigns a cross-device UID
+        // (which triggers another change mark).
         if ICloudProvider::is_only_here(uid) {
             return Ok(());
         }
@@ -463,7 +458,7 @@ impl<'a> Mirror<'a> {
             .and_then(|event| self.keys.calendar(&event.calendar_id));
         let source = calendar.map(|calendar| calendar.source);
         if source != Some(SourceKind::Local) {
-            // Deleted, or moved to a calendar that has its own way of syncing.
+            // Deleted, or moved to an externally synced calendar.
             self.delete::<LocalEvent>(id)?;
         }
         let Some(event) = event else { return Ok(()) };
@@ -472,7 +467,7 @@ impl<'a> Mirror<'a> {
             Some(SourceKind::Google) => {
                 let known = match google_alerts {
                     Some(known) => known,
-                    // Read once for all, because a first sync brings thousands of events.
+                    // Load once per drain; initial Google sync can touch thousands of events.
                     None => google_alerts.insert(
                         records::list::<EventAlertsRecord>(&self.state)?
                             .into_iter()
@@ -486,7 +481,7 @@ impl<'a> Mirror<'a> {
         }
     }
 
-    /// Google carries most alerts itself. Only what it has no room for needs a record.
+    /// Syncs custom alerts on Google events that exceed Google's native alert representation.
     fn google_event_changed(
         &mut self,
         mut event: Event,
@@ -508,8 +503,7 @@ impl<'a> Mirror<'a> {
         }
     }
 
-    /// The record that would hold the event's own alerts. Without any, it is only good for its
-    /// key.
+    /// Builds an `EventAlertsRecord` for `event` (used for both upserts and key derivation).
     fn google_alerts(&self, event: &Event) -> Option<EventAlertsRecord> {
         Some(EventAlertsRecord {
             calendar: self.keys.of(&event.calendar_id)?.clone(),
@@ -550,7 +544,7 @@ impl<'a> Mirror<'a> {
             self.put_live_alerts(&uid, alerts)?;
         }
         self.defaults_changed()?;
-        // If the account has them, this device took them over as far as it could.
+        // Preserve existing account preferences if already present.
         if !self.exists::<AppPreferences>(AppPreferences::KEY)? {
             let names = [DEFAULT_CALENDAR, DEFAULT_EVENT_MINUTES];
             self.put_app_preferences(AppPreferences::default(), &names)?;
@@ -558,8 +552,8 @@ impl<'a> Mirror<'a> {
         Ok(())
     }
 
-    /// The calendar that the engine makes on the first run would otherwise be there once for
-    /// every device.
+    /// Deletes an untouched default "Personal" calendar on join so each device does not
+    /// create a duplicate.
     fn drop_untouched_calendar(&mut self) -> Result<()> {
         let theirs: BTreeSet<CalendarId> = records::list::<LocalCalendar>(&self.state)?
             .into_iter()
@@ -641,7 +635,7 @@ impl<'a> Mirror<'a> {
                 }
                 Ok(())
             }
-            // The rest of the events wait for `settle`. Anything else is from a later version.
+            // Local event upserts run in `settle`; unknown kinds are ignored for forward compatibility.
             _ => Ok(()),
         }
     }
@@ -700,7 +694,7 @@ impl<'a> Mirror<'a> {
         write(self.tx, space::KEYS, key, &key)?;
         self.changes = self.changes | EVERYTHING;
         if is_new {
-            // They can have come first.
+            // Re-apply preferences, rules, and default calendar that may have arrived earlier.
             if let Some(preferences) = self.get::<CalendarPreferences>(key)? {
                 self.apply_preferences(&preferences)?;
             }
@@ -729,11 +723,11 @@ impl<'a> Mirror<'a> {
         self.apply_default_calendar(preferences.default_calendar.as_deref())
     }
 
-    /// Without the calendar, this device goes back to choosing one by itself. The record isn't
-    /// touched, and is looked at again when the calendar turns up.
+    /// Falls back to automatic selection if the calendar is not on this device without
+    /// modifying the synced record, so it applies once the calendar arrives.
     fn apply_default_calendar(&mut self, id: Option<&str>) -> Result<()> {
         let id = id.map(|id| CalendarId(id.to_owned()));
-        // By its ID, and never by what it looks like: see `keys.rs`.
+        // Match by stable unforgeable ID only; see `keys.rs`.
         let chosen = id.filter(|id| self.keys.calendar(id).is_some_and(keys::has_identity));
         self.tx.set_setting(DEFAULT_CALENDAR, chosen.as_ref())?;
         self.changes.settings = true;
@@ -741,7 +735,7 @@ impl<'a> Mirror<'a> {
     }
 
     fn apply_preferences(&mut self, preferences: &CalendarPreferences) -> Result<()> {
-        // If that gives a calendar another key, the next round finds these preferences for it.
+        // Record any `icloud+color:` disambiguation; re-keyed calendars pick this up next round.
         keys::learn_from(self.tx, &preferences.calendar)?;
         let Some(mut calendar) = self.keys.only(&preferences.calendar).cloned() else {
             return Ok(());
@@ -770,7 +764,7 @@ impl<'a> Mirror<'a> {
     }
 
     fn apply_google_alerts(&mut self, key: &str, record: Option<EventAlertsRecord>) -> Result<()> {
-        // The key says which event it is, also when the record is gone.
+        // Key encodes `(calendar, uid, occurrence)` even on tombstones.
         let (calendar, uid, occurrence): (String, String, String) =
             serde_json::from_str(key).map_err(|_| Error::Damaged)?;
         for id in self.keys.ids(&calendar) {
@@ -796,8 +790,8 @@ impl<'a> Mirror<'a> {
         Ok(())
     }
 
-    /// Writes the events in Daze's own calendars that changed, and those that had been waiting
-    /// for their calendar or their series.
+    /// Upserts changed local events as well as previously deferred events whose parent
+    /// calendar or recurring series has now arrived.
     fn settle(&mut self, changes: &[RecordChange], joining: bool) -> Result<()> {
         let kinds = [LocalEvent::KIND, LocalCalendar::KIND];
         if !changes.iter().any(|change| kinds.contains(&change.kind)) {
@@ -812,16 +806,16 @@ impl<'a> Mirror<'a> {
             .into_iter()
             .map(|LocalEvent(event)| event)
             .collect();
-        // A changed occurrence can't be stored without its series.
+        // Upsert base series rows before override rows to satisfy foreign-key dependencies.
         events.sort_by_key(Event::is_override);
         for event in events {
             let present = self.tx.event(&event.id)?;
             let is_wanted = match &present {
                 None => true,
-                // A row that differs all the same is one that was too large to upload.
+                // Skip unchanged records so oversized local rows are not clobbered.
                 Some(_) if !changed.contains(event.id.as_str()) => false,
                 Some(present) => {
-                    // An ID from another device mustn't reach into another source's calendar.
+                    // Prevent a remote local-event ID from overwriting a non-local calendar's event.
                     self.is_local(&present.calendar_id)
                         && *present != event
                         && !(joining && present.updated_at > event.updated_at)
@@ -833,9 +827,8 @@ impl<'a> Mirror<'a> {
             match self.tx.upsert_event(&event) {
                 Ok(()) => self.changes = self.changes | ChangeSet::EVENTS,
                 Err(error @ daze_core::Error::Database(_)) => return Err(error.into()),
-                // Its series isn't here, or not in this calendar yet. Or it makes no sense, and
-                // then it mustn't keep the others away.
-                Err(_) => log::debug!("an event has to wait"),
+                // Parent series may not have arrived yet, or the record is invalid; defer without blocking.
+                Err(_) => log::debug!("deferring event upsert until dependency arrives"),
             }
         }
         Ok(())
@@ -846,8 +839,7 @@ fn only(keys: &BTreeSet<String>) -> Option<&String> {
     keys.first().filter(|_| keys.len() == 1)
 }
 
-/// For a calendar that comes, goes, or looks different: events are drawn in its color, alerts
-/// show its name, and another one may be the default now.
+/// Broad invalidation for calendar add/remove/appearance changes affecting events, alerts, and defaults.
 const EVERYTHING: ChangeSet = ChangeSet {
     calendars: true,
     events: true,

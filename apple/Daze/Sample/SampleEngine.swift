@@ -3,9 +3,8 @@
     import Foundation
     import Synchronization
 
-    /// A stand-in for the Rust engine that keeps made-up data in memory, for previews, tests
-    /// and launching with `-DazeSampleData YES`. Its calendar logic is just good enough to
-    /// exercise the interface; the real rules are in `daze-core`. Debug builds only.
+    /// In-memory stand-in for the Rust engine, used for previews, tests, and `-DazeSampleData YES`.
+    /// Calendar logic is simplified; production rules live in `daze-core`. Debug builds only.
     ///
     /// An address containing "fail" makes `subscribeLinkCalendar` report a network error.
     nonisolated final class SampleEngine: DazeEngineProtocol {

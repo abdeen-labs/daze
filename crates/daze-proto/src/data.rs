@@ -61,8 +61,8 @@ id! {
     AccountId
 }
 id! {
-    /// Derived from the device's public keys by `DevicePublicKeys::id`. The server must
-    /// compute it itself wherever it is given keys.
+    /// Derived from the device's public keys via `DevicePublicKeys::id`. The server must
+    /// recompute this ID whenever public keys are supplied.
     DeviceId
 }
 id! {
@@ -179,7 +179,7 @@ impl fmt::Debug for Sensitive {
     }
 }
 
-/// A request that parsed but breaks a rule. Answer it with
+/// Validation error for a parsed request. Respond with
 /// [`ErrorCode::InvalidRequest`](crate::ErrorCode::InvalidRequest).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{field}: {problem}")]

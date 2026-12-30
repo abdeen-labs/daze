@@ -41,11 +41,10 @@
         }
     }
 
-    /// What the pages have in common.
+    /// Shared state across time grid pages.
     @Observable
     final class PhoneGridState {
-        /// How far down the hours the person scrolled, once it came to rest. Every page goes
-        /// there. Nil until something was scrolled.
+        /// Settled vertical scroll offset shared across pages; nil before the user scrolls.
         var offset: CGFloat?
         var newEventMinutes = 60
         var showsAllAllDay = false
@@ -63,7 +62,7 @@
 
         let days: Range<Day>
         let hourHeight: CGFloat
-        /// Where the page opens before the person has scrolled any.
+        /// Initial vertical scroll offset before the user scrolls.
         let openingOffset: CGFloat
 
         init(
@@ -278,7 +277,7 @@
         @Environment(PhoneGridState.self) private var state
         @Environment(GridDragSession.self) private var session
         @State private var grip: Grip?
-        /// Goes up each time something was taken hold of, for the tap that is felt.
+        /// Incremented when a drag begins to trigger haptic feedback.
         @State private var grips = 0
 
         let days: Range<Day>

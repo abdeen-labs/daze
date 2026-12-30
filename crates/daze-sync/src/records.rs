@@ -1,37 +1,33 @@
-//! Encrypted records on this device: what is stored, what is waiting, and how changes meet.
+//! Local record storage, outbox/inbox queues, and three-way conflict merging.
 //!
-//! For every record this device keeps the *base*, the last content that both the server and the
-//! app had. A local change waits beside it until it is uploaded, and a remote one until the app
-//! has taken it over. When both are there, they are merged against the base, which tells an
-//! edit from something merely older.
+//! Each record tracks a *base* (last agreed server state), an optional pending *local*
+//! mutation, and an optional unapplied *remote* mutation. When both exist, three-way merging
+//! against `base` distinguishes concurrent edits from stale values.
 //!
-//! # Not lost, and not twice
+//! # Exactly-once delivery across lost responses
 //!
-//! A change leaves the outbox only when the server has it. Before it is sent, the encrypted
-//! bytes are stored, and every attempt sends the same ones, which the server recognizes.
+//! Outbox entries persist their exact ciphertext prior to upload so retries send identical
+//! bytes that the server deduplicates.
 //!
-//! If the answer is lost and another device writes on top before the next attempt, the server
-//! can only say that the version is stale. Whether the lost write was carried out matters:
-//! merging it again could undo what the other device made of it. So a record's content says
-//! which write of each device was the last to go into it. A device that finds its own number
-//! there knows that its write is in.
+//! If a response is lost and another device writes on top before retry, the server returns
+//! `Stale`. Each record envelope embeds a per-device write counter map (`w`), allowing the
+//! sender to detect whether its write was incorporated into the newer remote version and
+//! avoid re-merging it on top of newer changes.
 //!
-//! A deleted record has no room for that. If someone deleted the record on top of a write whose
-//! answer was lost, the write counts as not carried out, and the edit wins over the deletion:
-//! bringing something back is the smaller harm.
+//! Tombstones carry no envelope; if a remote deletion raced a lost write, the write is
+//! treated as unapplied so the edit wins over deletion (avoiding data loss).
 //!
-//! # A record that makes no sense
+//! # Damaged records
 //!
-//! Any device in the account can write one that opens but isn't what its kind says, or that names
-//! another key than its own. It is kept as it came and shown to nobody: [`get`] and
-//! [`RecordChange::decode`] fail with [`Error::Damaged`], and [`list`] leaves it out. The app
-//! keeps what it had. It is never uploaded again as if it were good: [`merge_fields`] takes nothing
-//! from it, and [`put`] replaces it whole, which is how an edit or a deletion repairs it.
+//! Any account member can write an authenticated record whose body violates its schema or
+//! key invariant. Such records stay stored untouched, fail [`get`] and [`RecordChange::decode`]
+//! with [`Error::Damaged`], and are skipped by [`list`]. [`merge_fields`] discards damaged
+//! remote bodies and [`put`] replaces them cleanly on the next edit or deletion.
 //!
-//! # Within the app's transaction
+//! # Transactionality
 //!
-//! The functions here take a [`State`], a view of the app's database within a transaction. Store
-//! a change and call [`put`] in the same one.
+//! All functions accept a transactional [`State`] view so host apps can commit local table
+//! writes and [`put`] calls atomically in one transaction.
 
 use std::collections::BTreeMap;
 
@@ -44,23 +40,23 @@ use crate::kinds::{self, SyncRecord};
 use crate::state::{State, space};
 use crate::{Error, Result};
 
-/// The format of what surrounds a record's body.
+/// Envelope format version wrapping each encrypted record body.
 const ENVELOPE: u64 = 1;
-/// Room for the envelope, with the write numbers of over fifty devices.
+/// Reserved byte overhead for the envelope and per-device write counters (>50 devices).
 const ENVELOPE_ROOM: usize = 4096;
 
-/// A record's content changed on another device, or was merged with a change of this one.
+/// Incoming or merged record change ready to apply to the host database.
 #[derive(Clone, PartialEq)]
 pub struct RecordChange {
     pub kind: RecordKind,
     pub key: String,
-    /// `None` if it was deleted.
+    /// `None` for a deletion.
     pub body: Option<Value>,
 }
 
 impl RecordChange {
-    /// `None` if it was deleted. Skip the change on [`Error::NeedsUpdate`]: it stays stored
-    /// here, and this version can't overwrite it. Also on [`Error::Damaged`].
+    /// Decodes the record body, or returns `Ok(None)` for a deletion. Callers should skip
+    /// [`Error::NeedsUpdate`] and [`Error::Damaged`] without aborting other changes.
     pub fn decode<T: SyncRecord>(&self) -> Result<Option<T>> {
         let body = self.body.as_ref();
         body.map(|body| decode(&self.key, body)).transpose()
@@ -75,31 +71,30 @@ pub(crate) fn decode<T: SyncRecord>(key: &str, body: &Value) -> Result<T> {
     Ok(record)
 }
 
-/// Leaves out the key and body, which are the user's data.
+/// Redacts `key` and `body` to keep user data out of logs.
 impl std::fmt::Debug for RecordChange {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "RecordChange(kind {})", self.kind.0)
     }
 }
 
-/// Two changes to the same record. `None` stands for a record that doesn't exist.
+/// Three-way merge inputs (`None` represents absence/deletion).
 pub struct Conflict<'a> {
     pub kind: RecordKind,
     pub key: &'a str,
-    /// What both sides started from.
+    /// Common ancestor state.
     pub base: Option<&'a Value>,
     pub local: Option<&'a Value>,
     pub remote: Option<&'a Value>,
 }
 
-/// Decides what becomes of a [`Conflict`]. It has to give the same result for the same input
-/// and may not depend on which device it runs on, or two devices may never agree.
+/// Deterministic merge function for [`Conflict`]s. Must be device-independent so all
+/// clients converge.
 pub type Merge<'a> = &'a (dyn Fn(&Conflict) -> Option<Value> + Sync);
 
-/// The merge that suits every kind in [`crate::kinds`]: field by field, each side keeps what
-/// only it changed. Where both changed the same field, the local change wins, since it reaches
-/// the server later. An edit wins over a deletion. Of a remote change that makes no sense nothing
-/// is taken.
+/// Field-level three-way merge for [`crate::kinds`] records: keeps non-overlapping field
+/// edits from both sides, prefers local on same-field collisions (since it uploads later),
+/// prefers edits over deletions, and ignores malformed remote bodies.
 pub fn merge_fields(conflict: &Conflict) -> Option<Value> {
     let Conflict {
         kind,
@@ -133,8 +128,7 @@ pub fn merge_fields(conflict: &Conflict) -> Option<Value> {
     Some(Value::Object(merged))
 }
 
-/// Stores a record for upload. Fields of an existing one that this version doesn't know are
-/// kept.
+/// Queues a record upsert for upload, preserving unknown fields from any valid prior record.
 pub fn put<T: SyncRecord>(state: &dyn State, record: &T) -> Result<()> {
     let mut body = record.encode()?;
     let key = record.key();
@@ -143,7 +137,7 @@ pub fn put<T: SyncRecord>(state: &dyn State, record: &T) -> Result<()> {
         if stored["v"].as_u64().unwrap_or_default() > T::VERSION {
             return Err(Error::NeedsUpdate);
         }
-        // Of one that makes no sense, no part can be trusted to.
+        // Only carry forward unknown fields when the existing record itself is well-formed.
         let is_sound = decode::<T>(&key, entry.present().unwrap_or(&Value::Null)).is_ok();
         if let Value::Object(fields) = &mut body
             && is_sound
@@ -156,20 +150,20 @@ pub fn put<T: SyncRecord>(state: &dyn State, record: &T) -> Result<()> {
     entry.change(state, Some(body))
 }
 
-/// Deletes a record, here and on the other devices.
+/// Queues a record deletion across devices.
 pub fn delete<T: SyncRecord>(state: &dyn State, key: &str) -> Result<()> {
     Entry::load(state, T::KIND, key)?.change(state, None)
 }
 
-/// The record as this device has it, with changes that aren't uploaded yet.
+/// Reads the current local view of a record (including unuploaded local edits).
 pub fn get<T: SyncRecord>(state: &dyn State, key: &str) -> Result<Option<T>> {
     let entry = Entry::load(state, T::KIND, key)?;
     let body = entry.present();
     body.map(|body| decode(key, body)).transpose()
 }
 
-/// All records of a kind, except those that only a newer version of Daze can read and those that
-/// make no sense. One bad record mustn't hide the others.
+/// Lists all readable records of kind `T`, skipping newer-version and damaged records
+/// so one bad entry cannot hide the rest.
 pub fn list<T: SyncRecord>(state: &dyn State) -> Result<Vec<T>> {
     let mut records = Vec::new();
     for (_, entry) in state.read_all::<Entry>(space::RECORDS)? {
@@ -178,7 +172,7 @@ pub fn list<T: SyncRecord>(state: &dyn State) -> Result<Vec<T>> {
         {
             match decode::<T>(&entry.key, body) {
                 Err(Error::NeedsUpdate) => {}
-                Err(Error::Damaged) => log::warn!("a record of kind {} is damaged", entry.kind),
+                Err(Error::Damaged) => log::warn!("skipping damaged record of kind {}", entry.kind),
                 record => records.push(record?),
             }
         }
@@ -186,9 +180,9 @@ pub fn list<T: SyncRecord>(state: &dyn State) -> Result<Vec<T>> {
     Ok(records)
 }
 
-/// Hands the app every waiting change from other devices, already merged with its own. Call it
-/// within the transaction in which `write` stores them: then either both happen or neither.
-/// Returns how many there were.
+/// Merges all pending inbox records with local state and passes net changes to `write`.
+/// Invoke inside the same database transaction as `write` for atomicity. Returns the
+/// number of emitted changes.
 pub fn receive(
     state: &dyn State,
     merge: Merge,
@@ -237,14 +231,14 @@ pub fn receive(
     Ok(count)
 }
 
-/// The number of each device's last write. Devices are named by the first half of their ID.
+/// Per-device last write sequence number, keyed by the first 16 hex chars of the device ID.
 pub(crate) type Writes = BTreeMap<String, u64>;
 
-/// What is inside a record's encryption, around the body.
+/// Encrypted envelope wrapping the record body and per-device write counters.
 #[derive(Serialize, Deserialize)]
 struct Envelope {
     v: u64,
-    /// The writes that went into this.
+    /// Per-device write sequence numbers incorporated into `d`.
     w: Writes,
     d: Value,
 }
@@ -253,16 +247,16 @@ struct Envelope {
 pub(crate) struct Entry {
     pub kind: u8,
     pub key: String,
-    /// Of the account key under which the server's version was last seen.
+    /// Account key generation under which the server version was last observed.
     pub generation: u32,
-    /// Of the base. 0 if the server has none.
+    /// Server version of `base` (0 if absent on the server).
     pub version: u64,
     pub base: Option<Value>,
     writes: Writes,
     remote: Option<Remote>,
     local: Option<Local>,
     sending: Option<Sending>,
-    /// The server has something that only a newer version of Daze can read.
+    /// True if the server holds an envelope version newer than [`ENVELOPE`].
     newer: bool,
 }
 
@@ -275,17 +269,17 @@ struct Remote {
 
 #[derive(Serialize, Deserialize)]
 struct Local {
-    /// Tells this change from a later one, and orders the outbox.
+    /// Monotonic local edit number used to order the outbox and detect superseded edits.
     number: u64,
     body: Option<Value>,
 }
 
-/// An upload that was begun and may have arrived.
+/// In-flight upload state retained until acknowledged or superseded.
 #[derive(Serialize, Deserialize)]
 struct Sending {
-    /// Under which the write appears in the content.
+    /// Write sequence number embedded in the envelope.
     write: u64,
-    /// The [`Local::number`] it uploads.
+    /// [`Local::number`] captured by this upload.
     change: u64,
     body: Option<Value>,
     writes: Writes,
@@ -294,14 +288,14 @@ struct Sending {
     sealed: Blob,
 }
 
-/// A record as it comes from the server, opened.
+/// Decrypted record received from the server.
 pub(crate) struct Incoming {
     pub generation: u32,
     pub version: u64,
     pub body: Option<Vec<u8>>,
 }
 
-/// What this device calls itself in [`Envelope::w`].
+/// Short device identifier used as a key in [`Envelope::w`].
 pub(crate) fn writer_name(device: daze_crypto::DeviceId) -> String {
     let mut name = device.to_string();
     name.truncate(16);
@@ -359,7 +353,7 @@ impl Entry {
         if size + self.key.len() + ENVELOPE_ROOM + SEAL_OVERHEAD > MAX_SEALED_RECORD_LEN {
             return Err(Error::TooLarge);
         }
-        // Back to what the server has, unless something else is already on its way there.
+        // Clear pending edit if reverted to base and no upload is already in flight.
         self.local = if body == self.base && self.sending.is_none() {
             None
         } else {
@@ -375,7 +369,7 @@ impl Entry {
         self.local.is_some() && self.remote.is_none() && !self.newer
     }
 
-    /// A newer version of Daze wrote what the server has.
+    /// Marks this entry as blocked by a newer envelope version on the server.
     pub fn needs_update(&mut self) {
         self.newer = true;
     }
@@ -384,7 +378,7 @@ impl Entry {
         self.newer
     }
 
-    /// A deletion of something the server never had.
+    /// Returns true for a local deletion of a record that never existed on the server.
     pub fn is_nothing(&self) -> bool {
         self.sending.is_none() && self.version == 0 && self.present().is_none()
     }
@@ -393,14 +387,14 @@ impl Entry {
         self.local = None;
     }
 
-    /// The upload to repeat, or `None` if a new one has to be made.
+    /// Returns the cached ciphertext for retrying an in-flight upload under `generation`.
     pub fn prepared(&self, generation: u32) -> Option<(u64, &Blob)> {
         let sending = self.sending.as_ref()?;
         (sending.generation == generation).then_some((sending.base_version, &sending.sealed))
     }
 
-    /// The content to seal for the present change, with `write` as its number. `members` are the
-    /// devices still in the account; the others' numbers are dropped.
+    /// Encodes the pending local edit into an envelope with sequence number `write`,
+    /// pruning write counters for devices no longer in `members`.
     pub fn content(
         &self,
         me: &str,
@@ -435,7 +429,7 @@ impl Entry {
         });
     }
 
-    /// The upload that was begun is on the server.
+    /// Commits the in-flight upload as the new `base` after server acknowledgment.
     pub fn stored(&mut self) {
         let Some(sent) = self.sending.take() else {
             return;
@@ -453,23 +447,23 @@ impl Entry {
         self.writes = sent.writes;
     }
 
-    /// A device of this account wrote something under this version that makes no sense, so there is
-    /// nothing to merge with. The present change goes on top of it. **Only for what is authentic**:
-    /// the version is then as the writer sealed it, and not whatever the server says.
+    /// Advances `version` past a malformed but authenticated remote record so the next
+    /// local upload can overwrite it. **Must only be called for authenticated records** so
+    /// the server cannot spoof `version`.
     pub fn senseless(&mut self, version: u64) {
         self.sending = None;
         self.version = version;
         self.writes.clear();
     }
 
-    /// The server has no such record, not even a deleted one.
+    /// Resets version tracking when the server has no record (not even a tombstone).
     pub fn missing(&mut self) {
         self.sending = None;
         self.version = 0;
         self.writes.clear();
     }
 
-    /// Takes note of what the server has. `me` is this device's name.
+    /// Records an incoming server version. `me` is this device's short writer name.
     pub fn arrived(&mut self, incoming: Incoming, me: &str) {
         let Incoming {
             generation,
@@ -480,10 +474,10 @@ impl Entry {
             .remote
             .as_ref()
             .map_or(self.version, |remote| remote.version.max(self.version));
-        // Going back is only possible across a rotation, which forgets deleted records.
+        // Version regressions are only valid across key rotations (which drop tombstones).
         if generation == self.generation && version <= highest {
             if version < highest {
-                log::warn!("the server sent an old version of a record");
+                log::warn!("ignored stale record version from server");
             }
             return;
         }
@@ -492,8 +486,7 @@ impl Entry {
             Some(bytes) => match serde_json::from_slice::<Envelope>(&bytes) {
                 Ok(envelope) if envelope.v <= ENVELOPE => (Some(envelope.d), envelope.w),
                 _ => {
-                    // The version isn't noted, so that a newer Daze that reads everything
-                    // again accepts it.
+                    // Leave version unchanged so a future upgraded version re-reads and accepts it.
                     self.newer = true;
                     return;
                 }
@@ -505,7 +498,7 @@ impl Entry {
             if arrived >= sending.write && sending.body.is_some() {
                 self.stored();
             } else {
-                // It can't be carried out anymore, since its base isn't the latest.
+                // In-flight upload is stale against the newer remote version and must be rebuilt.
                 self.sending = None;
             }
         }
@@ -523,8 +516,7 @@ impl Entry {
         }
     }
 
-    /// After a rotation, everything that still exists was seen under the new key. What wasn't is
-    /// deleted.
+    /// Marks records absent from a full post-rotation scan as deleted.
     pub fn left_behind(&mut self, generation: u32) {
         if self.generation == generation {
             return;

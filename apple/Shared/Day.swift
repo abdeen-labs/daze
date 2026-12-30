@@ -1,8 +1,8 @@
 import DazeFFI
 import Foundation
 
-/// A calendar date with no time or zone, stored as a day count so that ranges, offsets and
-/// column math are plain integer arithmetic that daylight saving can't disturb.
+/// Calendar date with no time or time zone, stored as a day offset so ranges, offsets, and
+/// column math use plain integer arithmetic unaffected by daylight saving time.
 nonisolated struct Day: Hashable, Comparable, Strideable, Identifiable, Sendable {
     /// Days since January 1, 1970.
     let number: Int
@@ -45,7 +45,7 @@ nonisolated struct Day: Hashable, Comparable, Strideable, Identifiable, Sendable
         self - (components.day - 1)
     }
 
-    /// The same date `months` later, moved back to the end of a shorter month.
+    /// Advances by `months`, clamping to the last day of shorter target months.
     func adding(months: Int) -> Day {
         let date = Date(timeIntervalSince1970: Double(number) * 86_400)
         let moved = Self.utc.date(byAdding: .month, value: months, to: date)!

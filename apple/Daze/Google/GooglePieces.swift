@@ -1,8 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// One of several ways to go, as a panel to click: an outline, and a filled mark once it is
-/// chosen.
+/// Selectable option card with a checkmark indicator.
 struct ChoiceTile<Content: View>: View {
     let isChosen: Bool
     let choose: () -> Void
@@ -35,7 +34,7 @@ struct ChoiceTile<Content: View>: View {
     }
 }
 
-/// How many things wait, in a small pill.
+/// Small numeric badge pill.
 struct CountPill: View {
     let count: Int
 
@@ -49,7 +48,7 @@ struct CountPill: View {
     }
 }
 
-/// A calendar's color as the swatch next to its name.
+/// Calendar color swatch.
 struct CalendarMark: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -62,7 +61,7 @@ struct CalendarMark: View {
 }
 
 #if os(macOS)
-    /// The buttons along the bottom of a sheet.
+    /// Standard Cancel and confirm action row for macOS sheets.
     struct SheetActions: View {
         let confirm: LocalizedStringKey
         var role: ButtonRole?

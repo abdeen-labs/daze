@@ -24,7 +24,7 @@ import SwiftUI
                     EditorRow("Email Guests", systemImage: "envelope") {
                         Toggle("Email Guests", isOn: $form.notifiesGuests)
                             .toggleStyle(.dazeSwitch)
-                            .help("Email guests about this")
+                            .help("Email guests")
                     }
                 }
             }
@@ -39,7 +39,7 @@ import SwiftUI
                 }
                 if form.isMeetingNew {
                     EditorNote {
-                        Text("Google makes the link once the event is saved.")
+                        Text("Link created on save.")
                             .font(Theme.Typeface.note)
                             .foregroundStyle(.secondary)
                     }
@@ -121,13 +121,13 @@ import SwiftUI
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 if let problem = form.problem(in: .guests) { ProblemText(problem) }
                 if form.asksAboutEmails {
-                    Toggle("Email guests about this", isOn: $form.notifiesGuests)
+                    Toggle("Email guests", isOn: $form.notifiesGuests)
                 }
             }
             if form.showsMeeting {
                 Toggle(isOn: $form.hasMeeting) {
                     Text(form.meetingLabel ?? String(localized: "Google Meet video call"))
-                    if form.isMeetingNew { Text("Google makes the link once the event is saved.") }
+                    if form.isMeetingNew { Text("Link created on save.") }
                 }
             }
         }
@@ -244,7 +244,7 @@ struct KindFields: View {
         switch place {
         case .home: Text("Home")
         case .office: Text("Office")
-        case .custom: Text("Another place")
+        case .custom: Text("Other")
         }
     }
 }

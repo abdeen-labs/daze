@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// What the menu bar item opens.
+    /// Popover content for the menu bar extra.
     struct MenuBarPanel: View {
         @Environment(AppModel.self) private var model
         @Environment(\.appearsActive) private var appearsActive
@@ -28,14 +28,14 @@
                 } else if let occurrences {
                     if model.calendars.isEmpty {
                         MenuBarNote(
-                            symbol: "calendar.badge.plus", title: String(localized: "No Calendars Yet"),
-                            message: String(localized: "Add one to see your events here."),
-                            action: "Add a Calendar…"
+                            symbol: "calendar.badge.plus", title: String(localized: "No Calendars"),
+                            message: String(localized: "Add a calendar to see events here."),
+                            action: "Add Calendar…"
                         ) {
                             showSettings(.addCalendar)
                         }
                     } else {
-                        // Moves events along as they start and end.
+                        // Updates in-progress and remaining events every minute.
                         TimelineView(.everyMinute) { timeline in
                             let now = fixedNow ?? timeline.date
                             MenuBarEventList(
@@ -64,7 +64,7 @@
             }
         }
 
-        /// Everything that makes the list out of date.
+        /// Dependencies that invalidate the displayed occurrence list.
         private struct Reload: Equatable {
             let isReady: Bool
             let today: Day
@@ -88,7 +88,7 @@
             guard model.phase == .ready else { return }
             let today = model.clock.today
             let instants = model.clock.context.instants(in: today..<today + 2)
-            // A failure keeps the last list. The main window reports the same failure.
+            // Keep the previous list on failure; the main window surfaces engine errors.
             guard
                 let loaded = try? await model.engine.run({
                     try $0.occurrences(startMs: instants.lowerBound, endMs: instants.upperBound)
@@ -144,7 +144,7 @@
             VStack(alignment: .leading, spacing: 0) {
                 MenuBarHeading(title: "Today", detail: dayName(today, context))
                 if agenda.today.isEmpty {
-                    Text("Nothing more today")
+                    Text("No more events today")
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 4)
@@ -233,7 +233,7 @@
             }
         }
 
-        /// The same marks as in the month view: filled, half filled or hollow.
+        /// Same status dots as the month view: filled, half-filled, or hollow.
         @ViewBuilder private func dot(_ mark: Color) -> some View {
             switch treatment {
             case .normal:
@@ -253,7 +253,7 @@
 
     // MARK: - Alerts
 
-    /// The next alert, and anything that keeps alerts from showing.
+    /// Displays the next scheduled alert and any notification permission or delivery issues.
     private struct MenuBarAlertStatus: View {
         @Environment(AppModel.self) private var model
         @Environment(\.openURL) private var openURL
@@ -265,9 +265,9 @@
             VStack(alignment: .leading, spacing: 4) {
                 switch alerts.permission {
                 case .denied:
-                    problem("bell.slash", "Alerts are turned off for Daze.")
+                    problem("bell.slash", "Notifications are turned off.")
                 case .quiet:
-                    problem("bell.badge", "Alerts only go to Notification Center.")
+                    problem("bell.badge", "Notification banners are turned off.")
                 case .allowed, .notAsked, .unavailable:
                     if let next = alerts.next {
                         line("bell") {
@@ -300,7 +300,7 @@
                     if let url = Self.settingsURL { openURL(url) }
                 }
                 .buttonStyle(DazeButtonStyle(kind: .secondary, size: .small))
-                .help("Open Daze’s notification settings")
+                .help("Open notification settings")
             }
         }
 
@@ -346,7 +346,7 @@
                     .keyboardShortcut(",")
                 command("Quit Daze", "⌘Q") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
-                    .help("Alerts stop until you open Daze again")
+                    .help("Alerts pause until Daze is reopened")
             }
         }
 
@@ -368,7 +368,7 @@
         }
     }
 
-    /// A message with one way out, in place of the events.
+    /// Placeholder message with an action button.
     private struct MenuBarNote: View {
         let symbol: String
         let title: String
@@ -397,7 +397,7 @@
         }
     }
 
-    /// A row that highlights under the pointer, as a menu item does.
+    /// Menu-item-style hover highlight button style.
     private struct MenuBarRowStyle: ButtonStyle {
         var inset = 9.0
 

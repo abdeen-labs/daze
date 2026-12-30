@@ -1,45 +1,41 @@
-//! Stable keys: what the user's devices call a calendar among themselves.
+//! Cross-device stable calendar keys.
 //!
 //! | Source | Stable key |
 //! | --- | --- |
-//! | Daze's own, Google | the calendar's ID, which is the same on every device |
-//! | link | a hash of the feed's address |
-//! | iCloud | `icloud:` and the calendar's title |
-//! | iCloud, if several have the title | `icloud+color:`, the color, `:` and the title |
+//! | Local, Google | calendar ID (identical across all devices) |
+//! | Link | hash of the feed URL |
+//! | iCloud | `icloud:<title>` |
+//! | iCloud (duplicate title) | `icloud+color:<#RRGGBB>:<title>` |
 //!
 //! # iCloud calendars
 //!
-//! The system gives an iCloud calendar an identifier that only this device knows. Its title and
-//! color are what iCloud keeps the same on the user's devices. The account doesn't help: Daze sees
-//! only the one the system calls "iCloud". Nor do the events, although their identifiers are the
-//! same everywhere: which ones a device has changes all the time, a calendar can be empty, and
-//! whoever shares one with the user can copy them from another.
+//! EventKit assigns device-local calendar identifiers. Only title and color are synced
+//! consistently across devices by iCloud; account names are opaque ("iCloud") and event
+//! sets can be empty or shared from external calendars.
 //!
-//! So the title names a calendar, and the color too where the title isn't enough. That is so on
-//! every device as soon as one of them has seen two calendars with that title, which the others
-//! learn from the key of the preferences it uploads. It then stays so, even if one of the two goes
-//! away, because a device can't know what the others see.
+//! Therefore, iCloud calendars are keyed by title, escalating permanently to
+//! `icloud+color:` once any device observes duplicate titles (propagated via uploaded
+//! preference keys). Escalation is sticky because one device cannot know what duplicates
+//! exist on other devices.
 //!
-//! **Two with the same title and color have the same key.** Their alerts are published together,
-//! and what the user set for one of them isn't synced, because it isn't known which one it is on
-//! another device. Someone who shares a calendar that looks like one of the user's gets no
-//! further than that: it never takes the other's place, since settings are taken over only by a
-//! calendar that is alone with its key. Giving one another color or title settles it.
+//! **Two iCloud calendars with the same title and color share a key.** Their alerts are
+//! published together and their per-calendar preferences are not synced due to ambiguity.
+//! Because settings only apply when a calendar is the sole holder of its key, a shared
+//! lookalike calendar cannot hijack an existing calendar's preferences. Changing either
+//! calendar's title or color resolves the collision.
 //!
-//! # What may go by title and color
+//! # Security boundary for title/color keys
 //!
-//! Anyone who shares a calendar with the user chooses its title and color, and can wait for one of
-//! the user's to go away. So under these keys only go alerts, visibility and the calendars of a
-//! rule. They change how the user's own devices show and announce events, and write nothing
-//! anywhere. A look-alike that inherits them learns nothing.
+//! An external user sharing an iCloud calendar controls its title and color. Only display
+//! and notification settings (alerts, visibility, alert rule membership) are keyed this
+//! way—they affect local presentation only and never write event data to the calendar.
 //!
-//! **Where new events go must never go by it**, because whoever shares the calendar would read
-//! them. The synced choice names only a calendar with an ID ([`has_identity`]). The choice of an
-//! iCloud calendar stays on the device where it was made: see
-//! `daze_core::engine::Engine::set_default_calendar`.
+//! **The synced default calendar must never use a title/color key**, since writing new
+//! events to a lookalike shared calendar would leak them. Only calendars with a stable,
+//! unforgeable ID ([`has_identity`]) sync as default; iCloud default selections remain
+//! device-local (see `daze_core::engine::Engine::set_default_calendar`).
 //!
-//! When the title or the color changes, everything under the old key moves to the new one: see
-//! `Mirror::note_keys`.
+//! Title or color renames migrate records to the new key; see `Mirror::note_keys`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,7 +58,7 @@ impl Keys {
             by_id: BTreeMap::new(),
             by_key: BTreeMap::new(),
         };
-        // One that the user deleted at Google, and that is only waiting for Google to hear it.
+        // Exclude Google calendars pending remote deletion.
         keys.calendars.retain(|calendar| {
             let google = calendar.google.as_ref();
             !google.is_some_and(|google| google.removing)
@@ -94,12 +90,12 @@ impl Keys {
         self.calendars.iter().find(|calendar| calendar.id == *id)
     }
 
-    /// The calendars on this device with this key, by ID.
+    /// Returns all local calendar IDs mapped to `key`.
     pub fn ids(&self, key: &str) -> &[CalendarId] {
         self.by_key.get(key).map_or(&[], Vec::as_slice)
     }
 
-    /// The calendar with this key, if there is just one.
+    /// Returns the sole calendar mapped to `key`, or `None` if zero or multiple match.
     pub fn only(&self, key: &str) -> Option<&Calendar> {
         match self.ids(key) {
             [id] => self.calendar(id),
@@ -115,7 +111,7 @@ impl Keys {
         &self.by_id
     }
 
-    /// Adds one of Daze's own calendars, or replaces it.
+    /// Inserts or replaces a local calendar entry.
     pub fn add_local(&mut self, calendar: Calendar) {
         let id = calendar.id.clone();
         if self.by_id.insert(id.clone(), id.0.clone()).is_none() {
@@ -147,7 +143,7 @@ impl Keys {
         });
     }
 
-    /// The keys of the Google calendars.
+    /// Returns stable keys for all visible Google calendars.
     pub fn google(&self) -> Vec<String> {
         self.calendars
             .iter()
@@ -160,7 +156,7 @@ impl Keys {
     }
 }
 
-/// Whether a calendar's ID is the same on every device, and nobody else can choose it.
+/// Returns true if the calendar has a globally stable, unforgeable identifier.
 pub(crate) fn has_identity(calendar: &Calendar) -> bool {
     matches!(calendar.source, SourceKind::Local | SourceKind::Google)
 }
@@ -171,7 +167,7 @@ fn note_shared_title(tx: &StoreTransaction, title: &str) -> daze_core::Result<()
     tx.put_state(space::TITLES, title, b"")
 }
 
-/// Learns from a key that another device uses whether a title isn't enough to go by.
+/// Records title disambiguation learned from another device's `icloud+color:` key.
 pub(crate) fn learn_from(tx: &StoreTransaction, key: &str) -> daze_core::Result<()> {
     let rest = key.strip_prefix(WITH_COLOR);
     match rest.and_then(|rest| rest.split_once(':')) {
@@ -180,7 +176,7 @@ pub(crate) fn learn_from(tx: &StoreTransaction, key: &str) -> daze_core::Result<
     }
 }
 
-/// `None` for a feed whose address is lost.
+/// Computes a calendar's stable key, or `None` for a link calendar whose feed URL is missing.
 fn stable_key(
     engine: &Engine,
     tx: &StoreTransaction,
@@ -191,7 +187,7 @@ fn stable_key(
         SourceKind::Local | SourceKind::Google => Some(id.0.clone()),
         SourceKind::ICloud => Some(match tx.state(space::TITLES, &calendar.name)? {
             None => format!("icloud:{}", calendar.name),
-            // The title comes last, so whatever is in it can't make it look like another key.
+            // Place title last so arbitrary characters in the title cannot spoof key prefixes.
             Some(_) => {
                 let color = calendar.color.to_ascii_uppercase();
                 format!("{WITH_COLOR}{color}:{}", calendar.name)

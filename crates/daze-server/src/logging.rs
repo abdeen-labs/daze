@@ -1,12 +1,12 @@
-//! What may be logged.
+//! Logging privacy policy and filter configuration.
 //!
-//! Never: request or response bodies, headers, the paths of requests (only the pattern a path
-//! matched), account or calendar IDs, push tokens, client addresses, invite codes, and anything
-//! from Google's requests but whether the notice was for a known channel. Device IDs are cut to
-//! eight characters, enough to tell a user's devices apart.
+//! Never log: request or response bodies, headers, raw request paths (only matched route
+//! templates), account or calendar IDs, push tokens, client IPs, invite codes, or any Google
+//! webhook data beyond whether the channel was recognized. Device IDs are truncated to 8 hex
+//! characters, enough to correlate a single device without exposing full IDs.
 //!
-//! Errors of libraries are logged only where their text can't quote data: see
-//! `error::ApiError` for Postgres and `apns` for the HTTP client.
+//! Dependency errors are logged only where formatting cannot leak user data (see
+//! `error::ApiError` for Postgres and `apns` for HTTP client errors).
 
 use std::fmt;
 
@@ -26,12 +26,12 @@ const QUIET: [&str; 8] = [
     "tower=warn",
 ];
 
-/// The filter for `directives`, such as the value of `RUST_LOG`. Whatever they ask for, the
-/// libraries stay quiet, so that turning up the log to look for a problem reveals nothing.
+/// Builds an [`EnvFilter`] from a `RUST_LOG`-style level string while keeping third-party
+/// crates at `warn` so increasing log verbosity cannot leak headers, URLs, or SQL parameters.
 pub fn filter(directives: &str) -> EnvFilter {
-    // Of these only a level is taken. More specific directives would beat the ones below.
+    // Parse only a global level; per-target directives would override `QUIET` below.
     let level = Some(directives)
-        // Which would parse, as `error`.
+        // An empty string would otherwise parse as `error`.
         .filter(|directives| !directives.is_empty())
         .and_then(|directives| directives.parse().ok())
         .unwrap_or(LevelFilter::INFO);

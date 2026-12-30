@@ -75,8 +75,7 @@ nonisolated struct AlertRows: Equatable, Sendable {
     struct Row: Identifiable, Equatable, Sendable {
         let id: Int
         fileprivate(set) var spec: AlertSpecView
-        /// The unit the person is working in. 60 minutes stays “60 minutes” until they pick
-        /// another unit.
+        /// The active editing unit. Preserves e.g. “60 minutes” until another unit is picked.
         fileprivate(set) var unit: TimeUnit
 
         /// Nil for an alert on a day at a time.
@@ -165,7 +164,7 @@ nonisolated struct AlertRows: Equatable, Sendable {
         case .atStart:
             set(.before(minutes: 0), at: index)
         case .before(let unit):
-            // Keep the number the person sees. “At the start” doesn't have one.
+            // Preserve the displayed number. “At the start” has no numeric amount.
             let current = old == .atStart ? (unit == .minutes ? 10 : 1) : rows[index].amount
             let most = Self.maxAmount(of: unit)
             let wanted = min(current, most)
@@ -178,8 +177,8 @@ nonisolated struct AlertRows: Equatable, Sendable {
         }
     }
 
-    /// Sets the number, kept between 1 and the limit. While the person is still typing, a
-    /// number that can't be used is left for later instead: “1” may be about to become “15”.
+    /// Sets the amount, clamped between 1 and the limit. While typing, intermediate values
+    /// that are out of range or duplicate are ignored until editing finishes.
     mutating func setAmount(_ amount: Int, of id: Int, isTyping: Bool = false) {
         guard let index = index(of: id), case .before(let unit) = rows[index].form else { return }
         refused = nil

@@ -1,15 +1,13 @@
 import CoreGraphics
 
-/// Scrolling while a finger drags something near the top or bottom of what shows of the time
-/// grid. The finger can rest there: the grid moves beneath it, so what it holds goes on through
-/// the day. Heights count from the top of the grid.
+/// Auto-scrolling when dragging near the top or bottom edge of the visible time grid.
+/// Heights are measured from the top of the grid.
 nonisolated struct EdgeScroll: Equatable, Sendable {
-    /// How close to an edge the finger has to be. The nearer, the faster.
+    /// Distance from an edge where auto-scrolling starts; speed increases closer to the edge.
     static let zone: CGFloat = 64
-    /// Points in a second, at the edge itself and beyond it.
+    /// Maximum scroll speed in points per second at or beyond the edge.
     static let topSpeed: CGFloat = 400
-    /// How far the finger has to have gone toward an edge. Something taken hold of near one
-    /// stays where it is until then.
+    /// Minimum movement toward an edge before auto-scrolling starts.
     static let slack: CGFloat = 10
 
     /// The part of the grid on screen.

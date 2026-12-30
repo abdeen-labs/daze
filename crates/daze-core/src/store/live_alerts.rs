@@ -81,8 +81,8 @@ impl Store {
         self.write(|tx| set(tx, uid, alerts))
     }
 
-    /// Clears away the alerts of an event that isn't on this device any more. The user's other
-    /// devices, which may have the event, don't hear of it.
+    /// Removes custom alerts for a live event that no longer exists on this device without
+    /// recording a sync mark (other devices may still have the event).
     pub fn forget_live_alerts(&self, uid: &str) -> Result<()> {
         self.write(|tx| {
             set(tx, uid, &LiveAlerts::default())?;

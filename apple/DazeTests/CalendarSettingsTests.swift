@@ -93,7 +93,7 @@ struct AddCalendarTests {
         model.kind = .link
         model.address = "example.com/a.ics"
         #expect(await model.submit() == nil)
-        #expect(model.failure == "The address has to start with https:// or webcal://.")
+        #expect(model.failure == "URL must start with https:// or webcal://.")
         model.address += "s"
         #expect(model.failure == nil)
     }
@@ -105,7 +105,7 @@ struct AddCalendarTests {
         model.kind = .link
         model.address = "https://127.0.0.1:9/private-token.ics"
         #expect(await model.submit() == nil)
-        #expect(model.failure == "The calendar's server couldn't be reached.")
+        #expect(model.failure == "Couldn't reach the calendar server.")
         #expect(!model.isWorking)
         #expect(try temporary.engine.calendars().allSatisfy { $0.source != .link })
     }
@@ -113,10 +113,10 @@ struct AddCalendarTests {
     @Test func otherFailuresKeepTheAppsWording() {
         #expect(
             LinkFailure.message(for: DazeError.Network(message: "odd"), during: .subscribe)
-                == "The calendar’s server couldn’t be reached. Check your internet connection and try again.")
+                == "Couldn’t reach the calendar server. Check your internet connection and try again.")
         #expect(
             LinkFailure.message(for: DazeError.InvalidInput(message: "x", field: .general), during: .subscribe)
-                == "The address isn’t a valid calendar link. Check it and try again.")
+                == "Enter a valid calendar URL and try again.")
     }
 
     @Test func cancelingTakesALateCalendarAwayAgain() async throws {
@@ -249,7 +249,7 @@ struct CalendarSettingsTests {
         let calendar = try #require(try engine.calendars().first { $0.id == "league" })
         let model = CalendarDetailModel(
             calendar: calendar, commands: SettingsCommands(engine: EngineClient { engine }))
-        #expect(model.linkProblem == "The server took too long to answer.")
+        #expect(model.linkProblem == "The calendar server timed out.")
         await model.refresh()
         model.receive(try #require(try engine.calendars().first { $0.id == "league" }))
         #expect(model.linkProblem == nil)

@@ -1,11 +1,11 @@
 import DazeFFI
 import Foundation
 
-/// Takes the person through a removal: what it would do, a new recovery key if the engine says
-/// that one is needed, and carrying it out.
+/// Coordinates device removal: planning changes, generating a new recovery key if required, and
+/// applying the removal.
 ///
-/// Everything shown comes from the engine's plan. A change to what is removed makes a new plan,
-/// and every new plan has to be agreed to again.
+/// The engine's plan drives the UI. Changing the removal list creates a new plan that must be
+/// reconfirmed.
 @Observable
 final class RemovalModel {
     enum Phase: Equatable {
@@ -14,37 +14,36 @@ final class RemovalModel {
         case writingKey
         case removing
         case done
-        /// The server couldn't be reached. The engine goes on by itself.
+        /// Server unreachable; the engine retries automatically.
         case goesOnLater
-        /// The devices are out, but the recovery key that the person wrote down isn't in force.
+        /// Devices were removed, but the new recovery key isn't active yet.
         case keyNotInstalled(String)
         case failed(String)
     }
 
     private(set) var phase = Phase.planning
-    /// What the plan says.
+    /// Current removal plan from the engine.
     private(set) var view: RemovalView?
-    /// Something changed after the person agreed, so they are asked again.
+    /// True when account state changed mid-flow, requiring reconfirmation.
     private(set) var changedMeanwhile = false
-    /// The person knows every device that stays.
+    /// User confirmed they recognize all remaining devices.
     var knowsAll = false
-    /// The person says that they replaced the recovery key themselves.
+    /// User confirmed they made the recent recovery key change.
     var ownsChange = false
-    /// The new recovery key's own steps, while `phase` is `writingKey`.
+    /// Recovery key flow state while `phase` is `writingKey`.
     private(set) var recoveryKey: RecoveryKeyModel?
 
     private(set) var requested: [String]
     @ObservationIgnored private let sync: SyncModel
-    /// The key that the person wrote down is the one that works. Only what the engine took
-    /// counts: a plan made after the key was written may not need it anymore.
+    /// True once the newly saved recovery key is confirmed active by the engine.
     private(set) var installedNewKey = false
-    /// The last attempt handed the written key to the engine.
+    /// True when the last removal attempt included the new recovery key.
     private(set) var submittedNewKey = false
     @ObservationIgnored private var removal: Removal?
     private var writtenKey: WrittenRecoveryKey?
 
-    /// With no devices, only the account's keys are replaced, and its device list is repaired if
-    /// it has to be.
+    /// Pass an empty array to rotate account keys and repair the device list without removing a
+    /// device.
     init(removing ids: [String], sync: SyncModel) {
         requested = ids
         self.sync = sync
@@ -65,7 +64,7 @@ final class RemovalModel {
         }
     }
 
-    /// The person doesn't know this one.
+    /// Adds an unrecognized device to the removal list and replans.
     func alsoRemove(_ id: String) async {
         guard canAlsoRemove(id) else { return }
         requested.append(id)
@@ -76,7 +75,7 @@ final class RemovalModel {
         id != sync.thisDeviceID && !requested.contains(id)
     }
 
-    /// The device that replaced the recovery key, if that wasn't the person and it can go too.
+    /// Device that replaced the recovery key, if it can be added to the removal list.
     var suspect: ListedDeviceView? {
         guard case .askAboutChange(let by?, _) = view?.recovery, canAlsoRemove(by.id) else {
             return nil
@@ -97,7 +96,7 @@ final class RemovalModel {
         if case .askAboutChange = view?.recovery { true } else { false }
     }
 
-    /// The devices that stay, besides the one this runs on.
+    /// Remaining devices other than this device.
     var others: [ListedDeviceView] {
         view?.remaining.filter { $0.id != sync.thisDeviceID } ?? []
     }
@@ -106,7 +105,7 @@ final class RemovalModel {
         phase == .reviewing && (others.isEmpty || knowsAll) && (!asksAboutChange || ownsChange)
     }
 
-    /// Has a new recovery key written down first, if the plan needs one, and removes then.
+    /// Prompts for a new recovery key if required, then executes the removal.
     func goOn() async {
         guard canGoOn else { return }
         if needsNewKey, writtenKey == nil {
@@ -119,7 +118,7 @@ final class RemovalModel {
         }
     }
 
-    /// Goes on once the new key is written down.
+    /// Continues removal once the user confirms the new recovery key.
     func finish(with key: WrittenRecoveryKey) async {
         guard phase == .writingKey else { return }
         writtenKey = key
@@ -129,8 +128,7 @@ final class RemovalModel {
 
     var hasWrittenKey: Bool { writtenKey != nil }
 
-    /// The person wrote down a new recovery key, and it isn't certain yet that it is the one
-    /// that works.
+    /// True if a new recovery key was confirmed by the user but isn't confirmed active yet.
     var hasUnsettledKey: Bool {
         guard writtenKey != nil else { return false }
         return !installedNewKey
@@ -155,7 +153,7 @@ final class RemovalModel {
                 }
             case .confirmAgain:
                 changedMeanwhile = true
-                // Another device may have removed some of them already.
+                // Another device may have already removed some of these.
                 if let devices = sync.devices?.devices {
                     requested.removeAll { id in !devices.contains { $0.id == id } }
                 }
@@ -168,10 +166,8 @@ final class RemovalModel {
         }
     }
 
-    /// Puts the key that the person wrote down in force although the plan that was carried out
-    /// didn't need it. Otherwise they'd hold two papers, of which nobody can say which one
-    /// counts: an earlier attempt may have installed the new one. With a key that is in force
-    /// already, the engine does nothing.
+    /// Installs a previously confirmed recovery key even when a revised plan didn't require it,
+    /// avoiding ambiguity over which key is active. No-op if already active.
     func installWrittenKey() async {
         guard let writtenKey else { return }
         phase = .removing

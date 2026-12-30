@@ -1,18 +1,18 @@
-//! Transactions on one account.
+//! Account-scoped database transactions and serialization primitives.
 //!
 //! # Locking
 //!
-//! Every transaction that changes what an account's devices see, or decides what is due, first
-//! locks the account's row ([`Write::begin`], and `sender` when alerts come due). So changes to
-//! one account happen one after the other, which gives three guarantees at once:
+//! Every transaction that mutates account state or materializes due alerts first acquires a
+//! `FOR NO KEY UPDATE` lock on the account row ([`Write::begin`], and `sender` when alerts
+//! become due). Serializing writes per account provides three invariants:
 //!
-//! - change numbers are committed in order, so a cursor never skips one;
-//! - the checks a write makes (generation, revision, no rotation open, the device still being
-//!   a member) still hold when it commits;
-//! - an alert that comes due during a rotation's commit is sent from either the old set or the
-//!   new one, and not from both.
+//! - change sequence numbers commit in strict order, so cursors never skip changes;
+//! - preconditions checked by a write (generation, revision, no active rotation, device
+//!   membership) remain valid through commit;
+//! - an alert becoming due during a rotation commit is delivered from either the old set or
+//!   the new set, never both.
 //!
-//! Reads take no lock. They use one snapshot ([`read`]).
+//! Reads acquire no locks and execute in a `REPEATABLE READ, READ ONLY` snapshot ([`read`]).
 
 use daze_proto::{AccountId, CalendarId, EncryptedRecord, PutRecord, RecordId, UnixSeconds};
 use sqlx::{PgConnection, Postgres, Transaction};
@@ -23,9 +23,9 @@ use crate::error::{ApiError, Result};
 
 pub(crate) type Tx = Transaction<'static, Postgres>;
 
-/// A `u64` or `u32` of the contract, whose `validate` keeps it within a Postgres `bigint`.
+/// Converts a validated protocol `u64` or `u32` into a Postgres `bigint`.
 pub(crate) fn to_db(value: impl Into<u64>) -> Result<i64> {
-    i64::try_from(value.into()).map_err(|_| ApiError::invalid("a number is out of range"))
+    i64::try_from(value.into()).map_err(|_| ApiError::invalid("numeric value out of range"))
 }
 
 /// Everything stored is within range, because `to_db` let it in.
@@ -216,11 +216,11 @@ impl Write {
         Ok(self.tx.commit().await?)
     }
 
-    /// Writes the next version of the roster. A roster that is stored already, byte for byte,
-    /// is fine: the client repeats a request whose answer got lost.
+    /// Writes the next version of the roster. Idempotent if the exact bytes are already stored
+    /// at `base_version + 1` (retry after a lost response).
     pub async fn put_roster(&mut self, roster: &PutRecord) -> Result<()> {
         if roster.id != self.roster_id {
-            return Err(ApiError::invalid("that record is not the roster"));
+            return Err(ApiError::invalid("record ID does not match roster"));
         }
         let current = self::roster(&mut self.tx, self.account).await?;
         if current.version == roster.base_version + 1 && current.sealed == roster.sealed {
@@ -245,11 +245,11 @@ impl Write {
     }
 }
 
-/// Queues news for devices that can be pushed to, merged with what is already waiting for them.
+/// Parameters for enqueueing coalesced sync pushes to devices with push tokens.
 pub(crate) struct SyncNews<'a> {
     pub calendars: &'a [CalendarId],
     pub google: bool,
-    /// Skips the wait that keeps an iPhone's background pushes rare.
+    /// Bypasses the iOS background sync debounce interval.
     pub urgent: bool,
     pub except: Option<daze_proto::DeviceId>,
 }
@@ -284,7 +284,7 @@ pub(crate) async fn queue_sync(
     Ok(())
 }
 
-/// Registers a device in the locked account. One that is in it already stays as it is.
+/// Registers a device in the locked account. Idempotent if already registered in this account.
 pub(crate) async fn add_device(
     write: &mut Write,
     keys: &daze_crypto::DevicePublicKeys,
@@ -300,12 +300,12 @@ pub(crate) async fn add_device(
     .fetch_optional(&mut *write.tx)
     .await?;
     match registered {
-        Some((_, true)) => return Err(ApiError::invalid("that device was removed")),
+        Some((_, true)) => return Err(ApiError::invalid("device was removed")),
         Some((account, false)) if account == write.account.0 => return Ok(()),
         Some(_) => {
             return Err(ApiError::new(
                 daze_proto::ErrorCode::AlreadyExists,
-                "the device is in another account",
+                "device belongs to another account",
             ));
         }
         None => {}

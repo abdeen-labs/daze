@@ -1,41 +1,40 @@
-//! The system's own calendar store (EventKit), as plain data.
+//! Platform-agnostic representation of the system calendar store (EventKit).
 //!
-//! The app implements [`SystemCalendarStore`] and does nothing but copy fields and forward
-//! calls. Which calendars to show, what a time zone or a repeat rule means, which span an
-//! edit needs and what to do about failures is all decided in
-//! [`ICloudProvider`](crate::provider::ICloudProvider).
+//! The app implements [`SystemCalendarStore`] as a thin field-copying bridge; calendar
+//! filtering, time zone and repeat-rule translation, edit span mapping, and error handling live
+//! in [`ICloudProvider`](crate::provider::ICloudProvider).
 
 use jiff::Timestamp;
 
 use crate::error::Error;
 
-/// Whether the person lets Daze use their calendars.
+/// Calendar authorization status granted by the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemAccess {
-    /// They haven't been asked.
+    /// Permission has not been requested yet.
     NotDetermined,
-    /// A policy on this device forbids it.
+    /// Restricted by a device policy.
     Restricted,
     Denied,
-    /// Daze could add events but not see any, which is no use to it.
+    /// Write-only access; insufficient for reading calendars.
     WriteOnly,
     Full,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SystemCalendarError {
-    #[error("Daze has no access to the system's calendars")]
+    #[error("no access to system calendars")]
     NoAccess,
-    /// The event or calendar isn't there any more.
-    #[error("the system calendar no longer has it")]
+    /// Event or calendar no longer exists.
+    #[error("item not found in system calendar")]
     NotFound,
-    /// The calendar or event doesn't allow this change.
-    #[error("the system calendar doesn't allow it: {0}")]
+    /// Calendar or event does not permit modifications.
+    #[error("system calendar is read-only: {0}")]
     ReadOnly(String),
-    /// The change itself can't be made, such as moving an occurrence past the next one.
-    #[error("the system calendar refused the change: {0}")]
+    /// Store rejected the edit (e.g., moving an occurrence past the next one).
+    #[error("system calendar rejected the change: {0}")]
     Refused(String),
-    #[error("the system calendar failed: {0}")]
+    #[error("system calendar error: {0}")]
     Failed(String),
 }
 
@@ -92,7 +91,7 @@ pub struct SystemEvent {
     pub reference: SystemEventRef,
     /// `calendarItemExternalIdentifier`.
     pub external_id: Option<String>,
-    /// It was changed on its own, apart from its series.
+    /// True if this occurrence was detached (edited separately from its series).
     pub is_detached: bool,
     pub title: String,
     pub location: Option<String>,
@@ -230,10 +229,10 @@ pub struct SystemRemoval {
     pub span: SystemSpan,
 }
 
-/// The system's calendar store. No call may ask the person for access.
+/// System calendar store bridge. Calls must never prompt the user for permission.
 ///
-/// A call that writes several things finds all of its targets first, then writes them in
-/// order and commits once. If any part fails, nothing is kept.
+/// Multi-item writes resolve all targets first, apply changes in order, and commit atomically;
+/// if any item fails, no changes are persisted.
 pub trait SystemCalendarStore: Send + Sync {
     fn access(&self) -> SystemAccess;
 

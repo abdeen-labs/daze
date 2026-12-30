@@ -3,19 +3,17 @@ import Foundation
 import Network
 import os
 
-/// The person's Google accounts, how their syncing goes, and the one place that signs in.
+/// Manages connected Google accounts, sync state, and sign-in.
 ///
-/// Everything shown comes from the engine and is read anew whenever it reports a change.
+/// State is reloaded from the engine whenever it reports a change.
 @Observable
 final class GoogleAccounts {
-    /// Signing in happens in the browser, so it goes on while the person looks at other pages
-    /// or closes settings.
+    /// Sign-in runs in the browser and continues if the user switches views or closes Settings.
     enum SignIn: Equatable, Sendable {
         case idle
-        /// The browser shows Google's page. `accountID` is the account that needs it again,
-        /// or nil when adding one.
+        /// Browser is showing Google's sign-in page. `accountID` is non-nil when re-authenticating.
         case inBrowser(accountID: String?)
-        /// Google said yes, and the account's calendars are being listed.
+        /// Sign-in succeeded; fetching the account's calendars.
         case finishing(accountID: String?)
         case failed(accountID: String?, message: String)
 
@@ -27,17 +25,16 @@ final class GoogleAccounts {
         }
     }
 
-    /// This build has a client ID the engine accepts. Without one the app says so and offers
-    /// no sign-in.
+    /// Whether this build has a valid Google OAuth client ID.
     private(set) var isConfigured = false
     private(set) var signIn = SignIn.idle
     private(set) var accounts: [AccountView] = []
-    /// Accounts whose calendars are being fetched because someone asked or just signed in.
+    /// Account IDs currently syncing.
     private(set) var syncing: Set<String> = []
-    /// By calendar.
+    /// Sync status keyed by calendar ID.
     private var statuses: [String: SyncStatusView] = [:]
     private var reportedProblems: [ProblemView] = []
-    /// Problems whose decision is being carried out. They are gone from the list at once.
+    /// Issue IDs currently being resolved; hidden from the list immediately.
     private var settling: Set<Int64> = []
 
     @ObservationIgnored private let clientID: String?
@@ -48,7 +45,7 @@ final class GoogleAccounts {
     @ObservationIgnored private var reads = 0
     @ObservationIgnored private var newestRead = 0
 
-    /// Without a client ID the rest of the app works as usual.
+    /// Without a client ID, Google features are disabled while the rest of the app works normally.
     init(clientID: String?, browser: (any SignInBrowser)? = nil) {
         self.clientID = clientID
         self.browser = browser
@@ -59,7 +56,7 @@ final class GoogleAccounts {
         watching?.cancel()
     }
 
-    /// Call it right after the engine opens, before anything syncs.
+    /// Configures the Google client ID right after the engine opens, before syncing.
     func start(engine: EngineClient) async {
         self.engine = engine
         guard let clientID else { return }
@@ -71,8 +68,7 @@ final class GoogleAccounts {
         }
     }
 
-    /// Sends what waited and looks for changes each time `returns` yields, which is when the
-    /// network is back.
+    /// Flushes pending changes and refreshes accounts whenever `returns` yields (network restored).
     func refresh(whenever returns: AsyncStream<Void>) {
         watching?.cancel()
         watching = Task { [weak self] in
@@ -84,7 +80,7 @@ final class GoogleAccounts {
         guard let engine else { return }
         for account in accounts where !account.needsSignIn {
             let id = account.id
-            // A failure shows in the account.
+            // Failures surface in the account status.
             try? await engine.runAsync { try await $0.refreshAccount(accountId: id) }
         }
         _ = try? await engine.runAsync { try await $0.refreshDueCalendars() }
@@ -105,7 +101,7 @@ final class GoogleAccounts {
         }
     }
 
-    /// Reads everything again. A failure keeps what is shown; the next change tries again.
+    /// Reloads accounts, sync statuses, and issues. Keeps existing state on failure.
     func reload() async {
         guard let engine else { return }
         reads += 1
@@ -114,7 +110,7 @@ final class GoogleAccounts {
     }
 
     private func show(_ snapshot: Snapshot, read: Int) {
-        // Two reads can finish in the wrong order.
+        // Ignore stale reads that finish out of order.
         guard read > newestRead else { return }
         newestRead = read
         if accounts != snapshot.accounts { accounts = snapshot.accounts }
@@ -148,7 +144,7 @@ final class GoogleAccounts {
             isSyncing: syncing.contains(account.id))
     }
 
-    /// Changes that wait for the person, oldest first.
+    /// Unresolved sync issues, oldest first.
     var problems: [ProblemView] {
         reportedProblems.filter { !settling.contains($0.id) }
     }
@@ -159,20 +155,20 @@ final class GoogleAccounts {
 
     // MARK: Signing in
 
-    /// Opens Google's page in the browser. `accountID` is an account that needs it again.
+    /// Opens Google's sign-in page. Pass `accountID` to re-authenticate an existing account.
     func startSignIn(accountID: String? = nil) {
         guard !signIn.isUnderWay else { return }
         signingIn = Task { await signIn(accountID: accountID) }
     }
 
     func cancelSignIn() {
-        // Once Google has said yes there is an account, and nothing left to cancel.
+        // Once Google has redirected back, sign-in can no longer be canceled.
         guard case .inBrowser = signIn else { return }
         signingIn?.cancel()
         signIn = .idle
     }
 
-    /// Takes the last failure off the screen.
+    /// Clears the current sign-in error banner.
     func dismissSignInFailure() {
         if case .failed = signIn { signIn = .idle }
     }
@@ -192,7 +188,7 @@ final class GoogleAccounts {
                 try await $0.completeGoogleSignIn(redirectUrl: redirect.absoluteString)
             }
         } catch {
-            // Canceling showed the way out already, and another sign-in may have begun.
+            // Cancellation already reset state, and another sign-in may have started.
             guard !Task.isCancelled else { return }
             let failure = SignInFailure(error)
             signIn =
@@ -204,13 +200,13 @@ final class GoogleAccounts {
             signIn = .failed(
                 accountID: accountID,
                 message: String(
-                    localized: "You signed in to a different account. To sync \(wanted) again, choose that account in the browser."))
+                    localized: "Signed in to a different account. Sign in with \(wanted) to resume syncing."))
         } else {
             signIn = .idle
         }
         syncing.insert(account.id)
         await reload()
-        // A calendar that can't be fetched says so itself.
+        // Per-calendar failures surface on the affected calendar.
         _ = try? await engine.runAsync { try await $0.refreshDueCalendars() }
         await reload()
         syncing.remove(account.id)
@@ -218,8 +214,7 @@ final class GoogleAccounts {
 
     // MARK: Syncing
 
-    /// Sends what waits and fetches an account's calendars now. Failures show in the account
-    /// and its calendars.
+    /// Pushes pending changes and refreshes all visible calendars for an account.
     func sync(accountID: String) async {
         guard let engine, syncing.insert(accountID).inserted else { return }
         try? await engine.runAsync { try await $0.refreshAccount(accountId: accountID) }
@@ -235,8 +230,7 @@ final class GoogleAccounts {
 
     // MARK: Problems
 
-    /// Carries out a decision about a problem. It leaves the list at once and comes back if
-    /// the engine couldn't do it. One that Google refuses again returns with a later sync.
+    /// Applies a resolution to a sync issue, removing it immediately and restoring it on failure.
     @discardableResult
     func settle(
         _ id: Int64, with commands: SettingsCommands,
@@ -252,7 +246,7 @@ final class GoogleAccounts {
     private static let logger = Logger(subsystem: "dev.abdeen.calendar", category: "google")
 }
 
-/// Yields when the network comes back after it was gone.
+/// Yields whenever network connectivity returns after being offline.
 nonisolated enum NetworkReturn {
     static func events() -> AsyncStream<Void> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in

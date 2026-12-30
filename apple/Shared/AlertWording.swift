@@ -1,9 +1,9 @@
 import DazeFFI
 import Foundation
 
-/// The words of an alert.
+/// Formats titles, relative start times, and body text for event notifications.
 nonisolated enum AlertWording {
-    /// When an alert's event starts.
+    /// Start timing of an alerted event.
     enum Start: Equatable, Sendable {
         case timed(ms: Int64)
         case allDay(Day)
@@ -42,7 +42,7 @@ nonisolated enum AlertWording {
         }
         let time = context.time(ms: startMs)
         let day = context.day(atMs: startMs)
-        // To the nearest minute, because an alert is posted a moment after its time.
+        // Round to the nearest minute because delivery may lag slightly behind the scheduled instant.
         let minutes = Int((Double(startMs - nowMs) / 60_000).rounded())
         switch minutes {
         case 0:
@@ -83,7 +83,7 @@ nonisolated enum AlertWording {
             comment: "A day: Friday, all day")
     }
 
-    /// The weekday within the coming week, the date otherwise.
+    /// Returns the weekday name within the next 7 days, or the month and day otherwise.
     private static func name(of day: Day, today: Day, in context: DateContext) -> String {
         (today..<today + 7).contains(day)
             ? context.format(day, context.style.weekday(.wide))

@@ -12,12 +12,13 @@ use crate::{AccountId, AlertId, CalendarId, Error, RecordId, RecordKind, Result}
 
 pub const ACCOUNT_KEY_LEN: usize = 32;
 
-/// The stable key of the alert set that holds snoozed alerts. They belong to no calendar's
-/// set, because the next sync of that calendar would remove them. To the server the set
-/// looks like any other calendar.
+/// Stable calendar key for the alert set holding snoozed alerts. Snoozed alerts are stored in
+/// their own set so provider calendar syncs do not remove them; to the server this set is
+/// indistinguishable from a regular calendar.
 pub const ONE_OFF_CALENDAR_KEY: &str = "daze:one-off";
 
-/// The parent of every key the account shares, with the account and generation it belongs to.
+/// Root symmetric key shared across all devices in an account, tagged with account ID and
+/// generation.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct AccountKey {
     account_id: AccountId,
@@ -97,10 +98,11 @@ impl AccountKey {
     }
 }
 
-/// Seals and opens alert text. The only key the notification extension gets.
+/// Seals and opens alert payloads. This is the only key shared with the notification service
+/// extension.
 ///
-/// After a rotation the extension should keep the previous generation's key for as long as
-/// pushes already handed to Apple may still arrive, and pick by [`AlertKey::generation_of`].
+/// After a rotation, the extension should retain the previous generation's key while in-flight
+/// pushes from APNs may still arrive, selecting the key via [`AlertKey::generation_of`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct AlertKey {
     pub(crate) account_id: AccountId,
@@ -180,14 +182,14 @@ pub struct RecordKey {
     pub(crate) sealing: SealingKey,
 }
 
-/// Makes the IDs the server sees. All are the first 16 bytes of an HMAC-SHA256 of a field
-/// list whose first field is a label. `daze_core::alerts::alert_id` takes this key too, with
-/// the label `daze alert id v1`, which nothing here uses.
+/// Derives opaque server-visible IDs as the first 16 bytes of HMAC-SHA256 over a
+/// domain-separated field list. `daze_core::alerts::alert_id` also uses this key with label
+/// `daze alert id v1`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct IdKey(Secret<32>);
 
 impl IdKey {
-    /// The key to pass to `daze_core::alerts::alert_id`.
+    /// Raw key bytes for `daze_core::alerts::alert_id`.
     pub fn expose_bytes(&self) -> &[u8; 32] {
         self.0.expose()
     }
@@ -200,23 +202,22 @@ impl IdKey {
         std::array::from_fn(|i| full[i])
     }
 
-    /// Fields: `daze calendar id v1`, the stable key.
+    /// Fields: `daze calendar id v1`, `stable_key`.
     ///
-    /// Every device must pass the same `stable_key` for the same calendar, or the calendar
-    /// gets two alert sets that overwrite nothing of each other. A Google calendar's account
-    /// and calendar ID will do. EventKit's calendar identifiers won't: they differ between
-    /// the user's devices.
+    /// Every device must supply the same `stable_key` for the same calendar so they share one
+    /// alert set rather than maintaining separate sets. A Google account + calendar ID is
+    /// stable; EventKit calendar identifiers are device-local and must not be used.
     pub fn calendar_id(&self, stable_key: &str) -> CalendarId {
         CalendarId::from_bytes(self.id("daze calendar id v1", &[stable_key.as_bytes()]))
     }
 
-    /// Fields: `daze record id v1`, the kind as one byte, the key.
+    /// Fields: `daze record id v1`, kind byte, `key`.
     pub fn record_id(&self, kind: RecordKind, key: &str) -> RecordId {
         RecordId::from_bytes(self.id("daze record id v1", &[&[kind.0], key.as_bytes()]))
     }
 
-    /// The ID of a snoozed alert. Fields: `daze snoozed alert id v1`, the event's `uid`, the
-    /// occurrence key's text, and the new time as `i64` Unix seconds.
+    /// Derives the ID of a snoozed alert. Fields: `daze snoozed alert id v1`, event `uid`,
+    /// `occurrence` key text, and `until` (`i64` Unix seconds).
     pub fn snoozed_alert_id(&self, uid: &str, occurrence: &str, until: i64) -> AlertId {
         AlertId::from_bytes(self.id(
             "daze snoozed alert id v1",

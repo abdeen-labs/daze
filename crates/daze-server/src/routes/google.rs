@@ -1,8 +1,8 @@
-//! Google's change notices.
+//! Google Calendar push notification webhook.
 //!
-//! `X-Goog-Resource-URI` contains the calendar's ID, often an email address.
-//! [`strip_headers`] is the outermost layer of the whole server and removes it, with
-//! everything else of Google's that isn't needed, before any other code sees the request.
+//! `X-Goog-Resource-URI` contains the calendar ID (often an email address). [`strip_headers`]
+//! runs as the outermost server layer and removes it along with all unneeded `X-Goog-*`
+//! headers before any other code inspects the request.
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, StatusCode};
@@ -37,8 +37,9 @@ pub async fn strip_headers(mut request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-/// Always the same answer, whether the channel is known, the token is right, the caller is over
-/// its limit or the database is down. Devices also poll, so a lost notice only costs time.
+/// Always returns `204` regardless of whether the channel exists, the token matches, the
+/// caller is rate-limited, or the database fails, preventing channel enumeration. Clients also
+/// poll periodically, so a dropped notification only adds latency.
 pub async fn notice(State(app): State<App>, request: Request) -> StatusCode {
     let address = request
         .extensions()
@@ -74,7 +75,7 @@ async fn handle(app: &App, headers: &HeaderMap) -> Result<&'static str, sqlx::Er
     .bind(now)
     .fetch_optional(app.pool())
     .await?;
-    // Compared even if there is nothing to compare with, to take the same time.
+    // Perform constant-time comparison even when no channel matched to equalize timing.
     let expected = row.map_or([0; 32], |(_, _, hash)| hash);
     let matches: bool = token_hash(token.as_bytes()).ct_eq(&expected).into();
     let Some((account, calendar, _)) = row.filter(|_| matches) else {

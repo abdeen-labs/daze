@@ -45,12 +45,11 @@ struct GeneralSettingsView: View {
 private struct DefaultCalendarPicker: View {
     let calendars: [CalendarView]
     let selection: String?
-    /// Whether the choice goes to other devices, which is when one that doesn't needs a word.
+    /// Whether the default calendar syncs to other devices (used to warn when choosing iCloud).
     let hasOtherDevices: Bool
     let onChange: (String) -> Void
 
-    /// iCloud gives a calendar no name that is the same on every device, so choosing one can't
-    /// be passed on.
+    /// iCloud calendar identifiers are device-local, so an iCloud default cannot sync.
     private var staysHere: Bool {
         hasOtherDevices && calendars.first { $0.id == selection }?.source == .iCloud
     }
@@ -58,14 +57,14 @@ private struct DefaultCalendarPicker: View {
     var body: some View {
         if calendars.isEmpty {
             LabeledContent("Default calendar") {
-                Text("No calendar accepts new events")
+                Text("No writable calendars")
             }
         } else {
             let current = calendars.first { $0.id == selection }
             FormPicker(
                 "Default calendar",
                 note: staysHere
-                    ? Text("An iCloud calendar is the default on this device only. Your other devices keep theirs.")
+                    ? Text("iCloud default applies to this device only.")
                     : nil,
                 selection: Binding(get: { selection }, set: { if let id = $0 { onChange(id) } }),
                 current: current.map { Text($0.name) } ?? Text("None")
@@ -116,12 +115,12 @@ private struct EventLengthPicker: View {
                         set: { on in Task { await model.set(on) } })
                 ) {
                     Text("Open at login")
-                    Text("Daze sends its own alerts, so they only come while it’s running. It stays in the menu bar when you close its window.")
+                    Text("Required for alerts when the window is closed.")
                 }
                 .disabled(model.status == nil || model.isChanging)
                 if model.status == .requiresApproval {
                     LoginItemProblem(
-                        message: "Daze is turned off in System Settings, so it won’t open at login.",
+                        message: "Disabled in System Settings.",
                         openSystemSettings: model.openSystemSettings)
                 } else if let failure = model.failure {
                     LoginItemProblem(

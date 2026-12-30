@@ -208,8 +208,7 @@ impl ICloudProvider {
             _ => Vec::new(),
         };
         if calendars.is_empty() {
-            // No access, no account, or an account that hasn't loaded. None of them says that
-            // the calendars are gone for good.
+            // No access, no account, or not yet loaded—do not treat calendars as permanently deleted.
             let before = std::mem::take(&mut self.state().calendars);
             return Ok(!before.is_empty());
         }
@@ -328,7 +327,7 @@ impl ICloudProvider {
         self.forget();
     }
 
-    /// Now and then, looks for events that have alerts of their own and are gone.
+    /// Periodically checks whether live events with custom alerts have been deleted.
     fn sweep(&self, now: Timestamp) -> Result<()> {
         {
             let mut state = self.state();
@@ -350,15 +349,14 @@ impl ICloudProvider {
                 Some(_) => {}
             }
             if updated.is_empty() {
-                // It may be in another iCloud account, which another device has.
+                // Keep sync quiet: the event may still exist in another device's iCloud account.
                 self.store.forget_live_alerts(uid)?;
                 self.alerts_changed();
             } else if updated != *alerts {
                 self.set_alerts(uid, &updated)?;
             }
         }
-        // A snoozed alert whose time is long past won't be shown any more, and nothing else
-        // deletes those of an event without a row.
+        // Expire old snoozed alerts for live events, which have no local event rows to cascade from.
         let cutoff = now.checked_sub(KEEP_MISSING).unwrap_or(Timestamp::MIN);
         self.store
             .delete_one_off_alerts_under(&id_prefix(None), cutoff)?;
@@ -455,7 +453,7 @@ impl ICloudProvider {
         Ok(events.pop())
     }
 
-    /// The first occurrence after this one that wasn't changed on its own.
+    /// Returns the first non-detached occurrence after `after`.
     fn next_regular(&self, after: &Found) -> Result<Option<Found>> {
         const DAY: i64 = 86_400;
         let from = after.reference.occurrence_date.as_second() - DAY;

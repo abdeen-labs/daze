@@ -73,7 +73,7 @@ final class AlertSettingsModel {
         }
     }
 
-    /// Moves a rule one place, for people who don't drag.
+    /// Moves a rule by one position, for keyboard and menu reordering.
     func move(ruleID: String, by offset: Int) async {
         let ids = rules.map(\.id)
         guard let order = ListOrder.moving(ruleID, by: offset, in: ids), let at = order.firstIndex(of: ruleID)

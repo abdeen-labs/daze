@@ -21,18 +21,18 @@ struct RuleEditorSheet: View {
         Form {
             Section {
                 LabeledTextField("Name", text: $model.name, prompt: Text("Optional"))
-                Toggle("Use this rule", isOn: $model.enabled)
+                Toggle("Enabled", isOn: $model.enabled)
             }
             #if os(iOS)
-                // On the Mac this is beside the buttons.
+                // On macOS this sits beside the action buttons.
                 Section { status }
             #endif
             RuleCalendarsSection(model: model, calendars: calendars)
             RuleConditionsSection(model: model)
-            Section("What Happens") {
+            Section("Alerts") {
                 Picker("Default alerts", selection: $model.action) {
-                    Text("Keep them and add these alerts").tag(RuleActionView.add)
-                    Text("Replace them with these alerts").tag(RuleActionView.replace)
+                    Text("Add to default alerts").tag(RuleActionView.add)
+                    Text("Replace default alerts").tag(RuleActionView.replace)
                 }
                 #if os(macOS)
                     .pickerStyle(.radioGroup)
@@ -129,10 +129,10 @@ private struct RuleCalendarsSection: View {
             FormPicker(
                 "Calendars", selection: $model.coversAllCalendars,
                 current: model.coversAllCalendars
-                    ? Text("All calendars") : Text("Only some calendars")
+                    ? Text("All calendars") : Text("Selected calendars")
             ) {
                 Text("All calendars").tag(true)
-                Text("Only some calendars").tag(false)
+                Text("Selected calendars").tag(false)
             }
             if !model.coversAllCalendars {
                 ForEach(calendars, id: \.id) { calendar in
@@ -147,8 +147,8 @@ private struct RuleCalendarsSection: View {
                     TextWithActions {
                         SettingsWarning(
                             message: missing == 1
-                                ? Text("This rule names a calendar that no longer exists.")
-                                : Text("This rule names \(missing) calendars that no longer exist."))
+                                ? Text("1 deleted calendar.")
+                                : Text("\(missing) deleted calendars."))
                     } actions: {
                         Button("Remove") { model.forgetMissingCalendars(among: calendars) }
                             .formButtonStyle(small: true)
@@ -156,7 +156,7 @@ private struct RuleCalendarsSection: View {
                 }
             }
         } header: {
-            Text("Which Events")
+            Text("Conditions")
         }
     }
 }
@@ -188,9 +188,9 @@ private struct RuleConditionsSection: View {
     var body: some View {
         Section {
             if model.conditions.isEmpty {
-                Text("Every event. Add conditions to narrow this down.").foregroundStyle(.secondary)
+                Text("Matches all events.").foregroundStyle(.secondary)
             } else if model.conditions.count > 1 {
-                Text("Events that meet all of these conditions:").foregroundStyle(.secondary)
+                Text("Matches all conditions:").foregroundStyle(.secondary)
             }
             ForEach(model.conditions) { row in
                 ConditionRowView(row: row, model: model)

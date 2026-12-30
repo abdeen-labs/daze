@@ -1,10 +1,7 @@
 import DazeFFI
 import EventKit
 
-/// Gives the engine the iCloud calendars of the system's calendar store. It finds things,
-/// copies fields and forwards calls; what any of it means is decided in the engine.
-///
-/// The engine calls this on its own threads.
+/// Bridges EventKit iCloud calendars to the Rust engine. Called on engine threads.
 nonisolated final class SystemCalendarBridge: SystemCalendarStore {
     let store: any EventStore
     private let turn = NSLock()
@@ -109,9 +106,8 @@ nonisolated final class SystemCalendarBridge: SystemCalendarStore {
 
     // MARK: Finding
 
-    /// EventKit has no mark for iCloud: it is a CalDAV account that the system names "iCloud".
-    /// A Google account is one too, under its own name. An iCloud account whose description
-    /// the person edited isn't recognized.
+    /// EventKit has no dedicated flag for iCloud; it appears as a non-delegated CalDAV/MobileMe
+    /// account named "iCloud". Accounts whose description the user renamed are not matched.
     static func isICloud(_ account: any StoreAccount) -> Bool {
         [.calDAV, .mobileMe].contains(account.kind) && !account.isDelegated
             && account.name.caseInsensitiveCompare("iCloud") == .orderedSame
@@ -127,7 +123,7 @@ nonisolated final class SystemCalendarBridge: SystemCalendarStore {
         return calendar
     }
 
-    /// EventKit can't be asked for one occurrence, only for what is around a time.
+    /// EventKit cannot fetch a single occurrence directly; query a small window around its time.
     private func find(_ target: SystemEventRef) throws -> any StoreEvent {
         let (start, end) = (Date(ms: target.startMs), Date(ms: target.endMs))
         let around = store.events(
@@ -164,7 +160,7 @@ nonisolated final class SystemCalendarBridge: SystemCalendarStore {
                 }
                 return zone
             }
-            // The times last: the store reads them in the light of the other two.
+            // Assign start/end after isAllDay and timeZone, which affect how EventKit interprets them.
             event.isAllDay = allDay
             event.zone = zone
             event.start = Date(ms: startMs)
@@ -183,7 +179,7 @@ nonisolated final class SystemCalendarBridge: SystemCalendarStore {
         }
     }
 
-    /// Makes one call at a time, and only with access.
+    /// Serializes EventKit calls and requires full calendar access.
     private func call<T>(_ work: () throws -> T) throws -> T {
         guard store.access == .full else { throw SystemCalendarError.NoAccess }
         return try turn.withLock {

@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Asks how far signing out should go. Both ways lose what Google doesn't have yet.
+/// Sheet for signing out locally or revoking access on all devices. Both discard unsynced changes.
 struct SignOutSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var everywhere = false
@@ -36,8 +36,10 @@ struct SignOutSheet: View {
 
     #if os(macOS)
         private static let here: LocalizedStringKey = "On this Mac"
+        private static let hereDetail: LocalizedStringKey = "Removes calendars from this Mac."
     #else
         private static let here: LocalizedStringKey = "On this iPhone"
+        private static let hereDetail: LocalizedStringKey = "Removes calendars from this iPhone."
     #endif
 
     @ViewBuilder private var content: some View {
@@ -49,26 +51,27 @@ struct SignOutSheet: View {
             ChoiceTile(isChosen: !everywhere) {
                 everywhere = false
             } content: {
-                Choice(
-                    title: Self.here,
-                    detail: "Takes its calendars out of Daze here. Nothing changes on Google or on your other devices.")
+                Choice(title: Self.here, detail: Self.hereDetail)
             }
-            // Google can only be asked to with a login that still works.
+            // Revoking access remotely requires a valid sign-in.
             if !account.needsSignIn {
                 ChoiceTile(isChosen: everywhere) {
                     everywhere = true
                 } content: {
                     Choice(
                         title: "Everywhere",
-                        detail: "Also ends Daze’s access to this Google account, which signs it out on all your devices. Your calendars stay on Google.")
+                        detail: "Revokes Daze’s access to this Google account on all devices.")
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         if account.unsentChanges > 0 {
+            let count = Int(account.unsentChanges)
             SettingsWarning(
                 message: Text(
-                    "Changes that haven’t reached Google yet will be lost: \(Int(account.unsentChanges))"))
+                    count == 1
+                        ? "1 unsynced change will be lost."
+                        : "\(count) unsynced changes will be lost."))
         }
     }
 
@@ -79,7 +82,7 @@ struct SignOutSheet: View {
             await commands.performAsync(.signOut) {
                 try await $0.signOut(accountId: id, everywhere: everywhere)
             }
-            // A failure shows on the settings window, which a sheet would cover.
+            // Dismiss first so any error appears on the settings window rather than behind the sheet.
             dismiss()
         }
     }

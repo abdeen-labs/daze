@@ -1,4 +1,4 @@
-//! Alert settings, and working out which alerts to show.
+//! Alert settings and pending alert scheduling.
 
 use std::collections::HashSet;
 
@@ -34,9 +34,8 @@ const MAX_HORIZON: SignedDuration = SignedDuration::from_hours(366 * 24);
 /// A snoozed alert may be set for after its event ends, and is then shown up to this late.
 const SNOOZE_GRACE: SignedDuration = SignedDuration::from_hours(1);
 
-/// How long delivered and dismissed alerts are remembered. It is long because an alert that
-/// is forgotten while its event is still going on would be shown again, and events that run
-/// for months exist. A year of alerts is a few thousand small rows.
+/// Retention period for delivered and dismissed alert records so long-running events do not
+/// re-fire their alerts.
 const REMEMBER: SignedDuration = SignedDuration::from_hours(400 * 24);
 
 const SNOOZE_NAMESPACE: Uuid = Uuid::from_u128(0x3d1f_88a2_6c4b_4e57_b0a9_75e2_1c8d_f640);
@@ -305,8 +304,8 @@ impl Planning {
     }
 }
 
-/// The series rather than the row of a changed occurrence, which goes away when the occurrence
-/// is reset.
+/// Returns the series ID rather than an override row ID, since an override row is deleted
+/// if the occurrence is reset.
 pub(super) fn snoozed_event(located: &Located) -> EventId {
     let row = located.series.as_ref().unwrap_or(&located.event);
     row.id.clone()
@@ -360,7 +359,7 @@ impl Core {
                 }
                 let mut key = vec![0; LENGTH];
                 fill_random(&mut key)
-                    .map_err(|e| Error::Other(format!("no random numbers: {e}")))?;
+                    .map_err(|e| Error::Other(format!("failed to generate random bytes: {e}")))?;
                 self.secrets.set(ALERT_ID_KEY, &key)?;
                 key
             }
@@ -517,7 +516,7 @@ pub(super) fn ends_at(occurrence: &Occurrence) -> Timestamp {
 
 fn check_alert_id(id: &str) -> Result<()> {
     if id.is_empty() {
-        return Err(Error::InvalidData("an alert ID is missing".to_string()));
+        return Err(Error::InvalidData("alert ID cannot be empty".to_string()));
     }
     Ok(())
 }

@@ -1,15 +1,13 @@
 import SwiftUI
 
-/// A pop-up menu that looks like Daze's other controls. The menu it opens is the
-/// system's, with a checkmark at the current choice. On iPhone it is the
-/// system's, or looks like it, so that it is large enough to touch. Only the menu itself opens
-/// it, so where it is all a row holds, use `EditorChoiceRow` or `FormPicker` instead.
+/// Pop-up choice menu styled to match Daze controls on macOS and touch-sized on iOS.
+/// For full-row pickers, use `EditorChoiceRow` or `FormPicker` instead.
 struct ChoiceMenu<Value: Hashable, Choices: View>: View {
     let label: LocalizedStringKey
     @Binding var selection: Value
-    /// The current choice in words.
+    /// Text for the currently selected value.
     let current: Text
-    /// The color of the current choice, where it has one.
+    /// Optional color swatch for the selected value.
     var swatch: Color?
     @ViewBuilder let choices: Choices
 
@@ -48,7 +46,7 @@ struct ChoiceMenu<Value: Hashable, Choices: View>: View {
 
         var body: some View {
             if typeSize.isAccessibilitySize {
-                // The system cuts off its own label where the words need a second line.
+                // System menu pickers truncate labels that need multiple lines.
                 Menu {
                     Picker(label, selection: $selection) { choices }
                         .pickerStyle(.inline)
@@ -60,7 +58,7 @@ struct ChoiceMenu<Value: Hashable, Choices: View>: View {
                 }
                 .accessibilityLabel(label)
                 .accessibilityValue(current)
-                // The form joins this to its label, and the middle of both opens nothing.
+                // Ensures VoiceOver activates the menu button rather than the merged row midpoint.
                 .accessibilityActivationPoint(.center)
             } else {
                 Picker(label, selection: $selection) { choices }
@@ -72,7 +70,7 @@ struct ChoiceMenu<Value: Hashable, Choices: View>: View {
 }
 
 #if os(iOS)
-    /// The current choice as the system shows it in a menu's row, but on as many lines as it needs.
+    /// Multiline menu choice label used at iOS accessibility text sizes.
     struct ChoiceWords: View {
         let current: Text
         let swatch: Color?

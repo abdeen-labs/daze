@@ -1,32 +1,31 @@
-//! Signed requests over HTTPS, tried again when that is safe.
+//! Authenticated HTTPS request signing and retry transport.
 //!
-//! Every attempt is signed anew, with its own nonce and time. The body stays the same bytes,
-//! except for a recovery login, whose body contains a second signature over the nonce.
+//! Each retry is re-signed with a fresh nonce and timestamp. Request bodies stay identical
+//! across retries except for recovery login, which embeds a second signature over the nonce.
 //!
-//! # What happens when an answer is lost
+//! # Idempotency under dropped responses
 //!
-//! An attempt that broke off may still have been carried out, so repeating one must do no harm.
-//! *Uncertain* below means that an earlier attempt may have been carried out.
+//! A timed-out or broken connection (*uncertain* failure) may still have committed server-side,
+//! so every retried endpoint relies on idempotency:
 //!
-//! | Request | Repeating it |
+//! | Request | Retry behavior |
 //! | --- | --- |
-//! | every `GET` | changes nothing |
-//! | create the account | succeeds for the same account and device |
-//! | delete the account | the device is unknown afterward: `bad_signature` while uncertain counts as done |
-//! | remove a device, its push token, dismissals, `PUT` a channel | the server answers the same again |
-//! | open a pairing | `already_exists` while uncertain: the ID is random, so the session is this device's own |
-//! | claim, approve, records | the server recognizes the same bytes |
-//! | replace the recovery key | if the roster moved on since, the client finds its own entry in it |
-//! | recovery login | succeeds for the same device |
-//! | publish alerts | `stale_revision`; the client fetches the set and finds its own upload in it |
-//! | start a rotation | replaces the one this device had open |
-//! | stage records or alerts | overwrites |
-//! | commit a rotation | `not_found`; the client asks for the generation and looks for its own roster |
-//! | cancel a pairing or rotation, delete a channel | `not_found` counts as done |
+//! | `GET` | read-only |
+//! | Create account | idempotent for the same account and device |
+//! | Delete account | device is unknown afterward; `BadSignature` while uncertain counts as done |
+//! | Delete device, push token, dismissals, `PUT` channel | idempotent server response |
+//! | Open pairing | `AlreadyExists` while uncertain (random session ID proves ownership) |
+//! | Claim, approve, put records | server deduplicates identical ciphertext bytes |
+//! | Replace recovery key | client observes its own entry in the updated roster |
+//! | Recovery login | idempotent for the same device |
+//! | Publish alerts | `StaleRevision`; client refetches and diffs decrypted set |
+//! | Start rotation | replaces this device's prior open rotation |
+//! | Stage records/alerts | overwrites |
+//! | Commit rotation | `NotFound`; client checks generation and matches its committed roster pin |
+//! | Cancel pairing/rotation, delete channel | `NotFound` counts as done |
 //!
-//! A record write also carries a number of its own in the encrypted content, so that a device
-//! finds out whether its write was carried out even after others wrote on top; see
-//! [`crate::records`].
+//! Record writes also embed per-device write counters inside the encrypted envelope to detect
+//! lost-response writes even after concurrent peer writes; see [`crate::records`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -42,16 +41,15 @@ use crate::{Error, Result};
 
 const ATTEMPTS: u32 = 4;
 const FIRST_WAIT: Duration = Duration::from_millis(500);
-/// A call doesn't wait longer than this between attempts; it fails and leaves it to the caller.
+/// Cap on per-retry backoff; longer delays fail fast and let the caller reschedule.
 const LONGEST_WAIT: Duration = Duration::from_secs(8);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// Longer than the server's own limit of 60 seconds, so that it is the one to give up.
+/// Exceeds the server's 60-second request timeout so the server times out first.
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(75);
-/// Over twice the largest page the contract allows. The server isn't trusted to stop.
+/// Hard cap on response body size (>2x max protocol page) against untrusted servers.
 const MAX_ANSWER_BYTES: usize = 24 * 1024 * 1024;
 
-/// The alert server's host name, as devices sign it: lowercase, with a port only if it isn't
-/// the default one.
+/// Canonical sync server hostname (`host` or `host:port`, lowercase, non-default port only).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerAddress {
     host: String,
@@ -59,9 +57,8 @@ pub struct ServerAddress {
 }
 
 impl ServerAddress {
-    /// `host` or `host:port`, nothing else. This computer's own addresses are reached over
-    /// HTTP, for a server run while developing; everything else over HTTPS.
-    /// [`Error::InvalidAddress`] if it is anything else.
+    /// Parses `host` or `host:port` (no scheme or path). Loopback addresses use HTTP for
+    /// local development; all other hosts require HTTPS. Fails with [`Error::InvalidAddress`].
     pub fn new(host: &str) -> Result<Self> {
         let host = host.to_ascii_lowercase();
         let invalid = || Error::InvalidAddress;
@@ -103,14 +100,13 @@ pub struct WireAnswer {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WireError {
-    /// The server certainly didn't get the request.
+    /// Failed before transmission; server definitely did not receive the request.
     NotSent,
-    /// The connection broke or timed out, so the server may have carried it out.
+    /// Connection dropped or timed out; server may have processed the request.
     Lost,
 }
 
-/// Sends one request once. [`HttpWire`] is the real one; tests put their own around it to lose
-/// answers.
+/// Single-attempt HTTP transport abstraction (production [`HttpWire`] or test fault injector).
 pub trait Wire: Send + Sync {
     fn send(&self, request: WireRequest) -> BoxFuture<'_, Result<WireAnswer, WireError>>;
 }
@@ -122,14 +118,14 @@ pub struct HttpWire {
 
 impl HttpWire {
     pub fn new(address: ServerAddress) -> Result<Self> {
-        // Process-wide and settable once, so losing the race to another caller is fine.
+        // Process-wide and settable once; ignoring AlreadySet from another caller is expected.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = reqwest::Client::builder()
             .user_agent(concat!("Daze/", env!("CARGO_PKG_VERSION")))
             .https_only(!address.is_loopback)
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(TOTAL_TIMEOUT)
-            // The signature is for one path at one host. Being sent elsewhere is never right.
+            // Signatures bind exact host and path, so redirects must never be followed.
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)
             .build()
@@ -150,7 +146,7 @@ impl HttpWire {
                 .header("content-type", "application/json")
                 .body(request.body);
         }
-        // The library's own errors contain the address with its IDs, so they stop here.
+        // Discard reqwest error details because they embed request URLs containing IDs.
         let mut response = builder.send().await.map_err(|error| {
             if error.is_connect() || error.is_builder() {
                 WireError::NotSent
@@ -176,7 +172,7 @@ impl Wire for HttpWire {
     }
 }
 
-/// Why a call failed, and whether it may have been carried out nevertheless.
+/// Request failure paired with server error code and whether execution is uncertain.
 #[derive(Debug)]
 pub(crate) struct Failure {
     pub error: Error,
@@ -198,16 +194,16 @@ impl From<Failure> for Error {
 
 pub(crate) type Call<T> = std::result::Result<T, Failure>;
 
-/// Makes the body from the request to sign, which has none yet.
+/// Constructs the request body given the request metadata to sign.
 type MakeBody<'a> = &'a (dyn Fn(&RequestToSign<'_>) -> Vec<u8> + Send + Sync);
 
-/// Signs, sends and tries again.
+/// Request signer and retry driver.
 pub(crate) struct Transport {
     host: String,
     wire: Arc<dyn Wire>,
     runtime: Runtime,
-    /// How far the server's clock is ahead of this device's, once the server has complained.
-    /// Only for signing: believing it anywhere else would let the server stretch deadlines.
+    /// Server-minus-local clock offset learned from `ClockSkew` responses. Used strictly for
+    /// request signing so an untrusted server cannot skew local expiration checks.
     skew: AtomicI64,
 }
 
@@ -235,7 +231,7 @@ impl Transport {
         Ok(())
     }
 
-    /// For what may already be gone.
+    /// Deletes a resource, treating `NotFound` as already deleted.
     pub async fn delete_if_there(&self, keys: &DeviceKeys, path: &str) -> Call<()> {
         match self.delete(keys, path).await {
             Err(failure) if failure.is(ErrorCode::NotFound) => Ok(()),
@@ -243,7 +239,7 @@ impl Transport {
         }
     }
 
-    /// For a request that is answered with an empty body.
+    /// Sends a JSON request expecting an empty response body.
     pub async fn tell(
         &self,
         keys: &DeviceKeys,
@@ -298,7 +294,7 @@ impl Transport {
                         continue;
                     }
                     if error.code == ErrorCode::Replayed && attempt < ATTEMPTS {
-                        // Something on the way sent it twice, and the first copy counted.
+                        // A network intermediary duplicated the request; the first copy already succeeded.
                         uncertain = true;
                         continue;
                     }
@@ -310,7 +306,7 @@ impl Transport {
                             uncertain,
                         });
                     }
-                    // A request that ran into the server's time limit may have been carried out.
+                    // Server 5xx/timeout may have committed before failing; 429 did not.
                     uncertain |= error.code != ErrorCode::RateLimited;
                     let wait = error.retry_after.map(|s| Duration::from_secs(s.into()));
                     (failure, Some(error.code), wait)
@@ -329,8 +325,7 @@ impl Transport {
         }
     }
 
-    /// Doubles every time, and then takes between half and all of it, so that devices that were
-    /// cut off together don't come back together.
+    /// Exponential backoff with equal jitter (50%–100%) to desynchronize retrying clients.
     fn backoff(&self, attempt: u32) -> Duration {
         let longest = (FIRST_WAIT * 2u32.pow(attempt - 1)).min(LONGEST_WAIT);
         let share = u64::from(u32::from_le_bytes(self.runtime.random_bytes()));
@@ -388,7 +383,7 @@ pub(crate) fn to_json(body: &impl Serialize) -> Call<Vec<u8>> {
     })
 }
 
-/// An answer that doesn't parse came after the request was carried out.
+/// Parses a JSON response body, flagging parse errors as uncertain since the server ran the request.
 pub(crate) fn parse<T: DeserializeOwned>(body: &[u8]) -> Call<T> {
     serde_json::from_slice(body).map_err(|_| Failure {
         error: Error::UnexpectedAnswer,
@@ -397,8 +392,7 @@ pub(crate) fn parse<T: DeserializeOwned>(body: &[u8]) -> Call<T> {
     })
 }
 
-/// Something between here and the server may answer in its own words. Its status still says
-/// whether to try again.
+/// Parses a structured server error, falling back to HTTP status codes for proxy/gateway errors.
 fn parse_error(answer: &WireAnswer) -> ErrorBody {
     match serde_json::from_slice::<ErrorResponse>(&answer.body) {
         Ok(response) if response.error.code != ErrorCode::Unknown => response.error,

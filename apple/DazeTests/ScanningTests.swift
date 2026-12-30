@@ -108,8 +108,8 @@ import Testing
         #expect(failure.isAlarm)
     }
 
-    /// Reading a Mac's code changes nothing. Letting it in is a step of its own, which goes on
-    /// by itself when the server can't be reached at first.
+    /// Scanning a Mac's code does not approve it. Approval is a separate step that retries
+    /// automatically if the server is initially unreachable.
     @Test func aMacGetsInOnlyOnceItIsApproved() async throws {
         let bench = await SyncBench()
         let mac = try await bench.sync.scanMac(typed)

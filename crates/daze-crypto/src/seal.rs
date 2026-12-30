@@ -13,10 +13,10 @@ const VERSION: u8 = 1;
 const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
 
-/// How many bytes sealing adds: version 1, generation 4, nonce 24, tag 16.
+/// Byte overhead added by sealing: version (1), generation (4), nonce (24), tag (16).
 pub const SEAL_OVERHEAD: usize = 1 + 4 + NONCE_LEN + TAG_LEN;
 
-/// A key together with the generation of the account key it was derived from.
+/// Symmetric sealing key paired with its source account key generation.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct SealingKey {
     pub key: Secret<32>,
@@ -73,8 +73,8 @@ impl SealingKey {
     }
 }
 
-/// The generation a sealed record or alert belongs to, to choose the key to open it with.
-/// Not authenticated until the blob is opened.
+/// Reads the unauthenticated generation header from a sealed record or alert to select the
+/// decryption key. Generation is authenticated only upon AEAD decryption.
 pub(crate) fn blob_generation(blob: &[u8]) -> Result<u32> {
     let mut reader = Reader::new(blob);
     reader.version(VERSION)?;

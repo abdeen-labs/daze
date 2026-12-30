@@ -1,6 +1,8 @@
-//! Change notices: Google calls a server when a calendar changes, and the server tells the
-//! user's devices. The server is the user's Daze account, so without one calendars are only
-//! polled. `daze-app` decides which calendars need a channel.
+//! Google Calendar push notification watch channels.
+//!
+//! Google notifies a webhook server when a calendar changes; the server forwards notifications
+//! to the user's devices. Without a configured sync account/server, calendars fall back to
+//! polling. `daze-app` decides which calendars to watch.
 //!
 //! https://developers.google.com/workspace/calendar/api/guides/push
 
@@ -17,25 +19,25 @@ use crate::model::Calendar;
 use crate::provider::BoxFuture;
 
 const CHANNEL: &str = "google_channel";
-/// A channel can't be extended, so a new one is made this long before the old one ends. "There
-/// is an overlap period when the two notification channels are active."
+/// Channels cannot be extended in place, so renew before expiration (two channels overlap briefly).
 const RENEW_BEFORE: SignedDuration = SignedDuration::from_hours(24);
 
-/// The server that receives the notices.
+/// Webhook server receiving Google Calendar push notifications.
 pub trait NoticeServer: Send + Sync {
-    /// Where Google sends them. It has to be HTTPS.
+    /// HTTPS webhook URL Google posts notifications to.
     fn address(&self) -> String;
 
-    /// Tells the server about a channel. Called before Google is asked, because its first
-    /// notice can come before its answer, and again once the end is known.
+    /// Registers a channel with the server. Called before calling Google (since Google's
+    /// initial sync notification can arrive before the HTTP response) and again once the
+    /// expiration timestamp is known.
     fn register<'a>(&'a self, channel: &'a NewChannel) -> BoxFuture<'a, Result<()>>;
 }
 
-/// A channel as the server needs to know it. No `Debug`, because of the token.
+/// Channel registration details sent to the webhook server. Omits `Debug` to protect `token`.
 pub struct NewChannel {
     pub id: String,
     pub calendar: Calendar,
-    /// Comes back with every notice, to prove that Google sent it. It isn't stored here.
+    /// Shared secret echoed in `X-Goog-Channel-Token` to authenticate webhook deliveries.
     pub token: String,
     pub expires_at: Option<Timestamp>,
 }
@@ -100,7 +102,7 @@ impl GoogleProvider {
         channel.expires_at = Some(expires_at);
         server.register(&channel).await?;
         if let Some(old) = old {
-            // It ends by itself soon, so this isn't worth failing for.
+            // The old channel expires soon, so ignore stop failures.
             let _ = self.stop(calendar, &old).await;
         }
         Ok(expires_at)
@@ -116,7 +118,7 @@ impl GoogleProvider {
         self.forget_channel(calendar)
     }
 
-    /// The channel then ends by itself.
+    /// Clears the stored channel; the remote channel expires on its own.
     pub(crate) fn forget_channel(&self, calendar: &Calendar) -> Result<()> {
         self.store
             .set_calendar_setting(&calendar.id, CHANNEL, &None::<Channel>)

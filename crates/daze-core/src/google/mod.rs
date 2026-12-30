@@ -1,28 +1,26 @@
-//! Google Calendar.
+//! Google Calendar provider.
 //!
-//! - [`http`]: requests, and what their answers mean.
-//! - [`auth`]: signing in and access tokens.
-//! - [`event`]: Google's event resource and Daze's event, in both directions.
-//! - [`edit`]: unsent edits, compared field by field with what Google has.
-//! - [`queue`]: the outbox in memory, and what an edit in Daze puts there.
-//! - [`sync`]: sending what is in the outbox, and reading what changed.
-//! - [`calendars`]: the calendar list, creating and deleting calendars, and sharing.
-//! - [`channels`]: change notices, for when there is a server to receive them.
+//! - [`http`]: HTTP client and error mapping.
+//! - [`auth`]: OAuth sign-in and access token management.
+//! - [`event`]: Bidirectional conversion between Google event JSON and [`crate::model::Event`].
+//! - [`edit`]: Field-level outbox edits and three-way rebase against server state.
+//! - [`queue`]: In-memory outbox queue and edit planning.
+//! - [`sync`]: Outbox flushing and incremental/full event sync.
+//! - [`calendars`]: Calendar list sync, creation, and ACL sharing.
+//! - [`channels`]: Push notification watch channels.
 //!
-//! # Edits that arrive twice
+//! # Idempotency on retries
 //!
-//! Google can accept a write that Daze never hears about: the connection drops, or the app
-//! stops before it has recorded the answer. The entry is then still in the outbox and is sent
-//! again, which has to be harmless:
+//! A write may succeed on Google even if the connection drops or the app exits before the
+//! response is persisted. Re-sending the queued entry must therefore be safe:
 //!
-//! - **Creating** uses an ID that Daze chooses and stores before the first attempt. Google
-//!   refuses the same ID a second time (409), and Daze takes that as "it arrived".
-//! - **Changing** names the version it is for (`If-Match`). The second attempt gets a 412,
-//!   Daze reads the event, finds its own values there, and is done.
-//! - **Deleting** something that is gone (404 or 410) is done.
-//! - **Moving** is checked by looking for the event in the calendar it was to move to.
-//! - **A Meet link** is asked for with a request ID that is stored with the edit, and Google
-//!   ignores one it has seen.
+//! - **Insert**: uses a pre-generated client event ID stored before the first attempt; HTTP
+//!   409 (duplicate) is treated as already created and fetched back.
+//! - **Patch**: sends `If-Match` with the expected ETag; HTTP 412 triggers a fetch and
+//!   field-level rebase, which completes cleanly if our values are already applied.
+//! - **Delete**: HTTP 404/410 is treated as already deleted.
+//! - **Move**: on error, checks whether the event already exists in the destination calendar.
+//! - **Google Meet**: uses a persisted `requestId`, which Google deduplicates.
 
 pub mod auth;
 pub mod calendars;
@@ -57,16 +55,15 @@ use http::{ApiError, ApiResult, Body, Endpoints, Http};
 
 pub use queue::{Conflict, ConflictField, Problem, ProblemKind};
 
-/// How often a calendar is asked for changes. Its share of Google's limit (600 requests a
-/// minute for one user) is far more; this is about battery.
+/// Polling interval for calendar events (chosen for battery life, well below Google's 600 req/min quota).
 const POLL_EVERY: SignedDuration = SignedDuration::from_mins(5);
 const LIST_EVERY: SignedDuration = SignedDuration::from_mins(30);
-/// An incremental sync doesn't report changes to what only the calendar's owner can set, such
-/// as its name, so the whole list is read now and then.
+/// Incremental calendarList sync misses owner-only metadata changes (like calendar renames),
+/// so perform a full list sync periodically.
 const FULL_LIST_EVERY: SignedDuration = SignedDuration::from_hours(24);
 
 const PALETTE: &str = "google_event_colors";
-/// Where the next sync of a calendar's events goes on from.
+/// Incremental sync cursor for a calendar's events.
 const SYNC_TOKEN: &str = "google_sync_token";
 
 pub struct GoogleProvider {
@@ -85,14 +82,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether `every` has passed, give or take a quarter. Google asks for that, so that not
-/// every copy of an app calls at the same moment.
+/// Returns true if `every` (with ±25% deterministic jitter) has elapsed since `last`.
+/// Jitter avoids synchronized polling spikes per Google quota guidance:
 /// https://developers.google.com/workspace/calendar/api/guides/quota
 fn passed(last: Option<Timestamp>, every: SignedDuration, id: &str, now: Timestamp) -> bool {
     let Some(last) = last.filter(|last| *last <= now) else {
         return true;
     };
-    // The same answer for the same wait, or asking often would make it come early.
+    // Deterministic per (id, last) so repeated checks don't re-roll an early trigger.
     let seed = id.bytes().fold(last.as_second() as u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });
@@ -258,8 +255,8 @@ impl GoogleProvider {
         (refreshed, error.map_or(Ok(()), |error| Err(error.into())))
     }
 
-    /// The user's reply to an invitation. With [`EditScope::AllEvents`] it is also the reply
-    /// to the occurrences that were changed on their own.
+    /// Replies to an invitation. With [`EditScope::AllEvents`], also updates detached
+    /// occurrences of the series.
     pub fn reply(
         &self,
         calendar: &Calendar,

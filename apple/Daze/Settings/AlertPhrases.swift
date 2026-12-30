@@ -1,7 +1,7 @@
 import DazeFFI
 import Foundation
 
-/// Alerts, lengths and times of day in words that follow the locale.
+/// Alerts, lengths, and times of day formatted for the locale.
 nonisolated struct AlertPhrases: Sendable {
     let locale: Locale
 

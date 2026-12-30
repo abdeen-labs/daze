@@ -1,4 +1,4 @@
-//! Google accounts and calendars: signing in, sharing, and what waits to be sent.
+//! Google account sign-in, calendar sharing, and sync conflict resolution.
 
 use std::collections::BTreeMap;
 
@@ -16,9 +16,9 @@ use crate::types::*;
 
 // ----- Accounts ----------------------------------------------------------------------------
 
-/// A sign-in that has begun. Open `url` in the system browser (`ASWebAuthenticationSession`
-/// with `callback_scheme`, or the default browser with the scheme registered), and pass the
-/// address that comes back to `complete_google_sign_in`. It is valid for 30 minutes.
+/// Active Google OAuth sign-in flow. Open `url` in `ASWebAuthenticationSession`
+/// (using `callback_scheme`) or the system browser, and pass the resulting redirect
+/// URL to `complete_google_sign_in`. Expires after 30 minutes.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SignInView {
     pub url: String,
@@ -29,33 +29,32 @@ pub struct SignInView {
 pub struct AccountView {
     pub id: String,
     pub source: CalendarSource,
-    /// Its email address. `None` while the Keychain can't be read.
+    /// Account email address, or `None` while Keychain is unavailable.
     pub name: Option<String>,
-    /// Nothing syncs until the user signs in to it again: pass its ID to
-    /// `begin_google_sign_in`. Unsent edits are kept.
+    /// True when re-authentication is required via `begin_google_sign_in(Some(id))`.
+    /// Unsent local edits are preserved until re-authenticated.
     pub needs_sign_in: bool,
-    /// The user can withhold these two permissions when signing in.
+    /// Optional OAuth permissions that the user may withhold during sign-in.
     pub can_manage_calendars: bool,
     pub can_share: bool,
-    /// Why its calendars couldn't be listed, as a sentence to show.
+    /// User-facing error sentence if listing calendars failed.
     pub last_error: Option<String>,
-    /// Edits that haven't reached Google. Signing out loses them.
+    /// Number of local edits not yet uploaded to Google. Signing out discards them.
     pub unsent_changes: u32,
 }
 
-/// How syncing one Google calendar goes.
+/// Sync state for a single Google calendar.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SyncStatusView {
     pub calendar_id: String,
     pub account_id: Option<String>,
     pub role: AccessRoleView,
-    /// The account's own calendar, which can't be deleted.
+    /// True for the account's primary calendar, which cannot be deleted.
     pub is_primary: bool,
-    /// Taken off the list on Google's site. It isn't synced until it is made visible.
+    /// Hidden in Google Calendar settings; not synced until unhidden.
     pub is_hidden: bool,
     pub last_synced_ms: Option<i64>,
-    /// Why the last sync failed, `None` when it succeeded. One of a fixed set of sentences to
-    /// show as they are.
+    /// User-facing error sentence from the last failed sync, or `None` on success.
     pub last_error: Option<String>,
     pub unsent_changes: u32,
 }
@@ -64,19 +63,19 @@ pub struct SyncStatusView {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AccessRoleView {
-    /// Sees when the calendar is busy, and nothing else.
+    /// Sees free/busy availability only.
     FreeBusy,
     Reader,
-    /// Can change events, but sees private ones only as busy.
+    /// Can edit events, but sees private events as free/busy only.
     WriterWithoutPrivate,
     Writer,
-    /// Can also share and delete the calendar.
+    /// Full access, including sharing and deletion.
     Owner,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum GranteeView {
-    /// The whole public.
+    /// Public access.
     Everyone,
     User {
         email: String,
@@ -84,7 +83,7 @@ pub enum GranteeView {
     Group {
         email: String,
     },
-    /// Everyone in an organization.
+    /// All users in a Google Workspace domain.
     Domain {
         name: String,
     },
@@ -103,7 +102,7 @@ pub struct SharingRuleView {
 pub enum AutoDeclineView {
     Nothing,
     AllConflicts,
-    /// Only invitations that arrive after the event was made.
+    /// Declines only invitations received after the event was created.
     NewConflicts,
 }
 
@@ -114,7 +113,7 @@ pub enum WorkPlaceView {
     Custom { label: Option<String> },
 }
 
-/// The settings of an event that is more than an ordinary one.
+/// Type-specific settings for non-default Google event types.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum TypeDetailsView {
     FocusTime {
@@ -138,47 +137,47 @@ pub struct GuestInput {
     pub is_optional: bool,
 }
 
-/// What an event can have beyond its draft. `None` leaves something as it is. Setting
-/// something the calendar's capabilities don't have fails with `ReadOnly`.
+/// Optional provider-specific fields beyond `EventDraft`. `None` leaves the field
+/// unchanged. Setting a field unsupported by the calendar fails with `ReadOnly`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct EventExtras {
-    /// Everyone invited apart from the user and the organizer. Whoever is missing is no
-    /// longer invited. Those who stay keep their replies.
+    /// Full list of invited guests excluding the current user and organizer.
+    /// Omitted guests are uninvited; retained guests keep their RSVP status.
     #[uniffi(default = None)]
     pub guests: Option<Vec<GuestInput>>,
-    /// `true` asks for a Google Meet link if there is no link, `false` removes it.
+    /// `true` requests a Google Meet link if none exists; `false` removes it.
     #[uniffi(default = None)]
     pub meeting: Option<bool>,
-    /// Links to files, at most 25.
+    /// File attachment links (maximum 25).
     #[uniffi(default = None)]
     pub attachments: Option<Vec<AttachmentView>>,
-    /// Makes a new event focus time, time away or a working location, or changes the settings
-    /// of one that is. An event can't become another kind later.
+    /// Sets the event type on creation or updates type-specific settings.
+    /// An existing event's type cannot be changed.
     #[uniffi(default = None)]
     pub details: Option<TypeDetailsView>,
-    /// Whether Google emails the guests about the change.
+    /// Whether Google sends email notifications to guests.
     #[uniffi(default = true)]
     pub notify_guests: bool,
 }
 
-/// What an occurrence has beyond its `EventDetail`.
+/// Provider-specific occurrence details beyond `EventDetail`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct EventMoreView {
     pub details: Option<TypeDetailsView>,
-    /// The user is a guest, and `reply_to_invitation` works.
+    /// True when the current user is an attendee and can call `reply_to_invitation`.
     pub can_reply: bool,
     pub reply_comment: Option<String>,
-    /// A meeting link was asked for and Google hasn't made it yet.
+    /// True when a conference link was requested and Google has not generated it yet.
     pub is_meeting_pending: bool,
 }
 
-// ----- What the user has to decide ---------------------------------------------------------
+// ----- Sync conflict resolution ------------------------------------------------------------
 
-/// The parts of an event that are compared and sent on their own.
+/// Event fields tracked independently for conflict detection and patching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum FieldView {
     Title,
-    /// Start, end and repeat rule together, since each depends on the others.
+    /// Start, end, and recurrence rule grouped together because they are interdependent.
     Time,
     Location,
     Notes,
@@ -195,12 +194,12 @@ pub enum FieldView {
     Status,
 }
 
-/// One side of a conflict.
+/// One side of a field-level conflict.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ConflictValueView {
-    /// Empty when there is nothing, and for `Time`. For `Color` it is `#RRGGBB` or a phrase.
+    /// Display text; empty when unset or for `Time`. For `Color`, `#RRGGBB` or a label.
     pub text: String,
-    /// Set for `Time`, for the app to write in the user's own format.
+    /// Populated for `Time` so the UI can format it in the user's locale.
     pub time: Option<EventTimeView>,
     pub repeat: Option<RepeatView>,
 }
@@ -214,27 +213,26 @@ pub struct ConflictFieldView {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum ProblemKindView {
-    /// The same fields were changed here and elsewhere. Settle it with `resolve_conflict`,
-    /// giving a choice for each. Fields changed on one side only aren't listed; both
-    /// changes are kept.
+    /// Both local and remote modified these fields. Resolve via `resolve_conflict` with
+    /// a choice for each listed field; non-conflicting changes on either side are preserved.
     Conflict { fields: Vec<ConflictFieldView> },
-    /// The event was deleted elsewhere after `fields` were changed here. Settle it with
+    /// Event was deleted remotely after local edits to `fields`. Resolve via
     /// `resolve_deleted_event`.
     Deleted { fields: Vec<ConflictFieldView> },
-    /// Google refused the change. `reason` is a sentence to show. Offer `retry_change` and
+    /// Google rejected the change. `reason` is user-facing; offer `retry_change` and
     /// `discard_change`.
     Refused { reason: String },
 }
 
-/// A change that waits for the user. Until they decide, their version is shown and nothing is
-/// lost, and other events sync as usual.
+/// A sync problem awaiting user resolution. The local version remains displayed and
+/// intact while other events continue syncing normally.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ProblemView {
     pub id: i64,
     pub calendar_id: String,
-    /// `None` when it is about the calendar itself.
+    /// `None` for calendar-level problems.
     pub event_id: Option<String>,
-    /// The event's or calendar's name.
+    /// Event or calendar title.
     pub title: String,
     pub kind: ProblemKindView,
 }
@@ -242,11 +240,11 @@ pub struct ProblemView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct FieldChoice {
     pub field: FieldView,
-    /// `true` keeps this device's version, `false` takes Google's.
+    /// `true` keeps the local value; `false` accepts Google's value.
     pub keep_mine: bool,
 }
 
-// ----- Between the two sides ---------------------------------------------------------------
+// ----- Conversions -------------------------------------------------------------------------
 
 same_cases! {
     m::AccessRole => AccessRoleView { FreeBusy, Reader, WriterWithoutPrivate, Writer, Owner }
@@ -466,7 +464,7 @@ impl From<core::ProblemItem> for ProblemView {
 }
 
 impl DazeEngine {
-    /// A calendar with the name of its account, which isn't stored with it.
+    /// Builds a `CalendarView` populated with its account name.
     pub(crate) fn shown(&self, calendar: m::Calendar) -> CalendarView {
         let account_name = self.engine.account_name(&calendar);
         CalendarView {
@@ -478,17 +476,17 @@ impl DazeEngine {
 
 #[uniffi::export]
 impl DazeEngine {
-    /// Gives the engine the OAuth client ID that Google issued for this app, such as
-    /// `123-abc.apps.googleusercontent.com`. Call it right after `open`; until then Google
-    /// calendars don't sync. A copy of the app without one can leave it out.
+    /// Sets the Google OAuth client ID (e.g. `123-abc.apps.googleusercontent.com`).
+    /// Call right after `open`; Google calendars do not sync until set. Optional for
+    /// builds without Google integration.
     pub fn set_google_client_id(&self, client_id: String) -> Result<(), DazeError> {
         self.engine
             .set_google_client_id(&client_id)
             .map_err(bad_input)
     }
 
-    /// Starts signing in. Pass the ID of an account that needs signing in to again, or `None`
-    /// to add one.
+    /// Starts Google OAuth sign-in. Pass an existing `account_id` to re-authenticate,
+    /// or `None` to add a new account.
     pub fn begin_google_sign_in(
         &self,
         account_id: Option<String>,
@@ -502,23 +500,23 @@ impl DazeEngine {
         Ok(each(self.engine.accounts().map_err(bad_input)?))
     }
 
-    /// The colors a single event can have on Google, as `#RRGGBB`. Another color becomes the
-    /// nearest of these. Empty until an account has synced.
+    /// Returns the Google event color palette as `#RRGGBB` strings (other colors snap
+    /// to the nearest entry). Empty until an account has synced.
     pub fn google_event_colors(&self) -> Result<Vec<String>, DazeError> {
         self.engine.google_event_colors().map_err(bad_input)
     }
 
-    /// One entry for each Google calendar.
+    /// Returns sync status for each Google calendar.
     pub fn sync_status(&self) -> Result<Vec<SyncStatusView>, DazeError> {
         Ok(each(self.engine.sync_status().map_err(bad_input)?))
     }
 
-    /// Changes that wait for the user, oldest first.
+    /// Returns unresolved sync problems, oldest first.
     pub fn sync_problems(&self) -> Result<Vec<ProblemView>, DazeError> {
         Ok(each(self.engine.sync_problems().map_err(bad_input)?))
     }
 
-    /// Settles a `Conflict` with a choice for every field it lists.
+    /// Resolves a `Conflict` problem with a choice for every conflicting field.
     pub fn resolve_conflict(&self, id: i64, choices: Vec<FieldChoice>) -> Result<(), DazeError> {
         let choices: BTreeMap<Field, bool> = choices
             .into_iter()
@@ -529,26 +527,26 @@ impl DazeEngine {
             .map_err(bad_input)
     }
 
-    /// Settles a `Deleted` problem. `restore` creates the event anew with this device's
-    /// version, which gives it another ID; otherwise it stays deleted.
+    /// Resolves a `Deleted` problem. When `restore` is `true`, recreates the event with
+    /// local changes under a new ID; otherwise accepts the remote deletion.
     pub fn resolve_deleted_event(&self, id: i64, restore: bool) -> Result<(), DazeError> {
         self.engine
             .resolve_deleted_event(id, restore)
             .map_err(bad_input)
     }
 
-    /// Sends a refused change again.
+    /// Re-queues a refused change for retry.
     pub fn retry_change(&self, id: i64) -> Result<(), DazeError> {
         self.engine.retry_change(id).map_err(bad_input)
     }
 
-    /// Gives up all unsent changes to this event and the rest of its series, and shows what
-    /// Google has.
+    /// Discards all unsent local changes for this event and its series, reverting to
+    /// Google's state.
     pub fn discard_change(&self, id: i64) -> Result<(), DazeError> {
         self.engine.discard_change(id).map_err(bad_input)
     }
 
-    /// `save_event`, together with what only some calendars support.
+    /// Like `save_event`, plus provider-specific extras.
     pub fn save_event_with_extras(
         &self,
         draft: EventDraft,
@@ -567,10 +565,10 @@ impl DazeEngine {
         Ok(more.map_err(bad_input)?.into())
     }
 
-    /// The signed-in person's reply to an invitation, to one occurrence or to all of them.
-    /// `ThisAndFollowing` is refused, because Google has no such reply. `comment` of `None`
-    /// leaves an earlier comment, and an empty one removes it. Returns the ID of the event
-    /// that now holds the reply.
+    /// Sends the signed-in user's RSVP reply for one occurrence or the entire series.
+    /// `ThisAndFollowing` is rejected because Google does not support it. Passing `None`
+    /// for `comment` preserves any existing comment; an empty string clears it. Returns
+    /// the ID of the updated event.
     pub fn reply_to_invitation(
         &self,
         event_id: String,
@@ -592,8 +590,8 @@ impl DazeEngine {
 
 #[uniffi::export]
 impl DazeEngine {
-    /// Finishes signing in with the whole address the browser was sent to, and lists the
-    /// account's calendars. Call `refresh_due_calendars` afterwards for their events.
+    /// Completes Google OAuth sign-in using the full redirect URL and fetches the
+    /// account's calendar list. Call `refresh_due_calendars` afterward to fetch events.
     pub async fn complete_google_sign_in(
         &self,
         redirect_url: String,
@@ -602,20 +600,20 @@ impl DazeEngine {
         Ok(account.map_err(bad_input)?.into())
     }
 
-    /// Removes an account from this device, with its calendars, events and unsent changes.
-    /// `everywhere` first asks Google to end Daze's access to it, which signs it out on the
-    /// user's other devices too; if that fails, nothing is removed.
+    /// Removes an account and its calendars, events, and unsent edits from this device.
+    /// When `everywhere` is `true`, revokes the OAuth grant with Google first (signing out
+    /// all devices); if revocation fails, nothing is removed locally.
     pub async fn sign_out(&self, account_id: String, everywhere: bool) -> Result<(), DazeError> {
         Ok(self.engine.sign_out(&account_id.into(), everywhere).await?)
     }
 
-    /// Sends unsent changes and reads the account's list of calendars now, without waiting
-    /// for the next try. Call it when the network returns.
+    /// Flushes unsent changes and refreshes the account's calendar list immediately.
+    /// Call when network connectivity returns.
     pub async fn refresh_account(&self, account_id: String) -> Result<(), DazeError> {
         Ok(self.engine.refresh_account(&account_id.into()).await?)
     }
 
-    /// Creates a calendar on Google. Needs a connection.
+    /// Creates a new Google calendar. Requires network connectivity.
     pub async fn create_google_calendar(
         &self,
         account_id: String,
@@ -629,8 +627,8 @@ impl DazeEngine {
         Ok(self.shown(made.map_err(bad_input)?))
     }
 
-    /// Who a calendar is shared with. This and the next three need a connection, and a
-    /// calendar whose capabilities have `sharing`.
+    /// Lists sharing rules for a calendar. This and the sharing mutation methods below
+    /// require network connectivity and `capabilities.sharing`.
     pub async fn sharing_rules(
         &self,
         calendar_id: String,
@@ -638,7 +636,7 @@ impl DazeEngine {
         Ok(each(self.engine.sharing_rules(&calendar_id.into()).await?))
     }
 
-    /// Shares a calendar. With `notify`, Google emails them about it.
+    /// Adds a sharing rule. When `notify` is `true`, Google emails the grantee.
     pub async fn share_calendar(
         &self,
         calendar_id: String,

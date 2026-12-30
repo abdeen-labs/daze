@@ -82,7 +82,7 @@ private struct CalendarIdentitySection: View {
                     set: { visible in Task { await model.setVisible(visible) } })
             ) {
                 Text("Show in calendar")
-                Text("Alerts still come while a calendar is hidden.")
+                Text("Hidden calendars still trigger alerts.")
             }
         }
     }
@@ -112,7 +112,7 @@ private struct LinkSection: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
-                    .help("Only the site is shown, because a calendar’s full link can be private.")
+                    .help("Full URL hidden for privacy.")
             }
             LabeledContent("Last refreshed") {
                 HStack(spacing: 8) {
@@ -175,10 +175,10 @@ private struct CalendarAlertsSection: View {
                         guard let appDefaults else { return }
                         Task { await model.setUsesOwnAlerts(usesOwn, appDefaults: appDefaults) }
                     }),
-                current: own == nil ? Text("Same as app default") : Text("Set for this calendar")
+                current: own == nil ? Text("App default") : Text("Custom")
             ) {
-                Text("Same as app default").tag(false)
-                Text("Set for this calendar").tag(true)
+                Text("App default").tag(false)
+                Text("Custom").tag(true)
             }
             .disabled(appDefaults == nil)
             if own == nil, let appDefaults {

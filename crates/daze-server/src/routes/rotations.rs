@@ -1,4 +1,4 @@
-//! Replacing the account key.
+//! Account key rotation endpoints.
 
 use axum::Json;
 use axum::extract::State;
@@ -21,7 +21,7 @@ pub async fn start(State(app): State<App>, member: Member) -> Result<Json<StartR
     let request: StartRotationRequest = member.body()?;
     let mut write = Write::begin(&app, &member).await?;
     write.check_generation(request.generation)?;
-    // Its own open one is replaced: the device crashed, or never got the ID.
+    // Replace any open rotation owned by this device (e.g. after a crash or lost response).
     sqlx::query(
         "DELETE FROM rotations WHERE account_id = $1 AND (device_id = $2 OR expires_at <= $3)",
     )
@@ -32,7 +32,7 @@ pub async fn start(State(app): State<App>, member: Member) -> Result<Json<StartR
     .await?;
     let mut id = [0; 16];
     getrandom::fill(&mut id)
-        .map_err(|_| ApiError::new(ErrorCode::Internal, "something went wrong"))?;
+        .map_err(|_| ApiError::new(ErrorCode::Internal, "internal server error"))?;
     let expires_at = write.now + ROTATION_IDLE_SECONDS;
     let started = sqlx::query(
         "INSERT INTO rotations (account_id, rotation_id, device_id, expires_at)
@@ -129,7 +129,7 @@ pub async fn stage_alerts(
         .fetch_one(&mut *write.tx)
         .await?;
         if stored != revision {
-            return Err(ApiError::invalid("a set has two revisions"));
+            return Err(ApiError::invalid("conflicting revisions for alert set"));
         }
         let (mut ids, mut versions, mut send_ats, mut expires_ats, mut blobs) =
             (vec![], vec![], vec![], vec![], vec![]);
@@ -166,10 +166,7 @@ pub async fn stage_alerts(
         .fetch_one(&mut *write.tx)
         .await?;
         if count > MAX_ALERTS_PER_SET as i64 {
-            return Err(ApiError::new(
-                ErrorCode::TooLarge,
-                "the set would have too many alerts",
-            ));
+            return Err(ApiError::new(ErrorCode::TooLarge, "too many alerts in set"));
         }
     }
     let sets: i64 =
@@ -210,8 +207,9 @@ pub async fn commit(
     check(&mut write, &request).await?;
     let account = member.account.0;
 
-    // Alerts of the old set that are due by now are sent from it, and what is needed for that
-    // is set aside. The account is locked, so the sender can't make any more of them due.
+    // Materialize old alerts already due and preserve their payloads in `kept_alerts` before
+    // replacing alert sets. Because the account row is locked, the sender cannot materialize
+    // additional old alerts concurrently.
     sender::come_due(&mut write.tx, member.account, write.now, None).await?;
     sqlx::query(
         "INSERT INTO kept_alerts
@@ -243,7 +241,7 @@ pub async fn commit(
             .await?;
     }
 
-    // Everything is numbered anew from 1, so that a cursor of 0 finds all of it.
+    // Renumber change sequences from 1 so a cursor of 0 fetches everything.
     write.reset_changes();
     let roster_change = write.next_change();
     let mut change = roster_change;
@@ -322,7 +320,7 @@ pub async fn commit(
     let generation = write
         .generation
         .checked_add(1)
-        .ok_or_else(|| ApiError::invalid("there are no more generations"))?;
+        .ok_or_else(|| ApiError::invalid("key generation limit reached"))?;
     sqlx::query(
         "UPDATE accounts SET generation = $2, rotation_needed = false, roster_id = $3
          WHERE account_id = $1",
@@ -371,7 +369,7 @@ async fn check(write: &mut Write, request: &CommitRotationRequest) -> Result<()>
     if devices != given {
         return Err(ApiError::new(
             ErrorCode::DeviceSetMismatch,
-            "the keys are not for exactly the account's devices",
+            "device key set does not match roster",
         ));
     }
     let current = store::roster(&mut write.tx, account).await?.version;
@@ -388,10 +386,12 @@ async fn check(write: &mut Write, request: &CommitRotationRequest) -> Result<()>
     .fetch_one(&mut *write.tx)
     .await?;
     if from_db(records) != request.record_count || from_db(alerts) != request.alert_count {
-        return Err(ApiError::invalid("a part of the upload is missing"));
+        return Err(ApiError::invalid("incomplete rotation upload"));
     }
     if has_roster {
-        return Err(ApiError::invalid("the roster is among the records"));
+        return Err(ApiError::invalid(
+            "roster must not be included in staged records",
+        ));
     }
     Ok(())
 }

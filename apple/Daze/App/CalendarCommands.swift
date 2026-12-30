@@ -9,9 +9,8 @@
         @Entry var calendarWindow: AppModel?
     }
 
-    /// The menu bar's calendar commands. Return, Delete, Tab and the plain arrow keys aren't
-    /// here: as menu shortcuts they would be taken from text fields. The month view handles
-    /// them while it has the focus.
+    /// Menu bar calendar commands. Return, Delete, Tab, and plain arrow keys are handled
+    /// directly by the calendar views so they don't intercept text fields.
     struct CalendarCommands: Commands {
         @FocusedValue(\.calendarWindow) private var window
         @Environment(\.openWindow) private var openWindow

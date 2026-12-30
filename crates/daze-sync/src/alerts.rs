@@ -1,27 +1,23 @@
-//! Publishing alerts, snoozing and dismissing.
+//! Publishing scheduled alerts, snoozes, and dismissals.
 //!
-//! # How two devices agree on a calendar's alerts
+//! # Multi-device convergence protocol
 //!
-//! Every device computes the alerts of every calendar it has, and all of them publish. Given
-//! the same events and rules they compute the same alerts under the same IDs, so whoever comes
-//! second finds nothing left to do. The danger is a device that knows less: it would take away
-//! an alert that another has just added for a new event. So the order matters:
+//! Every device computes and publishes alerts for each calendar it holds. Given identical
+//! events and rules, devices derive identical alert IDs, so subsequent publishers are no-ops.
+//! To prevent a stale device from deleting an alert another device just published for a new
+//! event, publishing strictly follows compare-and-swap order:
 //!
-//! 1. Get the server's set, and with it its revision.
-//! 2. **Then** sync the calendar and plan its alerts.
-//! 3. Upload the difference between the two, on the condition that the set still has that
-//!    revision.
+//! 1. Fetch the server's current alert set and revision.
+//! 2. **Then** sync the calendar source and compute the alert plan.
+//! 3. Upload the delta conditioned on that revision.
 //!
-//! What another device published before step 1 is therefore based on events that this device
-//! has seen by step 2. If another published since, the condition fails and everything starts
-//! over, the sync included. [`SyncClient::publish_alerts`] does all this, given a way to plan.
+//! Any alert published before step 1 reflects events visible by step 2; if another device
+//! publishes concurrently, the revision check fails and the entire cycle retries (including
+//! re-syncing the calendar).
 //!
-//! The difference is found by decrypting the server's set and comparing what the alerts say, so
-//! it doesn't matter which device wrote them or whether an answer was lost: an upload that did
-//! arrive is simply found there.
-//!
-//! An alert whose time has come is never taken away. A plan has only alerts still to come, and
-//! the server may be sending this one right now.
+//! Deltas are computed by decrypting and comparing server alert payloads, making uploads
+//! idempotent across devices and lost responses. Alerts at or past `send_at` are never
+//! removed because the server may already be delivering them.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -44,18 +40,18 @@ use crate::state::{State, space};
 use crate::transport::Call;
 use crate::{Error, Result, SyncClient};
 
-/// How often publishing starts over when other devices keep getting there first.
+/// Maximum CAS retry attempts when concurrent publishers race.
 const ATTEMPTS: usize = 5;
-/// The least time an alert must be of use after it is sent.
+/// Minimum validity window after `send_at`.
 const SHORTEST_USE_SECONDS: i64 = 60;
-/// How long a snoozed alert is of use, if the event is over by then. As long as the engine's.
+/// Minimum expiry window for snoozed alerts when the underlying event has already ended.
 const SNOOZE_USE_SECONDS: i64 = 60 * 60;
 
-/// An alert to publish: one that the engine planned, with what it is to say.
+/// Single planned alert ready to publish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlertToSend {
     pub uid: String,
-    /// The occurrence key's text.
+    /// Serialized occurrence key.
     pub occurrence: String,
     pub spec: AlertSpec,
     pub title: String,
@@ -63,31 +59,30 @@ pub struct AlertToSend {
     pub time: AlertTime,
     /// Unix seconds.
     pub send_at: i64,
-    /// When the event is over, and with it the use of the alert. Unix seconds.
+    /// Event end timestamp in Unix seconds (alert expiration bound).
     pub ends_at: i64,
 }
 
-/// All the alerts of one calendar from now on.
+/// Complete planned alert set for one calendar from `now` through `through`.
 #[derive(Debug, Clone)]
 pub struct AlertPlan {
-    /// The plan covers alerts up to here, in Unix seconds. Later ones that are on the server
-    /// stay: a device whose clock is a little ahead may have put them there.
+    /// Horizon in Unix seconds. Server alerts scheduled past `through` are preserved
+    /// to accommodate minor clock skew across devices.
     pub through: i64,
     pub alerts: Vec<AlertToSend>,
-    /// Take away only alerts that this device had planned itself before.
+    /// When true, only remove alerts previously planned by this device.
     ///
-    /// For a source that can't be fetched on demand, such as iCloud through the system, which
-    /// syncs when it likes: this device can't know whether an alert of another one is old, or
-    /// for an event that hasn't arrived here yet. And for a calendar that is gone from this
-    /// device, but perhaps not from the others.
+    /// Used for asynchronously synced sources (like iCloud/EventKit) where another device
+    /// may already have newer events, and for calendars removed from this device that may
+    /// still exist on others.
     pub only_own: bool,
 }
 
-/// Syncs a calendar and plans its alerts.
+/// Callback that refreshes a calendar source and computes its upcoming alerts.
 pub trait AlertPlanner: Send + Sync {
-    /// Must fetch the calendar's latest changes **during this call**, and then plan. The result
-    /// may not come from earlier knowledge; see the [module documentation](self). An error
-    /// ends the publishing. Not being able to reach the calendar is one.
+    /// Must fetch fresh calendar changes **during this call** before computing the plan;
+    /// cached state violates the convergence invariant in the [module documentation](self).
+    /// Returning an error (e.g., unreachable source) aborts publishing for this calendar.
     fn plan<'a>(&'a self, calendar: &'a str) -> BoxFuture<'a, Result<AlertPlan>>;
 }
 
@@ -97,7 +92,7 @@ pub struct Published {
     pub removed: usize,
 }
 
-/// An alert to come, from a set on the server.
+/// Decrypted upcoming alert from a server alert set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduledAlert {
     pub id: AlertId,
@@ -106,14 +101,14 @@ pub struct ScheduledAlert {
     pub content: AlertContent,
 }
 
-/// This device's copy of an alert set.
+/// Local cache of a server alert set.
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub(crate) struct AlertSet {
-    /// Of the account key.
+    /// Account key generation.
     pub generation: u32,
     pub revision: u64,
     alerts: BTreeMap<String, StoredAlert>,
-    /// Those that were in this device's last plan, whoever uploaded them.
+    /// Alert IDs present in this device's last plan (regardless of who uploaded them).
     #[serde(default)]
     planned: BTreeSet<String>,
 }
@@ -122,12 +117,12 @@ pub(crate) struct AlertSet {
 struct StoredAlert {
     send_at: i64,
     expires_at: i64,
-    /// `None` if it couldn't be read. It then differs from any plan and is replaced.
+    /// `None` if decryption/parsing failed, ensuring it compares unequal and gets replaced.
     content: Option<AlertContent>,
 }
 
 impl AlertSet {
-    /// The alerts whose event is known, with ID and time.
+    /// Iterates over cached alerts with known event metadata.
     pub fn known_alerts(&self) -> impl Iterator<Item = (AlertId, i64, AlertedEvent)> {
         self.alerts.iter().filter_map(|(id, alert)| {
             let event = alert.content.as_ref()?.event.clone()?;
@@ -136,7 +131,7 @@ impl AlertSet {
     }
 }
 
-/// Something to do on the server, in the order in which it was asked for.
+/// Queued outbound alert mutation executed in FIFO order.
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Intent {
     Dismiss {
@@ -158,8 +153,7 @@ fn queue(state: &dyn State, intent: &Intent) -> Result<()> {
     state.write(space::QUEUE, &format!("{number:020}"), intent)
 }
 
-/// Dismisses an alert on every device. Works offline. `id` may also be an earlier ID, such as
-/// that of a notification from before a rotation.
+/// Queues a cross-device alert dismissal (works offline). Accepts pre-rotation IDs.
 pub fn dismiss(
     state: &dyn State,
     id: AlertId,
@@ -171,13 +165,13 @@ pub fn dismiss(
     queue(state, &Intent::Dismiss { id, send_at })
 }
 
-/// Notes that a calendar's alerts have to be published: after its events, its rules or its
-/// defaults changed, and at least once a day, since plans reach only so far ahead.
+/// Marks a calendar's alert set as needing re-publication (after event/rule/default edits
+/// or daily horizon rollover).
 pub fn request_publishing(state: &dyn State, calendar: &str) -> Result<()> {
     state.write(space::UNPUBLISHED, calendar, &())
 }
 
-/// The calendars, by stable key, to call [`SyncClient::publish_alerts`] for.
+/// Returns stable keys of calendars queued for [`SyncClient::publish_alerts`].
 pub fn unpublished(state: &dyn State) -> Result<Vec<String>> {
     Ok(state
         .list(space::UNPUBLISHED)?
@@ -186,15 +180,14 @@ pub fn unpublished(state: &dyn State) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Whether something this device did has yet to reach the server, such as a dismissal or a
-/// changed record.
+/// Returns true if any local dismissals, snoozes, record edits, or alert sets await upload.
 pub fn anything_waiting(state: &dyn State) -> Result<bool> {
     Ok(!state.list(space::QUEUE)?.is_empty()
         || !state.list(space::OUTBOX)?.is_empty()
         || !state.list(space::UNPUBLISHED)?.is_empty())
 }
 
-/// The snoozed alerts to come, from all devices. A Mac shows these itself, like planned ones.
+/// Returns active snoozed alerts from all devices.
 pub fn one_offs(state: &dyn State, now: i64) -> Result<Vec<ScheduledAlert>> {
     let set: Option<AlertSet> = state.read(space::ALERT_SETS, ONE_OFF_CALENDAR_KEY)?;
     Ok(set
@@ -214,13 +207,11 @@ pub fn one_offs(state: &dyn State, now: i64) -> Result<Vec<ScheduledAlert>> {
 }
 
 impl SyncClient {
-    /// Publishes the alerts of one calendar, given by its stable key. The [module
-    /// documentation](self) says how. A calendar that is gone has an empty plan that covers
-    /// everything (`through: i64::MAX`).
+    /// Publishes the alert set for `calendar` (stable key); see [module docs](self).
+    /// Pass an empty plan with `through: i64::MAX` for a removed calendar.
     ///
-    /// Safe to call as often as needed: without a difference nothing is uploaded. Fails with
-    /// [`Error::Busy`] if other devices keep publishing the same calendar meanwhile; the
-    /// calendar then stays in [`unpublished`].
+    /// Idempotent and no-ops when unchanged. Fails with [`Error::Busy`] if CAS retries are
+    /// exhausted, leaving the calendar queued in [`unpublished`].
     pub async fn publish_alerts(
         &self,
         calendar: &str,
@@ -235,7 +226,7 @@ impl SyncClient {
                 let session = self.refresh(&turn).await?;
                 self.fetch_alert_set(&session, calendar).await?
             };
-            // Without the turn: this can take a while, and may need the client.
+            // Release turn lock while planning because `planner` may re-enter sync or fetch network data.
             let plan = planner.plan(calendar).await?;
             let turn = self.turn.lock().await;
             let session = self.refresh(&turn).await?;
@@ -254,7 +245,7 @@ impl SyncClient {
         Err(Error::Busy { retry_after: None })
     }
 
-    /// `false` if another device published meanwhile.
+    /// Returns `false` if another device updated the alert set concurrently.
     async fn upload_plan(
         &self,
         session: &Session,
@@ -272,11 +263,11 @@ impl SyncClient {
             }
         }
         wanted.sort_by_key(|(id, alert)| (alert.send_at, *id));
-        // Which of the same alerts counts must not depend on the device either.
+        // Deterministic deduplication across devices.
         let mut seen = HashSet::new();
         wanted.retain(|(id, _)| seen.insert(*id));
         if let Some((_, first_left_out)) = wanted.get(MAX_ALERTS_PER_SET) {
-            // Every device leaves out the same ones: those furthest ahead.
+            // Deterministically truncate furthest-out alerts across devices.
             through = through.min(first_left_out.send_at.saturating_sub(1));
             wanted.truncate(MAX_ALERTS_PER_SET);
         }
@@ -299,13 +290,12 @@ impl SyncClient {
             .collect();
         let (added, removed) = (add.len(), remove.len());
 
-        // Before the upload, so that an alert is never there without this device knowing that
-        // it was its own. What is to be removed stays noted until it is.
+        // Persist ownership before uploading so a partial upload never leaves untracked alerts;
+        // pending removals remain marked until deleted.
         set.planned.extend(keep.iter().cloned());
         self.store_alert_set(calendar, &set)?;
 
-        // The new ones first: if this breaks off halfway, there is an alert too many for a
-        // while and not one too few.
+        // Upload additions before removals so an interrupted run errs toward extra rather than missed alerts.
         for part in add.chunks(MAX_ALERTS_PER_REQUEST) {
             if !self
                 .upload_change(session, calendar, &mut set, part, &[])
@@ -328,8 +318,8 @@ impl SyncClient {
         Ok(true)
     }
 
-    /// An alert as it will read when it comes back from the server. `None` if it isn't worth
-    /// sending: over already, or further ahead than the server takes.
+    /// Normalizes a planned alert for comparison/upload; returns `None` if already expired
+    /// or beyond the server's max send-ahead window.
     fn prepare(
         &self,
         session: &Session,
@@ -355,8 +345,8 @@ impl SyncClient {
         }
         let event = content.event.as_ref();
         let Some(id) = event.and_then(|event| session.ids().id(event)) else {
-            // One that nobody could tell apart from others. The rest are still worth sending.
-            log::error!("an alert was planned for an impossible occurrence");
+            // Skip alerts with unparseable occurrence keys rather than aborting the whole calendar.
+            log::error!("skipped alert with invalid occurrence key");
             return Ok(None);
         };
         let stored = StoredAlert {
@@ -367,8 +357,8 @@ impl SyncClient {
         Ok(Some((id, stored)))
     }
 
-    /// Long text is cut when it is sealed. Compared with the uncut one, the alert would look
-    /// changed every time.
+    /// Round-trips through `AlertPayload` sealing so long truncated fields compare equal to
+    /// decrypted server alerts instead of triggering endless re-uploads.
     fn shortened(&self, session: &Session, content: AlertContent) -> Result<AlertContent> {
         let key = session.identity.key.alert_key();
         let (calendar, alert) = (
@@ -381,8 +371,7 @@ impl SyncClient {
         AlertContent::from_payload(payload).ok_or(Error::Damaged)
     }
 
-    /// Uploads one part of a difference and brings the copy up to date with it. `false` if the
-    /// set isn't at the copy's revision.
+    /// Uploads a single delta batch and updates the local cache. Returns `false` on `StaleRevision`.
     async fn upload_change(
         &self,
         session: &Session,
@@ -431,7 +420,7 @@ impl SyncClient {
             Ok(answer) if answer.revision == version => {}
             Ok(_) => return Err(Error::UnexpectedAnswer),
             Err(failure) if failure.is(ErrorCode::StaleRevision) => return Ok(false),
-            // Only a new set can be one too many.
+            // `TooLarge` on revision 0 indicates the account hit the server's calendar set cap.
             Err(failure) if failure.is(ErrorCode::TooLarge) && set.revision == 0 => {
                 return Err(Error::TooManyCalendars);
             }
@@ -453,7 +442,7 @@ impl SyncClient {
             .within(|state| state.write(space::ALERT_SETS, calendar, set))
     }
 
-    /// Brings this device's copy of a set up to the server's revision.
+    /// Syncs the local alert set cache up to the server's current revision.
     async fn fetch_alert_set(&self, session: &Session, calendar: &str) -> Result<AlertSet> {
         let copy: Option<AlertSet> = self
             .state
@@ -494,7 +483,7 @@ impl SyncClient {
         Err(Error::Busy { retry_after: None })
     }
 
-    /// Every page of a set, or `None` if it changed on the way.
+    /// Fetches all pages of an alert set; returns `None` if revision changed mid-pagination.
     pub(crate) async fn fetch_alerts(
         &self,
         session: &Session,
@@ -520,7 +509,7 @@ impl SyncClient {
             }
             alerts.extend(page.alerts);
             match page.next {
-                // The next page has to begin after this one, or it would never end.
+                // Enforce strict monotonic pagination to prevent infinite loops from a faulty server.
                 Some(next) if after.is_none_or(|after| next > after) => after = Some(next),
                 Some(_) => return Err(Error::UnexpectedAnswer),
                 None => break,
@@ -529,11 +518,8 @@ impl SyncClient {
         Ok(first.map(|(revision, full, removed)| (revision, full, alerts, removed)))
     }
 
-    /// Brings an alert back at another time, on every device, and dismisses the one that is
-    /// showing. Works offline. Returns the ID of the new alert, which a Mac shows itself.
-    ///
-    /// `shown` is the ID and time of the notification the user snoozed. `ends_at` is when the
-    /// event is over.
+    /// Snoozes an alert across all devices (works offline) and dismisses `shown` if given.
+    /// Returns the new snoozed alert ID. `ends_at` is the event end timestamp in Unix seconds.
     pub fn snooze(
         &self,
         state: &dyn State,
@@ -560,14 +546,14 @@ impl SyncClient {
         Ok(id)
     }
 
-    /// Takes back a snoozed alert before its time.
+    /// Queues cancellation of a snoozed alert before it fires.
     pub fn cancel_snooze(&self, state: &dyn State, event: &AlertedEvent) -> Result<()> {
         let event = event.clone();
         queue(state, &Intent::RemoveOneOff { event })
     }
 
-    /// Carries out everything in the queue, in order. What fails for now stays, with all after
-    /// it. What the server will never take is dropped, so that it doesn't hold up the rest.
+    /// Drains queued alert operations in FIFO order. Stops on transient errors; drops
+    /// permanently rejected entries so they cannot wedge the queue.
     pub(crate) async fn work_off_queue(&self, session: &Session) -> Result<()> {
         loop {
             let waiting = self
@@ -576,7 +562,7 @@ impl SyncClient {
             let Some((first_key, first)) = waiting.first() else {
                 return Ok(());
             };
-            // Dismissals go as many at once as come in a row.
+            // Coalesce consecutive dismissals into a single batch request.
             let mut done = vec![first_key];
             let result = match first {
                 Intent::Dismiss { .. } => {
@@ -586,7 +572,7 @@ impl SyncClient {
                         let Intent::Dismiss { id, send_at } = intent else {
                             break;
                         };
-                        // Also under its earlier IDs: another device may show it under one.
+                        // Include pre-rotation alert IDs in case another device displayed an older ID.
                         let ids = self.state.within(|state| handled::all_ids(state, *id))?;
                         if dismissals.len() + ids.len() > MAX_DISMISSALS_PER_REQUEST {
                             break;
@@ -627,7 +613,7 @@ impl SyncClient {
             };
             match result {
                 Err(error @ (Error::Refused(_) | Error::TooLarge | Error::TooManyCalendars)) => {
-                    log::error!("something queued can't be done: {error}");
+                    log::error!("dropping unprocessable queued sync operation: {error}");
                 }
                 result => result?,
             }
@@ -638,8 +624,8 @@ impl SyncClient {
         }
     }
 
-    /// Unlike a calendar's, this set is only ever added to and taken from: a device doesn't know
-    /// what others have snoozed.
+    /// Applies incremental add/remove deltas to the shared one-off (snooze) alert set
+    /// without replacing snoozes created by other devices.
     async fn change_one_offs(
         &self,
         session: &Session,
@@ -672,7 +658,7 @@ impl SyncClient {
         Err(Error::Busy { retry_after: None })
     }
 
-    /// Fetches what other devices have snoozed.
+    /// Fetches remote snoozed alerts and returns whether the set changed.
     pub(crate) async fn fetch_one_offs(&self, session: &Session) -> Result<bool> {
         let before: Option<AlertSet> = self
             .state
@@ -681,10 +667,9 @@ impl SyncClient {
         Ok(before.unwrap_or_default().alerts != after.alerts)
     }
 
-    /// Carries over which alerts were delivered or dismissed before sync was set up, when the
-    /// engine still made their IDs with a key of its own (`former_key`, the secret
-    /// `daze_core::platform::ALERT_ID_KEY`). `candidates` are the events of all alerts the
-    /// engine plans around now. Returns how many alerts were recognized.
+    /// Imports pre-sync handled alert state generated under the local `former_key`
+    /// (`daze_core::platform::ALERT_ID_KEY`) by matching against current `candidates`.
+    /// Returns the number of matched alerts.
     pub fn import_handled(
         &self,
         state: &dyn State,

@@ -29,9 +29,9 @@ nonisolated enum PhoneViewMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Where the person is in the calendar: a way of looking at it and the one day everything
-/// is about. In the month that is the selected day, and elsewhere the first day of the page.
-/// Turning the phone or choosing another view keeps the day.
+/// Current navigation state in the calendar: view mode and anchor day.
+/// In month view `day` is the selected day; elsewhere it is the first day of the page.
+/// Rotation or switching views preserves `day`.
 nonisolated struct PhonePosition: Equatable, Sendable {
     /// Wide enough for seven columns of events.
     static let wideWidth: CGFloat = 600
@@ -100,8 +100,7 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         return before.lowerBound..<PhoneMonth(containing: page.upperBound, in: context).days.upperBound
     }
 
-    /// The day a new event goes on: today when it is on screen, except in the month, where
-    /// the person chose a day.
+    /// Default day for a new event: today when visible, except in month view where a day is selected.
     func dayForNewEvent(today: Day, in context: DateContext) -> Day {
         mode != .month && page(in: context).contains(today) ? today : day
     }
