@@ -2,6 +2,20 @@
 
 A native calendar for macOS and iPhone with a Rust core and an end-to-end encrypted alert server. The build spec is `docs/spec.md`; read it before changing behavior. Research briefs with library versions, API details, and known pitfalls are in `docs/research/`.
 
+## Development-stage context
+
+> [!IMPORTANT]
+> **Daze has no live users and no production records that need protection from disruptive changes.** Its alert server is running, but holds no accounts.
+>
+> This is the opportunity to correct fundamental product and architectural mistakes before they become expensive to reverse.
+>
+> - **Do not favor incremental improvements** merely because they are less disruptive to the existing implementation. Do not preserve functionality, workflows, abstractions, or architectural decisions simply because work has already been invested in them.
+> - **If substantial redesign, removal, consolidation, or architectural restructuring would produce a fundamentally better product, recommend it without hesitation.**
+> - Distinguish genuinely unnecessary rewrites from justified foundational changes. Implementation effort matters, but it must not take precedence over long-term product quality.
+> - The greater risk at this stage is preserving flawed decisions that become increasingly difficult to correct after deployment.
+>
+> **Optimize for what Daze should become, not what it currently is.**
+
 ## Layout
 - `crates/daze-core`: All calendar logic. `src/model` is the shared domain model; modify it deliberately, as every other module and the Swift app depend on it. `src/engine` is the facade all callers go through, `src/provider` holds calendar sources and defines how providers integrate, and `src/platform.rs` defines the traits implemented by the app.
 - `crates/daze-core/src/google`: Google calendar provider (sign-in, sync, outbox, and conflict handling). Its tests in `tests/google` run against the fake server in `tests/google/fake.rs`; nothing in the repo may contact Google directly. Exported calls live in `crates/daze-ffi/src/google.rs`.
