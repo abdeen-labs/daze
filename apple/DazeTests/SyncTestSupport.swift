@@ -69,10 +69,3 @@ final class FakePushCenter: PushCenter {
     }
     func withdraw(_ ids: [String]) { withdrawn += ids }
 }
-
-extension RecoveryKeyModel {
-    /// Enters the requested confirmation groups from the recovery key.
-    func answer(from groups: [String]) {
-        (first, second) = (groups[positions[0] - 1], groups[positions[1] - 1])
-    }
-}

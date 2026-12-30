@@ -427,14 +427,7 @@ fn an_account_is_created_only_with_a_recovery_key_that_was_written_down() {
     let engine = DazeEngine::open(config("127.0.0.1:1"), keychain.clone()).unwrap();
     assert_eq!(engine.sync_state().phase, SyncPhase::NoAccount);
     let key = engine.draft_recovery_key().unwrap();
-    let text = key.text();
-    let groups: Vec<&str> = text.split('-').collect();
-    let asked = key.groups_to_confirm();
-    let [first, second] = [asked[0], asked[1]].map(|group| groups[group as usize].to_string());
-    let wrong = key.confirm(second.clone(), first.clone());
-    assert_eq!(wrong.err(), Some(SyncError::RecoveryKeyMismatch));
-    let written = key.confirm(first.to_lowercase(), second).unwrap();
-    let created = wait(engine.create_sync_account(None, "Mac".to_string(), written));
+    let created = wait(engine.create_sync_account(None, "Mac".to_string(), key));
     assert_eq!(created, Err(SyncError::Offline));
     assert_eq!(engine.sync_state().phase, SyncPhase::SettingUp);
 

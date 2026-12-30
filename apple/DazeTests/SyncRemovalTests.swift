@@ -47,12 +47,10 @@ import Testing
         model.knowsAll = true
         var calls = await bench.calls { await model.goOn() }
         #expect(calls.isEmpty)
-        #expect(model.phase == .writingKey)
+        #expect(model.phase == .showingKey)
 
         let key = model.recoveryKey!
-        key.hide()
-        key.answer(from: SampleRecoveryKey.groups)
-        calls = await bench.calls { await model.finish(with: key.confirm()!) }
+        calls = await bench.calls { await model.finish(with: key.key!) }
         #expect(
             calls == [
                 .remove(keeping: ["this", "phone", "studio", "old-phone"], withNewKey: true)
@@ -93,11 +91,9 @@ import Testing
         model.knowsAll = true
         await model.goOn()
         let key = model.recoveryKey!
-        key.hide()
-        key.answer(from: SampleRecoveryKey.groups)
         // Another device removes it first.
         bench.engine.updateSync { $0.list.devices.removeAll { $0.id == "old-phone" } }
-        await model.finish(with: key.confirm()!)
+        await model.finish(with: key.key!)
         #expect(model.phase == .reviewing)
         #expect(model.changedMeanwhile)
         #expect(!model.knowsAll)
@@ -112,9 +108,9 @@ import Testing
                     keeping: ["this", "phone", "studio"], withNewKey: true))
     }
 
-    /// If the initial plan required a new recovery key that the user wrote down, but the revised
+    /// If the initial plan required a new recovery key that the user saved, but the revised
     /// plan no longer requires one, do not report the new key as active before installing it.
-    @Test func aWrittenKeyThatTheLastPlanDoesNotNeedIsPutInForceAnyway() async {
+    @Test func aNewKeyThatTheLastPlanDoesNotNeedIsPutInForceAnyway() async {
         let (bench, model) = await removal(of: ["old-phone"]) {
             $0.outcomes = [.confirmAgain]
             $0.adjustPlan = { $0.recovery = .mustReplaceAnyway }
@@ -122,10 +118,8 @@ import Testing
         model.knowsAll = true
         await model.goOn()
         let key = model.recoveryKey!
-        key.hide()
-        key.answer(from: SampleRecoveryKey.groups)
         bench.engine.updateSync { $0.adjustPlan = { _ in } }
-        await model.finish(with: key.confirm()!)
+        await model.finish(with: key.key!)
         #expect(!model.needsNewKey)
         #expect(model.hasUnsettledKey)
 
@@ -144,7 +138,7 @@ import Testing
             return
         }
 
-        calls = await bench.calls { await model.installWrittenKey() }
+        calls = await bench.calls { await model.installNewKey() }
         #expect(calls == [.replaceRecoveryKey])
         #expect(model.phase == .done)
         #expect(model.installedNewKey)
@@ -167,10 +161,8 @@ import Testing
         model.knowsAll = true
         await model.goOn()
         let key = model.recoveryKey!
-        key.hide()
-        key.answer(from: SampleRecoveryKey.groups)
         bench.engine.updateSync { $0.nextFailure = .Offline }
-        await model.finish(with: key.confirm()!)
+        await model.finish(with: key.key!)
         #expect(model.phase == .goesOnLater)
         #expect(model.hasUnsettledKey)
     }
@@ -282,10 +274,8 @@ import Testing
             Issue.record("No key: \(key.phase)")
             return
         }
-        key.hide()
-        key.answer(from: groups)
         let isReady = try await first.createAccount(
-            name: "First Mac", inviteCode: "", recoveryKey: try #require(key.confirm()))
+            name: "First Mac", inviteCode: "", recoveryKey: try #require(key.key))
         #expect(isReady)
         await first.loadDevices()
         #expect(first.devices?.devices.map(\.name) == ["First Mac"])
@@ -302,10 +292,7 @@ import Testing
         // it confirms anything.
         let newKey = RecoveryKeyModel(sync: second)
         await newKey.load()
-        guard case .showing(let newGroups) = newKey.phase else { return }
-        newKey.hide()
-        newKey.answer(from: newGroups)
-        try await second.replaceRecoveryKey(with: try #require(newKey.confirm()))
+        try await second.replaceRecoveryKey(with: try #require(newKey.key))
         await first.loadDevices()
         let review = try await first.reviewDevices()
         guard case .askAboutKey(let question) = review else {
@@ -324,10 +311,7 @@ import Testing
         #expect(removal.view?.remaining.map(\.name) == ["First Mac"])
         await removal.goOn()
         let lastKey = try #require(removal.recoveryKey, "It kept a key that the second one knows")
-        guard case .showing(let lastGroups) = lastKey.phase else { return }
-        lastKey.hide()
-        lastKey.answer(from: lastGroups)
-        await removal.finish(with: try #require(lastKey.confirm()))
+        await removal.finish(with: try #require(lastKey.key))
         #expect(removal.phase == .done)
         #expect(removal.installedNewKey)
         #expect(first.devices?.devices.map(\.name) == ["First Mac"])
@@ -354,14 +338,8 @@ import Testing
 
         let key = RecoveryKeyModel(sync: mac)
         await key.load()
-        guard case .showing(let groups) = key.phase else {
-            Issue.record("No key: \(key.phase)")
-            return
-        }
-        key.hide()
-        key.answer(from: groups)
         _ = try await mac.createAccount(
-            name: "Mac", inviteCode: "", recoveryKey: try #require(key.confirm()))
+            name: "Mac", inviteCode: "", recoveryKey: try #require(key.key))
 
         // The iPhone scans what the Mac shows.
         let invite = PairingModel(.addPhone, every: .milliseconds(50)) { try await mac.invite() }

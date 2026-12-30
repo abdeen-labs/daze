@@ -35,14 +35,4 @@
             }
         }
     }
-
-    extension NSPasteboard {
-        /// Copies text that holds a key. It stays on this Mac instead of going to the user's
-        /// other devices, and clipboard managers that respect the mark don't keep it.
-        func copySecret(_ text: String) {
-            prepareForNewContents(with: .currentHostOnly)
-            setString(text, forType: .string)
-            setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-        }
-    }
 #endif

@@ -32,12 +32,7 @@ async fn the_real_connection_carries_signed_requests_and_errors() {
     let serving = tokio::spawn(async move { axum::serve(listener, router).await });
 
     let client = connect(&host);
-    let draft = client.draft_recovery_key();
-    let text = draft.text();
-    let groups: Vec<&str> = text.split('-').collect();
-    let key = draft
-        .confirm(draft.groups_to_confirm().map(|at| groups[at]))
-        .unwrap();
+    let key = client.draft_recovery_key();
     let refused = client.create_account(Some("WRONG"), "Mac", &key).await;
     assert_eq!(refused.unwrap_err(), Error::InvalidInvite);
     let invite = server.invite().await;

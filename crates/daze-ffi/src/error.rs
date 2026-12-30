@@ -136,9 +136,6 @@ pub enum SyncError {
     /// Well-formed, but no account matches it (it may have been replaced).
     #[error("unknown recovery key")]
     RecoveryKeyUnknown,
-    /// Confirmation groups do not match the generated recovery key.
-    #[error("recovery key mismatch")]
-    RecoveryKeyMismatch,
     /// Removal requires a new recovery key before proceeding.
     #[error("new recovery key required")]
     NewRecoveryKeyNeeded,
@@ -196,7 +193,6 @@ impl From<daze_sync::Error> for SyncError {
             E::RecoveryKeyFormat => Self::RecoveryKeyFormat,
             E::RecoveryKeyTypo => Self::RecoveryKeyTypo,
             E::RecoveryKeyUnknown => Self::RecoveryKeyUnknown,
-            E::RecoveryKeyMismatch => Self::RecoveryKeyMismatch,
             E::NewRecoveryKeyNeeded => Self::NewRecoveryKeyNeeded,
             E::PairingExpired | E::PairingOver => Self::PairingExpired,
             E::WrongCode => Self::WrongCode,

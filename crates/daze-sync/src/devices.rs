@@ -6,7 +6,7 @@ use daze_crypto::{AddedBy, DeviceId, RosterDevice, RosterPin, VerifiedRoster};
 use daze_proto::{DevicesResponse, ErrorCode, Platform, ReplaceRecoveryRequest};
 use daze_proto::{PushEnvironment, PushRegistration, Sensitive};
 
-use crate::account::ConfirmedRecoveryKey;
+use crate::account::RecoveryKeyDraft;
 use crate::client::{Dropped, ROUNDS, Session, store_reviewed};
 use crate::convert::device_in;
 use crate::state::{meta, space};
@@ -364,7 +364,7 @@ impl SyncClient {
 
     /// Replaces the recovery key, invalidating the previous key immediately. Safe to retry
     /// with the same key after a temporary error.
-    pub async fn replace_recovery_key(&self, new: &ConfirmedRecoveryKey) -> Result<()> {
+    pub async fn replace_recovery_key(&self, new: &RecoveryKeyDraft) -> Result<()> {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;
         self.update_roster(&mut session).await?;

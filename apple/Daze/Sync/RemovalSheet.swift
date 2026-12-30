@@ -37,13 +37,13 @@ struct RemovalSheet: View {
                         cancel: { dismiss() }
                     ) { Task { await model.goOn() } }
                 }
-            case .writingKey:
+            case .showingKey:
                 if let key = model.recoveryKey {
                     RecoveryKeyView(model: key)
                     KeyStepActions(
                         key: key, first: "Continue", last: "Finish", cancel: { dismiss() },
                         begin: {}
-                    ) { written in Task { await model.finish(with: written) } }
+                    ) { newKey in Task { await model.finish(with: newKey) } }
                 }
             case .removing:
                 RemovalProgress(text: "Updating account keys…")
@@ -63,7 +63,7 @@ struct RemovalSheet: View {
                 SettingsWarning(message: Text(message))
                 UnsettledKeyNote(model: model)
                 SyncSheetButtons(confirm: "Try again", cancel: { dismiss() }) {
-                    Task { await model.installWrittenKey() }
+                    Task { await model.installNewKey() }
                 }
             case .failed(let message):
                 SettingsWarning(message: Text(message))
@@ -74,11 +74,11 @@ struct RemovalSheet: View {
             }
         }
         .task { await model.plan() }
-        .interactiveDismissDisabled(model.phase == .removing || model.phase == .writingKey)
+        .interactiveDismissDisabled(model.phase == .removing || model.phase == .showingKey)
     }
 
     private var title: LocalizedStringKey {
-        if model.phase == .writingKey { return "New recovery key" }
+        if model.phase == .showingKey { return "New recovery key" }
         if model.view?.isRepair == true { return "Repair device list" }
         return switch model.requested.count {
         case 0: "Replace account keys"
@@ -88,7 +88,7 @@ struct RemovalSheet: View {
     }
 
     private func confirmLabel(_ view: RemovalView) -> LocalizedStringKey {
-        if model.needsNewKey, !model.hasWrittenKey { return "Continue" }
+        if model.needsNewKey, !model.hasNewKey { return "Continue" }
         if view.isRepair { return "Repair" }
         return model.requested.isEmpty ? "Replace keys" : "Remove"
     }

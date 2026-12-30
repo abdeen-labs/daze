@@ -63,28 +63,6 @@ async fn a_refused_invite_code_leaves_nothing_behind() {
         .unwrap();
 }
 
-#[tokio::test]
-async fn only_what_was_really_written_down_confirms_a_recovery_key() {
-    let server = Server::start().await;
-    let mac = server.device(ThisDevice::Mac);
-    let draft = mac.client.draft_recovery_key();
-    let text = draft.text();
-    let groups: Vec<&str> = text.split('-').collect();
-    let [first, second] = draft.groups_to_confirm();
-    let wrong = if groups[second] == "0000" {
-        "1111"
-    } else {
-        "0000"
-    };
-    assert_eq!(
-        draft.confirm([groups[first], wrong]).unwrap_err(),
-        Error::RecoveryKeyMismatch
-    );
-    draft
-        .confirm([&groups[first].to_lowercase(), groups[second]])
-        .unwrap();
-}
-
 /// The first launch after a restart of the phone may come before it is unlocked. Taking that for
 /// "no account" would offer to set up another one.
 #[tokio::test]

@@ -1,8 +1,7 @@
 //! Account creation, recovery, sign-out, and deletion.
 
 use daze_crypto::{
-    AccountId, AccountKey, DeviceKeys, RECOVERY_GROUPS, RecoveryKey, VerifiedRoster,
-    WrappedAccountKey,
+    AccountId, AccountKey, DeviceKeys, RecoveryKey, VerifiedRoster, WrappedAccountKey,
 };
 use daze_proto::{
     Bytes, CreateAccountRequest, ErrorCode, NewDevice, RecoveryLoginRequest, RecoveryLoginResponse,
@@ -16,54 +15,24 @@ use crate::custody::{Identity, Setup};
 use crate::transport::{Call, parse, to_json};
 use crate::{Error, Result, SyncClient};
 
-/// Newly generated recovery key shown to the user once and never persisted.
+/// Newly generated recovery key. Required by all operations that establish or replace one, and
+/// has no effect until passed to one of them.
 ///
-/// Display [`RecoveryKeyDraft::text`], have the user record it offline, hide it, prompt
-/// for the group indices in [`RecoveryKeyDraft::groups_to_confirm`], and verify them via
-/// [`RecoveryKeyDraft::confirm`].
-pub struct RecoveryKeyDraft {
-    key: RecoveryKey,
-    asked: [usize; 2],
-}
-
-/// Confirmed recovery key proving the user verified the required groups. Required by
-/// all operations that establish or replace a recovery key.
-pub struct ConfirmedRecoveryKey(pub(crate) RecoveryKey);
+/// Show [`RecoveryKeyDraft::text`] so that the user can save it. It is never persisted, so it
+/// can't be shown again later.
+pub struct RecoveryKeyDraft(pub(crate) RecoveryKey);
 
 impl RecoveryKeyDraft {
     /// Nine four-character groups. Never log this value.
     pub fn text(&self) -> Zeroizing<String> {
-        self.key.to_text()
-    }
-
-    /// Zero-based indices of the two groups to confirm.
-    pub fn groups_to_confirm(&self) -> [usize; 2] {
-        self.asked
-    }
-
-    /// Fails with [`Error::RecoveryKeyMismatch`] if either group does not match.
-    pub fn confirm(&self, typed: [&str; 2]) -> Result<ConfirmedRecoveryKey> {
-        let matches = |at: usize| self.key.confirms(self.asked[at], typed[at]);
-        if matches(0) && matches(1) {
-            Ok(ConfirmedRecoveryKey(RecoveryKey::from_text(
-                &self.key.to_text(),
-            )?))
-        } else {
-            Err(Error::RecoveryKeyMismatch)
-        }
+        self.0.to_text()
     }
 }
 
 // Redact Debug output so key material cannot leak into logs.
 impl std::fmt::Debug for RecoveryKeyDraft {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "RecoveryKeyDraft({RECOVERY_GROUPS} groups)")
-    }
-}
-
-impl std::fmt::Debug for ConfirmedRecoveryKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ConfirmedRecoveryKey(..)")
+        f.write_str("RecoveryKeyDraft(..)")
     }
 }
 
@@ -71,11 +40,7 @@ impl SyncClient {
     /// Generates a draft recovery key for account creation, replacement, or key rotation.
     /// Has no effect until passed to one of those operations.
     pub fn draft_recovery_key(&self) -> RecoveryKeyDraft {
-        let mut rng = self.runtime.rng();
-        RecoveryKeyDraft {
-            key: RecoveryKey::generate(&mut rng),
-            asked: RecoveryKey::groups_to_confirm(&mut rng),
-        }
+        RecoveryKeyDraft(RecoveryKey::generate(&mut self.runtime.rng()))
     }
 
     /// Creates a new sync account with this device (`name` is shown to other devices).
@@ -87,7 +52,7 @@ impl SyncClient {
         &self,
         invite_code: Option<&str>,
         name: &str,
-        recovery: &ConfirmedRecoveryKey,
+        recovery: &RecoveryKeyDraft,
     ) -> Result<()> {
         let _turn = self.turn.lock().await;
         self.refuse_if_member()?;

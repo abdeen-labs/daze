@@ -129,10 +129,9 @@ import Testing
     @Test func anAccountThatCannotBeSetUpYetGoesOnByItself() async throws {
         let bench = await SyncBench.withoutAccount()
         bench.engine.updateSync { $0.nextFailure = .Offline }
-        let written = try SampleRecoveryKey(noHandle: .init()).confirm(
-            first: "9RTA", second: "8GZF")
+        let key = SampleRecoveryKey(noHandle: .init())
         let isReady = try await bench.sync.createAccount(
-            name: " Test Mac ", inviteCode: " ", recoveryKey: written)
+            name: " Test Mac ", inviteCode: " ", recoveryKey: key)
         #expect(!isReady)
         #expect(bench.sync.state.phase == .settingUp)
         // Blanks around what was typed mean nothing, and no code isn't an empty code.
@@ -142,10 +141,9 @@ import Testing
     @Test func aRefusedAccountIsAFailure() async throws {
         let bench = await SyncBench.withoutAccount()
         bench.engine.updateSync { $0.nextFailure = .InvalidInvite }
-        let written = try SampleRecoveryKey(noHandle: .init()).confirm(
-            first: "9RTA", second: "8GZF")
+        let key = SampleRecoveryKey(noHandle: .init())
         await #expect(throws: SyncError.InvalidInvite) {
-            try await bench.sync.createAccount(name: "Mac", inviteCode: "x", recoveryKey: written)
+            try await bench.sync.createAccount(name: "Mac", inviteCode: "x", recoveryKey: key)
         }
     }
 
@@ -168,58 +166,20 @@ import Testing
 
 // MARK: - The recovery key
 
-/// With the real engine's keys. Nothing here uses the network.
-@MainActor struct RecoveryKeyFlowTests {
-    private let database: RealEngine
-    private let key: RecoveryKeyModel
-
-    init() throws {
-        database = try RealEngine()
+@MainActor struct RecoveryKeyTests {
+    /// The user saves what is on screen, so that has to be the key that goes to the engine.
+    @Test func theKeyOnScreenIsTheOneThatIsUsed() async throws {
+        let database = try RealEngine()
         let engine = try database.open(syncHost: "localhost:1")
-        key = RecoveryKeyModel { try engine.draftRecoveryKey() }
-    }
-
-    private var shown: [String]? {
-        if case .showing(let groups) = key.phase { groups } else { nil }
-    }
-
-    @Test func asksForTwoGroupsOfTheKeyItShowed() async throws {
-        await key.load()
-        let groups = try #require(shown)
-        #expect(groups.count == 9)
-        #expect(!key.canConfirm)
-
-        key.hide()
-        // The key is off the screen now.
-        #expect(key.phase == .asking)
-        #expect(!key.canConfirm)
-        key.answer(from: groups)
-        #expect(key.confirm() != nil)
-    }
-
-    @Test func aWrongGroupIsNotConfirmed() async throws {
-        await key.load()
-        let groups = try #require(shown)
-        key.hide()
-        key.answer(from: groups)
-        key.second = groups.first { $0 != key.second }!
-        #expect(key.confirm() == nil)
-        #expect(key.mismatch != nil)
-        key.answer(from: groups)
-        // The message is about what was typed before.
-        #expect(key.mismatch == nil)
-        #expect(key.confirm() != nil)
-    }
-
-    @Test func lookingAgainShowsTheSameKeyAndForgetsWhatWasTyped() async throws {
-        await key.load()
-        let groups = try #require(shown)
-        key.hide()
-        key.answer(from: groups)
-        key.show()
-        #expect(shown == groups)
-        #expect(key.confirm() == nil)
-        #expect(key.first.isEmpty && key.second.isEmpty)
+        let model = RecoveryKeyModel { try engine.draftRecoveryKey() }
+        await model.load()
+        // The sheet may load it again when it comes back.
+        await model.load()
+        guard case .showing(let groups) = model.phase else {
+            Issue.record("No key: \(model.phase)")
+            return
+        }
+        #expect(try #require(model.key).text() == groups.joined(separator: "-"))
     }
 }
 

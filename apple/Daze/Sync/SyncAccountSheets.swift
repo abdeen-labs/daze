@@ -89,7 +89,7 @@ extension String {
 
 // MARK: - Creating
 
-/// Creates a sync account after naming this device and confirming a new recovery key.
+/// Creates a sync account after naming this device and showing its recovery key.
 struct CreateAccountSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
@@ -130,7 +130,7 @@ struct CreateAccountSheet: View {
             ) {
                 failure = nil
                 isAtKey = true
-            } confirmed: {
+            } finish: {
                 create(with: $0)
             }
         }
@@ -138,14 +138,14 @@ struct CreateAccountSheet: View {
         .interactiveDismissDisabled(isWorking || isAtKey)
     }
 
-    private func create(with written: WrittenRecoveryKey) {
+    private func create(with recoveryKey: RecoveryKey) {
         isWorking = true
         failure = nil
         Task {
             do {
                 // If offline, the Sync settings view shows that setup will finish automatically.
                 _ = try await sync.createAccount(
-                    name: name, inviteCode: inviteCode, recoveryKey: written)
+                    name: name, inviteCode: inviteCode, recoveryKey: recoveryKey)
                 dismiss()
             } catch {
                 failure = UserNotice(error, during: .createAccount).message
@@ -158,18 +158,19 @@ struct CreateAccountSheet: View {
     }
 }
 
-/// Action buttons for multi-step sheets that include recovery key confirmation.
+/// Action buttons for multi-step sheets that end by showing a new recovery key.
 struct KeyStepActions: View {
     /// Nil before the recovery key step.
     let key: RecoveryKeyModel?
     let first: LocalizedStringKey
-    /// Action label after the key is confirmed.
+    /// Action label while the key is shown.
     let last: LocalizedStringKey
     var isWorking = false
     var canBegin = true
     let cancel: () -> Void
     let begin: () -> Void
-    let confirmed: (WrittenRecoveryKey) -> Void
+    /// Gets the key the user has seen.
+    let finish: (RecoveryKey) -> Void
 
     var body: some View {
         switch key?.phase {
@@ -178,15 +179,10 @@ struct KeyStepActions: View {
                 confirm: first, isWorking: isWorking, canConfirm: canBegin, cancel: cancel,
                 action: begin)
         case .loading:
-            SyncSheetButtons(confirm: "I saved it", canConfirm: false, cancel: cancel) {}
+            SyncSheetButtons(confirm: last, canConfirm: false, cancel: cancel) {}
         case .showing:
-            SyncSheetButtons(confirm: "I saved it", cancel: cancel) { key?.hide() }
-        case .asking:
-            SyncSheetButtons(
-                confirm: last, isWorking: isWorking, canConfirm: key?.canConfirm == true,
-                cancel: cancel
-            ) {
-                if let written = key?.confirm() { confirmed(written) }
+            SyncSheetButtons(confirm: last, isWorking: isWorking, cancel: cancel) {
+                if let key = key?.key { finish(key) }
             }
         case .failed:
             SyncSheetButtons(confirm: "Try again", cancel: cancel) { Task { await key?.load() } }
@@ -290,7 +286,7 @@ struct ReplaceRecoveryKeySheet: View {
                     RecoveryKeyView(model: key).task { await key.load() }
                 } else {
                     Text(
-                        "Generates a new recovery key. The old key stops working as soon as you confirm the new one."
+                        "Generates a new recovery key. The old key stops working as soon as you replace it."
                     )
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -300,7 +296,7 @@ struct ReplaceRecoveryKeySheet: View {
                 ) {
                     failure = nil
                     isAtKey = true
-                } confirmed: {
+                } finish: {
                     replace(with: $0)
                 }
             }
@@ -309,11 +305,11 @@ struct ReplaceRecoveryKeySheet: View {
         .interactiveDismissDisabled(isWorking || isAtKey)
     }
 
-    private func replace(with written: WrittenRecoveryKey) {
+    private func replace(with recoveryKey: RecoveryKey) {
         isWorking = true
         Task {
             do {
-                try await sync.replaceRecoveryKey(with: written)
+                try await sync.replaceRecoveryKey(with: recoveryKey)
                 isDone = true
             } catch {
                 failure = UserNotice(error, during: .replaceRecoveryKey).message

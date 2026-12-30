@@ -56,7 +56,7 @@ use daze_proto::{
     StartRotationResponse,
 };
 
-use crate::account::ConfirmedRecoveryKey;
+use crate::account::RecoveryKeyDraft;
 use crate::client::{Confirmation, ROUNDS, Session, Turn};
 use crate::content::{AlertIds, AlertedEvent};
 use crate::convert::{
@@ -171,7 +171,7 @@ impl SyncClient {
         &self,
         removal: &Removal,
         confirmed: &[DeviceId],
-        new_recovery_key: Option<&ConfirmedRecoveryKey>,
+        new_recovery_key: Option<&RecoveryKeyDraft>,
     ) -> Result<RemovalOutcome> {
         let turn = self.turn.lock().await;
         let generation = self.identity()?.key.generation();

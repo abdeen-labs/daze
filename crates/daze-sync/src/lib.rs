@@ -59,7 +59,7 @@ mod suspects;
 mod sync;
 pub mod transport;
 
-pub use account::{ConfirmedRecoveryKey, RecoveryKeyDraft};
+pub use account::RecoveryKeyDraft;
 pub use alerts::{AlertPlan, AlertPlanner, AlertToSend, Published, ScheduledAlert};
 pub use client::{Membership, SyncClient, ThisDevice};
 pub use content::{AlertContent, AlertIds, AlertTime, AlertTiming, AlertedEvent};

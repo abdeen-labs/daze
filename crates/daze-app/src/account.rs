@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use daze_core::engine::ChangeSet;
 use daze_sync::{
-    ConfirmedRecoveryKey, DeviceId, DeviceList, Invite, InviteProgress, JoinProgress, Joining,
-    PushEnvironment, PushNotice, PushOutcome, ReceivedAlert, RecoveryKeyDraft, Removal,
-    RemovalOutcome, ScannedMacCode, SyncClient, read_push,
+    DeviceId, DeviceList, Invite, InviteProgress, JoinProgress, Joining, PushEnvironment,
+    PushNotice, PushOutcome, ReceivedAlert, RecoveryKeyDraft, Removal, RemovalOutcome,
+    ScannedMacCode, SyncClient, read_push,
 };
 
 use crate::driver::Core;
@@ -87,7 +87,7 @@ impl App {
         &self,
         invite_code: Option<String>,
         name: String,
-        recovery: Arc<ConfirmedRecoveryKey>,
+        recovery: Arc<RecoveryKeyDraft>,
     ) -> Result<()> {
         self.run(|core| async move {
             let created = core
@@ -238,7 +238,7 @@ impl App {
         &self,
         removal: Arc<Removal>,
         confirmed: Vec<DeviceId>,
-        new_recovery_key: Option<Arc<ConfirmedRecoveryKey>>,
+        new_recovery_key: Option<Arc<RecoveryKeyDraft>>,
     ) -> Result<RemovalOutcome> {
         self.run(|core| async move {
             let had_alarm = core.has_alarm()?;
@@ -267,7 +267,7 @@ impl App {
     }
 
     /// See [`SyncClient::replace_recovery_key`].
-    pub async fn replace_recovery_key(&self, new: Arc<ConfirmedRecoveryKey>) -> Result<()> {
+    pub async fn replace_recovery_key(&self, new: Arc<RecoveryKeyDraft>) -> Result<()> {
         self.run(|core| async move {
             core.client.replace_recovery_key(&new).await?;
             core.wake_fully();

@@ -11,7 +11,7 @@ final class RemovalModel {
     enum Phase: Equatable {
         case planning
         case reviewing
-        case writingKey
+        case showingKey
         case removing
         case done
         /// Server unreachable; the engine retries automatically.
@@ -30,7 +30,7 @@ final class RemovalModel {
     var knowsAll = false
     /// User confirmed they made the recent recovery key change.
     var ownsChange = false
-    /// Recovery key flow state while `phase` is `writingKey`.
+    /// Recovery key flow state while `phase` is `showingKey`.
     private(set) var recoveryKey: RecoveryKeyModel?
 
     private(set) var requested: [String]
@@ -40,7 +40,7 @@ final class RemovalModel {
     /// True when the last removal attempt included the new recovery key.
     private(set) var submittedNewKey = false
     @ObservationIgnored private var removal: Removal?
-    private var writtenKey: WrittenRecoveryKey?
+    private var newKey: RecoveryKey?
 
     /// Pass an empty array to rotate account keys and repair the device list without removing a
     /// device.
@@ -108,36 +108,36 @@ final class RemovalModel {
     /// Prompts for a new recovery key if required, then executes the removal.
     func goOn() async {
         guard canGoOn else { return }
-        if needsNewKey, writtenKey == nil {
+        if needsNewKey, newKey == nil {
             let model = RecoveryKeyModel(sync: sync)
             recoveryKey = model
-            phase = .writingKey
+            phase = .showingKey
             await model.load()
         } else {
             await remove()
         }
     }
 
-    /// Continues removal once the user confirms the new recovery key.
-    func finish(with key: WrittenRecoveryKey) async {
-        guard phase == .writingKey else { return }
-        writtenKey = key
+    /// Continues removal once the user has seen the new recovery key.
+    func finish(with key: RecoveryKey) async {
+        guard phase == .showingKey else { return }
+        newKey = key
         recoveryKey = nil
         await remove()
     }
 
-    var hasWrittenKey: Bool { writtenKey != nil }
+    var hasNewKey: Bool { newKey != nil }
 
-    /// True if a new recovery key was confirmed by the user but isn't confirmed active yet.
+    /// True if the user has a new recovery key that isn't confirmed active yet.
     var hasUnsettledKey: Bool {
-        guard writtenKey != nil else { return false }
+        guard newKey != nil else { return false }
         return !installedNewKey
     }
 
     private func remove() async {
         guard let removal, let view else { return }
         phase = .removing
-        let submitted = needsNewKey ? writtenKey : nil
+        let submitted = needsNewKey ? newKey : nil
         submittedNewKey = submitted != nil
         do {
             let outcome = try await sync.remove(
@@ -146,8 +146,8 @@ final class RemovalModel {
             switch outcome {
             case .done:
                 installedNewKey = submitted != nil
-                if writtenKey != nil, !installedNewKey {
-                    await installWrittenKey()
+                if newKey != nil, !installedNewKey {
+                    await installNewKey()
                 } else {
                     phase = .done
                 }
@@ -166,13 +166,13 @@ final class RemovalModel {
         }
     }
 
-    /// Installs a previously confirmed recovery key even when a revised plan didn't require it,
+    /// Installs a recovery key the user has seen even when a revised plan didn't require it,
     /// avoiding ambiguity over which key is active. No-op if already active.
-    func installWrittenKey() async {
-        guard let writtenKey else { return }
+    func installNewKey() async {
+        guard let newKey else { return }
         phase = .removing
         do {
-            try await sync.replaceRecoveryKey(with: writtenKey)
+            try await sync.replaceRecoveryKey(with: newKey)
             installedNewKey = true
             phase = .done
         } catch {

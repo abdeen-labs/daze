@@ -200,8 +200,6 @@ nonisolated extension UserNotice {
             String(localized: "The recovery key contains a typo. Check it and try again.")
         case .RecoveryKeyUnknown:
             String(localized: "No account matches this recovery key. It may have been replaced or deleted.")
-        case .RecoveryKeyMismatch:
-            String(localized: "This doesn’t match the recovery key. Check it and try again.")
         case .NewRecoveryKeyNeeded:
             String(localized: "A new recovery key is required. Start again to generate one.")
         case .PairingExpired:

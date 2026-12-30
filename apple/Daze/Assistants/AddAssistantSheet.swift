@@ -170,7 +170,7 @@
                     "If the file already has other content, keep it. Add “mcpServers” from this configuration next to it, or if that’s there too, add only Daze’s entry inside."
                 )
             } actions: {
-                CopyButton(title: "Copy entry", text: entry, kind: .secondary)
+                CopySecretButton("Copy entry", text: entry, kind: .secondary)
             }
         }
     }
@@ -192,33 +192,10 @@
                 .fixedSize(horizontal: false, vertical: true)
                 .privacySensitive()
                 .accessibilityLabel(name)
-                CopyButton(title: "Copy", text: text)
+                CopySecretButton("Copy", text: text)
             }
             .padding(Theme.Space.l)
             .background(.dazeLane, in: .rect(cornerRadius: Theme.Radius.lane))
-        }
-    }
-
-    private struct CopyButton: View {
-        @State private var copies = 0
-        @State private var isCopied = false
-
-        let title: LocalizedStringKey
-        let text: String
-        var kind = ControlKind.primary
-
-        var body: some View {
-            Button(isCopied ? "Copied" : title) {
-                NSPasteboard.general.copySecret(text)
-                copies += 1
-            }
-            .buttonStyle(DazeButtonStyle(kind: kind, size: .small))
-            .task(id: copies) {
-                guard copies > 0 else { return }
-                isCopied = true
-                try? await Task.sleep(for: .seconds(2))
-                if !Task.isCancelled { isCopied = false }
-            }
         }
     }
 #endif

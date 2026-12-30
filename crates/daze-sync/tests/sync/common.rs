@@ -161,13 +161,11 @@ impl Server {
     }
 }
 
-/// A recovery key that went through the confirmation, and its text.
-pub fn recovery_key(device: &Device) -> (ConfirmedRecoveryKey, String) {
+/// A new recovery key and its text.
+pub fn recovery_key(device: &Device) -> (RecoveryKeyDraft, String) {
     let draft = device.client.draft_recovery_key();
     let text = draft.text().to_string();
-    let groups: Vec<&str> = text.split('-').collect();
-    let asked = draft.groups_to_confirm().map(|group| groups[group]);
-    (draft.confirm(asked).unwrap(), text)
+    (draft, text)
 }
 
 /// How a request goes wrong.

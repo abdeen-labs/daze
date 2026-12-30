@@ -381,33 +381,6 @@ fn a_recovery_key_of_the_wrong_shape_is_refused() {
 }
 
 #[test]
-fn confirming_accepts_only_the_group_asked_for() {
-    let key = recovery_key();
-    let text = key.to_text().to_string();
-    let groups: Vec<&str> = text.split('-').collect();
-    for (index, group) in groups.iter().enumerate() {
-        assert!(key.confirms(index, &format!(" {} ", group.to_lowercase())));
-        assert!(!key.confirms(index, groups[(index + 1) % groups.len()]));
-        assert!(!key.confirms(index, &group[..3]));
-        assert!(!key.confirms(index, ""));
-    }
-    assert!(!key.confirms(RECOVERY_GROUPS, groups[0]));
-}
-
-#[test]
-fn the_groups_to_confirm_are_distinct_and_reach_all_nine() {
-    let mut rng = TestRng::new(1);
-    let mut seen = [false; RECOVERY_GROUPS];
-    for _ in 0..500 {
-        let [first, second] = RecoveryKey::groups_to_confirm(&mut rng);
-        assert!(first < second);
-        seen[first] = true;
-        seen[second] = true;
-    }
-    assert_eq!(seen, [true; RECOVERY_GROUPS]);
-}
-
-#[test]
 fn the_backup_copy_opens_only_with_its_recovery_key_and_account() {
     let recovery = recovery_key();
     let wrapped = roster()

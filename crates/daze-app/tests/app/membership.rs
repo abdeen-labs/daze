@@ -121,11 +121,8 @@ async fn an_account_whose_creation_was_interrupted_is_finished_by_itself() {
 async fn after_recovery_everything_is_back() {
     let server = Server::start().await;
     let mac = server.mac();
-    let draft = mac.app.draft_recovery_key().unwrap();
-    let text = draft.text().to_string();
-    let groups: Vec<&str> = text.split('-').collect();
-    let asked = draft.groups_to_confirm().map(|group| groups[group]);
-    let key = Arc::new(draft.confirm(asked).unwrap());
+    let key = Arc::new(mac.app.draft_recovery_key().unwrap());
+    let text = key.text().to_string();
     let invite = server.invite().await;
     mac.app
         .create_account(Some(invite), "Mac".into(), key)

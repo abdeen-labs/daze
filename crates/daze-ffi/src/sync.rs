@@ -183,34 +183,17 @@ impl app::SyncListener for Listener {
 
 // ----- Recovery key --------------------------------------------------------------------------
 
-/// Newly generated recovery key for the user to record offline. Display `text`, hide it,
-/// prompt for the two groups indexed by `groups_to_confirm`, and pass them to `confirm`.
-/// Never log, persist, or copy the key text to the clipboard.
+/// Newly generated recovery key. Show `text` so that the user can save it, then pass the key to
+/// the call that puts it in force. Never log or persist the text, and copy it only when the user
+/// asks to.
 #[derive(uniffi::Object)]
-pub struct RecoveryKey(s::RecoveryKeyDraft);
-
-/// Confirmed recovery key proving the user verified the required groups.
-#[derive(uniffi::Object)]
-pub struct WrittenRecoveryKey(Arc<s::ConfirmedRecoveryKey>);
+pub struct RecoveryKey(Arc<s::RecoveryKeyDraft>);
 
 #[uniffi::export]
 impl RecoveryKey {
     /// Nine hyphen-separated four-character groups.
     pub fn text(&self) -> String {
         self.0.text().to_string()
-    }
-
-    /// Zero-based indices of the two groups to prompt the user to confirm.
-    pub fn groups_to_confirm(&self) -> Vec<u32> {
-        let groups = self.0.groups_to_confirm();
-        groups.iter().map(|group| *group as u32).collect()
-    }
-
-    /// Verifies the two groups in the order returned by `groups_to_confirm`.
-    /// Fails with `RecoveryKeyMismatch` on mismatch so the user can retry.
-    pub fn confirm(&self, first: String, second: String) -> Result<Arc<WrittenRecoveryKey>> {
-        let key = self.0.confirm([&first, &second])?;
-        Ok(Arc::new(WrittenRecoveryKey(Arc::new(key))))
     }
 }
 
@@ -668,7 +651,9 @@ impl DazeEngine {
     /// Generates a draft recovery key for account creation, key replacement, or a removal
     /// that requires rotation. Takes effect only when passed to one of those operations.
     pub fn draft_recovery_key(&self) -> Result<Arc<RecoveryKey>> {
-        Ok(Arc::new(RecoveryKey(self.app.draft_recovery_key()?)))
+        Ok(Arc::new(RecoveryKey(Arc::new(
+            self.app.draft_recovery_key()?,
+        ))))
     }
 
     /// On a new iPhone: parses the invite QR code shown by a Mac in the account. `name` is
@@ -716,7 +701,7 @@ impl DazeEngine {
         &self,
         invite_code: Option<String>,
         name: String,
-        recovery_key: Arc<WrittenRecoveryKey>,
+        recovery_key: Arc<RecoveryKey>,
     ) -> Result<()> {
         let key = recovery_key.0.clone();
         Ok(self.app.create_account(invite_code, name, key).await?)
@@ -822,7 +807,7 @@ impl DazeEngine {
         &self,
         removal: Arc<Removal>,
         confirmed_ids: Vec<String>,
-        new_recovery_key: Option<Arc<WrittenRecoveryKey>>,
+        new_recovery_key: Option<Arc<RecoveryKey>>,
     ) -> Result<RemovalOutcomeView> {
         let ids: Result<Vec<_>> = confirmed_ids.iter().map(|id| device_id(id)).collect();
         let key = new_recovery_key.map(|key| key.0.clone());
@@ -841,7 +826,7 @@ impl DazeEngine {
     /// Replaces the recovery key, invalidating the previous key immediately. If the previous
     /// key may have been exposed, run a key-rotation-only removal instead to rotate the
     /// account key as well.
-    pub async fn replace_recovery_key(&self, new_key: Arc<WrittenRecoveryKey>) -> Result<()> {
+    pub async fn replace_recovery_key(&self, new_key: Arc<RecoveryKey>) -> Result<()> {
         Ok(self.app.replace_recovery_key(new_key.0.clone()).await?)
     }
 

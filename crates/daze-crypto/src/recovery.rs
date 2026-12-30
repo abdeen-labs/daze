@@ -102,29 +102,6 @@ impl RecoveryKey {
         }
     }
 
-    /// Selects two distinct 0-based group indices in ascending order for the user to confirm.
-    /// Randomized so users cannot memorize or transcribe only fixed positions.
-    pub fn groups_to_confirm(rng: &mut impl CryptoRng) -> [usize; 2] {
-        let mut pick = |count: u64| {
-            // Modulo bias over u64 mod 9 is negligible (< 2^-60).
-            (rng.next_u64() % count) as usize
-        };
-        let first = pick(RECOVERY_GROUPS as u64);
-        let step = 1 + pick(RECOVERY_GROUPS as u64 - 1);
-        let second = (first + step) % RECOVERY_GROUPS;
-        [first.min(second), first.max(second)]
-    }
-
-    /// Returns whether `typed` matches `group`, using the same normalization as
-    /// [`RecoveryKey::from_text`].
-    pub fn confirms(&self, group: usize, typed: &str) -> bool {
-        let characters = self.characters();
-        let Some(expected) = characters.get(group * GROUP_LEN..(group + 1) * GROUP_LEN) else {
-            return false;
-        };
-        normalize(typed).is_some_and(|typed| same_text(expected, &typed))
-    }
-
     fn sealing(&self) -> Secret<32> {
         self.0.derive(&[], "daze recovery sealing key v1")
     }

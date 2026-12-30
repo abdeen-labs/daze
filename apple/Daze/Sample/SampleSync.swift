@@ -158,14 +158,6 @@
         ]
 
         override func text() -> String { Self.groups.joined(separator: "-") }
-        override func groupsToConfirm() -> [UInt32] { [2, 6] }
-        override func confirm(first: String, second: String) throws -> WrittenRecoveryKey {
-            guard [first, second].map({ $0.uppercased() }) == [Self.groups[2], Self.groups[6]]
-            else {
-                throw SyncError.RecoveryKeyMismatch
-            }
-            return WrittenRecoveryKey(noHandle: .init())
-        }
     }
 
     nonisolated final class SampleDeviceList: DeviceList, @unchecked Sendable {

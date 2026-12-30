@@ -61,9 +61,6 @@ pub enum Error {
     /// Well-formed, but no account matches it (it may have been replaced).
     #[error("unknown recovery key")]
     RecoveryKeyUnknown,
-    /// Confirmation groups do not match the generated recovery key.
-    #[error("recovery key mismatch")]
-    RecoveryKeyMismatch,
 
     #[error("pairing code expired")]
     PairingExpired,

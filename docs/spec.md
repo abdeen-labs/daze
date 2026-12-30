@@ -211,7 +211,7 @@ Pairing codes expire after five minutes and are single-use.
 
 ### Recovery and removal
 
-- Setup displays the recovery key once and asks the user to confirm part of it.
+- Setup displays the recovery key once, with a button to copy it, and never tests the user on it.
 - Losing all devices and the recovery key permanently loses synced rules, settings, and local calendars. Google and iCloud events are unaffected.
 - Removing a device rotates the account key and re-encrypts all stored records.
 

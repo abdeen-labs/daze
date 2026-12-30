@@ -113,7 +113,7 @@ final class SyncModel {
     /// Creates a sync account. Returns false if offline or busy, leaving setup in the `settingUp`
     /// phase to retry automatically.
     func createAccount(
-        name: String, inviteCode: String, recoveryKey: WrittenRecoveryKey
+        name: String, inviteCode: String, recoveryKey: RecoveryKey
     ) async throws -> Bool {
         let (name, code) = (name.trimmed, inviteCode.trimmed)
         do {
@@ -278,7 +278,7 @@ final class SyncModel {
     /// `kept` is the exact list of remaining devices the user confirmed.
     func remove(
         _ removal: Removal, of ids: [String], keeping kept: [String],
-        newRecoveryKey: WrittenRecoveryKey?
+        newRecoveryKey: RecoveryKey?
     ) async throws -> RemovalOutcomeView {
         lastRemoval = ids
         let outcome = try await call {
@@ -306,7 +306,7 @@ final class SyncModel {
 
     // MARK: Recovery key and leaving
 
-    func replaceRecoveryKey(with key: WrittenRecoveryKey) async throws {
+    func replaceRecoveryKey(with key: RecoveryKey) async throws {
         try await call { try await $0.replaceRecoveryKey(newKey: key) }
     }
 

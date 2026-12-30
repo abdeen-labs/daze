@@ -56,7 +56,7 @@
             return SampleRecoveryKey(noHandle: .init())
         }
 
-        func replaceRecoveryKey(newKey: WrittenRecoveryKey) async throws {
+        func replaceRecoveryKey(newKey: RecoveryKey) async throws {
             try ask(.replaceRecoveryKey) { sync in
                 if let failure = sync.keyFailure {
                     sync.keyFailure = nil
@@ -68,7 +68,7 @@
         // MARK: The account
 
         func createSyncAccount(
-            inviteCode: String?, name: String, recoveryKey: WrittenRecoveryKey
+            inviteCode: String?, name: String, recoveryKey: RecoveryKey
         ) async throws {
             try updateSync { sync in
                 guard sync.state.phase != .off else { throw SyncError.NoServer }
@@ -230,7 +230,7 @@
         }
 
         func removeDevices(
-            removal: Removal, confirmedIds: [String], newRecoveryKey: WrittenRecoveryKey?
+            removal: Removal, confirmedIds: [String], newRecoveryKey: RecoveryKey?
         ) async throws -> RemovalOutcomeView {
             let leaving = removal.view().leaving.map(\.id)
             return try ask(.remove(keeping: confirmedIds, withNewKey: newRecoveryKey != nil)) {

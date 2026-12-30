@@ -1,9 +1,9 @@
 import DazeFFI
 import SwiftUI
 
-/// Displays a new recovery key and prompts the user to confirm two groups.
+/// Shows a new recovery key with a button to copy it.
 struct RecoveryKeyView: View {
-    @Bindable var model: RecoveryKeyModel
+    let model: RecoveryKeyModel
 
     var body: some View {
         switch model.phase {
@@ -16,35 +16,19 @@ struct RecoveryKeyView: View {
         case .showing(let groups):
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 Text(
-                    "Save this recovery key somewhere safe. It’s only shown once and is required to recover your account if you lose all devices."
+                    "Save this key somewhere safe, such as your password manager. If you lose all your devices, it’s the only way back into your account. Daze can’t show it again."
                 )
                 .foregroundStyle(.dazeMuted)
                 .fixedSize(horizontal: false, vertical: true)
                 RecoveryKeyGrid(groups: groups)
-            }
-        case .asking:
-            VStack(alignment: .leading, spacing: Theme.Space.l) {
-                Text("Enter these two groups to confirm:")
-                    .fixedSize(horizontal: false, vertical: true)
-                WrappingLine(spacing: Theme.Space.xl) {
-                    if model.positions.count == 2 {
-                        GroupField(position: model.positions[0], text: $model.first)
-                        GroupField(position: model.positions[1], text: $model.second)
-                    }
-                }
-                if let mismatch = model.mismatch {
-                    Label(mismatch, icon: .alert)
-                        .foregroundStyle(.dazeDanger)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Button("Show key again") { model.show() }
-                    .buttonStyle(.dazeSecondary)
+                CopySecretButton("Copy key", text: groups.joined(separator: "-"), kind: .secondary)
             }
         }
     }
 }
 
-/// Numbered recovery key groups. Non-selectable to avoid accidental clipboard exposure.
+/// Numbered recovery key groups. Not selectable, because the copy button keeps the key off the
+/// user's other devices and out of clipboard managers.
 private struct RecoveryKeyGrid: View {
     @ScaledMetric(relativeTo: .title2) private var groupWidth: CGFloat = 96
 
@@ -76,23 +60,5 @@ private struct RecoveryKeyGrid: View {
         .padding(Theme.Space.xl)
         .background(.dazeLane, in: .rect(cornerRadius: Theme.Radius.card))
         .privacySensitive()
-    }
-}
-
-private struct GroupField: View {
-    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 120
-
-    let position: Int
-    @Binding var text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            Text("Group \(position)").font(Theme.Typeface.note).foregroundStyle(.dazeMuted)
-            TextField("", text: $text)
-                .font(Theme.Typeface.code)
-                .codeEntry()
-                .fieldSurface("Group \(position)")
-                .frame(width: width)
-        }
     }
 }

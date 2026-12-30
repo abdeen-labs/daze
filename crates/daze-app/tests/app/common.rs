@@ -283,12 +283,8 @@ impl Device {
         Device::new(server, self.kind, bench, false)
     }
 
-    pub fn recovery_key(&self) -> Arc<ConfirmedRecoveryKey> {
-        let draft = self.app.draft_recovery_key().unwrap();
-        let text = draft.text().to_string();
-        let groups: Vec<&str> = text.split('-').collect();
-        let asked = draft.groups_to_confirm().map(|group| groups[group]);
-        Arc::new(draft.confirm(asked).unwrap())
+    pub fn recovery_key(&self) -> Arc<RecoveryKeyDraft> {
+        Arc::new(self.app.draft_recovery_key().unwrap())
     }
 
     /// The user says that they recognize every device in the list.
