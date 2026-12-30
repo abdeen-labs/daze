@@ -7,15 +7,7 @@ struct ICloudStatusView: View {
     let connection: ICloudConnection
 
     var body: some View {
-        content
-            // Recheck permission when returning from System Settings.
-            .task {
-                for await _ in NotificationCenter.default.notifications(named: Self.appBecameActive)
-                    .map({ _ in })
-                {
-                    await connection.recheck()
-                }
-            }
+        content.recheckingICloud(connection)
     }
 
     @ViewBuilder private var content: some View {
@@ -53,14 +45,6 @@ struct ICloudStatusView: View {
         .foregroundStyle(.dazeMuted)
     }
 
-    private static var appBecameActive: Notification.Name {
-        #if os(macOS)
-            NSApplication.didBecomeActiveNotification
-        #else
-            UIApplication.didBecomeActiveNotification
-        #endif
-    }
-
     /// URL to Calendars privacy settings on macOS, or Daze's settings page on iOS.
     static var privacySettings: URL? {
         #if os(macOS)
@@ -71,5 +55,23 @@ struct ICloudStatusView: View {
         #else
             URL(string: UIApplication.openSettingsURLString)
         #endif
+    }
+}
+
+extension View {
+    /// Notices that access to calendars changed in System Settings when the user comes back.
+    func recheckingICloud(_ connection: ICloudConnection) -> some View {
+        task {
+            #if os(macOS)
+                let becameActive = NSApplication.didBecomeActiveNotification
+            #else
+                let becameActive = UIApplication.didBecomeActiveNotification
+            #endif
+            for await _ in NotificationCenter.default.notifications(named: becameActive)
+                .map({ _ in })
+            {
+                await connection.recheck()
+            }
+        }
     }
 }

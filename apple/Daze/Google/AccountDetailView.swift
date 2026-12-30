@@ -195,8 +195,8 @@ private struct WithheldPermissionsSection: View {
 // MARK: - Calendars
 
 #if os(macOS)
-    /// Row for a Google calendar with a visibility toggle and action menu.
-    private struct AccountCalendarRow: View {
+    /// Row for a calendar of an account with a visibility toggle and action menu.
+    struct AccountCalendarRow: View {
         @Environment(AppModel.self) private var app
         @State private var model: CalendarDetailModel
         @State private var isRenaming = false
@@ -242,8 +242,11 @@ private struct WithheldPermissionsSection: View {
                     }
                 }
                 .floating(isPresented: $isColoring, edge: .trailing) {
-                    CalendarColorPicker(hex: shown.color) { hex in
-                        Task { await model.setColor(hex) }
+                    VStack(alignment: .leading, spacing: Theme.Space.m) {
+                        CalendarColorPicker(hex: shown.color) { hex in
+                            Task { await model.setColor(hex) }
+                        }
+                        if let note = ColorWording.note(for: shown.source) { FormNote(Text(note)) }
                     }
                     .padding(Theme.Space.l)
                     .background(.dazeCard)
@@ -260,7 +263,7 @@ private struct WithheldPermissionsSection: View {
             .onChange(of: calendar) { model.receive(calendar) }
             .renameCard(
                 "Rename calendar", isPresented: $isRenaming, name: $model.nameDraft,
-                note: status?.role == .owner
+                note: calendar.source != .google || status?.role == .owner
                     ? nil : Text("Only changes the name for your account."),
                 cancel: { model.nameDraft = shown.name }
             ) {
@@ -291,7 +294,7 @@ private struct WithheldPermissionsSection: View {
 
 #if os(iOS)
     /// Row linking to a calendar's detail settings.
-    private struct AccountCalendarRow: View {
+    struct AccountCalendarRow: View {
         @Environment(AppModel.self) private var app
 
         let calendar: CalendarView

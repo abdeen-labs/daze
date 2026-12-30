@@ -2,10 +2,11 @@ import DazeFFI
 import SwiftUI
 
 #if os(macOS)
-    /// Settings view listing Google accounts and sync issues.
+    /// Settings view listing the iCloud and Google accounts and sync issues.
     struct AccountsSettingsView: View {
         fileprivate enum Page: Hashable {
             case problems
+            case iCloud
             case account(String)
         }
 
@@ -18,16 +19,21 @@ import SwiftUI
         var body: some View {
             let google = model.google
             Group {
-                if google.accounts.isEmpty {
-                    ConnectGoogleView(google: google)
+                if google.accounts.isEmpty, page != .iCloud, page != .problems {
+                    FirstAccountView(
+                        google: google, iCloud: model.iCloud, connectICloud: connectICloud)
                 } else {
                     HStack(alignment: .top, spacing: 0) {
                         VStack(alignment: .leading, spacing: 0) {
                             AccountList(
-                                google: google,
+                                google: google, iCloud: model.iCloud,
                                 selection: Binding(
                                     get: { page }, set: { if let page = $0 { show(page) } }))
-                            AddAccountButton(google: google)
+                            AddAccountButton(
+                                google: google, iCloud: model.iCloud, connectICloud: connectICloud
+                            )
+                            .padding(.horizontal, Theme.Space.xl)
+                            .padding(.vertical, Theme.Space.l)
                         }
                         .frame(width: SideList<String, EmptyView>.width)
                         VStack(spacing: 0) {
@@ -40,11 +46,13 @@ import SwiftUI
                 }
             }
             .onChange(of: page, initial: true) { lastPage = page }
+            .recheckingICloud(model.iCloud)
         }
 
         @ViewBuilder private var content: some View {
             switch page {
             case .problems: ProblemsView(commands: commands)
+            case .iCloud: ICloudAccountView(connection: model.iCloud, commands: commands)
             case .account(let id):
                 if let account = model.google.account(id: id) {
                     AccountDetailView(account: account, commands: commands).id(id)
@@ -56,6 +64,7 @@ import SwiftUI
         private var page: Page? {
             switch model.settingsDestination {
             case .problems: return .problems
+            case .iCloudAccount where model.iCloud.isAccountListed: return .iCloud
             case .accounts(let id?) where model.google.account(id: id) != nil: return .account(id)
             default: break
             }
@@ -63,13 +72,22 @@ import SwiftUI
             if case .account(let id)? = lastPage, model.google.account(id: id) != nil {
                 return lastPage
             }
+            if model.iCloud.isAccountListed { return .iCloud }
             return model.google.accounts.first.map { .account($0.id) }
         }
 
         private func show(_ page: Page) {
             switch page {
             case .problems: model.settingsDestination = .problems
+            case .iCloud: model.settingsDestination = .iCloudAccount
             case .account(let id): model.settingsDestination = .accounts(id: id)
+            }
+        }
+
+        private func connectICloud() {
+            Task {
+                await model.iCloud.connect()
+                show(.iCloud)
             }
         }
     }
@@ -78,12 +96,14 @@ import SwiftUI
 
     private struct AccountList: View {
         let google: GoogleAccounts
+        let iCloud: ICloudConnection
         @Binding var selection: AccountsSettingsView.Page?
 
         var body: some View {
             SideList(
                 label: "Accounts", selection: $selection,
                 values: (google.problems.isEmpty ? [] : [.problems])
+                    + (iCloud.isAccountListed ? [.iCloud] : [])
                     + google.accounts.map { .account($0.id) }
             ) {
                 if !google.problems.isEmpty || selection == .problems {
@@ -95,10 +115,17 @@ import SwiftUI
                         }
                     }
                 }
-                SideHeading(title: "Google")
-                ForEach(google.accounts, id: \.id) { account in
-                    row(.account(account.id)) {
-                        AccountListRow(name: account.displayName, state: google.state(of: account))
+                if iCloud.isAccountListed {
+                    SideHeading(title: String(localized: "Apple"))
+                    row(.iCloud) { ICloudAccountRow(connection: iCloud) }
+                }
+                if !google.accounts.isEmpty {
+                    SideHeading(title: String(localized: "Google"))
+                    ForEach(google.accounts, id: \.id) { account in
+                        row(.account(account.id)) {
+                            AccountListRow(
+                                name: account.displayName, state: google.state(of: account))
+                        }
                     }
                 }
             }
@@ -113,22 +140,36 @@ import SwiftUI
         }
     }
 
-    private struct AddAccountButton: View {
-        let google: GoogleAccounts
+#endif
 
-        var body: some View {
-            VStack(alignment: .leading, spacing: Theme.Space.m) {
-                Button("Add account", icon: .plus) { google.startSignIn() }
+/// Adds a Google account, or iCloud as long as it isn't connected.
+struct AddAccountButton: View {
+    let google: GoogleAccounts
+    let iCloud: ICloudConnection
+    let connectICloud: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            if iCloud.state == .notAsked {
+                ActionMenu(style: .dazeSecondary, edge: .leading) {
+                    Label("Add account", icon: .plus)
+                } rows: {
+                    CommandButton("iCloud", action: connectICloud)
+                    CommandButton("Google") { google.startSignIn() }
+                        .disabled(!canAddGoogle)
+                }
+                .disabled(iCloud.isAsking)
+            } else {
+                Button("Add Google account", icon: .plus) { google.startSignIn() }
                     .buttonStyle(.dazeSecondary)
-                    .disabled(!google.isConfigured || google.signIn.isUnderWay)
-                    .accessibilityLabel("Add Google account")
-                if !google.isConfigured { FormNote(Text(SignInWording.notConfigured)) }
+                    .disabled(!canAddGoogle)
             }
-            .padding(.horizontal, Theme.Space.xl)
-            .padding(.vertical, Theme.Space.l)
+            if !google.isConfigured { FormNote(Text(SignInWording.notConfigured)) }
         }
     }
-#endif
+
+    private var canAddGoogle: Bool { google.isConfigured && !google.signIn.isUnderWay }
+}
 
 struct AccountListRow: View {
     let name: String
@@ -157,19 +198,28 @@ enum SignInWording {
         "Google sign-in isn’t configured in this build."
 }
 
-/// Empty state shown before any Google account is connected.
-struct ConnectGoogleView: View {
+/// Shown on the accounts page until there is an account.
+struct FirstAccountView: View {
     let google: GoogleAccounts
+    let iCloud: ICloudConnection
+    let connectICloud: () -> Void
 
     var body: some View {
+        let offersICloud = iCloud.state == .notAsked
         EmptyPage(
-            "Add a Google account", icon: .personAdd,
-            message: Text(google.isConfigured ? Self.invitation : SignInWording.notConfigured)
+            "Add an account", icon: .personAdd,
+            message: Text(
+                google.isConfigured || offersICloud ? Self.invitation : SignInWording.notConfigured)
         ) {
+            if offersICloud {
+                Button("Connect iCloud", action: connectICloud)
+                    .buttonStyle(.dazePrimary)
+                    .disabled(iCloud.isAsking)
+            }
             if google.isConfigured {
                 if google.signIn == .idle {
-                    Button("Continue in browser") { google.startSignIn() }
-                        .buttonStyle(.dazePrimary)
+                    Button("Sign in with Google") { google.startSignIn() }
+                        .buttonStyle(DazeButtonStyle(kind: offersICloud ? .secondary : .primary))
                 } else {
                     SignInBanner(google: google).frame(maxWidth: 420)
                 }
@@ -178,7 +228,7 @@ struct ConnectGoogleView: View {
     }
 
     private static let invitation: LocalizedStringResource =
-        "Sign in with Google to view and edit your calendars."
+        "See and edit the calendars of your accounts in Daze."
 }
 
 /// Status banner displayed while a Google sign-in is in progress or failed.

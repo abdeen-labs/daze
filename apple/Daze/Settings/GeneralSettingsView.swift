@@ -54,7 +54,8 @@ private struct DefaultCalendarPicker: View {
     let hasOtherDevices: Bool
     let onChange: (String) -> Void
 
-    /// iCloud calendar identifiers are device-local, so an iCloud default cannot sync.
+    /// The system identifies an iCloud calendar differently on each device, so this choice can't
+    /// sync. The other devices keep their own default.
     private var staysHere: Bool {
         hasOtherDevices && calendars.first { $0.id == selection }?.source == .iCloud
     }
@@ -69,7 +70,9 @@ private struct DefaultCalendarPicker: View {
             FormPicker(
                 "Default calendar",
                 note: staysHere
-                    ? Text("iCloud default applies to this device only.")
+                    ? Text(
+                        "This is the default on \(DeviceWording.thisDevice) only. To use the same one on all your devices, choose a Google or Daze calendar."
+                    )
                     : nil,
                 selection: Binding(get: { selection }, set: { if let id = $0 { onChange(id) } }),
                 current: current.map { Text($0.name) } ?? Text("None"), hex: current?.color

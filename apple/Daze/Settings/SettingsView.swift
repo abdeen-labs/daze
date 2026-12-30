@@ -15,6 +15,8 @@ nonisolated enum SettingsDestination: Hashable, Sendable {
     case addCalendar
     /// Accounts page, optionally selecting the account with `id`.
     case accounts(id: String?)
+    /// The iCloud account of this device, on the accounts page.
+    case iCloudAccount
     /// Rejected Google sync changes awaiting user resolution.
     case problems
     case alerts
@@ -66,7 +68,7 @@ nonisolated extension SettingsDestination {
             case .menuBar: .menuBar
         #endif
         case .calendars, .addCalendar: .calendars
-        case .accounts, .problems: .accounts
+        case .accounts, .iCloudAccount, .problems: .accounts
         case .alerts: .alerts
         case .mirroring: .mirroring
         case .sync: .sync

@@ -77,7 +77,7 @@
                 .calendars(id: nil), .accounts(id: nil):
                 [self]
             case .calendars: [.calendars(id: nil), self]
-            case .accounts, .problems: [.accounts(id: nil), self]
+            case .accounts, .iCloudAccount, .problems: [.accounts(id: nil), self]
             case .addCalendar: []
             }
         }
@@ -196,6 +196,9 @@
                     EmptyPage("Signed out", icon: .person)
                         .settingsTitle("Google account")
                 }
+            case .iCloudAccount:
+                ICloudAccountView(connection: model.iCloud, commands: commands)
+                    .settingsTitle("iCloud")
             case .problems:
                 ProblemsView(commands: commands)
                     .settingsTitle("Sync issues")
@@ -359,9 +362,10 @@
 
         var body: some View {
             let google = model.google
+            let iCloud = model.iCloud
             ScrollView {
-                if google.accounts.isEmpty {
-                    ConnectGoogleView(google: google)
+                if google.accounts.isEmpty, !iCloud.isAccountListed {
+                    FirstAccountView(google: google, iCloud: iCloud, connectICloud: connectICloud)
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
                         SignInBanner(google: google)
@@ -371,25 +375,36 @@
                                 CountPill(count: google.problems.count)
                             }
                         }
-                        PhoneHeading(title: String(localized: "Google"))
-                        ForEach(google.accounts, id: \.id) { account in
-                            link(.accounts(id: account.id)) {
-                                AccountListRow(
-                                    name: account.displayName, state: google.state(of: account))
+                        if iCloud.isAccountListed {
+                            PhoneHeading(title: String(localized: "Apple"))
+                            link(.iCloudAccount) { ICloudAccountRow(connection: iCloud) }
+                        }
+                        if !google.accounts.isEmpty {
+                            PhoneHeading(title: String(localized: "Google"))
+                            ForEach(google.accounts, id: \.id) { account in
+                                link(.accounts(id: account.id)) {
+                                    AccountListRow(
+                                        name: account.displayName, state: google.state(of: account))
+                                }
                             }
                         }
-                        VStack(alignment: .leading, spacing: Theme.Space.m) {
-                            Button("Add Google account", icon: .plus) { google.startSignIn() }
-                                .buttonStyle(.dazeSecondary)
-                                .disabled(!google.isConfigured || google.signIn.isUnderWay)
-                            if !google.isConfigured { FormNote(Text(SignInWording.notConfigured)) }
-                        }
+                        AddAccountButton(
+                            google: google, iCloud: iCloud, connectICloud: connectICloud
+                        )
                         .padding(.vertical, Theme.Space.xl)
                     }
                     .padding(.horizontal, Theme.Phone.margin)
                 }
             }
             .settingsTitle("Accounts")
+            .recheckingICloud(iCloud)
+        }
+
+        private func connectICloud() {
+            Task {
+                await model.iCloud.connect()
+                model.settingsDestination = .iCloudAccount
+            }
         }
 
         private func link(

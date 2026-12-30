@@ -40,7 +40,7 @@ nonisolated enum LinkAddress {
 final class AddCalendarModel {
     enum Kind: Hashable { case local, iCloud, link }
 
-    var kind = Kind.local { didSet { failure = nil } }
+    var kind: Kind { didSet { failure = nil } }
     var name = ""
     var color: String
     /// The link's address as typed. It can hold a private token, so it is only ever here: it
@@ -55,8 +55,12 @@ final class AddCalendarModel {
     @ObservationIgnored private let engine: EngineClient
     @ObservationIgnored private var attempt = 0
 
-    init(engine: EngineClient, usedColors: [String] = [], offersICloud: Bool = false) {
+    init(
+        engine: EngineClient, usedColors: [String] = [], offersICloud: Bool = false,
+        kind: Kind = .local
+    ) {
         self.engine = engine
+        self.kind = kind
         self.offersICloud = offersICloud
         color = CalendarColor.unused(among: usedColors).hex
     }

@@ -74,7 +74,9 @@ private struct CalendarIdentitySection: View {
                 LabeledContent("Name", value: calendar.name)
             }
             if rights.canRecolor {
-                ColorField(hex: calendar.color) { hex in Task { await model.setColor(hex) } }
+                ColorField(hex: calendar.color, note: ColorWording.note(for: calendar.source)) {
+                    hex in Task { await model.setColor(hex) }
+                }
             }
             Toggle(
                 isOn: Binding(
@@ -144,17 +146,36 @@ private struct LinkSection: View {
 /// A calendar's color in a form. The swatches need a line of their own on iPhone.
 struct ColorField: View {
     let hex: String
+    var note: LocalizedStringResource?
     let onChange: (String) -> Void
 
     var body: some View {
         #if os(macOS)
-            LabeledContent("Color") { CalendarColorPicker(hex: hex, onChange: onChange) }
+            LabeledContent {
+                CalendarColorPicker(hex: hex, onChange: onChange)
+            } label: {
+                Text("Color")
+                if let note { FormNote(Text(note)) }
+            }
         #else
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 Text("Color")
                 CalendarColorPicker(hex: hex, onChange: onChange)
+                if let note { FormNote(Text(note)) }
             }
         #endif
+    }
+}
+
+/// Says where else a calendar's color changes. Daze keeps one color for a calendar everywhere
+/// instead of an override of its own.
+nonisolated enum ColorWording {
+    static func note(for source: CalendarSource) -> LocalizedStringResource? {
+        switch source {
+        case .google: "Also changes in Google Calendar."
+        case .iCloud: "Also changes in Apple Calendar."
+        case .local, .link: nil
+        }
     }
 }
 

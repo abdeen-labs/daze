@@ -35,6 +35,7 @@ struct ICloudConnectionTests {
         await model.start()
         await model.iCloud.recheck()
         #expect(model.iCloud.state == .notAsked)
+        #expect(!model.iCloud.isAccountListed)
         #expect(store.requests == 0)
         #expect(iCloudCalendars.isEmpty)
 
@@ -54,6 +55,8 @@ struct ICloudConnectionTests {
         await model.start()
         await model.iCloud.connect()
         #expect(model.iCloud.state == state)
+        // The accounts page lists it, so the person finds out what to do.
+        #expect(model.iCloud.isAccountListed)
         #expect(iCloudCalendars.isEmpty)
         // System permission prompts are only shown once; avoid redundant requests.
         await model.iCloud.connect()
