@@ -1,12 +1,13 @@
 //! What an edit in Daze asks Google for.
 
 use daze_core::engine::{EventExtras, Guest, Repeat};
+use daze_core::error::{DraftField, Error};
 use daze_core::model::*;
 use daze_core::recur::EditScope;
 use serde_json::{Value, json};
 
 use super::engine_support::{all_day, before, on_day, timed, weekly as every_week};
-use super::{ME, SUB, event, exception, lines, signed_in, weekly, with};
+use super::{ME, SUB, Signed, event, exception, lines, signed_in, weekly, with};
 
 const TUESDAY: &str = "2027-01-05T09:00";
 const THIS: EditScope = EditScope::ThisEvent;
@@ -49,6 +50,24 @@ fn full() -> Value {
             "aFieldFromTheFuture": { "deep": [1, 2, 3] },
         }),
     )
+}
+
+fn attaching(files: &[(&str, Option<&str>)]) -> EventExtras {
+    let attachment = |(url, title): &(&str, Option<&str>)| Attachment {
+        url: url.to_string(),
+        title: title.map(str::to_string),
+        mime_type: None,
+    };
+    EventExtras {
+        attachments: Some(files.iter().map(attachment).collect()),
+        ..EventExtras::default()
+    }
+}
+
+/// A file as Google describes it, with what Daze doesn't show.
+fn file(id: &str, url: &str, title: &str) -> Value {
+    json!({ "fileUrl": url, "title": title, "fileId": id, "mimeType": "text/plain",
+            "iconLink": format!("https://icons.example.com/{id}") })
 }
 
 fn guest(email: &str) -> Guest {
@@ -283,6 +302,162 @@ fn guests_are_added_and_removed_without_losing_what_google_knows_about_the_other
         .map(|one| &one["email"])
         .collect();
     assert_eq!(emails, [ME, "bob@example.com"]);
+}
+
+#[test]
+fn attachments_are_added_and_removed_without_losing_what_google_knows_about_the_others() {
+    const PLAN: &str = "https://drive.example.com/plan";
+    const COPY: &str = "https://drive.example.com/copy";
+    let (plan, first, second) = (
+        file("plan", PLAN, "Plan"),
+        file("first", COPY, "First"),
+        file("second", COPY, "Second"),
+    );
+    // Daze can't show this one, so an edit of the others mustn't remove it.
+    let hidden = file("hidden", "ftp://files.example.com/old", "Old");
+    let signed = signed_in();
+    let event = event("files", "Files", TUESDAY);
+    let files = json!({ "attachments": [plan, first, second, hidden] });
+    signed.fake.put(ME, with(event, files));
+    signed.sync();
+    signed.fake.take_seen();
+    signed.edit_with(
+        TUESDAY,
+        attaching(&[
+            (PLAN, Some("Renamed")),
+            (COPY, Some("Second")),
+            (" https://new.example.com ", Some(" ")),
+        ]),
+    );
+    signed.send();
+    let renamed = file("plan", PLAN, "Renamed");
+    let new = json!({ "fileUrl": "https://new.example.com" });
+    assert_eq!(
+        signed.write().body,
+        json!({ "attachments": [renamed, second, new, hidden] })
+    );
+
+    signed.edit_with(TUESDAY, attaching(&[]));
+    signed.send();
+    let after = signed.fake.event(ME, "files");
+    assert_eq!(after["attachments"], json!([hidden]));
+}
+
+#[test]
+fn attachments_google_would_refuse_are_refused_at_once() {
+    let signed = signed_in();
+    signed.fake.put(ME, full());
+    signed.sync();
+    let draft = signed.draft_at(TUESDAY);
+    let links: Vec<String> = (0..26)
+        .map(|n| format!("https://example.com/{n}"))
+        .collect();
+    let many: Vec<(&str, Option<&str>)> = links.iter().map(|link| (link.as_str(), None)).collect();
+    let save = |files| {
+        signed
+            .engine
+            .save_event_with(&draft, &attaching(files), THIS)
+    };
+    for bad in [
+        &many[..],
+        &[("example.com", None)],
+        &[("file:///etc/passwd", None)],
+    ] {
+        let error = save(bad).unwrap_err();
+        let field = match &error {
+            Error::InvalidDraft { field, .. } => *field,
+            _ => panic!("{error}"),
+        };
+        assert_eq!(field, DraftField::Attachments);
+    }
+    save(&many[..25]).unwrap();
+}
+
+#[test]
+fn attachments_follow_the_scope_of_an_edit() {
+    const PLAN: &str = "https://drive.example.com/plan";
+    const OWN: &str = "https://drive.example.com/own";
+    let (plan, own) = (file("plan", PLAN, "Plan"), file("own", OWN, "Own"));
+    let added = json!({ "fileUrl": "https://new.example.com", "title": "New" });
+    let new = ("https://new.example.com", Some("New"));
+    let attached = |signed: &Signed, start: &str| -> Vec<String> {
+        let event = signed.event_at(start);
+        let titles = event.attachments.into_iter().filter_map(|one| one.title);
+        titles.collect()
+    };
+    let begin = || {
+        let signed = signed_in();
+        let series = weekly("standup", "Standup");
+        let series = with(series, json!({ "attachments": [plan] }));
+        signed.fake.put(ME, series);
+        let own = json!({ "attachments": [plan, own] });
+        signed.fake.put(ME, exception("standup", "2027-01-18", own));
+        signed.sync();
+        signed.fake.take_seen();
+        signed
+    };
+    let save = |signed: &Signed, start: &str, files: &[_], scope| {
+        let draft = signed.draft_at(start);
+        let extras = attaching(files);
+        signed
+            .engine
+            .save_event_with(&draft, &extras, scope)
+            .unwrap();
+        signed.send();
+        let writes = signed.writes();
+        signed.sync();
+        writes
+    };
+
+    let signed = begin();
+    let writes = save(
+        &signed,
+        "2027-01-11T09:00",
+        &[(PLAN, Some("Plan")), new],
+        THIS,
+    );
+    assert_eq!(writes[0].body, json!({ "attachments": [plan, added] }));
+    assert_eq!(attached(&signed, "2027-01-04T09:00"), ["Plan"]);
+    assert_eq!(attached(&signed, "2027-01-11T09:00"), ["Plan", "New"]);
+
+    let signed = begin();
+    let writes = save(
+        &signed,
+        "2027-01-11T09:00",
+        &[(PLAN, Some("Plan")), new],
+        FOLLOWING,
+    );
+    assert_eq!(writes[0].method, "POST");
+    assert_eq!(writes[0].body["attachments"], json!([plan, added]));
+    assert_eq!(attached(&signed, "2027-01-04T09:00"), ["Plan"]);
+    assert_eq!(attached(&signed, "2027-01-25T09:00"), ["Plan", "New"]);
+
+    // The series gets a file that only the edited occurrence had.
+    let signed = begin();
+    let files = [(PLAN, Some("Plan")), (OWN, Some("Own"))];
+    let writes = save(&signed, "2027-01-18T09:00", &files, ALL);
+    assert_eq!(writes[0].body["attachments"], json!([plan, own]));
+    assert_eq!(attached(&signed, "2027-01-04T09:00"), ["Plan", "Own"]);
+}
+
+#[test]
+fn an_occurrence_keeps_its_own_attachments_when_its_series_is_split() {
+    let own = file("own", "https://drive.example.com/own", "Own");
+    let signed = signed_in();
+    signed.fake.put(ME, weekly("standup", "Standup"));
+    let more = json!({ "attachments": [own] });
+    signed
+        .fake
+        .put(ME, exception("standup", "2027-01-18", more));
+    signed.sync();
+    signed.fake.take_seen();
+    signed.edit("2027-01-11T09:00", FOLLOWING, |draft| {
+        draft.location = Some("Roof".to_string())
+    });
+    signed.send();
+    let sent = signed.writes();
+    let sent: Vec<&Value> = sent.iter().map(|one| &one.body["attachments"]).collect();
+    assert!(sent.contains(&&json!([own])), "{sent:?}");
 }
 
 #[test]

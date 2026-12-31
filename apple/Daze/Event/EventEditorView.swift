@@ -89,7 +89,7 @@ struct EventEditorForm: View {
             model.editorRequest = nil
         } catch {
             Theme.Motion.run { form.saveFailed(error, scope: scope) }
-            [.form, .time, .repeats, .url, .alerts, .guests].forEach(announceProblem)
+            [.form, .time, .repeats, .url, .alerts, .guests, .attachments].forEach(announceProblem)
         }
     }
 

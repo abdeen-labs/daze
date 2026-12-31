@@ -195,7 +195,7 @@ private struct CalendarChoice: View {
 // MARK: - Extra fields
 
 enum ExtraField: CaseIterable {
-    case place, guests, meeting, notes, link, zone, kind, availability, visibility
+    case place, guests, meeting, notes, link, attachments, zone, kind, availability, visibility
 
     var name: LocalizedStringKey {
         switch self {
@@ -204,6 +204,7 @@ enum ExtraField: CaseIterable {
         case .meeting: "Google Meet"
         case .notes: "Add notes"
         case .link: "Add link"
+        case .attachments: "Attachments"
         case .zone: "Time zone"
         case .kind: "Kind"
         case .availability: "Show as free"
@@ -218,6 +219,7 @@ enum ExtraField: CaseIterable {
         case .meeting: .video
         case .notes: .notes
         case .link: .link
+        case .attachments: .clip
         case .zone: .globe
         case .kind: .tag
         case .availability: .busy
@@ -234,6 +236,7 @@ enum ExtraField: CaseIterable {
         case .place, .notes, .link: true
         case .guests: form.showsGuests
         case .meeting: form.showsMeeting
+        case .attachments: form.showsAttachments
         case .zone: !form.isAllDay
         case .kind: form.canChooseKind || form.kind != .default
         case .availability: form.showsAvailability
@@ -248,6 +251,7 @@ enum ExtraField: CaseIterable {
         case .guests: !form.guests.isEmpty || !form.fixedGuests.isEmpty || form.asksAboutEmails
         case .notes: !form.notes.isEmpty
         case .link: !form.url.isEmpty
+        case .attachments: !form.attachments.items.isEmpty || form.attachments.hasTyped
         case .zone:
             form.hasTwoZones || form.startZone != form.context.calendar.timeZone.identifier
         case .kind: form.kind != .default
@@ -277,18 +281,8 @@ private struct ExtraFields: View {
             ForEach(shown, id: \.self) { field in
                 ExtraRow(icon: field.icon) { content(of: field) }
             }
-            if !form.attachments.isEmpty {
-                ExtraRow(icon: .clip) {
-                    VStack(alignment: .leading, spacing: Theme.Space.s) {
-                        ForEach(form.attachments) { attachment in
-                            Link(attachment.name, destination: attachment.url)
-                                .help(attachment.url.absoluteString)
-                        }
-                    }
-                    .padding(.top, 9)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Attachments")
-                }
+            if !form.showsAttachments, !form.attachments.items.isEmpty {
+                ExtraRow(icon: .clip) { AttachmentLinks(items: form.attachments.items) }
             }
             if !chips.isEmpty {
                 WrappingLine(spacing: Theme.Control.pillSpacing) {
@@ -366,6 +360,7 @@ private struct ExtraFields: View {
                     .focusedWhenOpened(isNew)
                 if let problem = form.problem(in: .url) { ProblemText(problem) }
             }
+        case .attachments: AttachmentFields(form: form, isNew: isNew)
         case .zone: zones
         case .kind: KindFields(form: form)
         case .visibility:

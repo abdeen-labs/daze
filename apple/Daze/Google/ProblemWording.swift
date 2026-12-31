@@ -89,8 +89,9 @@ nonisolated struct ProblemWording: Sendable {
             }
             return ConflictSide(lines: lines.map { .init(text: $0) })
         case .guests, .attachments:
-            // Engine joins list items with ", ", which cannot appear inside addresses or URLs.
-            let (here, there) = (Self.items(value.text), Set(Self.items(other.text)))
+            let separator = field == .guests ? ", " : "\n"
+            let here = value.text.split(separator: separator).map(String.init)
+            let there = Set(other.text.split(separator: separator).map(String.init))
             guard !here.isEmpty else { return Self.nothing(field) }
             return ConflictSide(
                 lines: here.map { .init(text: $0, isOnlyHere: !there.contains($0)) })
@@ -100,10 +101,6 @@ nonisolated struct ProblemWording: Sendable {
             let text = GoogleSentence.shown(value.text)
             return text.isEmpty ? Self.nothing(field) : ConflictSide(lines: [.init(text: text)])
         }
-    }
-
-    private static func items(_ text: String) -> [String] {
-        text.split(separator: ", ").map(String.init)
     }
 
     private static func nothing(_ field: FieldView) -> ConflictSide {

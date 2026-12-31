@@ -246,6 +246,7 @@
                     throw Self.missing(id)
                 }
                 if let guests = extras.guests { state.events[index].invite(guests) }
+                if let files = extras.attachments { state.events[index].attachments = files }
                 if let details = extras.details { state.events[index].typeDetails = details }
                 switch extras.meeting {
                 case true where state.events[index].conference == nil:

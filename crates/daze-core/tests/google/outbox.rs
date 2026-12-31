@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use daze_core::engine::EventExtras;
+use daze_core::model::Attachment;
 use daze_core::recur::EditScope;
 use serde_json::json;
 
@@ -310,6 +312,46 @@ fn a_limit_stops_everything_else_from_being_sent_but_a_server_error_does_not() {
         let sent = signed.fake.event(ME, "other")["summary"] == "Mine";
         assert_eq!(sent, goes_through, "{reason}");
     }
+}
+
+#[test]
+fn what_google_adds_to_an_attachment_is_kept_by_an_edit_that_was_already_waiting() {
+    let attaching = |links: &[&str]| EventExtras {
+        attachments: Some(
+            links
+                .iter()
+                .map(|link| Attachment {
+                    url: link.to_string(),
+                    title: None,
+                    mime_type: None,
+                })
+                .collect(),
+        ),
+        ..EventExtras::default()
+    };
+    let (first, second) = ("https://example.com/1", "https://example.com/2");
+    let signed = signed_in();
+    signed.fake.put(ME, event("lunch", "Lunch", TUESDAY));
+    signed.sync();
+    signed.fake.trouble("PATCH", "lunch", Trouble::LostAnswer);
+    signed.edit_with(TUESDAY, attaching(&[first]));
+    until(|| signed.fake.event(ME, "lunch")["attachments"].is_array());
+    signed.fake.set_offline(true);
+    signed.edit_with(TUESDAY, attaching(&[first, second]));
+    let described = json!({ "fileUrl": first, "title": "Menu", "mimeType": "text/plain" });
+    signed
+        .fake
+        .edit(ME, "lunch", json!({ "attachments": [described] }));
+    signed.fake.set_offline(false);
+    until(|| {
+        let _ = wait(signed.engine.refresh_account(&signed.account));
+        signed.unsent() == 0
+    });
+    assert!(signed.problems().is_empty());
+    assert_eq!(
+        signed.fake.event(ME, "lunch")["attachments"],
+        json!([described, { "fileUrl": second }])
+    );
 }
 
 #[test]

@@ -70,6 +70,14 @@ struct GoogleEventTests {
         #expect(form.extras.guests?.map(\.email) == ["sam@example.com"])
     }
 
+    @Test func aMistypedGuestDoesNotBlockSavingWhereGuestsAreNotOffered() async {
+        let form = newForm(await GoogleBench(), calendar: "g-alex")
+        form.newGuest = "sam"
+        #expect(form.checkForSaving() == .guests)
+        form.calendarID = "work"
+        #expect(form.checkForSaving() == nil)
+    }
+
     @Test func notEmailingGuestsIsSaidEvenWhenOnlyTheTitleChanges() async throws {
         let bench = await GoogleBench()
         let form = try form(bench, "g-critique", key: "2027-01-13")

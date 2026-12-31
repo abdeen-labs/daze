@@ -896,19 +896,14 @@ pub mod write {
         }}})
     }
 
-    pub fn attachments(before: &Value, after: &[Attachment]) -> Value {
-        let old = before["attachments"].as_array();
-        let list: Vec<Value> = after
+    /// `known` has more attachments Google has described, such as those of other occurrences.
+    pub fn attachments(before: &Value, known: &[Value], after: &[Attachment]) -> Value {
+        let wanted: Vec<Value> = after
             .iter()
-            .map(|one| {
-                old.into_iter()
-                    .flatten()
-                    .find(|old| old["fileUrl"] == one.url.as_str())
-                    .cloned()
-                    .unwrap_or_else(|| json!({ "fileUrl": one.url, "title": one.title }))
-            })
+            .map(|one| json!({ "fileUrl": one.url, "title": one.title, "mimeType": one.mime_type }))
             .collect();
-        json!({ "attachments": list })
+        let known = attachments_of(before).chain(known);
+        json!({ "attachments": fitted_attachments(&wanted, known) })
     }
 
     pub fn details(details: Option<&TypeDetails>) -> Value {
@@ -923,6 +918,46 @@ pub mod write {
     pub fn event_type(kind: EventType) -> Value {
         json!({ "eventType": write_type(kind) })
     }
+}
+
+pub fn attachments_of(resource: &Value) -> impl Iterator<Item = &Value> {
+    resource["attachments"].as_array().into_iter().flatten()
+}
+
+/// The wanted attachments with everything `known` says about them, because a PATCH replaces
+/// the whole list and Daze doesn't show the file ID, the icon or the type. They are matched by
+/// link, and by title where several have the same link. One without a title keeps its known one.
+pub fn fitted_attachments<'a>(
+    wanted: &[Value],
+    known: impl Iterator<Item = &'a Value>,
+) -> Vec<Value> {
+    fn link(one: &Value) -> Option<&str> {
+        one["fileUrl"].as_str().map(str::trim)
+    }
+    let mut known: Vec<&Value> = known.collect();
+    let mut matches: Vec<Option<&Value>> = vec![None; wanted.len()];
+    for by_title in [true, false] {
+        for (one, found) in wanted.iter().zip(&mut matches) {
+            if found.is_some() {
+                continue;
+            }
+            let at = known.iter().position(|other| {
+                link(other) == link(one)
+                    && (!by_title || text(&other["title"]) == text(&one["title"]))
+            });
+            *found = at.map(|at| known.remove(at));
+        }
+    }
+    let fitted = wanted.iter().zip(matches).map(|(one, found)| {
+        let mut fitted = found.cloned().unwrap_or_else(|| json!({}));
+        for (name, value) in one.as_object().into_iter().flatten() {
+            if !value.is_null() && (name == "title" || fitted[name].is_null()) {
+                fitted[name] = value.clone();
+            }
+        }
+        fitted
+    });
+    fitted.collect()
 }
 
 /// Changes `target` as Google's PATCH does: objects are merged, null removes, and everything

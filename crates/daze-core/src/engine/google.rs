@@ -559,9 +559,16 @@ fn shown(field: Field, value: &Value, colors: &event::Palette) -> ConflictText {
             Some(id) => colors.get(id).cloned().unwrap_or_default(),
         }),
         Field::Attachments => {
-            let links = value.as_array().into_iter().flatten();
-            let links: Vec<&str> = links.filter_map(Value::as_str).collect();
-            text(links.join(", "))
+            let files = value.as_array().into_iter().flatten();
+            let files = files.filter_map(|one| {
+                let url = one["url"].as_str()?;
+                Some(match one["title"].as_str() {
+                    // One line each, because titles can have any other separator in them.
+                    Some(title) => format!("{} ({url})", title.replace(['\n', '\r'], " ")),
+                    None => url.to_string(),
+                })
+            });
+            text(files.collect::<Vec<_>>().join("\n"))
         }
         Field::Details => {
             let details: Option<TypeDetails> =

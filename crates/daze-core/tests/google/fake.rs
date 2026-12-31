@@ -1007,10 +1007,23 @@ impl State {
         if self.calendars[calendar].events.contains_key(&id) {
             return problem(409, "duplicate");
         }
+        if Self::is_unsupported(query, body) {
+            return problem(400, "invalid");
+        }
         let mut event = json!({});
         merge(&mut event, body);
         self.finish_meeting(&mut event, query);
         (200, self.store(calendar, event))
+    }
+
+    /// Attachments can only be changed with `supportsAttachments=true`, need a link, and there
+    /// are at most 25, v3/reference/events.
+    fn is_unsupported(query: &HashMap<String, String>, body: &Value) -> bool {
+        body["attachments"].as_array().is_some_and(|list| {
+            query.get("supportsAttachments").map(String::as_str) != Some("true")
+                || list.len() > 25
+                || list.iter().any(|one| !one["fileUrl"].is_string())
+        })
     }
 
     /// Conference data is ignored without `conferenceDataVersion=1`,
@@ -1049,6 +1062,9 @@ impl State {
         // `guides/version-resources`
         if etag.is_some_and(|etag| event["etag"] != etag) {
             return problem(412, "conditionNotMet");
+        }
+        if Self::is_unsupported(query, body) {
+            return problem(400, "invalid");
         }
         let before = event.clone();
         let mut body = body.clone();

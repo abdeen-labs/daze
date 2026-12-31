@@ -68,9 +68,10 @@ struct DetailRows: View {
             if !attachments.isEmpty {
                 DetailRow("Attachments", icon: .clip) {
                     ForEach(attachments) { attachment in
-                        Link(attachment.name, destination: attachment.url)
-                            .underline()
-                            .help(attachment.url.absoluteString)
+                        Link(destination: attachment.url) {
+                            Text(attachment.name).underline().multilineTextAlignment(.leading)
+                        }
+                        .help(attachment.url.absoluteString)
                     }
                 }
             }

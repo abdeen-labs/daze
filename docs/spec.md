@@ -59,6 +59,7 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 
 - If Google reports a newer version, refetch and reapply only the fields the user modified. If the same field changed on both sides, prompt the user.
 - Support guests, RSVP, Meet links, colors, visibility, busy/free, attachments, focus time, out of office, and working location ([event reference](https://developers.google.com/workspace/calendar/api/v3/reference/events)).
+- Attachments are added as links and can be removed. There is no Drive picker or upload, because Daze does not request Drive access.
 - Account-wide settings remain on the web: the API only supports get, list, and watch for them ([API methods](https://developers.google.com/workspace/calendar/api/v3/reference)).
 
 **iCloud**

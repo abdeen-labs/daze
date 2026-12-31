@@ -148,7 +148,8 @@ pub struct EventExtras {
     /// `true` requests a Google Meet link if none exists; `false` removes it.
     #[uniffi(default = None)]
     pub meeting: Option<bool>,
-    /// File attachment links (maximum 25).
+    /// Full list of attached links (maximum 25). Omitted ones are removed; retained ones keep
+    /// what the provider stores about the file. A title of `None` keeps the current title.
     #[uniffi(default = None)]
     pub attachments: Option<Vec<AttachmentView>>,
     /// Sets the event type on creation or updates type-specific settings.
@@ -197,7 +198,8 @@ pub enum FieldView {
 /// One side of a field-level conflict.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ConflictValueView {
-    /// Display text; empty when unset or for `Time`. For `Color`, `#RRGGBB` or a label.
+    /// Display text; empty when unset or for `Time`. For `Color`, `#RRGGBB` or a label. Guests
+    /// are separated by ", " and attachments by line breaks.
     pub text: String,
     /// Populated for `Time` so the UI can format it in the user's locale.
     pub time: Option<EventTimeView>,

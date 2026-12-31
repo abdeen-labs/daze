@@ -15,9 +15,9 @@ use super::{
 use crate::calls::detect_conference;
 use crate::error::{DraftField, Error, Result};
 use crate::model::{
-    Attendee, Availability, Calendar, CalendarId, Conference, Event, EventAlerts, EventId,
-    EventTime, EventType, Occurrence, OccurrenceKey, Person, Recurrence, RepeatEnd, RepeatRule,
-    RsvpStatus, TypeDetails, Visibility, Window, Zone, to_civil,
+    Attachment, Attendee, Availability, Calendar, CalendarId, Conference, Event, EventAlerts,
+    EventId, EventTime, EventType, Occurrence, OccurrenceKey, Person, Recurrence, RepeatEnd,
+    RepeatRule, RsvpStatus, TypeDetails, Visibility, Window, Zone, to_civil,
 };
 use crate::provider::{EventAccess, Located, SaveRequest, SaveTarget, WriteContext, stored};
 use crate::recur::{self, EditScope};
@@ -812,15 +812,7 @@ fn fill_extras(
         _ => {}
     }
     if let Some(attachments) = &extras.attachments {
-        /// Google Calendar limit: at most 25 attachments per event.
-        const MOST: usize = 25;
-        if attachments.len() > MOST || attachments.iter().any(|one| web_url(&one.url).is_none()) {
-            return Err(refused(
-                DraftField::Attachments,
-                "events can have at most 25 attachments, each with an http:// or https:// URL",
-            ));
-        }
-        event.attachments = attachments.clone();
+        event.attachments = with_attachments(&event.attachments, attachments)?;
     }
     if let Some(details) = &extras.details {
         let kind = match details {
@@ -873,6 +865,29 @@ fn check_type(kind: EventType, time: &EventTime) -> Result<()> {
         "this event type requires start and end times, or a single day for a working location"
             .to_string(),
     ))
+}
+
+/// Replaces the attachments that the app shows. [`super::view::with_safe_links`] hides the ones
+/// without a safe link, so nobody chose to remove those.
+fn with_attachments(before: &[Attachment], wanted: &[Attachment]) -> Result<Vec<Attachment>> {
+    /// Google Calendar limit: at most 25 attachments per event.
+    const MOST: usize = 25;
+    let shown = wanted.iter().map(|one| {
+        let title = one.title.as_deref().map(str::trim);
+        Some(Attachment {
+            url: web_url(&one.url)?.to_string(),
+            title: title.filter(|title| !title.is_empty()).map(str::to_string),
+            mime_type: one.mime_type.clone(),
+        })
+    });
+    let hidden = before.iter().filter(|one| web_url(&one.url).is_none());
+    let all: Option<Vec<Attachment>> = shown.chain(hidden.cloned().map(Some)).collect();
+    all.filter(|all| all.len() <= MOST).ok_or_else(|| {
+        refused(
+            DraftField::Attachments,
+            "events can have at most 25 attachments, each with an http:// or https:// URL",
+        )
+    })
 }
 
 /// Updates the guest list while preserving existing attendees' RSVP statuses.

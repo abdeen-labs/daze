@@ -346,6 +346,8 @@ pub(super) struct Writer<'a> {
     /// Final rows of series, by the ID the plan gave them.
     series: HashMap<EventId, Event>,
     ids: HashMap<EventId, EventId>,
+    /// The attachments of the stored rows, as Google describes them.
+    files: Vec<Value>,
     key: Option<String>,
     /// Marker of the mirrored copy currently being written, if any.
     mirror: Option<Mirror>,
@@ -375,6 +377,15 @@ impl<'a> Writer<'a> {
                 .iter()
                 .filter(|row| !row.is_override())
                 .map(|row| (row.id.clone(), row.clone()))
+                .collect(),
+            files: before
+                .iter()
+                .filter_map(raw)
+                .flat_map(|resource| {
+                    event::attachments_of(&resource)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
                 .collect(),
             before,
             ids: HashMap::new(),
@@ -511,7 +522,7 @@ impl<'a> Writer<'a> {
                 let google_id = old.remote_id.clone().unwrap_or_default();
                 let server = raw(old).unwrap_or_else(|| json!({ "id": google_id }));
                 let reader = self.queue.reader(&self.calendar.id)?;
-                let changes = edit::changes(&reader, &server, old, row)?;
+                let changes = edit::changes(&reader, &server, old, row, &self.files)?;
                 let shifted = changes.contains_key(&Field::Time);
                 let mut op = Op::Insert {
                     body: server.clone(),
@@ -535,7 +546,8 @@ impl<'a> Writer<'a> {
                 let chosen = row.remote_id.clone().filter(|_| self.mirror.is_some());
                 let google_id = chosen.unwrap_or_else(event::new_event_id);
                 let reader = self.queue.reader(&self.calendar.id)?;
-                let body = edit::new_resource(&reader, &google_id, row, raw(row).as_ref())?;
+                let body =
+                    edit::new_resource(&reader, &google_id, row, raw(row).as_ref(), &self.files)?;
                 let key = self.key(&google_id);
                 self.queue.add(
                     &self.calendar.id.clone(),
@@ -594,7 +606,7 @@ impl<'a> Writer<'a> {
             // "Inherit" on an occurrence means what its series has.
             wanted.alerts = base.alerts.clone();
         }
-        let changes = edit::changes(&reader, &server, &base, &wanted)?;
+        let changes = edit::changes(&reader, &server, &base, &wanted, &self.files)?;
         let mut op = Op::Insert {
             body: server.clone(),
         };
@@ -668,7 +680,13 @@ impl<'a> Writer<'a> {
         }
         let at = occurrence_of(&series, &of.key, self.zone)?;
         let server = raw(old).unwrap_or_default();
-        let changes = edit::changes(&self.queue.reader(&self.calendar.id)?, &server, old, &at)?;
+        let changes = edit::changes(
+            &self.queue.reader(&self.calendar.id)?,
+            &server,
+            old,
+            &at,
+            &self.files,
+        )?;
         self.patch(
             google_id,
             Some(&series_id),
@@ -1205,7 +1223,7 @@ impl GoogleProvider {
             event.override_of = None;
             event.status = EventStatus::Confirmed;
             let new_id = event::new_event_id();
-            let body = edit::new_resource(&reader, &new_id, &event, Some(&kept))?;
+            let body = edit::new_resource(&reader, &new_id, &event, Some(&kept), &[])?;
             let row = reader.event(&body, None).ok_or_else(|| {
                 Error::InvalidData("event has no usable start or end time".to_string())
             })?;

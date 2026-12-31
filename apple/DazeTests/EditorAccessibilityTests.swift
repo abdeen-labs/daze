@@ -76,10 +76,12 @@
                     detail: try engine.eventDetail(eventId: id, key: key),
                     more: try engine.eventMore(eventId: id, key: key)),
                 isRecurring: true, calendars: bench.model.calendars, context: .test())
+            form.attachments.newLink = "example.com"
             expectNames(
                 [
                     "Location", "Add guest", "Options for Jordan Lee", "Options for Morgan Diaz",
                     "Options for Studio 2", "Email guests", "Google Meet", "Critique notes",
+                    "Remove Critique notes", "Link to a file", "Attachment name", "Add attachment",
                 ], in: await controls(of: form, in: bench.model))
         }
 

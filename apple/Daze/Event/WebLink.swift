@@ -29,6 +29,20 @@ nonisolated enum WebLink {
         return completed
     }
 
+    /// Whether two links lead to the same page. Only the scheme and the host ignore case.
+    static func areSame(_ one: String, _ other: String) -> Bool {
+        func parts(_ text: String) -> URLComponents? {
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard var parts = URLComponents(string: text) else { return nil }
+            parts.scheme = parts.scheme?.lowercased()
+            parts.host = parts.host?.lowercased()
+            if parts.path == "/" { parts.path = "" }
+            return parts
+        }
+        guard let first = parts(one), let second = parts(other) else { return one == other }
+        return first == second
+    }
+
     /// Text with its web addresses made into links. Other kinds, such as phone numbers, mail
     /// addresses and custom schemes, stay plain text.
     static func linked(_ text: String) -> AttributedString {

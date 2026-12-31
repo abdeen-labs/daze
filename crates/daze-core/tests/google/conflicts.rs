@@ -239,6 +239,24 @@ fn changes_to_different_fields_are_both_kept_without_asking() {
 }
 
 #[test]
+fn a_conflict_about_attachments_names_each_file_and_its_link() {
+    let cases = cases();
+    let case = cases.iter().find(|one| one.field == Field::Attachments);
+    let theirs = json!({ "attachments": [
+        { "fileUrl": "https://theirs.example.com/a", "title": "Plan, final" },
+        { "fileUrl": "https://theirs.example.com/b" },
+    ] });
+    let signed = clash(|signed| edit(signed, case.unwrap()), theirs);
+    let problems = signed.problems();
+    let conflict = &problems[0].conflict.as_ref().unwrap().fields[0];
+    assert_eq!(conflict.mine.text, "https://mine.example.com/a");
+    assert_eq!(
+        conflict.theirs.text,
+        "Plan, final (https://theirs.example.com/a)\nhttps://theirs.example.com/b"
+    );
+}
+
+#[test]
 fn the_same_change_on_both_sides_is_no_conflict() {
     let signed = clash(
         |signed| signed.edit(TUESDAY, THIS, |draft| draft.title = "Same".to_string()),

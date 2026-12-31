@@ -15,7 +15,8 @@
 //! Field grouping preserves invariants: start, end, and recurrence form one [`Field::Time`];
 //! guests merge per email so concurrent invitations combine; the user's own RSVP is separate
 //! from the guest list (other attendees' RSVPs are never overwritten); reminders and
-//! attachments are compared as lists.
+//! attachments are compared as lists. A title that Google gave an attachment sent without one
+//! is no difference.
 
 use std::collections::BTreeMap;
 
@@ -258,8 +259,11 @@ pub fn canonical(field: Field, resource: &Value, reader: &Reader<'_>) -> Value {
             other => other,
         }),
         Field::Attachments => {
-            let list = resource["attachments"].as_array().into_iter().flatten();
-            json!(list.map(|one| one["fileUrl"].clone()).collect::<Vec<_>>())
+            let list = event::attachments_of(resource);
+            json!(
+                list.map(|one| json!({ "url": one["fileUrl"], "title": event::text(&one["title"]) }))
+                    .collect::<Vec<_>>()
+            )
         }
         Field::Details => json!(event::read_details(resource)),
         Field::Status => json!(match resource["status"].as_str() {
@@ -274,12 +278,14 @@ pub fn canonical(field: Field, resource: &Value, reader: &Reader<'_>) -> Value {
 // ----- Working out what an edit changes ----------------------------------------------------
 
 /// The fields that differ between a row and the same row after an edit. `resource` is what
-/// Google is expected to have before the edit.
+/// Google is expected to have before the edit. `files` are the attachments of related events,
+/// for what Google said about one that this event gets from them.
 pub fn changes(
     reader: &Reader<'_>,
     resource: &Value,
     before: &Event,
     after: &Event,
+    files: &[Value],
 ) -> Result<BTreeMap<Field, Change>> {
     let mut changes = BTreeMap::new();
     let all_day = after.time.is_all_day();
@@ -381,7 +387,7 @@ pub fn changes(
     if before.attachments != after.attachments {
         add(
             Field::Attachments,
-            write::attachments(resource, &after.attachments),
+            write::attachments(resource, files, &after.attachments),
         );
     }
     if before.type_details != after.type_details {
@@ -413,12 +419,13 @@ fn wanted_guests(event: &Event) -> Value {
 }
 
 /// Everything about a new event, as the body of an insert. `like` is the resource of the event
-/// it continues, whose other fields it takes over.
+/// it continues, whose other fields it takes over. `files` is as for [`changes`].
 pub fn new_resource(
     reader: &Reader<'_>,
     google_id: &str,
     event: &Event,
     like: Option<&Value>,
+    files: &[Value],
 ) -> Result<Value> {
     /// What belongs to the other event itself, or is Google's to fill in.
     const OWN: [&str; 14] = [
@@ -459,7 +466,7 @@ pub fn new_resource(
         },
         None => blank(event),
     };
-    for (field, change) in changes(reader, &body.clone(), &blank, event)? {
+    for (field, change) in changes(reader, &body.clone(), &blank, event, files)? {
         apply(field, &change.patch, &change.base, &change.mine, &mut body);
     }
     // Set even if the change found nothing to say, because an insert needs them.
@@ -525,8 +532,19 @@ fn apply(field: Field, patch: &Value, base: &Value, mine: &Value, resource: &mut
                 merge(own, patch);
             }
         }
+        Field::Attachments => {
+            let list = fitted_attachments(patch, resource);
+            merge(resource, &list);
+        }
         _ => merge(resource, patch),
     }
+}
+
+/// The change of an attachment list, with what Google says about each attachment by now.
+fn fitted_attachments(patch: &Value, server: &Value) -> Value {
+    let wanted: Vec<Value> = event::attachments_of(patch).cloned().collect();
+    let known = event::attachments_of(server);
+    json!({ "attachments": event::fitted_attachments(&wanted, known) })
 }
 
 /// The resource with the edit made to it. `None` when it deletes the event.
@@ -561,6 +579,7 @@ pub fn body(changes: &BTreeMap<Field, Change>, server: &Value) -> Value {
     for (field, change) in changes {
         match field {
             Field::Guests | Field::Reply => {}
+            Field::Attachments => merge(&mut body, &fitted_attachments(&change.patch, server)),
             _ => {
                 if let (Value::Object(body), Value::Object(patch)) = (&mut body, &change.patch) {
                     // Nulls have to stay in: they are what removes a field.
@@ -607,13 +626,31 @@ fn settle(field: Field, change: &mut Change, theirs: Value) -> bool {
     if field == Field::Guests {
         return settle_guests(change, theirs);
     }
-    if theirs == change.mine {
+    let (is_mine, is_base) = match field {
+        Field::Attachments => (
+            are_same_files(&change.mine, &theirs),
+            are_same_files(&change.base, &theirs),
+        ),
+        _ => (theirs == change.mine, theirs == change.base),
+    };
+    if is_mine {
         return false;
     }
-    if theirs != change.base {
+    if !is_base {
         change.theirs = Some(theirs);
     }
     true
+}
+
+/// Whether Google has the attachments that Daze expects, whatever it called untitled ones.
+fn are_same_files(expected: &Value, theirs: &Value) -> bool {
+    let (Some(expected), Some(theirs)) = (expected.as_array(), theirs.as_array()) else {
+        return expected == theirs;
+    };
+    expected.len() == theirs.len()
+        && expected.iter().zip(theirs).all(|(one, other)| {
+            one["url"] == other["url"] && (one["title"].is_null() || one["title"] == other["title"])
+        })
 }
 
 fn settle_guests(change: &mut Change, theirs: Value) -> bool {

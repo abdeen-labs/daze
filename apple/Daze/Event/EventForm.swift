@@ -9,7 +9,7 @@ import Foundation
 final class EventForm: RepeatEditing {
     /// Where a problem is shown.
     enum Field: Hashable, Sendable {
-        case time, repeats, url, alerts, guests
+        case time, repeats, url, alerts, guests, attachments
         /// At the top of the form.
         case form
     }
@@ -71,7 +71,7 @@ final class EventForm: RepeatEditing {
     var hasMeeting: Bool
     /// The name of the video call the event has already.
     let meetingLabel: String?
-    let attachments: [AttachmentLink]
+    var attachments: AttachmentEdits
     /// Chosen for a new event only: one kind can't become another.
     var kind: EventTypeView
     var kindSettings: KindSettings
@@ -143,7 +143,7 @@ final class EventForm: RepeatEditing {
         hadMeeting = detail?.conference != nil || existing?.more.isMeetingPending == true
         hasMeeting = hadMeeting
         meetingLabel = detail?.conference?.label
-        attachments = AttachmentLink.links(to: detail?.attachments ?? [])
+        attachments = AttachmentEdits(detail?.attachments ?? [])
         kind = detail?.eventType ?? .default
         let settings = KindSettings(existing?.more.details)
         kindSettings = settings
@@ -207,11 +207,12 @@ final class EventForm: RepeatEditing {
         calendars.first { $0.id == original.calendarId }?.capabilities.editEvents == false
     }
 
-    // MARK: Guests, video call and kind
+    // MARK: Guests, video call, attachments and kind
 
     // These are only offered where the calendar is known to have them.
     var showsGuests: Bool { capabilities?.guests == true && savedKind.isOrdinary }
     var showsMeeting: Bool { capabilities?.conference == true && savedKind.isOrdinary }
+    var showsAttachments: Bool { capabilities?.attachments == true && savedKind.isOrdinary }
     var showsVisibility: Bool {
         // Google shows a working location to everyone who may see the calendar.
         capabilities?.visibility == true && savedKind != .workingLocation
@@ -284,6 +285,7 @@ final class EventForm: RepeatEditing {
             if invited != invitations(originalGuests) { extras.guests = invited }
         }
         if showsMeeting, hasMeeting != hadMeeting { extras.meeting = hasMeeting }
+        if showsAttachments { extras.attachments = attachments.changed }
         if isNew || kindSettings != originalKindSettings {
             extras.details = kindSettings.details(for: savedKind)
         }
@@ -468,6 +470,7 @@ final class EventForm: RepeatEditing {
         var extras = extras
         extras.notifyGuests = true
         return draft != original || extras != EventExtras() || !newGuest.isEmpty
+            || attachments.hasTyped
     }
 
     /// Which occurrences a save can apply to. One occurrence can't have a repeat rule or a
@@ -500,7 +503,8 @@ final class EventForm: RepeatEditing {
                 return String(localized: "All-day working locations can only span one day.")
             default: return nil
             }
-        case .guests: return guestProblem
+        case .guests: return showsGuests ? guestProblem : nil
+        case .attachments: return showsAttachments ? attachments.problem : nil
         case .repeats:
             // For a series, the edited occurrence isn't the first, so only the engine knows.
             guard !isRecurring, case .until(let last) = rule?.end, Day(last) < startDay else {
@@ -522,7 +526,9 @@ final class EventForm: RepeatEditing {
         showsProblems = true
         // An address that was typed but not added is meant as a guest.
         if showsGuests, !newGuest.isEmpty { addGuest() }
-        return [Field.time, .repeats, .guests, .url].first { localProblem(in: $0) != nil }
+        if showsAttachments, attachments.hasTyped { attachments.add() }
+        return [Field.time, .repeats, .guests, .url, .attachments]
+            .first { localProblem(in: $0) != nil }
     }
 
     func beginSaving() {
@@ -537,8 +543,11 @@ final class EventForm: RepeatEditing {
         let draft = draft
         var field = Field.form
         var message = UserNotice(error, during: .saveEvent).message
-        if case DazeError.InvalidInput = error {
-            if scope == .thisEvent, original.alerts != nil, draft.alerts == nil {
+        if case DazeError.InvalidInput(_, let draftField) = error {
+            if draftField == .attachments {
+                field = .attachments
+                message = AttachmentEdits.tooMany
+            } else if scope == .thisEvent, original.alerts != nil, draft.alerts == nil {
                 field = .alerts
                 message = String(
                     localized: "This series has custom alerts. Set alerts for this event or save to all events.")
