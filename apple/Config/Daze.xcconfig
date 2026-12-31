@@ -17,6 +17,16 @@ DAZE_GOOGLE_CLIENT_ID =
 // DAZE_SYNC_HOST = alerts.example.com
 DAZE_SYNC_HOST =
 
+// Where the Mac app looks for updates: the address of the appcast that scripts/publish-release.sh
+// uploads, without https://, and the public half of the Sparkle key that signs it. docs/releasing.md
+// says how to get both. Without them the app works as usual and never looks for updates.
+//
+// Put yours in Local.xcconfig:
+// DAZE_UPDATE_FEED = updates.example.com/daze/appcast.xml
+// DAZE_UPDATE_KEY = the key that Sparkle's generate_keys prints
+DAZE_UPDATE_FEED =
+DAZE_UPDATE_KEY =
+
 // Which of Apple's push services gives this build its token. The app tells the server.
 DAZE_PUSH_ENVIRONMENT = development
 DAZE_PUSH_ENVIRONMENT[config=Release] = production
@@ -33,8 +43,10 @@ DAZE_PUSH_ENVIRONMENT[config=Release] = production
 // using the data protection keychain, which only a release build does. That takes a provisioning
 // profile for the Mac, and without one a release build fails to sign. A debug build keeps its
 // secrets in the login keychain, so it runs without a profile and can't read a release build's.
+// Both Mac builds may reach Sparkle's installer, which runs outside the sandbox.
 CODE_SIGN_ENTITLEMENTS[sdk=iphone*] = Config/DazePhone.entitlements
 CODE_SIGN_ENTITLEMENTS[config=Release][sdk=macosx*] = Config/Daze.entitlements
+CODE_SIGN_ENTITLEMENTS[config=Debug][sdk=macosx*] = Config/DazeDebug.entitlements
 
 // Xcode lets debuggers into every Mac app it builds, and takes that out only when it exports an
 // archive. A release build holds real data, so none of its Mac builds let them in.

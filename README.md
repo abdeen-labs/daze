@@ -11,6 +11,7 @@ To build, run `scripts/build-ffi.sh` and then build the `Daze` scheme in
 - `docs/design.md`: the interface
 - `docs/google.md`: Google sign-in
 - `docs/server.md`: the alert server
+- `docs/releasing.md`: Mac releases and updates
 
 ## License
 

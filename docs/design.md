@@ -56,6 +56,8 @@ All controls live in `apple/Daze/Support/Theme`:
 
 ## Mac
 
+An update appears as a small pill in the bottom trailing corner of the calendar, never as a window or dialog. It shows one short line per step, with at most one action and a close button, and its width follows the text while its trailing edge stays in place. Selecting the line opens the release notes, or the reason an update failed, in a card. "Daze is up to date" disappears by itself.
+
 The header title and controls align vertically with the window controls whether the sidebar is shown or hidden. Today's agenda sits in a collapsible sidebar toggled via ⌘S or a button beside the window controls, where selecting an event expands it inline. Selecting an event in the calendar opens a detail card in that event's color adjacent to it. Creating an event opens an editor card next to its slot in the calendar; an expand button enlarges the card into a centered panel over the calendar alongside that day's schedule, and Daze persists the last-used editor size.
 
 On a trackpad, horizontal swipes in day or week view move to the next or previous day or week. Pinching outward zooms from month to week to day at the hovered day; pinching inward zooms back out.

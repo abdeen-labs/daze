@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <!-- Little Snitch Internet Access Policy for Daze on macOS.
-     scripts/internet-access-policy.sh substitutes DAZE_SYNC_HOST and embeds this file in the app bundle. -->
+     scripts/internet-access-policy.sh substitutes DAZE_SYNC_HOST and DAZE_UPDATE_FEED and embeds this file in the app bundle. -->
 <dict>
 	<key>ApplicationDescription</key>
 	<string>Daze is a calendar app for Google, iCloud, subscribed, and local calendars. No ads or analytics.</string>
@@ -37,6 +37,20 @@
 			<string>Syncs your settings, alert rules, and local calendars across devices and delivers event alerts to your iPhone. All synced data is encrypted on your Mac before upload; the server sees alert send times but not event contents.</string>
 			<key>DenyConsequences</key>
 			<string>If denied, this Mac stops syncing with other devices and your iPhone will not receive alerts for edits made on this Mac. Local calendars and Mac alerts are unaffected.</string>
+		</dict>
+		<dict>
+			<key>IsIncoming</key>
+			<false/>
+			<key>Host</key>
+			<string>$(DAZE_UPDATE_FEED)</string>
+			<key>NetworkProtocol</key>
+			<string>TCP</string>
+			<key>Port</key>
+			<string>443</string>
+			<key>Purpose</key>
+			<string>Checks for a new version of Daze once a day, or when you ask, and downloads it when you choose to update. Sends only the version of Daze you have.</string>
+			<key>DenyConsequences</key>
+			<string>If denied, Daze cannot update itself.</string>
 		</dict>
 		<dict>
 			<key>IsIncoming</key>

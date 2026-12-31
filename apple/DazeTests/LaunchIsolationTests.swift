@@ -9,6 +9,7 @@ struct LaunchIsolationTests {
         arguments: [
             (["-DazeSampleData", "YES"], [:]),
             (["-DazeLocalSyncHost", "localhost:8080"], [:]),
+            (["-DazeLocalUpdateFeed", "http://localhost:8000/appcast.xml"], [:]),
             ([], ["XCTestConfigurationFilePath": "/tmp/tests.xctestconfiguration"]),
             ([], ["XCODE_RUNNING_FOR_PREVIEWS": "1"]),
         ] as [([String], [String: String])])

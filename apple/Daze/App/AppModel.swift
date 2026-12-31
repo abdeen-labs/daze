@@ -28,6 +28,8 @@ final class AppModel {
     let appearance: AppearanceSettings
     #if os(macOS)
         let menuBar: MenuBarSettings
+        /// Replaced at launch by `AppDelegate`; previews and tests keep this one, which has no updater.
+        var updates = UpdateModel()
     #endif
     /// Main-window recurrence scope prompter. Sheets must own a separate `EditScopePrompter`.
     let scopePrompter = EditScopePrompter()

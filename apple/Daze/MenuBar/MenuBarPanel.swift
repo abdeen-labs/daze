@@ -63,6 +63,7 @@
                 MenuBarAlertStatus(today: model.clock.today)
                 MenuLine().padding(.horizontal, 6)
                 MenuBarCommands(
+                    updates: model.updates, update: update,
                     openSettings: { showSettings(model.settingsDestination) },
                     openMenuBarSettings: { showSettings(.menuBar) },
                     newEvent: newEvent, openApp: openApp)
@@ -115,6 +116,12 @@
         private func openApp() {
             dismiss()
             mainWindow.open()
+        }
+
+        private func update() {
+            dismiss()
+            mainWindow.open()
+            model.updates.install()
         }
 
         private func showSettings(_ destination: SettingsDestination) {
@@ -454,6 +461,8 @@
     // MARK: - Commands and helpers
 
     private struct MenuBarCommands: View {
+        let updates: UpdateModel
+        let update: () -> Void
         let openSettings: () -> Void
         let openMenuBarSettings: () -> Void
         let newEvent: () -> Void
@@ -461,6 +470,9 @@
 
         var body: some View {
             VStack(spacing: 0) {
+                if updates.stage == .available, let version = updates.update?.version {
+                    command("Update to Daze \(version)", nil, action: update)
+                }
                 command("New event", "⌘N", action: newEvent)
                     .keyboardShortcut("n")
                 command("Open Daze", nil, action: openApp)

@@ -22,6 +22,13 @@
                     .keyboardShortcut(",")
             }
 
+            CommandGroup(after: .appInfo) {
+                if model.updates.isAvailable {
+                    Button("Check for updates…") { model.checkForUpdates(openWindow) }
+                        .disabled(!model.updates.canCheck)
+                }
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("New event") {
                     openWindow(id: MainWindow.id)

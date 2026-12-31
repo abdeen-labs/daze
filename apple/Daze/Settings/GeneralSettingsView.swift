@@ -38,6 +38,7 @@ struct GeneralSettingsView: View {
                 CallSettingsSection(settings: .shared, apps: callApps)
                     .task { callApps = InstalledCallApp.all() }
                 LoginItemSection(model: loginItem)
+                if model.updates.isAvailable { UpdateSettingsSection() }
             #else
                 CallSettingsSection(settings: .shared)
             #endif

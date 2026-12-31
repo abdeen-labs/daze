@@ -12,5 +12,22 @@
 	<string>$(AppIdentifierPrefix)$(DAZE_BUNDLE_ID).shared</string>
 	<key>DazeSyncHost</key>
 	<string>$(DAZE_SYNC_HOST)</string>
+	<!-- Sparkle. docs/releasing.md describes the settings. -->
+	<key>SUFeedURL</key>
+	<string>https://$(DAZE_UPDATE_FEED)</string>
+	<key>SUPublicEDKey</key>
+	<string>$(DAZE_UPDATE_KEY)</string>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<!-- Settings has the switch, so Sparkle doesn't ask. -->
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<!-- The sandbox can't replace the app itself. -->
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
 </dict>
 </plist>

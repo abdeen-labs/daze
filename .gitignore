@@ -14,6 +14,9 @@ DerivedData/
 .swiftpm/
 .build/
 
+# Written by scripts/publish-release.sh
+/dist/
+
 # macOS
 .DS_Store
 
@@ -25,6 +28,8 @@ DerivedData/
 *.pem
 *.key
 /apple/Config/Local.xcconfig
+/scripts/release.conf
+/scripts/homebrew-cask.rb
 /docs/private/
 
 # Claude Code

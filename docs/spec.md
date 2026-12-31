@@ -35,6 +35,7 @@ Core and server share a Cargo workspace and the same request/response types. Swi
 | Encryption | `chacha20poly1305`, `hkdf`, `hpke`, `ed25519-dalek` |
 | Server | `axum`, `sqlx`, Postgres |
 | Assistants (MCP) | `rmcp` |
+| Mac updates | Sparkle |
 | iCloud on Windows (planned) | `libdav` |
 
 Portability rules:
@@ -209,6 +210,16 @@ On macOS, Daze can expose calendars to AI assistants via the Model Context Proto
 - Assistants access only explicitly enabled reminder lists and can list, search, add, and complete reminders in them. New lists, or lists returning under a new ID, remain hidden by default.
 - Guests are emailed only when explicitly requested by the tool call. Because iCloud always notifies guests on updates, edits that would notify guests are rejected unless emailing guests is requested.
 - Daze retains the last 50 requests locally (timestamp, assistant, tool, and outcome—never event content). Assistant configuration and logs do not sync.
+
+## Updates
+
+On macOS, Daze updates itself from a signed feed. [`releasing.md`](releasing.md) describes the feed and how to publish a release.
+
+- Daze checks once a day unless turned off in Settings, and whenever the user chooses Check for updates. A check sends only the installed version of Daze.
+- A new version is offered in the main window and the menu bar popover. Nothing downloads until the user chooses Update.
+- After the download, the user chooses when to relaunch. An update that is ready but not relaunched installs when Daze quits.
+- Closing an offer hides that version until Daze restarts or the user checks again. A newer version is still offered.
+- Builds without a configured feed never check and show no update controls.
 
 ## Encryption, pairing, and recovery
 

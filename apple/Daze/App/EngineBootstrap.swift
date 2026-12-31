@@ -80,6 +80,37 @@ nonisolated enum EngineBootstrap {
         return SyncModel(suggestedName: DeviceName.current)
     }
 
+    #if os(macOS)
+        /// Updates come only to release builds: a debug build has its own bundle ID, and Sparkle
+        /// would replace it with the released app. To test updating, launch a debug build with
+        /// `-DazeLocalUpdateFeed http://localhost:8000/appcast.xml`; see docs/releasing.md.
+        @MainActor static func makeUpdates() -> UpdateModel {
+            let updates = UpdateModel()
+            #if DEBUG
+                let arguments = UserDefaults.standard.volatileDomain(
+                    forName: UserDefaults.argumentDomain)
+                if isAutomated {
+                    return updates
+                } else if let feed = arguments["DazeLocalUpdateFeed"] as? String {
+                    precondition(
+                        URL(string: feed)?.host().map(isOnThisComputer) ?? false,
+                        "DazeLocalUpdateFeed must be on this computer")
+                    updates.connect(SparkleUpdater(reportingTo: updates, feed: feed))
+                } else if UserDefaults.standard.bool(forKey: "DazeSampleData") {
+                    updates.connect(SampleUpdater(reportingTo: updates))
+                }
+            #else
+                let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String ?? ""
+                let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
+                // `https://` alone when the build setting `DAZE_UPDATE_FEED` is empty.
+                if URL(string: feed)?.host()?.isEmpty == false, !key.isEmpty {
+                    updates.connect(SparkleUpdater(reportingTo: updates))
+                }
+            #endif
+            return updates
+        }
+    #endif
+
     /// Sync server host configured via the `DAZE_SYNC_HOST` build setting.
     private static var syncHost: String? {
         let host = Bundle.main.object(forInfoDictionaryKey: "DazeSyncHost") as? String ?? ""
@@ -186,9 +217,9 @@ nonisolated enum EngineBootstrap {
 
     // MARK: Release builds
 
-    /// Terminates a release build launched for tests, previews, sample data, or the local sync
-    /// server. Only debug builds isolate those launches; a release build would open the user's
-    /// real data. Call before any other initialization.
+    /// Terminates a release build launched for tests, previews, sample data, the local sync
+    /// server, or a local update feed. Only debug builds isolate those launches; a release build
+    /// would open the user's real data. Call before any other initialization.
     static func quitUnlessLaunchedForUse() {
         #if !DEBUG
             let process = ProcessInfo.processInfo
@@ -202,5 +233,6 @@ nonisolated enum EngineBootstrap {
     static func needsDebugBuild(arguments: [String], environment: [String: String]) -> Bool {
         isAutomated(environment) || arguments.contains("-DazeSampleData")
             || arguments.contains("-DazeLocalSyncHost")
+            || arguments.contains("-DazeLocalUpdateFeed")
     }
 }

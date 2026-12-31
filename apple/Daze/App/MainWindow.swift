@@ -19,6 +19,7 @@
                     MainContent()
                 }
                 .frame(minWidth: 620, maxWidth: .infinity, minHeight: 500, maxHeight: .infinity)
+                .overlay(alignment: .bottomTrailing) { UpdatePill() }
             }
             .motion(Theme.Motion.slide, value: model.showsAgenda)
             .background(.dazeWindow)

@@ -21,6 +21,7 @@
                 google: EngineBootstrap.makeGoogleAccounts(),
                 sync: EngineBootstrap.makeSync(),
                 reminders: EngineBootstrap.makeRemindersConnection())
+            model.updates = EngineBootstrap.makeUpdates()
             model.alerts.onOpen = { [weak model, mainWindow] target in
                 mainWindow.open()
                 if let target {
@@ -42,6 +43,7 @@
             ProcessInfo.processInfo.disableAutomaticTermination("Daze delivers alerts")
             // Start the model even if no window opens.
             Task { await model.start() }
+            model.updates.start()
             // Register as a login item on first release launch so alerts run automatically.
             Task { await LoginItem.turnOnAtFirstLaunch() }
 

@@ -57,6 +57,7 @@ nonisolated enum DazeIcon: String, CaseIterable, Sendable {
     case alert = "alert-circle"
     case info = "info-circle"
     case done = "circle-check"
+    case download = "circle-arrow-down"
     case question = "help-circle"
     case no = "circle-x"
     case waiting = "circle-dashed"

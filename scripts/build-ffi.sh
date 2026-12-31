@@ -106,4 +106,8 @@ mv "$staging/swift" "$generated"
 mv "$staging/daze_ffiFFI.xcframework" "$xcframework"
 mv "$staging/helpers" "$helpers"
 rm -rf "$staging"
+# scripts/publish-release.sh reads this to refuse a debug or outdated library.
+commit="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+[[ -z "$(git status --porcelain -- crates Cargo.toml Cargo.lock 2>/dev/null)" ]] || commit=uncommitted
+echo "$profile $commit" >"$target_dir/ffi-build"
 echo "build-ffi: wrote $xcframework and $helpers/daze-mcp"
