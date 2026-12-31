@@ -695,7 +695,6 @@ async fn a_record_under_anothers_id_doesnt_replace_the_real_one() {
     mac.sync().await;
     let key = second.account_key();
     let body = serde_json::json!({
-        "v": 1,
         "w": {},
         "d": kinds::SyncRecord::encode(&rule("r1", "Planted")).unwrap(),
     });

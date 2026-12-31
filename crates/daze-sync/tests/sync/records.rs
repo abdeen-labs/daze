@@ -442,3 +442,27 @@ async fn a_record_that_makes_no_sense_is_replaced_by_the_next_change() {
     phone.sync().await;
     assert_eq!(name(&phone, "r1").unwrap(), "Replaced");
 }
+
+/// An envelope that makes no sense must not block the record for good.
+#[tokio::test]
+async fn an_edit_replaces_a_record_with_a_damaged_envelope() {
+    let server = Server::start().await;
+    let (mac, phone) = server.mac_and_phone().await;
+    mac.save(&rule("r1", "First"));
+    sync_all(&[&mac, &phone]).await;
+    let key = mac.account_key();
+    let id = key.id_key().record_id(RecordKind::RULE, "r1");
+    let damaged = RecordContent {
+        kind: RecordKind::RULE,
+        key: "r1".into(),
+        body: Some(b"{}".to_vec()),
+    };
+    let sealed = key.record_key().seal(id, 2, &damaged, &mut os_random());
+    set_record(&server, id, &sealed.unwrap(), 2).await;
+    mac.sync().await;
+    assert_eq!(name(&mac, "r1").unwrap(), "First");
+    mac.save(&rule("r1", "Replaced"));
+    assert_eq!(mac.sync().await.waiting, 0);
+    phone.sync().await;
+    assert_eq!(name(&phone, "r1").unwrap(), "Replaced");
+}

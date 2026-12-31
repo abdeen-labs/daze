@@ -40,8 +40,6 @@ use crate::kinds::{self, SyncRecord};
 use crate::state::{State, space};
 use crate::{Error, Result};
 
-/// Envelope format version wrapping each encrypted record body.
-const ENVELOPE: u64 = 1;
 /// Reserved byte overhead for the envelope and per-device write counters (>50 devices).
 const ENVELOPE_ROOM: usize = 4096;
 
@@ -234,10 +232,10 @@ pub fn receive(
 /// Per-device last write sequence number, keyed by the first 16 hex chars of the device ID.
 pub(crate) type Writes = BTreeMap<String, u64>;
 
-/// Encrypted envelope wrapping the record body and per-device write counters.
+/// Encrypted envelope wrapping the record body and per-device write counters. Its format is
+/// covered by the version byte that `daze_crypto` seals into every record.
 #[derive(Serialize, Deserialize)]
 struct Envelope {
-    v: u64,
     /// Per-device write sequence numbers incorporated into `d`.
     w: Writes,
     d: Value,
@@ -256,7 +254,7 @@ pub(crate) struct Entry {
     remote: Option<Remote>,
     local: Option<Local>,
     sending: Option<Sending>,
-    /// True if the server holds an envelope version newer than [`ENVELOPE`].
+    /// True if the server holds this record in a format newer than this version of Daze reads.
     newer: bool,
 }
 
@@ -369,7 +367,7 @@ impl Entry {
         self.local.is_some() && self.remote.is_none() && !self.newer
     }
 
-    /// Marks this entry as blocked by a newer envelope version on the server.
+    /// Marks this entry as blocked by a newer record format on the server.
     pub fn needs_update(&mut self) {
         self.newer = true;
     }
@@ -408,7 +406,6 @@ impl Entry {
         writes.retain(|name, _| members.contains(name));
         writes.insert(me.to_owned(), write);
         let envelope = Envelope {
-            v: ENVELOPE,
             w: writes.clone(),
             d: body.clone(),
         };
@@ -484,10 +481,12 @@ impl Entry {
         let (body, writes) = match body {
             None => (None, Writes::new()),
             Some(bytes) => match serde_json::from_slice::<Envelope>(&bytes) {
-                Ok(envelope) if envelope.v <= ENVELOPE => (Some(envelope.d), envelope.w),
-                _ => {
-                    // Leave version unchanged so a future upgraded version re-reads and accepts it.
-                    self.newer = true;
+                Ok(envelope) => (Some(envelope.d), envelope.w),
+                Err(error) => {
+                    log::error!("ignoring record with a malformed envelope: {error}");
+                    self.generation = generation;
+                    self.newer = false;
+                    self.senseless(version);
                     return;
                 }
             },

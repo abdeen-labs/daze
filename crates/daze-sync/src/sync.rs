@@ -219,8 +219,18 @@ impl SyncClient {
                             report.needs_update |= entry.is_newer();
                             entry.save(state)?;
                         }
-                        // Skip individual corrupted records so remaining records still sync.
-                        Err(error) => log::error!("failed to decrypt or parse record: {error}"),
+                        // Skip unreadable records so the remaining records still sync.
+                        Err(error) => {
+                            // Only believe the format is newer if an account member wrote it.
+                            report.needs_update |=
+                                matches!(error, daze_crypto::Error::UnsupportedVersion(_))
+                                    && session.identity.key.record_key().is_authentic(
+                                        record_in(record.id),
+                                        record.version,
+                                        &record.sealed.0,
+                                    );
+                            log::error!("failed to decrypt or parse record: {error}");
+                        }
                     }
                 }
                 if !page.more && cursor.from_start {
