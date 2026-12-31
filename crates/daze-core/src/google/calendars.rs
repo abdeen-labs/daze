@@ -303,6 +303,7 @@ impl GoogleProvider {
                 timed: Vec::new(),
                 all_day: self.store.alert_defaults()?.all_day,
             }),
+            muted: false,
             link: None,
             google: None,
             capabilities: Capabilities::for_source(SourceKind::Google),

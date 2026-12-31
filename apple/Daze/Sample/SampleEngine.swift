@@ -138,6 +138,7 @@
                 if let name = patch.name { state.calendars[index].name = name }
                 if let color = patch.color { state.calendars[index].color = color }
                 if let visible = patch.visible { state.calendars[index].visible = visible }
+                if let muted = patch.muted { state.calendars[index].muted = muted }
                 return state.calendars[index]
             }
         }

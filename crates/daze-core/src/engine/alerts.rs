@@ -431,6 +431,7 @@ impl Core {
                 .iter()
                 .find(|calendar| calendar.id == located.event.calendar_id);
             if let Some(calendar) = calendar
+                && !calendar.muted
                 && last_call > from
             {
                 alerts.push(DueAlert {

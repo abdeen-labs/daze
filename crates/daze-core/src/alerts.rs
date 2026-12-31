@@ -34,11 +34,14 @@ pub struct AlertContext<'a> {
 }
 
 /// Which alerts this occurrence gets, without duplicates. `event` is the row that supplies
-/// the occurrence's content (the override when there is one).
+/// the occurrence's content (the override when there is one). None in a muted calendar.
 ///
 /// Rules of equal priority are ordered by ID, lowest first, so that every device picks the
 /// same winner however its rules happen to be stored.
 pub fn resolve_specs(event: &Event, occurrence: &Occurrence, ctx: &AlertContext) -> Vec<AlertSpec> {
+    if ctx.calendar.muted {
+        return Vec::new();
+    }
     let mut specs = match &event.alerts {
         EventAlerts::Custom(specs) => specs.clone(),
         EventAlerts::Inherit => inherited_specs(event, occurrence, ctx),

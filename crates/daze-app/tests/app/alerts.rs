@@ -1,4 +1,5 @@
 use daze_app::PushResult;
+use daze_core::engine::CalendarPatch;
 use daze_core::model::*;
 use daze_core::recur::EditScope;
 
@@ -309,4 +310,27 @@ async fn alert_times_of_the_calendar_and_the_app_are_shared() {
         phone.due("2027-01-06T00:00:00Z")[0].fire_at,
         at("2027-01-05T14:40:00Z")
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn muting_a_calendar_on_one_device_silences_it_on_all() {
+    let server = Server::start().await;
+    let (mac, phone) = server.mac_and_phone().await;
+    mac.add("Dentist", timed("2027-01-05T10:00", "2027-01-05T11:00"));
+    mac.sync().await;
+    phone.sync().await;
+    assert_eq!(server.schedule().await, [at("2027-01-05T14:50:00Z")]);
+
+    let personal = mac.personal();
+    let mute = CalendarPatch {
+        muted: Some(true),
+        ..CalendarPatch::default()
+    };
+    phone.engine.update_calendar(&personal, &mute).unwrap();
+    phone.sync().await;
+    assert!(server.schedule().await.is_empty());
+    mac.sync().await;
+    assert!(server.schedule().await.is_empty());
+    assert!(mac.calendar(&personal).muted);
+    assert!(mac.due("2027-01-06T00:00:00Z").is_empty());
 }

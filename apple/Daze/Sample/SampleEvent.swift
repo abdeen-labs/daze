@@ -286,6 +286,7 @@
         /// ignores rules.
         private func alertSpecs(_ event: SampleEvent) -> [AlertSpecView] {
             let calendar = calendars.first { $0.id == event.calendarID }
+            if calendar?.muted == true { return [] }
             let defaults = calendar?.defaultAlerts ?? alertSettings.appDefaults
             return event.alerts ?? (event.isAllDay ? defaults.allDay : defaults.timed)
         }

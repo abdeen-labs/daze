@@ -364,16 +364,20 @@ impl Engine {
             if let Some(visible) = patch.visible {
                 calendar.visible = visible;
             }
+            if let Some(muted) = patch.muted {
+                calendar.muted = muted;
+            }
         };
         let after = core.change_calendar(&before, change)?;
         self.send_soon();
         let (renamed, recolored) = (after.name != before.name, after.color != before.color);
         let toggled = after.visible != before.visible;
+        let muted = after.muted != before.muted;
         core.announce(ChangeSet {
-            calendars: renamed || recolored || toggled,
+            calendars: renamed || recolored || toggled || muted,
             events: recolored || toggled,
             // An alert shows its calendar's name and color.
-            alerts: renamed || recolored,
+            alerts: renamed || recolored || muted,
             settings: false,
             reminders: false,
         });
@@ -542,6 +546,7 @@ impl Core {
             visible: true,
             sort_order: self.next_sort_order()?,
             default_alerts: None,
+            muted: false,
             link: None,
             google: None,
             capabilities: Capabilities::for_source(SourceKind::Local),

@@ -242,7 +242,7 @@ impl<'a> Mirror<'a> {
             // remote preference record exists yet.
             if let Some(calendar) = self.keys.only(key)
                 && calendar.source.is_live()
-                && (calendar.default_alerts.is_some() || !calendar.visible)
+                && (calendar.default_alerts.is_some() || calendar.muted || !calendar.visible)
                 && !self.exists::<CalendarPreferences>(key)?
             {
                 self.put_calendar(calendar)?;
@@ -359,6 +359,7 @@ impl<'a> Mirror<'a> {
             visible: calendar.visible,
             sort_order: calendar.sort_order,
             default_alerts: calendar.default_alerts.clone(),
+            muted: calendar.muted,
         })
     }
 
@@ -656,6 +657,7 @@ impl<'a> Mirror<'a> {
                 && !theirs.contains(&calendar.id)
                 && (calendar.name.as_str(), calendar.color.as_str()) == FIRST_CALENDAR
                 && calendar.default_alerts.is_none()
+                && !calendar.muted
                 && self.tx.events_in(&calendar.id)?.is_empty()
             {
                 self.tx.delete_calendar(&calendar.id)?;
@@ -830,6 +832,7 @@ impl<'a> Mirror<'a> {
             visible: true,
             sort_order: last.map_or(0, |last| last.saturating_add(1)),
             default_alerts: None,
+            muted: false,
             link: None,
             google: None,
             capabilities: Capabilities::for_source(SourceKind::Local),
@@ -890,6 +893,7 @@ impl<'a> Mirror<'a> {
         calendar.visible = preferences.visible;
         calendar.sort_order = preferences.sort_order;
         calendar.default_alerts = preferences.default_alerts.clone();
+        calendar.muted = preferences.muted;
         if let Some(color) = &preferences.color
             && matches!(calendar.source, SourceKind::Local | SourceKind::Link)
             && is_color(color)

@@ -42,6 +42,10 @@ pub struct Calendar {
     pub sort_order: i64,
     /// This calendar's default alerts. `None` falls through to the app default.
     pub default_alerts: Option<AlertDefaults>,
+    /// Daze sends no alerts for its events: not its defaults, nor those of rules, nor those set
+    /// on an event itself.
+    #[serde(default)]
+    pub muted: bool,
     /// Set for [`SourceKind::Link`] calendars.
     pub link: Option<LinkState>,
     /// Set for [`SourceKind::Google`] calendars.

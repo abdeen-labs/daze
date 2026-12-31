@@ -22,6 +22,7 @@ fn patch() -> CalendarPatch {
         name: None,
         color: None,
         visible: None,
+        muted: None,
     }
 }
 
@@ -127,6 +128,7 @@ fn a_calendar_the_user_owns_is_renamed_for_everyone_and_another_only_for_them() 
             name: Some("Renamed".to_string()),
             color: Some("#FFEE00".to_string()),
             visible: Some(false),
+            muted: None,
         };
         signed
             .engine

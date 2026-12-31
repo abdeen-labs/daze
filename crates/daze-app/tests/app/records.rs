@@ -177,6 +177,7 @@ async fn what_is_made_on_one_device_appears_on_the_other() {
                 name: Some("Us".into()),
                 visible: None,
                 color: Some("#112233".into()),
+                muted: None,
             },
         )
         .unwrap();

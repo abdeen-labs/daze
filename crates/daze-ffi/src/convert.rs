@@ -263,6 +263,7 @@ impl From<m::Calendar> for CalendarView {
             account_name: None,
             capabilities: calendar.capabilities.into(),
             default_alerts: calendar.default_alerts.map(Into::into),
+            muted: calendar.muted,
             link: calendar.link.map(Into::into),
         }
     }
@@ -274,6 +275,7 @@ impl From<CalendarPatch> for core::CalendarPatch {
             name: patch.name,
             color: patch.color,
             visible: patch.visible,
+            muted: patch.muted,
         }
     }
 }

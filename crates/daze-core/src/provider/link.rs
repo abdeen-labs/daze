@@ -148,6 +148,7 @@ impl LinkProvider {
                 visible: true,
                 sort_order,
                 default_alerts: None,
+                muted: false,
                 link: Some(LinkState {
                     display_url: LinkState::redact(&request.url),
                     etag: None,

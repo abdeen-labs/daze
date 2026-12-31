@@ -526,6 +526,7 @@ fn calendars_are_created_renamed_recolored_and_deleted_in_icloud() {
         name: Some("Trips".to_string()),
         color: Some("#654321".to_string()),
         visible: None,
+        muted: None,
     };
     bench.engine.update_calendar(&created.id, &patch).unwrap();
     let in_system = || system.contents().calendars.clone().unwrap();

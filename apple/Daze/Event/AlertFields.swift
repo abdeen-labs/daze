@@ -27,6 +27,12 @@ struct AlertFields: View {
                 .foregroundStyle(.dazeMuted)
                 .fixedSize(horizontal: false, vertical: true)
             }
+            if form.isCalendarMuted {
+                Text("Alerts are off for this calendar.")
+                    .font(Theme.Typeface.note)
+                    .foregroundStyle(.dazeMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let problem = form.problem(in: .alerts) { ProblemText(problem) }
         }
     }

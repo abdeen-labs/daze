@@ -7,7 +7,7 @@ extension AppModel {
             await perform(.changeCalendar) {
                 try $0.updateCalendar(
                     calendarId: calendarID,
-                    patch: CalendarPatch(name: nil, color: nil, visible: visible))
+                    patch: CalendarPatch(name: nil, color: nil, visible: visible, muted: nil))
             }
         }
     }

@@ -57,7 +57,7 @@ struct CalendarDetailView: View {
                     Task { await model.refresh() }
                 }
             }
-            CalendarAlertsSection(model: model, appDefaults: appDefaults)
+            if !shown.muted { CalendarAlertsSection(model: model, appDefaults: appDefaults) }
             if let removal = rights.removal, merge == nil {
                 Section {
                     if app.canMerge(calendar) {
@@ -107,7 +107,15 @@ private struct CalendarIdentitySection: View {
                     set: { visible in Task { await model.setVisible(visible) } })
             ) {
                 LabelWithNote(
-                    "Show in calendar", note: "Hidden calendars still trigger alerts.")
+                    "Show in calendar", note: "Hiding a calendar doesn’t turn off its alerts.")
+            }
+            Toggle(
+                isOn: Binding(
+                    get: { !calendar.muted },
+                    set: { alerts in Task { await model.setMuted(!alerts) } })
+            ) {
+                LabelWithNote(
+                    "Alerts", note: "When off, Daze never alerts you about these events.")
             }
         }
     }

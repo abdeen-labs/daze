@@ -375,6 +375,7 @@ fn a_link_calendar_refuses_every_change_to_its_events() {
         name: Some("Mine".to_string()),
         color: Some("#654321".to_string()),
         visible: Some(true),
+        muted: None,
     };
     engine.update_calendar(&calendar.id, &patch).unwrap();
     let defaults = AlertDefaults {

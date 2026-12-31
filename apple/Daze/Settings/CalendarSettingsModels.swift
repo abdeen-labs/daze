@@ -11,6 +11,7 @@ nonisolated extension CalendarView {
         if let name = patch.name { changed.name = name }
         if let color = patch.color { changed.color = color }
         if let visible = patch.visible { changed.visible = visible }
+        if let muted = patch.muted { changed.muted = muted }
         return changed
     }
 }
@@ -88,17 +89,22 @@ final class CalendarDetailModel {
             return
         }
         nameDraft = name
-        if await !update(CalendarPatch(name: name, color: nil, visible: nil)) {
+        if await !update(CalendarPatch(name: name, color: nil, visible: nil, muted: nil)) {
             nameDraft = calendar.value.name
         }
     }
 
     func setColor(_ hex: String) async {
-        await update(CalendarPatch(name: nil, color: hex, visible: nil))
+        await update(CalendarPatch(name: nil, color: hex, visible: nil, muted: nil))
     }
 
     func setVisible(_ visible: Bool) async {
-        await update(CalendarPatch(name: nil, color: nil, visible: visible))
+        await update(CalendarPatch(name: nil, color: nil, visible: visible, muted: nil))
+    }
+
+    /// Turns every alert for the calendar's events off, or back on as they were.
+    func setMuted(_ muted: Bool) async {
+        await update(CalendarPatch(name: nil, color: nil, visible: nil, muted: muted))
     }
 
     @discardableResult

@@ -81,6 +81,8 @@ pub struct CalendarView {
     pub capabilities: CalendarCapabilities,
     /// This calendar's own default alerts. `None` means it uses the app default.
     pub default_alerts: Option<AlertDefaultsView>,
+    /// True if Daze sends no alerts for this calendar's events, whatever their settings say.
+    pub muted: bool,
     /// Set for link calendars.
     pub link: Option<LinkStatus>,
 }
@@ -91,6 +93,7 @@ pub struct CalendarPatch {
     pub name: Option<String>,
     pub color: Option<String>,
     pub visible: Option<bool>,
+    pub muted: Option<bool>,
 }
 
 // ----- Occurrences -------------------------------------------------------------------------

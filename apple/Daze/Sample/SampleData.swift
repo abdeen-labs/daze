@@ -210,7 +210,7 @@
                     editEvents: isLocal, editCalendar: true, deleteCalendar: true, guests: false,
                     conference: false, attachments: false, visibility: false,
                     availability: isLocal, eventTypes: false, eventColors: isLocal, sharing: false),
-                defaultAlerts: nil, link: link)
+                defaultAlerts: nil, muted: false, link: link)
         }
     }
 

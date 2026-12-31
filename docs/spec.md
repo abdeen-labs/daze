@@ -72,7 +72,7 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 **Birthdays**
 
 - Read via EventKit calendar access without requiring Contacts permission, and available without an iCloud account.
-- Read-only; birthdays are edited in Contacts. Calendar-level hiding and default alerts work as with other calendars, but per-event alerts are not supported.
+- Read-only; birthdays are edited in Contacts. Hiding the calendar, turning off its alerts, and default alerts work as with other calendars, but per-event alerts are not supported.
 - Each device generates birthday events locally with distinct EventKit identifiers. Daze matches them across devices by title minus the age suffix so alerts fire once; devices configured in different languages generate localized titles and may each alert.
 - Appears alongside Google Calendar's birthday calendar if both are visible, duplicating shared entries.
 - Birthdays from Contacts and from Google look the same: a gift in front of the title, which is shown as the source wrote it, and a card without the kind, repeat rule, and free time that every birthday has. Google gives anniversaries and other dates the same event type; they are shown as ordinary events.
@@ -150,6 +150,8 @@ The most specific match wins:
 2. Conditional rules, highest priority first
 3. The calendar's default
 4. The app default
+
+Turning off a calendar's alerts silences all of these and its snoozed alerts, on every device. The settings are kept for when they are turned on again. Hiding a calendar does not silence it.
 
 A conditional rule either replaces or adds to the calendar default. Conditions cover all-day, has guests, has a location, has a video link, RSVP status, event type, title text, duration, and time of day.
 

@@ -68,6 +68,7 @@ fn calendar(id: &str, sort_order: i64) -> Calendar {
         visible: true,
         sort_order,
         default_alerts: None,
+        muted: false,
         link: None,
         google: None,
         capabilities: Capabilities::for_source(SourceKind::Local),

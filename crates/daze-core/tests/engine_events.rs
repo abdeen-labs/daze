@@ -146,6 +146,7 @@ fn calendars_can_be_changed_hidden_and_reordered() {
         name: Some("Office".to_string()),
         color: Some("#00FF00".to_string()),
         visible: None,
+        muted: None,
     };
     let office = bench.engine.update_calendar(&work.id, &patch).unwrap();
     assert_eq!(

@@ -410,6 +410,76 @@ fn a_hidden_calendar_still_alerts() {
 }
 
 #[test]
+fn a_muted_calendar_is_silent_whatever_its_alerts_come_from() {
+    let bench = Bench::new();
+    let engine = &bench.engine;
+    let other = engine.create_local_calendar("Other", "#ff0000").unwrap().id;
+    let at_nine = || timed("2027-01-05T09:00", "2027-01-05T10:00");
+    bench.add("Call", at_nine());
+    let mut own = bench.draft("Own", at_nine());
+    own.alerts = Some(vec![before(30)]);
+    engine.save_event(&own, AllEvents).unwrap();
+    let mut elsewhere = bench.draft("Elsewhere", at_nine());
+    elsewhere.calendar_id = other;
+    engine.save_event(&elsewhere, AllEvents).unwrap();
+    let conditions = vec![Condition::TitleContains("Call".to_string())];
+    let early = rule("Early", RuleAction::Add, conditions, vec![before(60)]);
+    engine.save_alert_rule(early).unwrap();
+    let alarms = || bench.alarms(FROM, TO);
+    let snoozed = &bench.pending(FROM, TO)[0];
+    let until = at("2027-01-05T13:15:00Z");
+    engine
+        .snooze_alert(&snoozed.id, &snoozed.event_id, &snoozed.key, until)
+        .unwrap();
+    let loud = [
+        "2027-01-05T08:15 Call",
+        "2027-01-05T08:30 Own",
+        "2027-01-05T08:50 Call",
+        "2027-01-05T08:50 Elsewhere",
+    ];
+    let sorted = |mut alarms: Vec<String>| {
+        alarms.sort();
+        alarms
+    };
+    assert_eq!(sorted(alarms()), loud);
+
+    let mute = |muted| {
+        let patch = daze_core::engine::CalendarPatch {
+            muted: Some(muted),
+            ..Default::default()
+        };
+        engine.update_calendar(&bench.personal(), &patch).unwrap();
+    };
+    mute(true);
+    assert_eq!(alarms(), ["2027-01-05T08:50 Elsewhere"]);
+    mute(false);
+    assert_eq!(sorted(alarms()), loud);
+}
+
+#[test]
+fn unmuting_a_calendar_does_not_bring_back_alerts_whose_time_has_passed() {
+    let bench = Bench::new();
+    bench.add("Call", timed("2027-01-05T09:00", "2027-01-05T10:00"));
+    bench.add("Review", timed("2027-01-05T10:00", "2027-01-05T11:00"));
+    let mute = |muted| {
+        let patch = daze_core::engine::CalendarPatch {
+            muted: Some(muted),
+            ..Default::default()
+        };
+        let id = bench.personal();
+        bench.engine.update_calendar(&id, &patch).unwrap();
+    };
+    mute(true);
+    let now = "2027-01-05T13:55:00Z";
+    bench.set_now(now);
+    mute(false);
+    assert_eq!(
+        bench.alarms(now, "2027-01-05T16:00:00Z"),
+        ["2027-01-05T09:50 Review"]
+    );
+}
+
+#[test]
 fn alert_ids_stay_the_same_across_launches_and_their_key_is_only_in_the_secret_store() {
     let secrets = Arc::new(MemorySecretStore::default());
     let first = Bench::with_secrets(Store::open_in_memory().unwrap(), secrets.clone());

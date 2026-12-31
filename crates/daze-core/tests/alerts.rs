@@ -92,6 +92,7 @@ fn calendar(default_alerts: Option<AlertDefaults>) -> Calendar {
         visible: true,
         sort_order: 0,
         default_alerts,
+        muted: false,
         link: None,
         google: None,
         capabilities: Capabilities::for_source(SourceKind::Local),

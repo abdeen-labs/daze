@@ -149,7 +149,9 @@ struct CalendarSettingsTests {
         await model.commitName()
         await model.setColor("#33B679")
         await model.setVisible(false)
+        await model.setMuted(true)
         #expect(try stored() == model.calendar.value)
+        #expect(try stored()?.muted == true)
         #expect(try stored()?.name == "Office")
         model.nameDraft = "   "
         await model.commitName()

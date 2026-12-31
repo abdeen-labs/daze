@@ -281,6 +281,7 @@ impl ICloudProvider {
                         visible: true,
                         sort_order: next,
                         default_alerts: None,
+                        muted: false,
                         link: None,
                         google: None,
                         capabilities,

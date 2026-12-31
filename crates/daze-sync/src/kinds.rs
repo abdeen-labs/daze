@@ -248,6 +248,9 @@ pub struct CalendarPreferences {
     pub sort_order: i64,
     /// Per-calendar default alerts (`None` inherits app defaults).
     pub default_alerts: Option<AlertDefaults>,
+    /// No alerts for its events.
+    #[serde(default)]
+    pub muted: bool,
 }
 
 impl SyncRecord for CalendarPreferences {

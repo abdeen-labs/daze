@@ -211,6 +211,9 @@ final class EventForm: RepeatEditing {
         calendars.first { $0.id == calendarID }?.capabilities
     }
 
+    /// Whether the calendar the event will be in has its alerts turned off.
+    var isCalendarMuted: Bool { calendars.first { $0.id == calendarID }?.muted == true }
+
     var showsAvailability: Bool { capabilities?.availability ?? true && savedKind.isOrdinary }
     var isReadOnly: Bool {
         calendars.first { $0.id == original.calendarId }?.capabilities.editEvents == false

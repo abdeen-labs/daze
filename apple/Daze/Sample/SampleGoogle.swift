@@ -326,7 +326,7 @@
                     id: id, source: .google, name: name, color: color, visible: !isHidden,
                     accountName: account.name,
                     capabilities: .google(role: role, isPrimary: isPrimary), defaultAlerts: nil,
-                    link: nil))
+                    muted: false, link: nil))
             google.statuses.append(
                 SyncStatusView(
                     calendarId: id, accountId: account.id, role: role, isPrimary: isPrimary,

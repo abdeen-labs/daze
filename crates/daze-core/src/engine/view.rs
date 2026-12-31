@@ -99,6 +99,7 @@ pub struct CalendarPatch {
     pub name: Option<String>,
     pub color: Option<String>,
     pub visible: Option<bool>,
+    pub muted: Option<bool>,
 }
 
 /// One block on the calendar.

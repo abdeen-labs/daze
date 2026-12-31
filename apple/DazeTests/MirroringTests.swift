@@ -206,7 +206,7 @@ struct MirroringTests {
 
         await page.model.setShowsCopies(false)
         #expect(try page.shown(on: instants).map(\.title) == ["Dentist"])
-        let hidden = CalendarPatch(name: nil, color: nil, visible: false)
+        let hidden = CalendarPatch(name: nil, color: nil, visible: false, muted: nil)
         _ = try engine.updateCalendar(calendarId: page.work.id, patch: hidden)
         let copy = try #require(try page.shown(on: instants).first)
         #expect(copy.title == "Busy" && !copy.canEdit)

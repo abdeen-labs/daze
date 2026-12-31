@@ -193,6 +193,7 @@ async fn session(server: &Server) -> (Vec<Needle>, String) {
         visible: true,
         sort_order: 0,
         default_alerts: None,
+        muted: false,
     });
     mac.sync().await;
     phone.sync().await;

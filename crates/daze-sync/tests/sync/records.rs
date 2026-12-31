@@ -78,6 +78,7 @@ async fn every_kind_of_record_reaches_the_other_device() {
         visible: false,
         sort_order: 3,
         default_alerts: None,
+        muted: false,
     };
     let alerts = kinds::EventAlertsRecord {
         calendar: WORK.into(),
