@@ -133,7 +133,6 @@ struct AlertSchedulerTests {
         #expect(bench.titles == ["First", "Second"])
     }
 
-    /// The first milestone's definition of done.
     @Test(arguments: [false, true])
     func aWeeklyEventWithAMovedOccurrenceSurvivesDST(onTheRealEngine: Bool) async throws {
         // Clocks in New York go forward on March 14, 2027.

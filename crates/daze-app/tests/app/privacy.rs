@@ -1,5 +1,5 @@
-//! The check that ends milestone 4: after a realistic session with whole devices, nothing the
-//! user wrote is in the server's database. `daze-sync` has the same for keys and for its log.
+//! After a realistic session with whole devices, nothing the user wrote is in the server's
+//! database. `daze-sync` has the same for keys and for its log.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};

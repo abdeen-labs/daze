@@ -4,9 +4,13 @@ A native calendar for macOS and iPhone, with a Rust core and an end-to-end encry
 server. It reads and edits Google and iCloud calendars, keeps its own local calendars, and
 subscribes to calendar links.
 
-`docs/spec.md` is the build spec. To build, run `scripts/build-ffi.sh` and then build the `Daze`
-scheme in `apple/Daze.xcodeproj`. `docs/google.md` covers Google sign-in and `docs/server.md` the
-alert server.
+To build, run `scripts/build-ffi.sh` and then build the `Daze` scheme in
+`apple/Daze.xcodeproj`.
+
+- `docs/spec.md`: what Daze does and what is planned
+- `docs/design.md`: the interface
+- `docs/google.md`: Google sign-in
+- `docs/server.md`: the alert server
 
 ## License
 

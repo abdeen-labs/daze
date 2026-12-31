@@ -33,7 +33,7 @@ The Rust core builds the authorization URL and validates the callback; `SystemSi
 - The app is notified if the user cancels or closes the page, preventing hung sign-in flows.
 - A single implementation covers macOS and iPhone and uses a real browser (Google rejects embedded web views).
 
-Google documents this redirect for its own sign-in library on both platforms rather than for custom flows, though it works in practice: a real sign-in on macOS with an iOS-type client succeeded. The iPhone app has not yet been tested with a live account.
+Google documents this redirect for its own sign-in library on both platforms, not for custom flows like this one.
 
 Credentials are stored in the Keychain. "Sign out on this Mac" removes the local credentials; "Everywhere" also revokes Daze's OAuth grant with Google, signing out every device using the same project.
 

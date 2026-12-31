@@ -1,9 +1,5 @@
 # Daze interface
 
-This documents the current interface implementation. The design specification and mockups are in [`design/directions`](../directions/README.md).
-
-The images in this folder show the previous interface before the redesign. `before-after.png` and `before-after-2.png` compare its two earlier versions.
-
 ## Design rules
 
 - **Platform integration vs. custom UI:** Window controls, the menu bar, keyboard shortcuts, text editing, context menus, VoiceOver, Increase Contrast, Reduce Motion, and Dynamic Type remain system-native. All other controls and surfaces are custom-rendered by Daze.

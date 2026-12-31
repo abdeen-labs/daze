@@ -14,7 +14,7 @@ fn all(event: &daze_core::model::Event) -> Vec<String> {
     dates(event, "2000-01-01", "2060-01-01")
 }
 
-// ---- The first milestone's acceptance case ----
+// ---- A series with a moved occurrence, across daylight saving changes ----
 
 #[test]
 fn a_weekly_event_with_a_moved_occurrence_survives_both_daylight_saving_changes() {

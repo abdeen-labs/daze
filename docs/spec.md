@@ -1,10 +1,8 @@
-# Daze build spec
-
-Dec 29, 2026 · @Cuz
+# Daze spec
 
 ## Scope and decisions
 
-Daze is a native calendar for macOS and iPhone, with a Rust core and an end-to-end encrypted alert server on Railway. Windows support will follow on the same core.
+Daze is a native calendar for macOS and iPhone, with a Rust core and an end-to-end encrypted alert server on Railway.
 
 | Decision | Choice |
 | --- | --- |
@@ -15,7 +13,7 @@ Daze is a native calendar for macOS and iPhone, with a Rust core and an end-to-e
 | License | GPL-3.0-or-later, app and server |
 | Calendars | Google, iCloud, local, link (ICS) |
 | Reminders | Apple Reminders via EventKit. Google Tasks is out of scope because its API does not support due times |
-| Google access | Single External OAuth project, published; requires Google verification before public release |
+| Google access | Single External OAuth project |
 | Server | Single hosted server; self-hosting is out of scope |
 | Users | Single user initially, with all server tables keyed by account |
 
@@ -137,7 +135,7 @@ Google popup alerts sync bidirectionally when Google can represent them. Google 
 
 **iPhone:**
 
-1. A device syncs a calendar, evaluates alert rules, and computes every alert for the next 90 days.
+1. A device syncs a calendar, evaluates alert rules, and computes every alert for the next 60 days. The server accepts up to 90 days, plus a day for clock differences.
 2. It encrypts each alert's payload and uploads it with the trigger timestamp.
 3. The server checks for due alerts every second and pushes them via APNs.
 4. The notification extension decrypts the payload and displays it ([Apple's guide](https://developer.apple.com/documentation/usernotifications/modifying-content-in-newly-delivered-notifications)).
@@ -229,22 +227,7 @@ Account creation requires an invite code until public release. Users can delete 
 
 **Google changes:** Devices create watch channels because only devices hold Google credentials. The server forwards each notice to macOS immediately and coalesces notices for iPhone to stay within Apple's background push guidelines.
 
-## Milestones
+## Planned
 
-Each milestone produces a daily-usable build.
-
-1. **Mac, local, and link calendars.** Month, week, and day views, repeating events, alert rules, and macOS alerts. Done when a weekly event with one moved occurrence survives a daylight saving transition and alerts on time.
-2. **Google.** Sign-in, two-way sync, calendar management, and sharing. Done when a week of normal use requires no visit to Google Calendar on the web beyond known web-only settings.
-3. **iCloud on Mac.** Done when edits made in Daze and Apple Calendar appear in each other.
-4. **Server and encrypted sync.** Accounts, pairing, recovery, encrypted records, and Google change notices. Done when a database dump contains no readable event text or rules.
-5. **iPhone.** All four calendar types plus pushed alerts. Done when an alert arrives with its real title on a locked phone that has not opened Daze that day.
-6. **Public release.** Publish the Google project, complete Google verification, publish the App Store listing, and open sign-up.
-7. **Windows.** WinUI 3 interface, with iCloud via CalDAV.
-
-Google verification requires a homepage and privacy policy on a verified domain, a demo video, and justification for each scope ([requirements](https://support.google.com/cloud/answer/13464321)). Before merging external contributions, add an App Store exception to the license.
-
-## Open questions
-
-- [ ] Does Google accept a single iOS-type OAuth client for both the macOS and iPhone apps using a custom sign-in flow? Google's documentation only covers this for its own SDK. Confirmed on macOS; not yet tested on iPhone.
-- [ ] Should local calendars sync between devices? This spec assumes yes, via encrypted records.
-- [ ] Which hostname should the server use?
+- **Public release.** Publish the Google project, complete Google verification, publish the App Store listing, and open sign-up. Google verification requires a homepage and privacy policy on a verified domain, a demo video, and justification for each scope ([requirements](https://support.google.com/cloud/answer/13464321)).
+- **Windows.** WinUI 3 interface on the same core, with iCloud via CalDAV.
