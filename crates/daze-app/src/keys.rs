@@ -4,7 +4,7 @@
 //! | --- | --- |
 //! | Local, Google | calendar ID (identical across all devices) |
 //! | Link | hash of the feed URL |
-//! | Birthdays | `birthdays`, as each device has at most one and names it in its language |
+//! | Birthdays | `birthdays` (at most one per device; title is localized) |
 //! | iCloud | `icloud:<title>` |
 //! | iCloud (duplicate title) | `icloud+color:<#RRGGBB>:<title>` |
 //!

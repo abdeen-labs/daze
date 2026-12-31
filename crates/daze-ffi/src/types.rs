@@ -38,7 +38,7 @@ pub enum CalendarSource {
     Link,
     Google,
     ICloud,
-    /// Contacts' birthdays, from the device's own read-only calendar.
+    /// Read-only device calendar of contacts' birthdays.
     Birthdays,
 }
 

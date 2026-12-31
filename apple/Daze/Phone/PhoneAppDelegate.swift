@@ -3,13 +3,14 @@
     import UIKit
     import os
 
-    /// Registers for pushes and background refresh and receives them. It owns the model, because
-    /// either can launch Daze in the background, without a scene.
+    /// Handles push notification and background refresh registration and delivery. Owns `model`
+    /// because either event can launch Daze in the background without creating a UI scene.
     final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
         private(set) lazy var model: AppModel = {
             let engine = EngineBootstrap.makeClient()
             let sync = EngineBootstrap.makeSync()
-            // Only a real run has to do with the system's notifications.
+            // Only enable system push notifications for live app runs (not tests, previews, or
+            // sample data).
             let pushes =
                 Self.isRealRun
                 ? PushedAlerts(
@@ -24,7 +25,8 @@
         }()
         /// Nil in tests, previews, and sample data.
         private(set) var refresh: BackgroundRefresh?
-        /// Keeps iOS from suspending the app before it has taken the request for a refresh.
+        /// Background task assertion preventing iOS from suspending the app before the refresh
+        /// request finishes submitting.
         private var hold = UIBackgroundTaskIdentifier.invalid
 
         func application(
@@ -87,7 +89,8 @@
                 .error("No push token: \(error, privacy: .private)")
         }
 
-        /// Pushes without a notification: something was dismissed elsewhere, or changed.
+        /// Handles silent background pushes indicating an alert was dismissed or updated on
+        /// another device.
         func application(
             _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]
         ) async -> UIBackgroundFetchResult {
@@ -95,13 +98,13 @@
             return await startedAlerts()?.received(push) == true ? .newData : .failed
         }
 
-        /// The engine has to be open before it can take a push.
+        /// Ensures the engine is initialized before delivering a push payload.
         private func startedAlerts() async -> PushedAlerts? {
             await model.start()
             return model.pushes
         }
 
-        /// Not a test, a preview, or sample data.
+        /// True for normal app launches (excluding tests, previews, and sample data mode).
         private static var isRealRun: Bool {
             #if DEBUG
                 !EngineBootstrap.isAutomated
@@ -111,7 +114,7 @@
             #endif
         }
 
-        /// The build setting `DAZE_PUSH_ENVIRONMENT`, which the entitlement has too.
+        /// APNs environment from `DAZE_PUSH_ENVIRONMENT` (must match the app entitlement).
         private static var pushEnvironment: PushEnvironmentView {
             let name = Bundle.main.object(forInfoDictionaryKey: "DazePushEnvironment") as? String
             return name == "production" ? .production : .development

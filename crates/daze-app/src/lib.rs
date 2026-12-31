@@ -140,19 +140,19 @@ impl App {
 
     // ----- Refreshing -----
 
-    /// Reads iCloud again, refreshes every calendar that is due, and publishes the alerts that
-    /// this changed. Returns only once all of that has ended, because iOS suspends the app soon
-    /// after. Without a server or an account, the calendars are still refreshed.
+    /// Re-reads system calendars, refreshes all due calendars, and publishes any updated alerts.
+    /// Waits for all work to finish before returning because iOS suspends the app shortly after.
+    /// Still refreshes calendars when no sync server or account is configured.
     ///
-    /// The work goes on if the caller stops waiting. Being suspended in the middle loses nothing:
-    /// calendars with unpublished alerts stay queued for the next round.
+    /// Execution continues even if the caller drops the future. Mid-run suspension loses no
+    /// alerts: calendars with unpublished alerts remain queued for the next round.
     pub async fn refresh_everything(&self) -> Result<()> {
         let (engine, core) = (self.engine.clone(), self.core.clone());
         let work = async move {
-            // EventKit is asked synchronously.
+            // EventKit queries are synchronous.
             let read = tokio::task::block_in_place(|| engine.system_calendars_changed());
-            // iCloud alerts don't wait for the network sources, which may take all the time
-            // that iOS gives.
+            // Publish iCloud alerts without waiting for network sources, which may exhaust
+            // the iOS background budget.
             let first = async {
                 match &core {
                     Some(core) => core.run_round(false).await,
@@ -162,7 +162,7 @@ impl App {
             let (refreshed, first) = tokio::join!(engine.refresh_due_calendars(), first);
             first?;
             if let Some(core) = &core {
-                // The first round may have planned a calendar before its refresh ended.
+                // The first round may have planned a calendar before its refresh completed.
                 core.run_round(true).await?;
             }
             read?;
@@ -172,7 +172,7 @@ impl App {
         self.spawn(work).await
     }
 
-    /// Runs `work` on the engine's runtime, so it finishes even if the caller drops the future.
+    /// Spawns `work` on the engine's runtime so it finishes even if the caller drops the future.
     async fn spawn<T: Send + 'static>(
         &self,
         work: impl Future<Output = Result<T>> + Send + 'static,

@@ -2,13 +2,13 @@
     import DazeFFI
     import SwiftUI
 
-    /// The day, 3-day, and week views. The hours stay still while a swipe moves the days beside
-    /// them.
+    /// iOS day, 3-day, and week time grid; the hour gutter stays fixed while horizontal swipes
+    /// page the day columns.
     struct PhoneTimeGrid: View {
         @Environment(AppModel.self) private var model
         @ScaledMetric(relativeTo: .caption) private var scaledHour = Theme.Grid.hourHeight
 
-        /// Passed in so the view keeps its days while it leaves for another view.
+        /// Snapshot of the displayed position, preserved while this view transitions out.
         let position: PhonePosition
         let state: PhoneGridState
 
@@ -44,7 +44,7 @@
         let position: PhonePosition
         let state: PhoneGridState
         let hourHeight: CGFloat
-        /// Where the hours are until the user scrolls, and after going to a day.
+        /// Default vertical scroll offset used on initial load and after explicit day navigation.
         let openingOffset: CGFloat
 
         init(
@@ -55,14 +55,15 @@
             self.state = state
             self.hourHeight = hourHeight
             self.openingOffset = openingOffset
-            // A position set later than this would be ignored until the first layout.
+            // Initialize `ScrollPosition` here; setting it after init is ignored until the first
+            // layout pass.
             scroll = ScrollPosition(y: state.offset ?? openingOffset)
         }
 
         var body: some View {
             let context = model.clock.context
             let days = position.page(in: context)
-            // A single day leaves room for the start of the next one.
+            // Single-day view reserves trailing width for the adjacent day peek.
             let isAlone = position.columnCount == 1
             let peek = isAlone ? Theme.Phone.peek : 0
             VStack(spacing: 0) {
@@ -107,8 +108,8 @@
                     if phase == .interacting { state.offset = context.geometry.contentOffset.y }
                 }
                 .scrollIndicators(.hidden)
-                // Mask top corners of day columns during vertical scrolling. The corners turn with
-                // the page they belong to.
+                // Mask top corners of day columns during vertical scrolling so corners move with
+                // each page.
                 .mask {
                     HStack(spacing: 0) {
                         Rectangle().frame(width: labelWidth)
@@ -162,10 +163,10 @@
         }
     }
 
-    /// What the day and week views have in common.
+    /// Shared state preserved across iOS day, 3-day, and week time-grid views.
     @Observable
     final class PhoneGridState {
-        /// How far the hours are scrolled, or nil until the user scrolls them.
+        /// User-adjusted vertical scroll offset, or nil while using the default opening offset.
         @ObservationIgnored var offset: CGFloat?
         var newEventMinutes = 60
         var showsAllAllDay = false
@@ -221,7 +222,7 @@
             let weekday = Text(context.format(day, context.style.weekday(.abbreviated)))
             return Group {
                 if isAlone, !isCurrentPage {
-                    // Little of this page is on screen, so only a short name fits.
+                    // Peeking adjacent pages have limited width, so show only the abbreviated weekday.
                     weekday.foregroundStyle(.dazeMuted)
                 } else if isAlone {
                     Group {

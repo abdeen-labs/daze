@@ -16,7 +16,7 @@ struct PageSwipeTests {
         #expect(turn(-200) == -1)
         #expect(turn(40, speed: 900) == 1)
         #expect(turn(-40, speed: -900) == -1)
-        // A wide window doesn't need a swipe across half of it.
+        // In wide windows, the turn threshold is capped rather than requiring half the window width.
         #expect(turn(210, width: 1400) == 1)
     }
 
@@ -29,7 +29,7 @@ struct PageSwipeTests {
         var swipe = PageSwipe(width: 300)
         swipe.move(by: 5000)
         #expect(swipe.pages == 1)
-        // Moving back takes effect at once.
+        // Reversing direction updates the page offset immediately.
         swipe.move(by: -150)
         #expect(swipe.pages == 0.5)
     }
@@ -48,9 +48,9 @@ struct PageSwipeTests {
             var swipe = ScrollSwipe()
             #expect(swipe.take(event(.touched)) == .hold)
             #expect(swipe.take(event(.moved, -2, 0.5)) == .hold)
-            // Nothing is lost while the direction is unclear.
+            // Motion accumulated during direction disambiguation is preserved.
             #expect(swipe.take(event(.moved, -4, 1)) == .move(-6))
-            // Drifting up or down doesn't change it to scrolling.
+            // Vertical drift after committing to a horizontal swipe does not switch to scrolling.
             #expect(swipe.take(event(.moved, -1, 30, at: 1)) == .move(-1))
             #expect(swipe.take(event(.lifted, at: 2)) == .end(0))
             #expect(swipe.take(event(.momentum, -20)) == .ignore)
@@ -83,8 +83,8 @@ struct PageSwipeTests {
         }
     }
 
-    /// Swipes over the calendar with real scroll events, because the scroll view inside it would
-    /// take them otherwise.
+    /// Integration tests that dispatch synthetic scroll and magnification `NSEvent`s to verify
+    /// calendar swipe handling ahead of the inner `NSScrollView`.
     @MainActor
     @Suite(.serialized)
     struct CalendarSwipeTests {
@@ -106,7 +106,7 @@ struct PageSwipeTests {
             #expect(model.focusedDay == day + 1)
             try await swipe(60, 1, times: 5, in: window)
             #expect(model.focusedDay == day)
-            // Too short to turn the page.
+            // Short swipes below the threshold do not change the day.
             try await swipe(-10, 0, times: 3, in: window)
             #expect(model.focusedDay == day)
         }
@@ -122,7 +122,7 @@ struct PageSwipeTests {
             #expect(window.scrolls == [0, -40, -40, -40, 0])
             #expect(model.visibleDays == week)
 
-            // Resting on the trackpad before a swipe isn't scrolling either.
+            // A `.mayBegin` phase before a horizontal swipe must not emit scroll events.
             window.scrolls = []
             try await post(.mayBegin, 0, 0, in: window)
             try await swipe(-60, 5, times: 5, in: window)
@@ -154,7 +154,7 @@ struct PageSwipeTests {
             #expect(model.viewMode == .week)
             try await pinch(-0.1, times: 6, in: window)
             #expect(model.viewMode == .month)
-            // Too small to change the view.
+            // Small pinch gestures below the threshold do not change the view mode.
             try await pinch(0.05, times: 3, in: window)
             #expect(model.viewMode == .month)
             #expect(model.pinch == 1)
@@ -176,13 +176,13 @@ struct PageSwipeTests {
             return window
         }
 
-        /// `check` runs before the fingers lift.
+        /// Dispatches a scroll-gesture sequence, invoking `check` before the `.ended` phase.
         private func swipe(
             _ x: Double, _ y: Double, times: Int, in window: ScrollWindow, check: () -> Void = {}
         ) async throws {
             try await post(.began, x, y, in: window)
             for _ in 1..<times { try await post(.changed, x, y, in: window) }
-            // The fingers stop, so only the distance counts.
+            // Pause before `.ended` so velocity decays to zero and only distance determines the turn.
             try await Task.sleep(for: .milliseconds(120))
             check()
             try await post(.ended, 0, 0, in: window)
@@ -197,7 +197,7 @@ struct PageSwipeTests {
                     scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(y),
                     wheel2: Int32(x), wheel3: 0))
             event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-            // Core Graphics has its own numbers for the phases, and knows the window as field 51.
+            // Core Graphics uses raw integer phase values and stores the target window number in field 51.
             let numbers: [(NSEvent.Phase, Int64)] = [
                 (.began, 1), (.changed, 2), (.ended, 4), (.mayBegin, 128),
             ]
@@ -216,7 +216,7 @@ struct PageSwipeTests {
             for step in 0...times {
                 let event = try #require(CGEvent(source: nil))
                 event.type = try #require(CGEventType(rawValue: 29))
-                // Core Graphics has no names for these: a zoom, how far, its phase, the window.
+                // Private CGEvent fields for magnification gestures: subtype (110), phase (132), window number (51), and delta (113).
                 let phase: Int64 = step == 0 ? 1 : step == times ? 4 : 2
                 for (field, value) in [(110, 8), (132, phase), (51, Int64(window.windowNumber))] {
                     event.setIntegerValueField(
@@ -227,7 +227,7 @@ struct PageSwipeTests {
                 event.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1e9)
                 let placed = try #require(NSEvent(cgEvent: event))
                 object_setClass(placed, PlacedEvent.self)
-                // The app passes on only the ones from the system.
+                // Send directly to the window because `NSApp.sendEvent` drops synthetic gesture events.
                 window.sendEvent(placed)
                 try await Task.sleep(for: .milliseconds(16))
             }
@@ -239,7 +239,7 @@ struct PageSwipeTests {
         }
     }
 
-    /// Notes how far the scroll events that get to its views go up or down.
+    /// Records vertical `scrollingDeltaY` values for scroll-wheel events delivered to the window.
     private final class ScrollWindow: NSWindow {
         var scrolls: [CGFloat] = []
 
@@ -249,8 +249,8 @@ struct PageSwipeTests {
         }
     }
 
-    /// An event over the middle of the window. Events that don't come from the system have
-    /// no place in it.
+    /// `NSEvent` subclass that reports the window center as `locationInWindow`, since synthetic
+    /// `CGEvent`-backed events have no window location.
     private final class PlacedEvent: NSEvent {
         override var locationInWindow: NSPoint {
             NSPoint(x: (window?.frame.width ?? 0) / 2, y: (window?.frame.height ?? 0) / 2)

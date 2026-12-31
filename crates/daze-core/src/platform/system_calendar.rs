@@ -73,8 +73,8 @@ pub struct SystemCalendar {
     pub is_subscribed: bool,
     /// Events can be marked as free or busy.
     pub supports_availability: bool,
-    /// The one with contacts' birthdays, which the device fills in itself. It is there without
-    /// an iCloud account too.
+    /// Whether this is the system-populated contacts' birthdays calendar (present even without
+    /// an iCloud account).
     pub is_birthdays: bool,
 }
 
@@ -99,7 +99,7 @@ pub struct SystemEvent {
     pub external_id: Option<String>,
     /// True if this occurrence was detached (edited separately from its series).
     pub is_detached: bool,
-    /// Someone's birthday, from the calendar of birthdays.
+    /// True if this event comes from the contacts' birthdays calendar.
     pub is_birthday: bool,
     pub title: String,
     pub location: Option<String>,
@@ -244,8 +244,8 @@ pub struct SystemRemoval {
 pub trait SystemCalendarStore: Send + Sync {
     fn access(&self) -> SystemAccess;
 
-    /// The calendars of the iCloud account and the one with contacts' birthdays, and of no other
-    /// account. `None` when this device has neither.
+    /// Returns iCloud event calendars and the contacts' birthdays calendar, excluding other
+    /// accounts. Returns `None` when this device has neither.
     fn calendars(&self) -> Result<Option<Vec<SystemCalendar>>>;
 
     /// Every occurrence that overlaps the span, which is never longer than four years.

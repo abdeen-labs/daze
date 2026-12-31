@@ -79,7 +79,7 @@ pub struct SystemCalendar {
     pub is_subscribed: bool,
     /// `supportedEventAvailabilities` has both busy and free.
     pub supports_availability: bool,
-    /// The one with contacts' birthdays: its `type` is `birthday`.
+    /// True for the contacts' birthdays calendar (`EKCalendarType.birthday`).
     pub is_birthdays: bool,
 }
 
@@ -102,7 +102,7 @@ pub struct SystemEvent {
     /// `calendarItemExternalIdentifier`.
     pub external_id: Option<String>,
     pub is_detached: bool,
-    /// It is in the calendar with contacts' birthdays.
+    /// True if this event belongs to the contacts' birthdays calendar.
     pub is_birthday: bool,
     pub title: String,
     pub location: Option<String>,
@@ -267,8 +267,8 @@ pub struct SystemRemoval {
 pub trait SystemCalendarStore: Send + Sync {
     fn access(&self) -> SystemAccess;
 
-    /// Returns event calendars from the iCloud account and the one with contacts' birthdays only,
-    /// or `None` if this device has neither.
+    /// Returns only iCloud event calendars and the contacts' birthdays calendar, or `None` if
+    /// this device has neither.
     fn calendars(&self) -> Result<Option<Vec<SystemCalendar>>, SystemCalendarError>;
 
     /// Returns all occurrences in `calendar_ids` overlapping `[start_ms, end_ms]` in any

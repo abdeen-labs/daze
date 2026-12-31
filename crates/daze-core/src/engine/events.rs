@@ -867,8 +867,8 @@ fn check_type(kind: EventType, time: &EventTime) -> Result<()> {
     ))
 }
 
-/// Replaces the attachments that the app shows. [`super::view::with_safe_links`] hides the ones
-/// without a safe link, so nobody chose to remove those.
+/// Replaces user-visible attachments while preserving hidden ones that
+/// [`super::view::with_safe_links`] filters out.
 fn with_attachments(before: &[Attachment], wanted: &[Attachment]) -> Result<Vec<Attachment>> {
     /// Google Calendar limit: at most 25 attachments per event.
     const MOST: usize = 25;

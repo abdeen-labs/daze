@@ -119,7 +119,7 @@ enum Source {
     Google,
     #[serde(rename = "icloud")]
     ICloud,
-    /// Birthdays of the contacts on this device. Read-only.
+    /// Device contacts' birthdays. Read-only.
     Birthdays,
     /// Stored locally in Daze.
     Local,

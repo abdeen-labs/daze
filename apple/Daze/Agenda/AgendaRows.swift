@@ -2,9 +2,9 @@ import DazeFFI
 import SwiftUI
 
 extension View {
-    /// Animates a list of events and reminders as its rows open, close, come, and go. Goes on the
-    /// whole list, so the rows below an open one move with it. A list that loads more days as it
-    /// scrolls passes false for `animatesReloads`.
+    /// Animates row expansion, collapse, and reload updates across an agenda list so rows below
+    /// an expanded item shift smoothly. Pass `false` for `animatesReloads` on infinitely scrolling
+    /// lists that append days on scroll.
     func animatesAgenda(animatesReloads: Bool = true) -> some View {
         modifier(AgendaMotion(animatesReloads: animatesReloads))
     }
@@ -26,7 +26,7 @@ private struct AgendaMotion: ViewModifier {
 }
 
 extension AnyTransition {
-    /// For the details that open in place of a row.
+    /// Inline expansion transition for an agenda row's detail view.
     static var opensInPlace: AnyTransition {
         AnyTransition(GrowTransition(scale: 0.96, anchor: .top))
     }

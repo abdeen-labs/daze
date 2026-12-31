@@ -94,7 +94,7 @@ nonisolated struct LaneTops: Shape {
         let margin = Theme.Grid.gap / 2
         var path = Path()
         var body = rect.divided(atDistance: radius, from: .minYEdge).remainder
-        // A page on its way out keeps its height, even when there is more room for it now.
+        // Extend clip height downward so an outgoing page is not clipped if the viewport expands.
         body.size.height += rect.height
         path.addRect(body)
         for column in 0..<columns.count {
@@ -151,7 +151,7 @@ struct TimeDragPreview: View {
     var body: some View {
         if let drag = session.timeDrag {
             let time = model.clock.context.timeDescription(of: drag.span)
-            // By order rather than day, so the preview moves from one day to the next.
+            // Key by index rather than day so the preview animates smoothly across day boundaries.
             let pieces = Array(drag.span.pieces(of: "drag", in: days).enumerated())
             ForEach(pieces, id: \.offset) { _, piece in
                 let height = TimeGridGeometry(

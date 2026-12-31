@@ -71,10 +71,10 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 
 **Birthdays**
 
-- Apple's Birthdays calendar holds the birthdays of the user's contacts. Daze reads it through calendar access without asking for Contacts, and shows it even without an iCloud account.
-- It is read-only: a birthday is changed in Contacts. The user can hide the calendar or change its default alerts like any other, but can't give one birthday alerts of its own.
-- Each device makes these events itself, so their IDs differ between devices. Daze recognizes a birthday by its title without the age, so it alerts once. Devices set to different languages title it differently and can both alert.
-- A birthday that Google Calendar also shows appears twice. The user decides which calendar to hide.
+- Read via EventKit calendar access without requiring Contacts permission, and available without an iCloud account.
+- Read-only; birthdays are edited in Contacts. Calendar-level hiding and default alerts work as with other calendars, but per-event alerts are not supported.
+- Each device generates birthday events locally with distinct EventKit identifiers. Daze matches them across devices by title minus the age suffix so alerts fire once; devices configured in different languages generate localized titles and may each alert.
+- Appears alongside Google Calendar's birthday calendar if both are visible, duplicating shared entries.
 
 **Reminders**
 
@@ -144,7 +144,7 @@ Google popup alerts sync bidirectionally when Google can represent them. Google 
 
 **iPhone:**
 
-1. A device syncs a calendar, evaluates alert rules, and computes every alert for the next 60 days. The server accepts up to 90 days, plus a day for clock differences.
+1. A device syncs a calendar, evaluates alert rules, and computes every alert for the next 60 days. The server accepts up to 90 days, plus one day for clock skew.
 2. It encrypts each alert's payload and uploads it with the trigger timestamp.
 3. The server checks for due alerts every second and pushes them via APNs.
 4. The notification extension decrypts the payload and displays it ([Apple's guide](https://developer.apple.com/documentation/usernotifications/modifying-content-in-newly-delivered-notifications)).
@@ -164,7 +164,7 @@ An alert whose trigger time had already passed when Daze first computed it never
 ### Known limitations
 
 - The server cannot read new events, so a device must process them first. If the Mac is asleep, iOS controls when the iPhone wakes. Apple does not guarantee background push delivery and recommends no more than two or three per hour ([Apple's guide](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)).
-- iCloud sends no server change notifications, so iCloud updates depend on the Mac running or iOS background refresh. On iPhone, Daze asks for a refresh no sooner than 15 minutes after the last. iOS decides when it happens, usually later, and grants none if Background App Refresh is off or the app was force-quit. A refresh publishes the iCloud changes that iOS has already downloaded; later ones wait for the next.
+- iCloud sends no server change notifications, so iCloud updates depend on the Mac running or iOS background refresh. On iPhone, Daze requests a background refresh at least 15 minutes after the previous run; iOS schedules execution at its discretion (typically later) and withholds runs when Background App Refresh is disabled or the app was force-quit. Each refresh publishes only iCloud changes already synced by iOS; subsequent changes wait for the next run.
 - An offline iPhone receives pending alerts once it reconnects (if the event has not ended).
 
 ## Menu bar

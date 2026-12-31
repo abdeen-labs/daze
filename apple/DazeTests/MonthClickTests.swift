@@ -5,7 +5,7 @@
 
     @testable import Daze
 
-    /// Clicks a month on real events, since what a click does depends on where in the cell it lands.
+    /// Tests month-cell hit testing with synthetic `NSEvent` clicks, since behavior depends on click location within the cell.
     @MainActor
     struct MonthClickTests {
         private static let size = CGSize(width: 1400, height: 900)
@@ -33,7 +33,7 @@
                 rootView: CalendarContentView()
                     .frame(width: Self.size.width, height: Self.size.height)
                     .environment(model))
-            // Only a window that is ordered in gets clicks, so this one is transparent and far away.
+            // AppKit only dispatches mouse events to ordered-in windows, so host the view in a transparent off-screen window.
             let window = NSWindow(
                 contentRect: CGRect(origin: CGPoint(x: -20_000, y: -20_000), size: Self.size),
                 styleMask: .borderless, backing: .buffered, defer: false)
@@ -67,7 +67,7 @@
             return model
         }
 
-        /// Height of the weeks, which scroll below the weekday names.
+        /// Height of the scrollable week rows below the weekday header.
         private static func rowsHeight(in view: NSView) -> CGFloat {
             func scrollView(in view: NSView) -> NSScrollView? {
                 view as? NSScrollView ?? view.subviews.lazy.compactMap(scrollView).first

@@ -25,16 +25,17 @@
 //!
 //! # Birthdays
 //!
-//! The device's calendar of contacts' birthdays is in the same store, but isn't part of iCloud:
-//! it is there without an account too. It has a source of its own, [`SourceKind::Birthdays`], and
-//! nothing in it can be changed.
+//! The device's contacts' birthdays calendar lives in the same EventKit store, but is
+//! independent of iCloud and exists even without an iCloud account. It uses
+//! [`SourceKind::Birthdays`] and is strictly read-only.
 //!
 //! # When something is missing
 //!
 //! Without access, or without an iCloud account, there are no iCloud calendars, and nothing of
 //! Daze's is deleted: access may come back. A calendar or event that is missing while others
 //! are there may be in the middle of a sync, so Daze's data about it is kept for
-//! [`KEEP_MISSING`]. The calendar of birthdays says nothing about the iCloud ones here.
+//! [`KEEP_MISSING`]. The presence of the birthdays calendar does not imply an iCloud account
+//! is active.
 //!
 //! # Alarms
 //!
@@ -119,7 +120,7 @@ struct State {
     /// The device's zone when it was last asked for something.
     zone: Option<TimeZone>,
     last_sweep: Option<Timestamp>,
-    /// When the calendars were last read.
+    /// Timestamp of the last calendar sync.
     synced_at: Option<Timestamp>,
     /// Calendars and `uid`s that several events have been seen to share.
     shared: HashSet<(CalendarId, String)>,
@@ -368,7 +369,7 @@ impl ICloudProvider {
             state.last_sweep = Some(now);
             state.calendars.values().any(|one| !one.is_birthdays)
         };
-        // Alerts are only ever set on iCloud events, which birthdays say nothing about.
+        // Custom alerts only apply to iCloud events, so skip sweeping when only birthdays exist.
         let alerts = self.alerts()?;
         for (uid, alerts) in alerts.iter().filter(|_| has_icloud) {
             let is_there = !self.find(uid)?.is_empty();
@@ -487,8 +488,8 @@ impl ICloudProvider {
         Ok(events)
     }
 
-    /// The next occurrence of every birthday with this `uid`. The store can't look one up by its
-    /// title, so this reads all of them.
+    /// Finds the next occurrence of each birthday matching `uid`. EventKit cannot query birthdays
+    /// by title, so this scans the birthdays calendar.
     fn find_birthday(&self, uid: &str) -> Result<Vec<SystemEvent>> {
         let (ids, now) = {
             let state = self.state();
@@ -504,7 +505,7 @@ impl ICloudProvider {
         };
         let now = now.as_second();
         let system = self.system()?;
-        // One of February 29 may only be there in leap years.
+        // A February 29 birthday only occurs in leap years, so widen to 5 years if 1 year finds none.
         for years in [1, 5] {
             let window = window(now - WEEK, now + years * 53 * WEEK)?;
             let mut events = read_all(system.as_ref(), &ids, window)?;
@@ -945,7 +946,7 @@ fn window(from: i64, to: i64) -> Result<Window> {
     Ok(Window::new(at(from)?, at(to)?))
 }
 
-/// The occurrences in a window of any length.
+/// Reads all occurrences across a window of arbitrary length, chunking by `LONGEST_SPAN`.
 fn read_all(
     system: &dyn SystemCalendarStore,
     calendars: &[String],
@@ -959,7 +960,7 @@ fn read_all(
         events.extend(system.occurrences(calendars, part.start, part.end)?);
         from = to;
     }
-    // One that spans two of the parts is in both.
+    // Deduplicate occurrences that span a chunk boundary.
     if window.end.as_second() - window.start.as_second() > LONGEST_SPAN {
         let mut seen = HashSet::new();
         events.retain(|event| {
@@ -1026,7 +1027,7 @@ fn match_rows(calendars: &[SystemCalendar], mut rows: Vec<Calendar>) -> Matches 
     let mut matched: Vec<Option<Calendar>> = calendars
         .iter()
         .map(|calendar| {
-            // There is one calendar of birthdays, whatever it is called now.
+            // At most one birthdays calendar exists per device regardless of its localized title.
             let same = |row: &Calendar| {
                 row.source == source_of(calendar)
                     && (calendar.is_birthdays || row.remote_id.as_deref() == Some(&calendar.id))

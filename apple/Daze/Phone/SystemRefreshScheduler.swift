@@ -1,9 +1,10 @@
 #if os(iOS)
     import BackgroundTasks
 
-    /// Hands Daze's one app refresh task to `BackgroundRefresh`.
+    /// Bridges `BGTaskScheduler` app refresh tasks to `BackgroundRefresh`.
     final class SystemRefreshScheduler: RefreshScheduler {
-        /// The task that `PhoneInfo.plist` permits, which is named after the build's bundle ID.
+        /// Permitted background refresh task identifier from `PhoneInfo.plist` (derived from the
+        /// bundle ID).
         static let identifier: String? = {
             let key = "BGTaskSchedulerPermittedIdentifiers"
             return (Bundle.main.object(forInfoDictionaryKey: key) as? [String])?.first
@@ -21,7 +22,7 @@
             try await Self.submit(identifier, earliest: earliest)
         }
 
-        /// Off the main thread, as the system asks.
+        /// Submits the task request off the main actor, as recommended by BackgroundTasks.
         @concurrent private static func submit(_ identifier: String, earliest: Date) async throws {
             let request = BGAppRefreshTaskRequest(identifier: identifier)
             request.earliestBeginDate = earliest
@@ -35,7 +36,7 @@
         init(_ task: BGTask) { self.task = task }
 
         func onExpiration(_ action: @escaping @MainActor () -> Void) {
-            // The system doesn't say which thread it calls this on.
+            // `expirationHandler` may be invoked on an arbitrary thread; hop to `MainActor`.
             task.expirationHandler = { @Sendable in
                 Task { @MainActor in action() }
             }

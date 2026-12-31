@@ -4,12 +4,14 @@ import SwiftUI
     import AppKit
 
     extension EnvironmentValues {
-        /// How many layers of floating cards are below this view.
+        /// Nesting depth of floating overlays below this view, used to block swipes behind
+        /// overlays.
         @Entry var floatingLevel = 0
     }
 
-    /// Marks where sideways swipes go to `swipe`, or to nothing when it is nil. SwiftUI has no
-    /// gesture for scrolling, so `ScrollSwipes` reads the events and looks these views up.
+    /// Registers a hit-test region that routes horizontal trackpad swipes to `swipe` (or blocks
+    /// them when nil). Because SwiftUI lacks a scroll-wheel gesture, `ScrollSwipes` monitors
+    /// `NSEvent` directly and resolves registered areas.
     struct ScrollArea: NSViewRepresentable {
         let swipe: SwipeHandler?
 
@@ -17,7 +19,7 @@ import SwiftUI
             var swipe: SwipeHandler?
             var level = 0
 
-            /// The view only marks a place, so clicks go to what is around it.
+            /// Transparent to pointer hit-testing so clicks pass through to underlying views.
             override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
             override func viewDidMoveToWindow() {
@@ -38,18 +40,18 @@ import SwiftUI
         }
     }
 
-    /// Reads scroll events before the views get them. Without this, a scroll view would take a
-    /// whole gesture as soon as it begins.
+    /// Intercepts macOS scroll-wheel events via a local monitor before `NSScrollView` claims
+    /// the gesture on initial touch.
     final class ScrollSwipes {
         static let shared = ScrollSwipes()
 
         private let areas = NSHashTable<ScrollArea.AreaView>.weakObjects()
         private var monitor: Any?
         private var swipe = ScrollSwipe()
-        /// Where the current gesture started. Nil when it isn't in an area that takes swipes.
+        /// Target area where the active gesture began, or nil if outside any enabled swipe area.
         private weak var area: ScrollArea.AreaView?
         private var held: [NSEvent] = []
-        /// Timestamp of the last event that went back to the app after being held.
+        /// Timestamp of the most recent re-posted event so the monitor ignores replayed events.
         private var releasedUntil = -TimeInterval.infinity
 
         func add(_ area: ScrollArea.AreaView) {
@@ -62,12 +64,12 @@ import SwiftUI
 
         func remove(_ area: ScrollArea.AreaView) { areas.remove(area) }
 
-        /// Whether the event was used, so that no view should get it.
+        /// Processes a scroll-wheel event, returning true if consumed (suppressing delivery to views).
         func take(_ event: NSEvent) -> Bool {
             guard event.timestamp > releasedUntil else { return false }
             let movement = ScrollSwipe.Event(event)
             if [.touched, .wheel].contains(movement.phase), held.isEmpty { area = area(at: event) }
-            // The area can go away during a gesture.
+            // The target area may be removed from the window mid-gesture.
             guard let handler = area?.swipe else { return release(with: event) }
             switch swipe.take(movement) {
             case .hold: held.append(event)
@@ -82,8 +84,8 @@ import SwiftUI
             return true
         }
 
-        /// Lets the views have the events on hold, followed by `event`. They go back to the front
-        /// of the queue, because a view may read the rest of a gesture from there once it begins.
+        /// Releases buffered events followed by `event` back to the front of the AppKit event
+        /// queue so `NSScrollView` can read the full gesture sequence from the start.
         private func release(with event: NSEvent) -> Bool {
             guard !held.isEmpty else { return false }
             releasedUntil = event.timestamp
@@ -98,7 +100,8 @@ import SwiftUI
                     area.window != nil && area.window === event.window
                         && area.bounds.contains(area.convert(event.locationInWindow, from: nil))
                 }
-                // A card blocks what is behind it, but not the swipes inside it.
+                // Prefer higher floating overlay levels; at the same level, active swipe handlers
+                // beat blockers.
                 .max { ($0.level, $0.swipe == nil ? 0 : 1) < ($1.level, $1.swipe == nil ? 0 : 1) }
             return top?.swipe?.isEnabled() == true ? top : nil
         }
@@ -129,8 +132,8 @@ import SwiftUI
 #endif
 
 extension View {
-    /// Marks a floating card as being in front of `level` others, so that sideways swipes don't
-    /// reach what is behind it. Touches on iPhone don't need this.
+    /// Registers a macOS swipe blocker at floating overlay depth `level` so horizontal swipes
+    /// over a floating card do not pass through to underlying views. No-op on iOS.
     func blocksSwipes(level: Int) -> some View {
         #if os(macOS)
             background { ScrollArea(swipe: nil) }.environment(\.floatingLevel, level)

@@ -4,7 +4,7 @@ import Testing
 
 @testable import Daze
 
-/// Adding links to an event and removing them.
+/// Tests for adding and removing event link attachments.
 @MainActor
 struct AttachmentTests {
     private static let notes = AttachmentView(
@@ -51,7 +51,9 @@ struct AttachmentTests {
         #expect(form.extras.attachments == [])
         form.attachments.newLink = "https://FILES.example.com/critique"
         form.attachments.add()
-        #expect(form.extras.attachments == nil && !form.isChanged, "it gets its name back")
+        #expect(
+            form.extras.attachments == nil && !form.isChanged,
+            "Re-adding the removed URL restores its original title")
     }
 
     @Test func aRemovedFileCanComeBackWithAnotherName() {
@@ -80,7 +82,7 @@ struct AttachmentTests {
         edits.newLink = link
         edits.add()
         #expect(edits.problem != nil && edits.items.isEmpty)
-        #expect(edits.newLink == link, "it stays to be corrected")
+        #expect(edits.newLink == link, "Invalid link input is preserved for editing")
         edits.newLink = "https://example.com"
         #expect(edits.problem == nil)
     }
@@ -95,7 +97,7 @@ struct AttachmentTests {
             return edits.add()
         }
         #expect(!attach("HTTPS://Example.com/3"))
-        // Paths that differ only in case are different pages.
+        // URL paths are case-sensitive and treated as distinct attachments.
         #expect(attach("https://example.com/A"))
         #expect(!attach("https://example.com/a"))
         #expect(edits.items.count == 25)
@@ -107,7 +109,9 @@ struct AttachmentTests {
         let form = newForm(await GoogleBench())
         form.attachments.newName = "Menu"
         #expect(form.isChanged)
-        #expect(form.checkForSaving() == .attachments, "a name alone is no attachment")
+        #expect(
+            form.checkForSaving() == .attachments,
+            "A title without a URL is not a valid attachment")
         #expect(form.problem(in: .attachments) != nil)
         form.attachments.newLink = "example.com/menu"
         #expect(form.checkForSaving() == nil)

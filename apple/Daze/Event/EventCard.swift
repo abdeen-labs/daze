@@ -35,8 +35,8 @@ struct EventDetailReader<Content: View>: View {
                 )
             }
             guard !Task.isCancelled else { return }
-            // In the agenda the details open in place, so they push the rows below. A card
-            // opens around details that are usually there at once.
+            // Agenda rows expand inline and push rows below them, so animate loading there; cards
+            // open around details that are usually available immediately.
             withAnimation(animatesLoading && !Theme.Motion.isReduced ? Theme.Motion.slide : nil) {
                 (detail, more) = loaded
                 failure = nil

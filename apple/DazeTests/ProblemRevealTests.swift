@@ -4,7 +4,7 @@ import Testing
 
 @testable import Daze
 
-/// Saving scrolls to the field that has a problem.
+/// Tests that validation errors and save failures scroll the offending field or banner into view.
 @MainActor
 struct ProblemRevealTests {
     @Test func savingScrollsToAProblemBelow() async throws {
@@ -14,11 +14,11 @@ struct ProblemRevealTests {
         defer { editor.close() }
         form.attachments.newLink = "room 4"
         try await editor.settle()
-        #expect(try !editor.shows("room 4"), "it has to start out of sight")
+        #expect(try !editor.shows("room 4"), "Field should initially be scrolled out of view")
         #expect(form.checkForSaving() == .attachments)
         try await editor.settle()
         #expect(try editor.shows("room 4"))
-        // Scrolled away and saved again with the same problem.
+        // Scroll away and retry saving with the same validation error.
         try editor.scroll(to: 0)
         try await editor.settle()
         #expect(try !editor.shows("room 4"))
@@ -70,13 +70,13 @@ struct ProblemRevealTests {
         defer { editor.close() }
         form.link = "room 4"
         try await editor.settle()
-        #expect(try !editor.shows("room 4"), "it has to start out of sight")
+        #expect(try !editor.shows("room 4"), "Field should initially be scrolled out of view")
         #expect(form.checkForSaving() == .link)
         try await editor.settle()
         #expect(try editor.shows("room 4"))
     }
 
-    /// An event with guests and an attachment, which makes a long form.
+    /// Loads a recurring event with guests and an attachment to produce a scrollable form.
     private func critique(_ bench: GoogleBench) -> EventForm {
         let (id, key) = ("g-critique", "2027-01-13")
         return EventForm(
@@ -97,7 +97,7 @@ struct ProblemRevealTests {
         private typealias PlatformTextField = UITextField
     #endif
 
-    /// The editor in a window nobody sees.
+    /// Hosts an editor view in a hidden off-screen window for scroll testing.
     @MainActor private struct Editor {
         #if os(macOS)
             private let window: NSWindow
@@ -107,7 +107,7 @@ struct ProblemRevealTests {
             private var root: UIView { window }
         #endif
 
-        /// Too short for the whole form.
+        /// Creates a window intentionally shorter than the form content to force scrolling.
         init(_ view: some View, height: CGFloat = 420) async throws {
             let size = CGSize(width: 480, height: height)
             let sized = view.frame(width: size.width, height: size.height)
@@ -167,7 +167,7 @@ struct ProblemRevealTests {
             return scroll.convert(scroll.bounds, to: root).insetBy(dx: -1, dy: -1).contains(frame)
         }
 
-        /// The form's own, which is the tallest inside.
+        /// Returns the form's primary scroll view (the tallest scroll view in the hierarchy).
         private var scrollView: PlatformScrollView {
             get throws {
                 try #require(

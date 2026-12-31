@@ -173,8 +173,8 @@ impl Reader<'_> {
             whole.alerts = custom(of_series);
             whole.recurrence = Some(Recurrence {
                 rules: if event.is_birthday {
-                    // Whatever rule the store has for it, which can be one of another calendar
-                    // system. The occurrences come from the store all the same.
+                    // Synthesize a yearly rule regardless of the store's underlying calendar system;
+                    // actual occurrences are still read directly from EventKit.
                     vec!["FREQ=YEARLY".to_string()]
                 } else {
                     let rules = event.rules.iter();

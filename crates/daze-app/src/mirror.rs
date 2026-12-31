@@ -238,7 +238,7 @@ impl<'a> Mirror<'a> {
         }
         self.rename_mirroring_sources()?;
         for key in &arrived {
-            // Upload custom settings of live calendars accumulated while the key was ambiguous if no
+            // Upload custom live-calendar settings accumulated while the key was ambiguous if no
             // remote preference record exists yet.
             if let Some(calendar) = self.keys.only(key)
                 && calendar.source.is_live()

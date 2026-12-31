@@ -82,7 +82,7 @@ pub fn system_event(calendar: &str, id: &str, title: &str, start: &str, end: &st
     }
 }
 
-/// The calendar of contacts' birthdays, as the system describes it.
+/// Builds a system contacts' birthdays calendar fixture.
 pub fn birthdays_calendar(id: &str) -> SystemCalendar {
     SystemCalendar {
         account: "Other".to_string(),
@@ -94,7 +94,7 @@ pub fn birthdays_calendar(id: &str) -> SystemCalendar {
     }
 }
 
-/// One year's occurrence of a birthday, with an identifier that only this device uses.
+/// Builds a single-year birthday occurrence with a device-local identifier.
 pub fn birthday(calendar: &str, id: &str, title: &str, date: &str) -> SystemEvent {
     let (start, end) = (format!("{date}T00:00"), format!("{date}T23:59:59"));
     SystemEvent {

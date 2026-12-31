@@ -2,9 +2,9 @@ import DazeFFI
 import Foundation
 import os
 
-/// Decides which engine the app runs on and where its data lives.
+/// Configures which engine implementation and storage paths the app uses for the current launch.
 nonisolated enum EngineBootstrap {
-    /// The client for this launch. Opening happens on the client's first call.
+    /// Returns the `EngineClient` for this launch; the engine opens lazily on first use.
     static func makeClient() -> EngineClient {
         #if DEBUG
             // Unit tests and previews are hosted in the app. Never let them touch the real
@@ -84,7 +84,7 @@ nonisolated enum EngineBootstrap {
         return SyncModel(suggestedName: DeviceName.current)
     }
 
-    /// The sync server this build was made for, from the build setting `DAZE_SYNC_HOST`.
+    /// Sync server host configured via the `DAZE_SYNC_HOST` build setting.
     private static var syncHost: String? {
         let host = Bundle.main.object(forInfoDictionaryKey: "DazeSyncHost") as? String ?? ""
         return host.isEmpty ? nil : host
@@ -129,8 +129,9 @@ nonisolated enum EngineBootstrap {
         do {
             engine = try DazeEngine.open(config: config, secrets: secrets)
         } catch DazeError.InvalidInput where host != nil {
-            // An address that can't be one mustn't keep the calendars from opening. Any other
-            // failure may pass, and opening without the server would turn sync off until then.
+            // An invalid sync host URL should not prevent opening the local database. Other errors
+            // may be transient, and falling back without a sync server would disable sync until
+            // restart.
             config.syncServer = nil
             engine = try DazeEngine.open(config: config, secrets: secrets)
             logger.error("DAZE_SYNC_HOST isn't a host name, so sync is off")
@@ -139,7 +140,7 @@ nonisolated enum EngineBootstrap {
             do {
                 try engine.setSystemCalendars(store: systemCalendars)
             } catch {
-                // The next change notice tries again. The other calendars don't need it.
+                // Retry on the next store change notification; non-iCloud calendars can still load.
                 logger.error("iCloud calendars: \(String(reflecting: error), privacy: .private)")
             }
         }

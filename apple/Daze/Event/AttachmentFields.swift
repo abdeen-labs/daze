@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Editor controls for attaching links to files and removing them.
+/// Editor controls for adding and removing file link attachments.
 struct AttachmentFields: View {
     @FocusState private var isLinkFocused: Bool
 
@@ -46,11 +46,11 @@ struct AttachmentFields: View {
         .accessibilityLabel("Attachments")
     }
 
-    /// Return in an empty field does nothing.
+    /// Submits the pending attachment; no-op when both input fields are empty.
     private func add() {
         guard form.attachments.hasTyped else { return }
         Theme.Motion.run { _ = form.attachments.add() }
-        // Ready for the next link, or for correcting this one.
+        // Keep focus in the link field to allow entering another link or fixing a validation error.
         isLinkFocused = true
         if let problem = form.problem(in: .attachments) {
             AccessibilityNotification.Announcement(problem).post()
@@ -74,7 +74,7 @@ private struct AttachmentRow: View {
     }
 }
 
-/// The attachments of an event whose calendar or kind doesn't let Daze change them.
+/// Read-only list of file link attachments for events that do not support editing attachments.
 struct AttachmentLinks: View {
     let items: [AttachmentEdits.Item]
 
@@ -94,7 +94,7 @@ private struct AttachmentName: View {
     var body: some View {
         Group {
             if let url = item.url {
-                // A link centers wrapped lines unless its label says otherwise.
+                // SwiftUI Link centers wrapped text by default; explicitly left-align multiline labels.
                 Link(destination: url) {
                     Text(item.name).underline().multilineTextAlignment(.leading)
                 }

@@ -102,7 +102,7 @@ struct AppModelTests {
         model.clickNumber(of: day, count: 2)
         #expect(model.viewMode == .day)
         #expect(model.visibleDays == day..<day + 1)
-        // Unlike the rest of the cell, the number never creates an event.
+        // Clicking the day number never opens the editor, unlike the rest of the cell.
         try? await Task.sleep(for: .milliseconds(100))
         #expect(model.editorRequest == nil)
     }
@@ -120,7 +120,7 @@ struct AppModelTests {
         model.movePeriod(by: -1)
         #expect(model.travel.page == page)
         #expect(model.visibleDays.lowerBound == week)
-        // Changing the view stays on the page.
+        // Switching view modes keeps the current page index.
         model.setViewMode(.day)
         #expect(model.travel.page == page)
     }

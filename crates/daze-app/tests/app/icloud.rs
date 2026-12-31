@@ -498,9 +498,9 @@ fn feed_with(title: &str, start: &str) -> String {
     )
 }
 
-/// The phone follows a feed with one event, and its alert is on the server.
+/// Subscribes the phone to a single-event feed and syncs its alert to the server.
 async fn follow_a_feed(phone: &Device) {
-    // For subscribing, and again before publishing.
+    // Served once for subscribing and again before publishing.
     for _ in 0..2 {
         phone.fetcher.feed(&feed_with("Glaze", "20270106T090000"));
     }
@@ -509,8 +509,8 @@ async fn follow_a_feed(phone: &Device) {
     phone.sync().await;
 }
 
-/// iOS suspends the phone's app right after a background refresh, so whatever hasn't reached the
-/// server by then may stay there for hours.
+/// iOS suspends the app immediately after a background refresh, so alerts not yet uploaded
+/// may remain unpublished for hours.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_background_refresh_ends_once_the_new_alerts_are_on_the_server() {
     let server = Server::start().await;
@@ -520,8 +520,8 @@ async fn a_background_refresh_ends_once_the_new_alerts_are_on_the_server() {
     follow_a_feed(&phone).await;
     assert_eq!(server.schedule().await, [at("2027-01-06T13:50:00Z")]);
 
-    // Both sources changed while the app was suspended, and no one told it. The feed's refresh is
-    // slower than a round, and another one that is under way when the background refresh starts.
+    // Both sources changed while the app was suspended without notifying it. The feed refresh
+    // outlasts a sync round, and another refresh is already in progress when background refresh starts.
     phone.wait_until("2027-01-01T14:00:00Z");
     system.add(system_event(
         "b-home",
@@ -545,7 +545,7 @@ async fn a_background_refresh_ends_once_the_new_alerts_are_on_the_server() {
     under_way.await.unwrap().unwrap();
 }
 
-/// A calendar source that can't be reached mustn't use up the time that iOS gives.
+/// An unreachable calendar source must not exhaust the iOS background refresh budget.
 #[tokio::test(flavor = "multi_thread")]
 async fn icloud_alerts_are_published_while_a_slow_feed_is_still_being_fetched() {
     let server = Server::start().await;
@@ -578,7 +578,7 @@ async fn a_background_refresh_that_fails_publishes_the_next_time() {
     let server = Server::start().await;
     let mac = server.mac_with_account().await;
     let (phone, system) = device(&server, ThisDevice::Iphone, "b");
-    // Without an account there is nothing to publish, and that isn't a failure.
+    // Without an account there is nothing to publish, which should succeed.
     phone.app.refresh_everything().await.unwrap();
     phone.join(&mac).await;
     system.add(system_event(
@@ -596,8 +596,8 @@ async fn a_background_refresh_that_fails_publishes_the_next_time() {
     assert_eq!(server.schedule().await, [at("2027-01-05T14:50:00Z")]);
 }
 
-/// Each device makes the events itself from its contacts, with identifiers of its own, and names
-/// the calendar in its language.
+/// Each device generates birthday events locally from its contacts with device-specific IDs
+/// and a localized calendar name.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_birthday_on_two_devices_alerts_once_with_the_settings_of_either() {
     let server = Server::start().await;
@@ -629,7 +629,7 @@ async fn a_birthday_on_two_devices_alerts_once_with_the_settings_of_either() {
     assert_eq!(phone.calendar(&on_phone(&phone)).default_alerts, day_before);
     assert_eq!(server.schedule().await, [at("2027-01-04T14:00:00Z")]);
 
-    // The phone finds its own event for the alert that the Mac may have published.
+    // The phone resolves its local event for the alert published by the Mac.
     let alert = phone.due("2027-01-05T00:00:00Z").remove(0);
     let opened = phone.engine.event_detail(&alert.event_id, &alert.key);
     assert_eq!(opened.unwrap().event.title, "Kate Bell’s 49th Birthday");

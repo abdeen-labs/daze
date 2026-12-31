@@ -563,7 +563,7 @@ fn shown(field: Field, value: &Value, colors: &event::Palette) -> ConflictText {
             let files = files.filter_map(|one| {
                 let url = one["url"].as_str()?;
                 Some(match one["title"].as_str() {
-                    // One line each, because titles can have any other separator in them.
+                    // Join with newlines since attachment titles may contain commas or other separators.
                     Some(title) => format!("{} ({url})", title.replace(['\n', '\r'], " ")),
                     None => url.to_string(),
                 })

@@ -4,15 +4,15 @@ import SwiftUI
 
 /// Root application state and engine command coordinator, shared via SwiftUI environment.
 ///
-/// The engine is the source of truth. Commands call it and return; the engine then reports
-/// a `ChangeSet`, and `reload(_:)` is the only thing that replaces `calendars` and
+/// The engine is the source of truth. Commands mutate the engine and return; the engine emits
+/// a `ChangeSet`, and `reload(_:)` is the single path that updates `calendars` and
 /// `occurrences`.
 @Observable
 final class AppModel {
     enum Phase: Equatable {
         case starting
         case ready
-        /// The database couldn't be opened. `start()` tries again.
+        /// Opening the database failed; calling `start()` retries.
         case failed(UserNotice)
     }
 
@@ -46,8 +46,7 @@ final class AppModel {
     private(set) var alertsRevision = 0
     /// Incremented whenever `appSettings` may have changed.
     private(set) var settingsRevision = 0
-    /// Incremented whenever `occurrences` is loaded again. Calendar views animate events when
-    /// it changes.
+    /// Incremented after each occurrence reload to trigger calendar view animations.
     private(set) var reloads = 0
 
     // MARK: View state
@@ -59,16 +58,16 @@ final class AppModel {
     private(set) var periodDays: Range<Day>
     /// Days currently displayed (including adjacent swipe pages on iPhone).
     private(set) var visibleDays: Range<Day>
-    /// Day range loaded in `occurrences`. On macOS it reaches weeks past `visibleDays`, so that
-    /// scrolling, turning the page, and changing the view always have events to show.
+    /// Day range loaded in `occurrences`. On macOS, extends several weeks past `visibleDays`
+    /// so scrolling, page turns, and view-mode switches have preloaded events.
     private(set) var loadedDays: Range<Day>
 
     /// Incremented each time the user navigates to today so the calendar scrolls to now
     /// even when today is already visible.
     private(set) var todayRequests = 0
-    /// How the calendar last moved, for the transitions between pages and views.
+    /// Most recent calendar navigation motion, driving page and zoom transitions.
     let travel = Travel()
-    /// How large the calendar is drawn while a pinch is about to change the view.
+    /// Temporary scale factor applied during an active trackpad pinch gesture before switching views.
     var pinch: CGFloat = 1
 
     /// Active day for keyboard navigation and new-event defaults.
@@ -117,7 +116,7 @@ final class AppModel {
     @ObservationIgnored private let defaults: UserDefaults
     /// Delayed single-click task awaiting potential double-click cancellation.
     @ObservationIgnored var pendingClick: Task<Void, Never>?
-    /// The start that is under way. Everyone who needs a running app waits for the same one.
+    /// In-progress startup task shared by all callers awaiting an initialized engine.
     @ObservationIgnored private var starting: Task<Void, Never>?
     @ObservationIgnored private var background: [Task<Void, Never>] = []
     /// Explicit day range override used by paged iOS views; see `show(_:around:)`.
@@ -172,7 +171,7 @@ final class AppModel {
     /// Opens the engine, loads initial data, and starts background tasks. Returns once the app is
     /// ready or has failed. Safe to call again after a failure; no-op once running.
     func start() async {
-        // Before looking at the phase: iCloud is connected only after the app is ready to show.
+        // Await any in-progress startup before checking `phase`; iCloud connects after `phase == .ready`.
         if let starting { return await starting.value }
         guard phase != .ready else { return }
         let task = Task {
@@ -204,7 +203,7 @@ final class AppModel {
                 }
             },
             Task { [weak self] in
-                // The engine decides which calendars are due, so asking often is cheap.
+                // The engine tracks per-calendar refresh intervals, so polling frequently is cheap.
                 while !Task.isCancelled {
                     await self?.refreshDueCalendars()
                     try? await Task.sleep(for: .seconds(300), tolerance: .seconds(60))
@@ -228,8 +227,7 @@ final class AppModel {
     /// Refreshes clock, iCloud permissions, sync state, push settings, and due calendars
     /// when returning to the foreground.
     func becameActive() async {
-        // Tries again if the database couldn't be opened, as in a background launch before the
-        // first unlock.
+        // Retry opening the database if startup failed (e.g., background launch before first unlock).
         guard phase == .ready else { return await start() }
         clock.catchUp()
         await iCloud.recheck()
@@ -241,12 +239,12 @@ final class AppModel {
         _ = await (synced, updated)
     }
 
-    /// Picks up what changed in every calendar and publishes the alerts, for `BackgroundRefresh`.
-    /// Returns whether that succeeded, and only once the alerts have reached the server, because
-    /// iOS suspends the app soon after. Never asks for a permission or shows an error.
+    /// Refreshes all calendars and uploads updated alerts for `BackgroundRefresh`. Returns true
+    /// only after alert updates reach the server, because iOS suspends the app shortly after
+    /// completion. Never prompts for permissions or presents UI errors.
     ///
-    /// If the task is canceled, no further step begins. The engine finishes the step it is on, now
-    /// or when the app next runs.
+    /// On task cancellation, no further steps start; any in-flight engine step completes either
+    /// immediately or on the next launch.
     func refreshInBackground() async -> Bool {
         await start()
         guard phase == .ready, !Task.isCancelled else { return false }
@@ -254,12 +252,12 @@ final class AppModel {
         let zone = clock.context.calendar.timeZone.identifier
         await iCloud.fetch()
         do {
-            // All-day alerts follow the zone, which may have changed while the app was suspended.
+            // All-day alerts depend on the device time zone, which may have changed while suspended.
             try await engine.run { try $0.setDeviceZone(zone: zone) }
             guard !Task.isCancelled else { return false }
             try await engine.runAsync { try await $0.refreshEverything() }
         } catch {
-            // The next run or the next time Daze is opened tries again.
+            // Retry on the next background refresh or foreground launch.
             return false
         }
         guard !Task.isCancelled else { return false }
@@ -388,7 +386,7 @@ final class AppModel {
         }
     }
 
-    /// Shows more or less time, as when pinching at `day`.
+    /// Switches to a narrower or wider view mode anchored at `day` (used by pinch-to-zoom).
     func zoom(in isZoomingIn: Bool, at day: Day) {
         guard let mode = isZoomingIn ? viewMode.closer : viewMode.wider else { return }
         if isZoomingIn { selectedDay = day }
@@ -474,13 +472,13 @@ final class AppModel {
 
     // MARK: Showing changes
 
-    /// Whether the calendar shows the open editor's changes. Events don't animate then, because
-    /// the saved event replaces its preview in place.
+    /// True while the editor is displaying a live preview on the calendar. Suppresses occurrence
+    /// reload animations so the saved event replaces its preview in place.
     var isShowingEdit: Bool { editorForm != nil }
 
-    /// Waits for the reload that follows a saved change, so the saved event is there when its
-    /// preview goes away. Gives up quickly, because a change outside the loaded days or one that
-    /// changes nothing may bring no reload.
+    /// Waits briefly for the post-save reload so the saved event is rendered before its preview
+    /// is dismissed. Times out quickly because edits outside `loadedDays` or no-op saves may not
+    /// trigger a reload.
     func reloaded(since count: Int) async {
         for _ in 0..<30 where reloads == count {
             try? await Task.sleep(for: .milliseconds(10))

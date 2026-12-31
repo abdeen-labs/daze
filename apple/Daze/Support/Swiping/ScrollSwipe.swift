@@ -2,42 +2,42 @@
     import CoreGraphics
     import Foundation
 
-    /// Tells sideways swipes on a trackpad from scrolling, and measures them. A gesture keeps the
-    /// direction it starts in.
+    /// Classifies macOS trackpad scroll events as horizontal page swipes vs. normal scrolling
+    /// and measures swipe distance and velocity. Once locked, a gesture retains its axis.
     nonisolated struct ScrollSwipe {
-        /// What an event from a trackpad or a mouse says.
+        /// Platform-independent representation of a trackpad or scroll-wheel event.
         struct Event {
             enum Phase {
-                /// Fingers rest on the trackpad.
+                /// Initial trackpad contact (`mayBegin` / `began`).
                 case touched
                 case moved
                 case lifted
                 case canceled
-                /// Movement the system adds after the fingers lift.
+                /// System-generated inertial scrolling after fingers lift.
                 case momentum
-                /// A mouse wheel, which has no beginning or end.
+                /// Discrete scroll-wheel tick without gesture phase boundaries.
                 case wheel
             }
 
             var phase: Phase
-            /// How far the content should move.
+            /// Scroll delta in points.
             var movement = CGSize.zero
-            /// In seconds.
+            /// Event timestamp in seconds.
             var time: TimeInterval = 0
         }
 
-        /// What to do with an event.
+        /// Routing decision for a scroll event.
         enum Verdict: Equatable {
-            /// Keep it until the direction is clear.
+            /// Buffer the event until gesture axis is determined.
             case hold
-            /// Let the view under the pointer scroll, starting with the events on hold.
+            /// Forward buffered and current events to the underlying scroll view.
             case scroll
-            /// Nothing should react to it.
+            /// Consume and discard the event.
             case ignore
             case move(CGFloat)
-            /// With the speed in points per second.
+            /// Ends the swipe with release velocity in points per second.
             case end(CGFloat)
-            /// One step of a mouse wheel: 1 to the right, or -1 to the left.
+            /// Discrete horizontal scroll-wheel step: `1` rightward or `-1` leftward.
             case step(Int)
         }
 
@@ -48,11 +48,11 @@
             case ended
         }
 
-        /// Movement that makes the direction clear, in points.
+        /// Cumulative delta threshold (in points) required to lock the gesture axis.
         private static let clear: CGFloat = 3
-        /// How far back the speed is measured, in seconds.
+        /// Trailing time window (in seconds) used to compute release velocity.
         private static let recent: TimeInterval = 0.08
-        /// The least time between two pages turned by a wheel, in seconds.
+        /// Minimum cooldown interval (in seconds) between discrete scroll-wheel page turns.
         private static let betweenSteps: TimeInterval = 0.3
 
         private var state = State.scrolling
@@ -108,7 +108,8 @@
             return .move(distance)
         }
 
-        /// Zero when the fingers stopped before they lifted.
+        /// Computes horizontal release velocity over the recent sample window; returns zero if
+        /// fingers paused before lifting.
         private func speed(at end: TimeInterval) -> CGFloat {
             let recent = moves.filter { end - $0.time <= Self.recent }
             return recent.reduce(0) { $0 + $1.distance } / Self.recent

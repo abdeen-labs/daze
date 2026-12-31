@@ -1,12 +1,12 @@
 import DazeFFI
 import Foundation
 
-/// The drag in progress in the day or week view. Gestures only report positions here;
-/// `TimeDrag` and `DayDrag` work out what they mean.
+/// Coordinates active drag gestures in the day and week views. Gestures report raw coordinates;
+/// `TimeDrag` and `DayDrag` compute the resulting time or day changes.
 ///
-/// After the pointer is released, the preview stays until the engine responds so the event
-/// doesn't flicker back. If the user cancels or the save fails, the preview clears and the
-/// event returns to its original position.
+/// After pointer release, the preview remains visible until the engine reloads so the event does
+/// not flicker back. On cancellation or save failure, the preview clears and the event returns to
+/// its original position.
 @Observable
 final class GridDragSession {
     enum Drag: Equatable {
@@ -16,13 +16,13 @@ final class GridDragSession {
     }
 
     private(set) var drag: Drag?
-    /// The event being dragged, or nil while creating one. Kept apart from `drag` so the
-    /// blocks underneath don't redraw as the pointer moves.
+    /// Event currently being dragged, or nil while drag-creating. Stored separately from `drag`
+    /// so underlying event blocks do not redraw on every pointer move.
     private(set) var occurrence: OccurrenceView?
     /// Reminder currently being dragged.
     private(set) var reminder: ReminderEntry?
 
-    /// Kept up to date by the view.
+    /// Updated by the host view whenever grid dimensions or visible days change.
     @ObservationIgnored var geometry = TimeGridGeometry(
         days: Day(number: 0)..<Day(number: 1), width: 1, hourHeight: Theme.Grid.hourHeight)
     /// Current scroll offset and all-day header height for converting reminder drags across the
@@ -39,12 +39,11 @@ final class GridDragSession {
         case saved
     }
     @ObservationIgnored private var stage = Stage.idle
-    /// Where the pointer went down. It stays put when the grid scrolls during a drag. Nil
-    /// between gestures.
+    /// Initial drag-start grid point, preserved across grid scrolling during a drag; nil when idle.
     @ObservationIgnored private var origin: GridPoint?
     @ObservationIgnored private(set) var gestureCount = 0
 
-    /// Whether an event or reminder is being dragged, or its preview is still on screen.
+    /// True while an event or reminder drag is active or its post-drop preview is still displayed.
     var isActive: Bool { occurrence != nil || reminder != nil }
 
     var timeDrag: TimeDrag? {
@@ -59,9 +58,9 @@ final class GridDragSession {
         if case .reminder(let drag) = drag { drag } else { nil }
     }
 
-    // MARK: From the gestures
+    // MARK: Gesture input
 
-    /// `occurrence` is nil when creating.
+    /// Updates a timed drag; `occurrence` is nil when drag-creating a new event.
     func update(
         _ kind: TimeDrag.Kind, _ occurrence: OccurrenceView?, from start: CGPoint,
         to location: CGPoint, in model: AppModel
@@ -70,7 +69,7 @@ final class GridDragSession {
         show(.time(TimeDrag(kind: kind, from: origin, to: geometry.point(at: location))))
     }
 
-    /// The same in the all-day section, by whole days.
+    /// Updates an all-day drag in whole-day increments; `occurrence` is nil when drag-creating.
     func updateDays(
         _ occurrence: OccurrenceView?, from start: CGPoint, to location: CGPoint, in model: AppModel
     ) {
@@ -111,7 +110,8 @@ final class GridDragSession {
             geometry.point(at: CGPoint(x: location.x, y: location.y - allDayHeight + scrolled)))
     }
 
-    /// The pointer let go. Returns the save, or the opening of the editor, for tests to wait on.
+    /// Commits the drag on pointer release. Returns the save or editor-presentation task for tests
+    /// to await.
     @discardableResult
     func end(in model: AppModel) -> Task<Void, Never>? {
         origin = nil
@@ -137,18 +137,17 @@ final class GridDragSession {
         }
     }
 
-    /// A gesture stopped, perhaps without reporting its end, as when the system takes the
-    /// pointer away.
+    /// Cancels an interrupted gesture that ended without firing `.onEnded` (e.g., system interruption).
     func gestureStopped(_ gesture: Int) {
         guard gesture == gestureCount, origin != nil else { return }
         origin = nil
         if stage == .dragging { abandon() }
     }
 
-    // MARK: From the view
+    // MARK: View lifecycle
 
-    /// Escape was pressed, or the grid turned to other days. The pointer is then ignored
-    /// until it lets go. Returns whether there was a drag to cancel.
+    /// Cancels the active drag (e.g., on Escape or page navigation), ignoring further pointer
+    /// events until release. Returns true if a drag was active.
     @discardableResult
     func cancel() -> Bool {
         guard stage == .dragging else { return false }
@@ -156,14 +155,15 @@ final class GridDragSession {
         return true
     }
 
-    /// New occurrences arrived.
+    /// Clears the post-save preview once reloaded occurrences arrive.
     func reloaded() {
         if stage == .saved { clear() }
     }
 
     // MARK: Steps
 
-    /// Starts a drag or continues it. Returns where it began, or nil when it doesn't count.
+    /// Starts or continues a drag session, returning the origin point or nil if the gesture is
+    /// ineligible (e.g., read-only item or save in progress).
     private func begin(
         _ occurrence: OccurrenceView?, reminder: ReminderEntry? = nil, at start: CGPoint,
         in model: AppModel
@@ -188,7 +188,7 @@ final class GridDragSession {
     }
 
     private func show(_ next: Drag) {
-        // The pointer moves many times within one quarter hour.
+        // Skip redundant updates while the pointer remains within the same 15-minute snap increment.
         guard next != drag else { return }
         if drag == nil {
             drag = next
@@ -197,7 +197,7 @@ final class GridDragSession {
         }
     }
 
-    /// Keeps the new event's preview until the editor shows its own.
+    /// Retains the creation preview until the editor opens and renders its own preview.
     private func open(_ editor: Task<Void, Never>) -> Task<Void, Never> {
         stage = .saving
         return Task {
@@ -214,14 +214,14 @@ final class GridDragSession {
         stage = .saving
         return Task {
             guard await model.shift(occurrence, startBy: change.start, endBy: change.end),
-                // The reload may already have come and gone.
+                // Skip waiting if the reload already completed before `shift` returned.
                 model.occurrences.contains(occurrence)
             else {
                 abandon()
                 return
             }
             stage = .saved
-            // In case the reload never comes, such as when it fails.
+            // Fallback timeout in case the reload fails or never arrives.
             try? await Task.sleep(for: .seconds(1))
             reloaded()
         }
@@ -246,7 +246,7 @@ final class GridDragSession {
         }
     }
 
-    /// Fades the preview out over the event, which hasn't moved.
+    /// Fades out the drag preview while leaving the original event in place.
     private func abandon() {
         Theme.Motion.run(Theme.Motion.leave) { clear() }
     }

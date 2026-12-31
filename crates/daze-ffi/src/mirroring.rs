@@ -171,8 +171,8 @@ impl DazeEngine {
         Ok(views.collect())
     }
 
-    /// Returns IDs of writable calendars eligible as mirroring destinations. Any calendar but
-    /// the one with birthdays may be a source.
+    /// Returns IDs of writable calendars eligible as mirroring destinations. Any calendar except
+    /// the birthdays calendar may be a source.
     pub fn mirroring_destinations(&self) -> Result<Vec<String>, DazeError> {
         let calendars = self.engine.calendars().map_err(bad_input)?;
         let writable = calendars.into_iter().filter(Engine::can_hold_copies);

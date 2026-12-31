@@ -64,7 +64,7 @@ fn attaching(files: &[(&str, Option<&str>)]) -> EventExtras {
     }
 }
 
-/// A file as Google describes it, with what Daze doesn't show.
+/// Builds a Google attachment payload including fields Daze does not expose.
 fn file(id: &str, url: &str, title: &str) -> Value {
     json!({ "fileUrl": url, "title": title, "fileId": id, "mimeType": "text/plain",
             "iconLink": format!("https://icons.example.com/{id}") })
@@ -313,7 +313,7 @@ fn attachments_are_added_and_removed_without_losing_what_google_knows_about_the_
         file("first", COPY, "First"),
         file("second", COPY, "Second"),
     );
-    // Daze can't show this one, so an edit of the others mustn't remove it.
+    // Daze hides non-HTTP(S) attachments, so editing visible attachments must preserve this one.
     let hidden = file("hidden", "ftp://files.example.com/old", "Old");
     let signed = signed_in();
     let event = event("files", "Files", TUESDAY);
@@ -432,7 +432,7 @@ fn attachments_follow_the_scope_of_an_edit() {
     assert_eq!(attached(&signed, "2027-01-04T09:00"), ["Plan"]);
     assert_eq!(attached(&signed, "2027-01-25T09:00"), ["Plan", "New"]);
 
-    // The series gets a file that only the edited occurrence had.
+    // Editing the series from an exception promotes that occurrence's attachment to the series.
     let signed = begin();
     let files = [(PLAN, Some("Plan")), (OWN, Some("Own"))];
     let writes = save(&signed, "2027-01-18T09:00", &files, ALL);

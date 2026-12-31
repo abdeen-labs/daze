@@ -1016,8 +1016,8 @@ impl State {
         (200, self.store(calendar, event))
     }
 
-    /// Attachments can only be changed with `supportsAttachments=true`, need a link, and there
-    /// are at most 25, v3/reference/events.
+    /// Rejects attachment writes missing `supportsAttachments=true`, exceeding 25 items, or
+    /// missing `fileUrl` (v3/reference/events).
     fn is_unsupported(query: &HashMap<String, String>, body: &Value) -> bool {
         body["attachments"].as_array().is_some_and(|list| {
             query.get("supportsAttachments").map(String::as_str) != Some("true")

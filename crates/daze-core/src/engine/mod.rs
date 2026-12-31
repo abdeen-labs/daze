@@ -457,9 +457,9 @@ impl Engine {
             .await
     }
 
-    /// Refreshes every calendar that is due, a few at a time, and returns how many were. One
-    /// that fails keeps its events, shows the reason, and doesn't stop the others. One that is
-    /// being refreshed already isn't counted, but this returns only after that has ended.
+    /// Refreshes all due calendars with bounded concurrency and returns the number refreshed.
+    /// A failing calendar retains its events, records the error, and does not block others.
+    /// A calendar already being refreshed is not counted, and this call waits for it to finish.
     pub async fn refresh_due_calendars(&self) -> Result<u32> {
         let core = self.core.clone();
         self.run(async move {
@@ -687,8 +687,8 @@ impl Core {
         }
     }
 
-    /// Returns whether the calendar was refreshed: with `only_if_due`, one that isn't due is
-    /// left alone, and one that is being refreshed already is only waited for.
+    /// Returns whether the calendar was refreshed. With `only_if_due`, skips calendars that are
+    /// not due and waits for any in-progress refresh to finish without starting a new one.
     async fn refresh(&self, id: &CalendarId, only_if_due: bool) -> Result<bool> {
         // Before taking a turn, so that asking for unknown calendars leaves nothing behind.
         self.calendar(id)?;

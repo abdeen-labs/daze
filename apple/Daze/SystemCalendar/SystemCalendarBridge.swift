@@ -1,8 +1,8 @@
 import DazeFFI
 import EventKit
 
-/// Bridges EventKit's iCloud calendars and its calendar of birthdays to the Rust engine. Called on
-/// engine threads.
+/// Bridges EventKit iCloud calendars and the system birthdays calendar to the Rust engine.
+/// Invoked from engine worker threads.
 nonisolated final class SystemCalendarBridge: SystemCalendarStore {
     let store: any EventStore
     private let turn = NSLock()
@@ -21,7 +21,8 @@ nonisolated final class SystemCalendarBridge: SystemCalendarStore {
         }
     }
 
-    /// Birthdays are there without an account too, so `calendars()` doesn't tell.
+    /// Returns whether an iCloud calendar account is present. Unlike `calendars()`, this excludes
+    /// the system birthdays calendar, which exists even without an iCloud account.
     func hasICloudAccount() throws -> Bool {
         try call { !iCloudAccounts.isEmpty }
     }
@@ -125,7 +126,7 @@ nonisolated final class SystemCalendarBridge: SystemCalendarStore {
         iCloudCalendars + store.accounts.flatMap(\.eventCalendars).filter(\.hasBirthdays)
     }
 
-    /// Only for changes, which birthdays don't take.
+    /// Looks up a mutable iCloud calendar by ID, excluding the read-only birthdays calendar.
     private func calendar(_ id: String) throws -> any StoreCalendar {
         guard let calendar = iCloudCalendars.first(where: { $0.id == id }) else {
             throw SystemCalendarError.NotFound

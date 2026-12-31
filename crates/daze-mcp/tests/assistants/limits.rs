@@ -359,7 +359,7 @@ fn a_hidden_icloud_calendar_stays_hidden_under_a_new_identifier() {
     assert_eq!(icloud.seen(), ["Garden", "Home", "Private"]);
 }
 
-/// The system names the calendar in the device's language.
+/// The system localizes the birthdays calendar title to the device language.
 #[test]
 fn hidden_birthdays_stay_hidden_under_another_name_and_identifier() {
     let icloud = ICloud::new(&[("a", "Home")]);

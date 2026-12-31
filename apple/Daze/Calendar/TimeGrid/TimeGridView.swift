@@ -18,11 +18,11 @@
         /// Width reserved for a persistent classic scroll bar, if shown.
         @State private var scrollBarWidth: CGFloat = 0
 
-        /// Passed in so the view keeps its days while it leaves for the month.
+        /// Snapshot of displayed days, preserved while this view transitions out to month view.
         private let days: Range<Day>
         private let isWeek: Bool
 
-        /// Previews and tests pass their own session to show a drag without a pointer.
+        /// Accepts an optional custom `GridDragSession` for previews and tests.
         init(
             days: Range<Day>, isWeek: Bool,
             session: @autoclosure @escaping () -> GridDragSession = GridDragSession()
@@ -91,8 +91,8 @@
                     hourHeight = $0
                     session.geometry.hourHeight = $0
                 }
-                // Mask top corners of day columns during vertical scrolling. The corners turn with
-                // the page they belong to.
+                // Mask top corners of day columns during vertical scrolling so corners move with
+                // each page.
                 .mask {
                     HStack(spacing: 0) {
                         Rectangle().frame(width: labelWidth)
@@ -102,7 +102,8 @@
                         }
                         Rectangle().frame(width: scrollBarWidth)
                     }
-                    // A leaving page moves with the mask when the all-day section changes height.
+                    // Keep the outgoing page aligned with its mask if the all-day header height
+                    // changes.
                     .geometryGroup()
                 }
             }
@@ -150,7 +151,7 @@
                 onArrow: { model.moveSelectionInTimeGrid($0) })
         }
 
-        /// The days `offset` pages after the current ones.
+        /// Returns the day range shifted by `offset` pages from `days`.
         private func days(onPage offset: Int) -> Range<Day> {
             let distance = offset * days.lowerBound.distance(to: days.upperBound)
             return days.lowerBound + distance..<days.upperBound + distance
@@ -213,8 +214,8 @@
         }
     }
 
-    /// Ticks the trackpad each time a dragged event moves by a step. Kept apart from the grid,
-    /// which would otherwise redraw with every step.
+    /// Triggers trackpad alignment haptics on each drag snap step. Isolated in its own view so
+    /// `session.drag` changes do not invalidate the grid.
     private struct DragFeedback: View {
         @Environment(GridDragSession.self) private var session
 

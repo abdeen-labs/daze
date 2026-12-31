@@ -47,8 +47,8 @@ nonisolated enum FloatingPlacement: Equatable, Sendable {
             y: inside(y, bounds.minY + margin, bounds.maxY - margin - size.height))
     }
 
-    /// Where an overlay grows from, as a share of `size`: the view that opened it, or its own
-    /// center.
+    /// Returns the normalized transition origin within `size` (aligned to the anchor view, or
+    /// centered for modal overlays).
     func source(anchor: CGRect, in size: CGSize) -> UnitPoint {
         guard size.width > 0, size.height > 0 else { return .center }
         let x: CGFloat

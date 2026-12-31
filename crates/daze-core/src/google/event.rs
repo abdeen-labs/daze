@@ -896,7 +896,8 @@ pub mod write {
         }}})
     }
 
-    /// `known` has more attachments Google has described, such as those of other occurrences.
+    /// Builds the attachment patch, using `known` for Google attachment metadata from related
+    /// occurrences.
     pub fn attachments(before: &Value, known: &[Value], after: &[Attachment]) -> Value {
         let wanted: Vec<Value> = after
             .iter()
@@ -924,9 +925,10 @@ pub fn attachments_of(resource: &Value) -> impl Iterator<Item = &Value> {
     resource["attachments"].as_array().into_iter().flatten()
 }
 
-/// The wanted attachments with everything `known` says about them, because a PATCH replaces
-/// the whole list and Daze doesn't show the file ID, the icon or the type. They are matched by
-/// link, and by title where several have the same link. One without a title keeps its known one.
+/// Enriches `wanted` attachments with metadata from `known`, because a PATCH replaces the
+/// entire list and Daze does not expose the file ID, the icon, or the type. Entries match by
+/// URL, breaking ties by title when multiple entries share a URL; untitled entries keep their
+/// known title.
 pub fn fitted_attachments<'a>(
     wanted: &[Value],
     known: impl Iterator<Item = &'a Value>,

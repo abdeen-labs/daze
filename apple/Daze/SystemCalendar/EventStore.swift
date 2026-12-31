@@ -8,12 +8,12 @@ nonisolated protocol EventStore: Sendable {
     func requestAccess() async
     /// Yields when calendar data or authorization may have changed.
     var changes: AsyncStream<Void> { get }
-    /// Starts fetching changes from the accounts' servers. `changes` reports what arrives.
+    /// Triggers a remote refresh for system calendar accounts; updates arrive via `changes`.
     func fetch()
 
-    /// All accounts in the system calendar store, not only the ones Daze shows.
+    /// All accounts in the system calendar store, including those not displayed by Daze.
     var accounts: [any StoreAccount] { get }
-    /// In no particular order.
+    /// Returns matching events in unspecified order.
     func events(in calendars: [any StoreCalendar], from start: Date, to end: Date) -> [any StoreEvent]
     func events(withExternalID id: String) -> [any StoreEvent]
     func event(withLocalID id: String) -> (any StoreEvent)?
@@ -47,7 +47,7 @@ nonisolated protocol StoreCalendar: AnyObject {
     var isFixed: Bool { get }
     var isFeed: Bool { get }
     var supportsFreeAndBusy: Bool { get }
-    /// The calendar the system fills with contacts' birthdays.
+    /// True for the system-managed Contacts birthdays calendar.
     var hasBirthdays: Bool { get }
 }
 

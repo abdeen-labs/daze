@@ -1670,7 +1670,7 @@ fn signing_out_of_icloud_keeps_its_settings_although_birthdays_are_left() {
     assert_eq!(detail.custom_alerts, Some(vec![]));
 }
 
-/// The system names the calendar in the device's language.
+/// The system localizes the birthdays calendar title to the device language.
 #[test]
 fn birthdays_keep_their_settings_under_another_name_and_never_mix_with_icloud() {
     let bench = Bench::new();
@@ -1711,7 +1711,7 @@ fn a_birthday_is_one_event_every_year_and_found_after_a_relaunch() {
         let title = format!("Kate Bell’s {age} Birthday");
         system.add(birthday("birthdays", "kate", &title, date));
     }
-    // Only there in a leap year.
+    // Occurs only in leap years.
     system.add(birthday(
         "birthdays",
         "leap",
@@ -1723,7 +1723,7 @@ fn a_birthday_is_one_event_every_year_and_found_after_a_relaunch() {
     let leap = bench.find("2028-02-29T00:00");
     assert_eq!(first.series_id, second.series_id);
 
-    // Forgets everything that was read, as a relaunch does.
+    // Clears cached state to simulate an app relaunch.
     bench.engine.system_calendars_changed().unwrap();
     for shown in [&second, &leap] {
         let detail = bench
@@ -1754,7 +1754,7 @@ fn a_birthday_alerts_once_on_devices_that_name_it_differently() {
     assert_eq!(mac, on("phone"));
 }
 
-/// Someone who shares a calendar chooses the identifiers in it.
+/// External calendar sharers control event IDs in shared calendars.
 #[test]
 fn an_icloud_event_cannot_pass_for_a_birthday() {
     let (bench, system) = icloud_bench();

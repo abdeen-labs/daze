@@ -19,7 +19,7 @@ final class PhoneCalendar {
     private(set) var agendaDays: Range<Day>
     /// Incremented when views should scroll back to the anchor day or current time.
     private(set) var revealRequests = 0
-    /// How the calendar last moved, for the transitions between pages and views.
+    /// Most recent calendar navigation motion, driving page and zoom transitions.
     let travel = Travel()
     var sheet: Sheet?
     /// Currently presented event detail sheet; dismissed automatically by prompt-producing commands.
@@ -63,7 +63,7 @@ final class PhoneCalendar {
         let context = model.clock.context
         let top = old == .month ? monthTop : MonthScroll.top(for: day, in: context)
         var center = MonthScroll.center(of: day, inWeekOf: day, from: top)
-        // Small screens show the month in the upper half, with the day's events below.
+        // On compact screens, the month occupies the top half above the selected day's event list.
         if !position.isWide { center.y /= 2 }
         travel.zoom(in: old == .month, at: center)
     }
@@ -80,15 +80,16 @@ final class PhoneCalendar {
         moved()
     }
 
-    /// Slides from the page `old` was on to the current one.
+    /// Triggers a page-turn transition from `old` to the current position.
     private func turnPage(from old: PhonePosition) {
         guard let columnCount = position.columnCount else { return }
         let context = model.clock.context
         let distance = old.page(in: context).lowerBound
             .distance(to: position.page(in: context).lowerBound)
         guard distance != 0 else { return }
-        // The next day is already on screen beside a single one. Moving two pages to any other
-        // day lets it leave instead of turning into that day.
+        // In single-day view, the adjacent day is already peeking on screen; advancing by two
+        // pages when jumping farther lets the peeking day slide out cleanly instead of morphing
+        // into the target.
         let isFar = columnCount == 1 && abs(distance) > 1
         travel.turnPage(by: distance.signum() * (isFar ? 2 : 1))
     }
@@ -122,7 +123,7 @@ final class PhoneCalendar {
         go(to: day, turnsPage: isInDayView)
     }
 
-    /// Moves by whole pages, as after a swipe.
+    /// Advances or rewinds by whole pages (used after a horizontal swipe or peeking-day tap).
     func turn(by pages: Int) {
         let old = position
         position = position.turned(by: pages)
@@ -193,7 +194,8 @@ final class PhoneCalendar {
         model.show(days, around: position.day)
     }
 
-    /// Keeps what the last view loaded when it's enough, so its events don't vanish as it leaves.
+    /// Reuses the previously loaded range when it already covers the target days so outgoing
+    /// views do not lose their events mid-transition.
     private var daysForGrid: Range<Day> {
         let days = position.daysToLoad(in: model.clock.context)
         let loaded = model.loadedDays

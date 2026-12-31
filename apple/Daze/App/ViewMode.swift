@@ -14,7 +14,7 @@ nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The view of less time, if there is one.
+    /// Next narrower view mode (zooming in), or nil when already in day view.
     var closer: ViewMode? {
         switch self {
         case .day: nil
@@ -23,7 +23,7 @@ nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The view of more time, if there is one.
+    /// Next wider view mode (zooming out), or nil when already in month view.
     var wider: ViewMode? {
         switch self {
         case .day: .week
@@ -95,7 +95,7 @@ nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
         return (first..<last).formatted(hasYear ? style.year() : style)
     }
 
-    /// A shorter title for a narrow window: "Wed, Jan 13", "Jan 10 – 16", or "Jan 2027".
+    /// Abbreviated period title for narrow windows (e.g., "Wed, Jan 13", "Jan 10 – 16", "Jan 2027").
     func shortTitle(for day: Day, in context: DateContext) -> String {
         switch self {
         case .day:

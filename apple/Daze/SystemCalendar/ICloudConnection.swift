@@ -63,8 +63,8 @@ final class ICloudConnection {
         if await Self.state(of: bridge) != state { await changed() }
     }
 
-    /// Asks the system to fetch what is new on iCloud's server. That arrives later, like any
-    /// other change.
+    /// Requests EventKit to refresh remote iCloud changes asynchronously; updates arrive later
+    /// through the store change stream.
     func fetch() async {
         guard let bridge else { return }
         await Self.fetch(with: bridge)

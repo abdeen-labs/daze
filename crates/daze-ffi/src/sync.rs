@@ -692,9 +692,9 @@ impl DazeEngine {
         Ok(self.app.sync_now().await?)
     }
 
-    /// Reads iCloud again, refreshes every calendar that is due, and publishes the alerts that
-    /// this changed. For background app refresh: returns only once all of that has ended. Works
-    /// without a sync server or an account too, and then publishes nothing.
+    /// Re-reads system calendars, refreshes all due calendars, and publishes updated alerts.
+    /// Intended for background app refresh: waits until all work completes before returning.
+    /// Still refreshes calendars without a sync server or account (skipping alert publishing).
     pub async fn refresh_everything(&self) -> Result<()> {
         Ok(self.app.refresh_everything().await?)
     }

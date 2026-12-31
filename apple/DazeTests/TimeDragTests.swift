@@ -290,7 +290,7 @@ struct GridDragSessionTests {
             .create, nil, from: CGPoint(x: 550, y: 482), to: CGPoint(x: 560, y: 570), in: model)
         #expect(session.occurrence == nil)
         let opening = session.end(in: model)
-        // The preview stays until the editor shows its own.
+        // Keep the drag preview visible until the editor finishes opening.
         #expect(session.drag != nil)
         await opening?.value
         #expect(session.drag == nil)

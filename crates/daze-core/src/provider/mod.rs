@@ -38,7 +38,7 @@
 //!   and `icloud/write.rs` says how it is done. `EKEventStoreChanged` becomes a change
 //!   notification with no refresh. Without access the source has no calendars
 //!   ([`CalendarProvider::is_available`]) and everything else works as before. It also serves
-//!   the device's calendar of birthdays, [`SourceKind::Birthdays`].
+//!   the device's birthdays calendar ([`SourceKind::Birthdays`]).
 
 use std::future::{Future, ready};
 use std::pin::Pin;
@@ -69,7 +69,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait CalendarProvider: Send + Sync {
     fn source(&self) -> SourceKind;
 
-    /// Whether it provides the calendars of this source.
+    /// Returns whether this provider handles calendars of the given `source`.
     fn serves(&self, source: SourceKind) -> bool {
         source == self.source()
     }

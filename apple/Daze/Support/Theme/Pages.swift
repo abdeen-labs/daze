@@ -1,36 +1,38 @@
 import SwiftUI
 
-/// How a calendar last moved. The views below read it while they move instead of storing a
-/// direction, because a view that leaves keeps the transition from its last update.
+/// Tracks recent calendar navigation state for page and zoom transitions. Child views read this
+/// dynamically during transitions instead of capturing a direction value, because an outgoing
+/// view retains the transition captured on its last update.
 @Observable
 final class Travel {
-    /// The page on screen. Later pages have higher numbers, so a page knows which side it is on.
+    /// Monotonic index of the active page; higher indices lie after lower ones.
     private(set) var page = 0
-    /// How far a swipe has moved the pages: 1 is the whole way to the next page.
+    /// Normalized horizontal swipe offset in page units (`1` equals a full page forward).
     fileprivate private(set) var swipe: CGFloat = 0
-    /// Which page a swipe is showing beside the current one: 1 for the next, -1 for the previous.
+    /// Adjacent page revealed during an active swipe (`1` for next, `-1` for previous, `0` for
+    /// none).
     fileprivate private(set) var neighbor = 0
-    /// Whether the last change of view was to fewer days.
+    /// True when the last view-mode transition zoomed into fewer days.
     fileprivate private(set) var isZoomingIn = true
-    /// Where the view with fewer days is within the other one.
+    /// Normalized anchor point of the narrower view within the wider view for zoom transitions.
     fileprivate private(set) var focus = UnitPoint.center
 
     @ObservationIgnored private var movedAt: ContinuousClock.Instant?
 
-    /// Moves to a page after this one, or before it when `pages` is negative.
+    /// Advances the active page index by `pages` (negative moves backward) and clears swipe state.
     func turnPage(by pages: Int) {
         page += pages
         letGo()
     }
 
-    /// Moves the pages with the fingers.
+    /// Updates live swipe displacement in page units during a horizontal gesture.
     func follow(_ pages: CGFloat) {
         var transaction = Transaction()
         if let movedAt, ContinuousClock.now - movedAt < .milliseconds(350) {
-            // The last page is still moving, so catch up with the fingers instead of jumping.
+            // Use an interactive spring if the previous page-turn animation is still settling.
             transaction.animation = .interactiveSpring
         } else {
-            // Lets the animation after the swipe continue at the speed of the fingers.
+            // Track velocity so the post-release animation inherits the gesture's velocity.
             transaction.tracksVelocity = true
         }
         withTransaction(transaction) {
@@ -40,7 +42,7 @@ final class Travel {
         }
     }
 
-    /// Puts the current page back where it belongs after a swipe.
+    /// Resets active swipe offset and neighbor tracking after a gesture ends.
     func letGo() {
         movedAt = .now
         if swipe != 0 { swipe = 0 }
@@ -56,22 +58,22 @@ final class Travel {
 // MARK: - Pages
 
 extension EnvironmentValues {
-    /// False in a page that is only partly on screen beside the current one.
+    /// False for adjacent peeking or off-center pages; true only for the active page.
     @Entry var isCurrentPage = true
-    /// Which page is at the leading edge, with a fraction while pages move.
+    /// Continuous page index at the leading edge (fractional while animating or swiping).
     @Entry fileprivate var pagePosition: CGFloat = 0
 }
 
-/// Shows one page of a calendar at a time, and the one beside it while a swipe moves them.
+/// Displays the active calendar page alongside adjacent pages during swipes or peeks.
 ///
-/// `content` gets the distance from the current page: 0, 1 for the next, or -1 for the previous.
-/// It must work out its days from that and from values, because a page stays on screen while it
-/// leaves.
+/// `content` receives the integer offset from the active page (`0` for current, `1` for next,
+/// `-1` for previous) and must derive its days from that offset and value-typed inputs so
+/// outgoing pages retain their content while animating off screen.
 struct Pages<Content: View>: View {
     let travel: Travel
-    /// Width at the trailing edge that always shows the start of the next page.
+    /// Trailing width reserved to preview the start of the next page.
     var peek: CGFloat = 0
-    /// Called when a page beside the current one is tapped.
+    /// Invoked with the page offset when a peeking adjacent page is tapped.
     var open: ((Int) -> Void)?
     @ViewBuilder let content: (Int) -> Content
 
@@ -100,13 +102,14 @@ struct Pages<Content: View>: View {
 
     private var shown: [Int] {
         let first = min(0, travel.neighbor)
-        // On the way to the next page, the start of the one after it comes into view.
+        // While peeking, also mount one extra trailing page so it enters smoothly during forward
+        // swipes.
         let last = max(0, travel.neighbor) + (peek > 0 ? 1 : 0)
         return (first...last).map { travel.page + $0 }
     }
 }
 
-/// Reads the position of a swipe, which changes on every frame, without rebuilding the pages.
+/// Observes per-frame `travel.swipe` updates without invalidating the enclosing page builders.
 private struct PagesFrame<Content: View>: View {
     let travel: Travel
     let peek: CGFloat
@@ -117,8 +120,8 @@ private struct PagesFrame<Content: View>: View {
     }
 }
 
-/// Moves all pages by one animated position. If each page had an animation of its own, they
-/// would come apart when a swipe ends at speed.
+/// Drives all pages from a single animated `position` so adjacent pages stay locked together
+/// without separating when a fast swipe ends.
 private struct MovingPages<Content: View>: View, Animatable {
     var position: CGFloat
     let peek: CGFloat
@@ -135,7 +138,7 @@ private struct MovingPages<Content: View>: View, Animatable {
     }
 }
 
-/// Stacks the pages. Between two pages, the height is between theirs.
+/// Overlays mounted pages and interpolates container height between the two bracketing pages.
 private nonisolated struct PagesLayout: Layout {
     struct Page: LayoutValueKey {
         static let defaultValue = 0
@@ -171,7 +174,7 @@ private nonisolated struct PagesLayout: Layout {
     }
 }
 
-/// Puts a page where it belongs beside the others.
+/// Translates a page horizontally based on its distance from the current `pagePosition`.
 private struct PagePlace: ViewModifier {
     @Environment(\.pagePosition) private var position
     @Environment(\.layoutDirection) private var layoutDirection
@@ -185,7 +188,8 @@ private struct PagePlace: ViewModifier {
     }
 }
 
-/// Changes nothing, but keeps a page until the animation that moves it away is over.
+/// Identity transition that keeps a removed page mounted until the enclosing page animation
+/// completes.
 private struct StayTransition: Transition {
     func body(content: Content, phase: TransitionPhase) -> some View {
         content.modifier(StayEffect(progress: phase.isIdentity ? 0 : 1))
@@ -203,7 +207,7 @@ private nonisolated struct StayEffect: GeometryEffect {
     func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform() }
 }
 
-/// Moves a view sideways by a multiple of its own width.
+/// Translates a view horizontally by `pages` multiples of its width.
 private nonisolated struct ShiftEffect: GeometryEffect {
     let pages: CGFloat
 
@@ -214,7 +218,8 @@ private nonisolated struct ShiftEffect: GeometryEffect {
 
 // MARK: - Zooming between views
 
-/// Zooms between a view of many days and one of fewer, around the days they share.
+/// Scale-and-fade transition between wider and narrower calendar views anchored on their shared
+/// days.
 struct ZoomTransition: Transition {
     let travel: Travel
 
@@ -228,8 +233,8 @@ private struct ZoomMovement: ViewModifier {
     let phase: TransitionPhase
 
     func body(content: Content) -> some View {
-        // Zooming in, both views grow: the old one past its size, and the new one up to it.
-        // Zooming out, both shrink.
+        // When zooming in, both views scale up (outgoing past 1.0, incoming up to 1.0);
+        // when zooming out, both scale down.
         let isPastSize = (phase == .didDisappear) == travel.isZoomingIn
         let scale = phase.isIdentity ? 1 : isPastSize ? 1.12 : 0.92
         content

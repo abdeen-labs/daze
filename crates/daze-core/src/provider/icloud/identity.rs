@@ -15,10 +15,10 @@
 //!   `local_id` stands in (tagged `local:`) and migrates once the external ID appears.
 //! - **Detached occurrence suffix**: synced detached occurrences may carry an undocumented
 //!   `/RID=<num>` suffix, which is stripped because the occurrence key identifies the slot.
-//! - **Birthdays**: every device makes these events itself from its contacts, so their
-//!   identifiers aren't shared. The title stands in (tagged `birthday:`), without the age, which
-//!   is another one each year. Two contacts of the same name share a `uid`, and devices in
-//!   different languages don't agree on one.
+//! - **Birthdays**: each device generates birthday events locally from its contacts, so
+//!   their identifiers are not shared across devices. The age-stripped title stands in
+//!   (tagged `birthday:`) because the age changes each year. Two contacts with the same name
+//!   share a `uid`, and devices using different locales produce different `uid`s.
 //! - **Untrusted values**: remote invitees/sharers can choose arbitrary external IDs, so
 //!   values colliding with internal prefixes are escaped with `external:`.
 //!
@@ -43,7 +43,7 @@ use crate::platform::SystemEvent;
 const PREFIX: &str = "icloud:";
 /// Marks a `uid` that is a local identifier.
 const LOCAL: &str = "local:";
-/// Marks one that is made from the title of a birthday.
+/// Marks a `uid` derived from a birthday event's title.
 const BIRTHDAY: &str = "birthday:";
 /// Marks one that is an external identifier but starts like a mark.
 const EXTERNAL: &str = "external:";
@@ -114,7 +114,7 @@ pub(super) enum Uid<'a> {
     External(&'a str),
     /// Stands in for a missing external one.
     Local(&'a str),
-    /// A birthday's title without the age.
+    /// Birthday title with the age stripped.
     Birthday(&'a str),
 }
 
@@ -166,7 +166,7 @@ pub(super) fn uid_of(event: &SystemEvent) -> String {
     Uid::External(of_series).to_string()
 }
 
-/// Leaves out every number with its ordinal ending, such as "48th" or "48.".
+/// Strips numbers and their ordinal suffixes (such as `"48th"` or `"48."`) from `title`.
 fn without_age(title: &str) -> String {
     let mut kept = String::with_capacity(title.len());
     let mut is_number = false;

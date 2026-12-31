@@ -1,25 +1,26 @@
 #if os(macOS)
     import SwiftUI
 
-    /// Pinching on a trackpad moves between the month, a week, and a day.
+    /// Thresholds and live scale calculation for trackpad pinch-to-zoom across month, week, and
+    /// day views.
     nonisolated enum Pinch {
-        /// The scale of the fingers' movement that changes the view.
+        /// Magnification thresholds that trigger switching to a narrower (`open`) or wider (`close`) view.
         static let open: CGFloat = 1.3
         static let close: CGFloat = 0.75
 
-        /// Whether the pinch changes the view: true for fewer days, and false for more.
+        /// Returns true to zoom in (fewer days), false to zoom out (more days), or nil below threshold.
         static func zoomsIn(at magnification: CGFloat) -> Bool? {
             magnification >= open ? true : magnification <= close ? false : nil
         }
 
-        /// How much to scale the calendar while the fingers move, as a hint of what comes.
+        /// Damped preview scale factor applied while a pinch gesture is in progress.
         static func scale(at magnification: CGFloat) -> CGFloat {
             1 + (min(max(magnification, close), open) - 1) * 0.2
         }
     }
 
     extension View {
-        /// `day` returns the day at a point in this view.
+        /// Adds trackpad pinch-to-zoom; `day` maps a view-local point to the anchor day.
         func pinchesToZoom(day: @escaping (CGPoint) -> Day) -> some View {
             modifier(PinchToZoom(day: day))
         }
@@ -27,9 +28,10 @@
 
     private struct PinchToZoom: ViewModifier {
         @Environment(AppModel.self) private var model
-        /// Whether this pinch changed the view already. One pinch moves one step.
+        /// Ensures each pinch gesture triggers at most one view-mode step.
         @State private var isDone = false
-        /// Goes back to false when the system cancels a pinch too, which doesn't count as an end.
+        /// Tracks active pinch state via `@GestureState`, which resets even when the system
+        /// cancels the gesture without invoking `.onEnded`.
         @GestureState private var isPinching = false
 
         let day: (CGPoint) -> Day
@@ -64,7 +66,8 @@
         }
     }
 
-    /// Scales the calendar during a pinch. Kept apart so that only this redraws.
+    /// Applies live pinch scaling in an isolated modifier so gesture updates do not invalidate
+    /// sibling views. Disabled when Reduce Motion is enabled.
     struct PinchScale: ViewModifier {
         @Environment(AppModel.self) private var model
         @Environment(\.accessibilityReduceMotion) private var reduceMotion

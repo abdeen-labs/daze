@@ -15,8 +15,8 @@
 //! Field grouping preserves invariants: start, end, and recurrence form one [`Field::Time`];
 //! guests merge per email so concurrent invitations combine; the user's own RSVP is separate
 //! from the guest list (other attendees' RSVPs are never overwritten); reminders and
-//! attachments are compared as lists. A title that Google gave an attachment sent without one
-//! is no difference.
+//! attachments are compared as lists. A server-assigned title on an untitled attachment
+//! is not treated as a difference.
 
 use std::collections::BTreeMap;
 
@@ -277,9 +277,9 @@ pub fn canonical(field: Field, resource: &Value, reader: &Reader<'_>) -> Value {
 
 // ----- Working out what an edit changes ----------------------------------------------------
 
-/// The fields that differ between a row and the same row after an edit. `resource` is what
-/// Google is expected to have before the edit. `files` are the attachments of related events,
-/// for what Google said about one that this event gets from them.
+/// Computes the fields that differ between `before` and `after`. `resource` is the expected
+/// Google event before the edit, and `files` supplies Google attachment metadata from related
+/// events so metadata is preserved when an attachment is copied across events.
 pub fn changes(
     reader: &Reader<'_>,
     resource: &Value,
@@ -418,8 +418,8 @@ fn wanted_guests(event: &Event) -> Value {
     Value::Object(list)
 }
 
-/// Everything about a new event, as the body of an insert. `like` is the resource of the event
-/// it continues, whose other fields it takes over. `files` is as for [`changes`].
+/// Builds the full request body for inserting a new event. When `like` is provided, inherits
+/// unedited fields from the continued event; `files` provides attachment metadata as in [`changes`].
 pub fn new_resource(
     reader: &Reader<'_>,
     google_id: &str,
@@ -540,7 +540,7 @@ fn apply(field: Field, patch: &Value, base: &Value, mine: &Value, resource: &mut
     }
 }
 
-/// The change of an attachment list, with what Google says about each attachment by now.
+/// Builds an attachment patch enriched with current server metadata for each attachment.
 fn fitted_attachments(patch: &Value, server: &Value) -> Value {
     let wanted: Vec<Value> = event::attachments_of(patch).cloned().collect();
     let known = event::attachments_of(server);
@@ -642,7 +642,8 @@ fn settle(field: Field, change: &mut Change, theirs: Value) -> bool {
     true
 }
 
-/// Whether Google has the attachments that Daze expects, whatever it called untitled ones.
+/// Returns whether `theirs` matches the expected attachments, ignoring server-assigned titles
+/// for untitled entries.
 fn are_same_files(expected: &Value, theirs: &Value) -> bool {
     let (Some(expected), Some(theirs)) = (expected.as_array(), theirs.as_array()) else {
         return expected == theirs;

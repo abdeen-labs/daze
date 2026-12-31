@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Which field of an editor to scroll to. A form asks each time a save turns up a problem, so
-/// saving again without fixing it scrolls back to it.
+/// Tracks the editor field to scroll into view on validation errors. Increments a counter on
+/// each request so repeated save attempts still re-scroll to the same invalid field.
 nonisolated struct ProblemReveal<Field: Hashable & Sendable>: Equatable, Sendable {
     private(set) var field: Field?
     private var requests = 0
@@ -17,16 +17,16 @@ private nonisolated struct ProblemPlace<Field: Hashable & Sendable>: Hashable, S
 }
 
 extension View {
-    /// Marks where the problem of `field` is shown, together with the control it is about.
+    /// Registers the scroll anchor for `field` and its associated validation message.
     func showsProblem(of field: some Hashable & Sendable) -> some View {
-        // Behind the view and a little larger, so scrolling to it leaves a margin.
+        // Expanded background anchor so scrolling leaves breathing room around the field.
         background {
             Color.clear.padding(-Theme.Space.m).id(ProblemPlace(field: field))
         }
     }
 
-    /// Scrolls the scroll view in this view to a problem when the form asks for it. One that is
-    /// already in sight stays where it is.
+    /// Scrolls an enclosing scroll view to the requested invalid field when `reveal` updates.
+    /// Fields already visible remain in place.
     func reveals<Field>(_ reveal: ProblemReveal<Field>) -> some View {
         ScrollViewReader { proxy in
             onChange(of: reveal) {

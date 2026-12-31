@@ -1,10 +1,10 @@
 import Foundation
 
-/// Links that come from events. Anyone who can put an event in a calendar chooses them, so
-/// only web addresses are ever opened.
+/// Validation and formatting for untrusted event URLs. Because any calendar contributor can
+/// supply links, only `http` and `https` URLs are opened.
 nonisolated enum WebLink {
-    /// The URL when it is safe to open: http or https, with a host. Every link the app opens
-    /// from an event goes through here.
+    /// Returns `url` if it uses `http` or `https` with a non-empty host, otherwise nil.
+    /// All event links opened by the app must pass through this check.
     static func url(_ url: URL?) -> URL? {
         guard let url, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
             let host = url.host(), !host.isEmpty
@@ -16,8 +16,8 @@ nonisolated enum WebLink {
         url(text.flatMap { URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) })
     }
 
-    /// What someone typed into a link field as a full address: "example.com/a" becomes
-    /// "https://example.com/a". Nil when it isn't a web address.
+    /// Normalizes user-entered URL text, prepending `https://` when no scheme is present (e.g.,
+    /// "example.com/a" -> "https://example.com/a"). Returns nil for invalid web URLs.
     static func completed(_ text: String) -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.contains(where: \.isWhitespace) else { return nil }
@@ -29,7 +29,8 @@ nonisolated enum WebLink {
         return completed
     }
 
-    /// Whether two links lead to the same page. Only the scheme and the host ignore case.
+    /// Returns true if two URLs refer to the same destination, comparing scheme and host
+    /// case-insensitively and ignoring a bare trailing slash.
     static func areSame(_ one: String, _ other: String) -> Bool {
         func parts(_ text: String) -> URLComponents? {
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,8 +44,8 @@ nonisolated enum WebLink {
         return first == second
     }
 
-    /// Text with its web addresses made into links. Other kinds, such as phone numbers, mail
-    /// addresses and custom schemes, stay plain text.
+    /// Returns `text` with detected `http`/`https` URLs converted into clickable links. Non-web
+    /// schemes (phone numbers, email addresses, custom schemes) remain plain text.
     static func linked(_ text: String) -> AttributedString {
         var result = AttributedString(text)
         guard
@@ -61,7 +62,8 @@ nonisolated enum WebLink {
         return result
     }
 
-    /// A short name for a link: its host without "www.", and "…" when there is more.
+    /// Compact display label for a URL: host without a leading "www.", plus "/…" if a path or
+    /// query is present.
     static func displayName(_ url: URL) -> String {
         let host = url.host() ?? url.absoluteString
         let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host

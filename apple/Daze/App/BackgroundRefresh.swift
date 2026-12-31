@@ -1,37 +1,38 @@
 import Foundation
 import os
 
-/// One run that iOS grants. It lasts about 30 seconds.
+/// A single iOS background refresh execution window (approximately 30 seconds).
 protocol RefreshRun: AnyObject {
-    /// `action` is called shortly before the time is up.
+    /// Registers a handler invoked shortly before the execution window expires.
     func onExpiration(_ action: @escaping @MainActor () -> Void)
-    /// Ends the run, after which iOS may suspend the app at once. Call it exactly once.
+    /// Marks the background task finished, after which iOS may suspend the app immediately.
+    /// Must be called exactly once.
     func complete(success: Bool)
 }
 
 /// Abstraction over `BGTaskScheduler` for testing background refresh.
 protocol RefreshScheduler: AnyObject {
-    /// Sets what happens when iOS grants a run. Call it once, before the app finishes launching.
+    /// Registers the handler for scheduled refresh runs. Must be called once before launch completes.
     func register(_ action: @escaping @MainActor (any RefreshRun) -> Void)
-    /// Asks for one run, in place of any that was asked for before.
+    /// Submits a refresh request for `earliest`, replacing any previously pending request.
     func submit(earliest: Date) async throws
 }
 
-/// Refreshes the calendars and publishes alerts while the iPhone app is in the background, so
-/// that an iCloud event added on another device gets its alert without Daze being opened.
+/// Refreshes calendars and uploads alerts while the iOS app is backgrounded so iCloud events
+/// created on other devices receive alerts without launching Daze.
 ///
-/// iOS decides when a run happens, and grants only one for each request, so every run asks for
-/// the next.
+/// iOS controls actual execution timing and grants at most one run per request, so each run
+/// schedules its successor.
 final class BackgroundRefresh {
-    /// The shortest time between runs. iOS usually waits longer.
+    /// Minimum requested interval between runs; iOS typically defers execution longer.
     static let interval: TimeInterval = 15 * 60
 
     private let scheduler: any RefreshScheduler
     private let work: () async -> Bool
     private let now: () -> Date
 
-    /// `work` returns whether it succeeded, and only once nothing is left to do. It is canceled
-    /// when the time is up.
+    /// `work` performs the refresh, returning true on success only after all pending work
+    /// completes; its task is canceled if the background window expires.
     init(
         scheduler: any RefreshScheduler, now: @escaping () -> Date = { .now },
         work: @escaping () async -> Bool
@@ -41,18 +42,18 @@ final class BackgroundRefresh {
         self.work = work
     }
 
-    /// Call before the app finishes launching.
+    /// Registers the background task handler; must be called before app launch completes.
     func register() {
         scheduler.register { [self] in perform($0) }
     }
 
-    /// Asks for the next run. Call it when the app goes to the background.
+    /// Schedules the next background refresh run; call when entering the background.
     func schedule() async {
         do {
             try await scheduler.submit(earliest: now() + Self.interval)
         } catch {
-            // Background App Refresh is off, or this is a simulator. The next time the app goes
-            // to the background asks again.
+            // Fails when Background App Refresh is disabled or on Simulator; retried on next
+            // background entry.
             Self.logger.info("No background refresh: \(error, privacy: .private)")
         }
     }
@@ -65,7 +66,7 @@ final class BackgroundRefresh {
             run.complete(success: success)
         }
         let task = Task {
-            // Started first, so that a run that expires or crashes still has a successor.
+            // Schedule the next run up front so an expiration or crash still leaves a follow-up pending.
             async let scheduled: Void = schedule()
             let isDone = await work()
             await scheduled
@@ -73,7 +74,8 @@ final class BackgroundRefresh {
         }
         run.onExpiration {
             task.cancel()
-            // Without waiting for `work`: iOS terminates an app that takes too long here.
+            // Complete immediately without awaiting `work`; iOS terminates apps that stall in
+            // expiration handlers.
             complete(success: false)
         }
     }

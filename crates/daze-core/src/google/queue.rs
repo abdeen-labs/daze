@@ -346,7 +346,7 @@ pub(super) struct Writer<'a> {
     /// Final rows of series, by the ID the plan gave them.
     series: HashMap<EventId, Event>,
     ids: HashMap<EventId, EventId>,
-    /// The attachments of the stored rows, as Google describes them.
+    /// Google attachment metadata from the stored rows.
     files: Vec<Value>,
     key: Option<String>,
     /// Marker of the mirrored copy currently being written, if any.

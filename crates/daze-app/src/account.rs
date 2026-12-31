@@ -40,7 +40,7 @@ impl App {
         Ok(&self.core()?.client)
     }
 
-    /// Runs `work` with the sync layer, see [`App::spawn`].
+    /// Runs `work` with the sync layer; see [`App::spawn`].
     async fn run<T, F>(&self, work: impl FnOnce(Arc<Core>) -> F) -> Result<T>
     where
         T: Send + 'static,

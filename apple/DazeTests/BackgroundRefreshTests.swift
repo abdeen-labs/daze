@@ -10,7 +10,7 @@ import Testing
     import UIKit
 #endif
 
-/// Grants runs when a test says so.
+/// Test double that triggers background refresh runs on demand.
 @MainActor private final class FakeRefreshScheduler: RefreshScheduler {
     struct Refused: Error {}
 
@@ -45,7 +45,7 @@ import Testing
     func isOver() async -> Bool { await eventually { !self.completions.isEmpty } }
 }
 
-/// Work that goes on until the test ends it.
+/// Async task stub that remains active until the test finishes it.
 @MainActor private final class Work {
     private(set) var isRunning = false
     private(set) var wasCanceled = false
@@ -88,7 +88,7 @@ import Testing
         return refresh
     }
 
-    /// iOS grants one run for each request, so a run that asked for none would be the last.
+    /// Each iOS background refresh request grants a single run, so every run must schedule the next.
     @Test(arguments: [true, false])
     func aRunLastsAsLongAsTheWorkAndAsksForTheNext(success: Bool) async throws {
         _ = start()
@@ -110,7 +110,7 @@ import Testing
         #expect(run.completions == [false])
         #expect(await eventually { work.wasCanceled })
         #expect(scheduler.submitted.count == 1)
-        // The engine can't be interrupted, so the work may end later.
+        // Engine work is non-preemptive and may finish after expiration.
         work.finish(true)
         #expect(await eventually { !work.isRunning })
         try await Task.sleep(for: .milliseconds(50))
@@ -129,7 +129,7 @@ import Testing
     }
 
     #if os(iOS)
-        /// iOS never grants a run if either is wrong, and says so only in the log.
+        /// iOS silently refuses background refresh runs if the task identifier or Info.plist mode is misconfigured.
         @Test func theAppMayRunTheTaskItAsksFor() throws {
             let id = try #require(Bundle.main.bundleIdentifier)
             #expect(SystemRefreshScheduler.identifier == "\(id).refresh")
@@ -145,8 +145,8 @@ import Testing
     #endif
 }
 
-/// What a background refresh does in the app, on the real engine without a sync server where the
-/// calendars matter, and on the sample engine where the account does.
+/// Integration tests for `AppModel.refreshInBackground()` using a temporary real engine for
+/// system calendar checks and the sample engine for account sync.
 @MainActor struct RefreshInBackgroundTests {
     private let home = FakeCalendar("home", "Home")
     private let store: FakeEventStore
@@ -177,7 +177,7 @@ import Testing
         }
     }
 
-    /// The system reports no change to an app that was suspended when it happened.
+    /// EventKit does not deliver change notifications for updates that occurred while suspended.
     @Test func findsAnEventThatTheSystemDidNotReport() async throws {
         let model = model()
         await model.start()
@@ -211,7 +211,7 @@ import Testing
         #expect(model.phase == .ready)
     }
 
-    /// iOS launches the app for a refresh, so the refresh meets a start that is under way.
+    /// When iOS launches the app for a background refresh, `refreshInBackground()` may overlap with `start()`.
     @Test func waitsForAStartThatIsUnderWay() async {
         let model = model(
             EngineClient { [engine = engine.engine] in

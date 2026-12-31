@@ -1,24 +1,24 @@
 import DazeFFI
 import Foundation
 
-/// The attachments of the event in the editor, and the one being typed. An attachment is a link
-/// to a file that is already online: Daze uploads nothing.
+/// Editable attachment list and pending input state for the event editor. Attachments are
+/// links to already-hosted files; Daze does not upload files.
 nonisolated struct AttachmentEdits: Equatable, Sendable {
     struct Item: Identifiable, Equatable, Sendable {
         let id: Int
         var view: AttachmentView
 
-        /// Nil when the link isn't safe to open.
+        /// Validated web URL, or nil if the link is not safe to open.
         var url: URL? { WebLink.url(view.url) }
 
-        /// Its title, or the link without its scheme, which tells untitled files apart.
+        /// Display title, falling back to the scheme-stripped URL to distinguish untitled files.
         var name: String {
             if let title = view.title, !title.isEmpty { return title }
             return view.url.split(separator: "://", maxSplits: 1).last.map(String.init) ?? view.url
         }
     }
 
-    /// Google's limit for one event.
+    /// Maximum attachments allowed per event (Google Calendar limit).
     static let most = 25
 
     static var tooMany: String { String(localized: "An event can have up to \(most) attachments.") }
@@ -32,19 +32,19 @@ nonisolated struct AttachmentEdits: Equatable, Sendable {
     var newName = "" { didSet { if newName != oldValue { problem = nil } } }
 
     init(_ attachments: [AttachmentView]) {
-        // Two attachments can have the same link, so links don't identify them.
+        // Assign sequential IDs because multiple attachments can share the same URL.
         original = attachments.enumerated().map { Item(id: $0.offset, view: $0.element) }
         items = original
         nextID = original.count
     }
 
-    /// The whole list when it differs from the event's, otherwise nil.
+    /// Full attachment list if modified from the original event, otherwise nil.
     var changed: [AttachmentView]? { items == original ? nil : items.map(\.view) }
 
-    /// Something was typed that isn't in the list yet.
+    /// True when the pending link or title field contains non-whitespace text.
     var hasTyped: Bool { !Self.trimmed(newLink).isEmpty || !Self.trimmed(newName).isEmpty }
 
-    /// Attaches the typed link. Returns whether it could.
+    /// Validates and appends the pending link, returning true on success.
     @discardableResult
     mutating func add() -> Bool {
         guard let link = WebLink.completed(newLink) else {
@@ -53,7 +53,7 @@ nonisolated struct AttachmentEdits: Equatable, Sendable {
         }
         let name = Self.trimmed(newName)
         let title = name.isEmpty ? nil : name
-        // One that was removed a moment ago comes back in its old place.
+        // Re-adding a previously removed attachment restores it at its original position.
         let removed = original.filter { one in
             !items.contains { $0.id == one.id } && WebLink.areSame(one.view.url, link)
         }

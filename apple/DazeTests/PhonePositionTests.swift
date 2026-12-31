@@ -162,13 +162,13 @@ struct PhoneCalendarTests {
         #expect(phone.travel.page == page + 1)
         phone.go(to: day)
         #expect(phone.travel.page == page)
-        // The next day is on screen already, so it can't also stand for a later one.
+        // The adjacent day page is already mounted, so jumping to a non-adjacent day advances to a fresh page.
         phone.go(to: day + 9)
         #expect(phone.travel.page == page + 2)
         phone.setMode(.days)
         phone.go(to: day)
         #expect(phone.travel.page == page + 1)
-        // Opening one of the days zooms instead of turning a page.
+        // Opening a day zooms into day view without changing the pager index.
         phone.openDay(day + 2)
         #expect(phone.travel.page == page + 1)
     }
