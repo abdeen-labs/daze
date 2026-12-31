@@ -17,17 +17,12 @@ struct PhonePositionTests {
         Day(year: year, month: month, day: day)
     }
 
-    private func turned(_ position: PhonePosition, by offset: Int) -> PhonePosition {
-        let pages = position.pages(around: 3, in: context)
-        return position.turned(to: pages[3 + offset], in: context)
-    }
-
     @Test func eachViewTurnsByItsOwnPage() {
-        #expect(turned(PhonePosition(mode: .day, day: today), by: 1).day == day(1, 14))
-        #expect(turned(PhonePosition(mode: .days, day: today), by: -1).day == day(1, 10))
+        #expect(PhonePosition(mode: .day, day: today).turned(by: 1).day == day(1, 14))
+        #expect(PhonePosition(mode: .days, day: today).turned(by: -1).day == day(1, 10))
         let week = PhonePosition(mode: .days, day: today, isWide: true)
         #expect(week.page(in: context) == day(1, 10)..<day(1, 17))
-        #expect(turned(week, by: 2).day == day(1, 27))
+        #expect(week.turned(by: 2).day == day(1, 27))
     }
 
     @Test func thePagesOnBothSidesAreLoaded() {
@@ -36,7 +31,7 @@ struct PhonePositionTests {
                 let position = PhonePosition(mode: mode, day: today, isWide: isWide)
                 let loaded = position.daysToLoad(in: context)
                 for offset in -1...1 {
-                    let page = turned(position, by: offset).page(in: context)
+                    let page = position.turned(by: offset).page(in: context)
                     #expect(loaded.lowerBound <= page.lowerBound && loaded.upperBound >= page.upperBound)
                 }
             }
@@ -46,7 +41,7 @@ struct PhonePositionTests {
     @Test func aNewEventGoesOnTodayWhenItIsOnScreenAndOnTheChosenDayInAMonth() {
         let days = PhonePosition(mode: .days, day: day(1, 12))
         #expect(days.dayForNewEvent(today: today, in: context) == today)
-        #expect(turned(days, by: 1).dayForNewEvent(today: today, in: context) == day(1, 15))
+        #expect(days.turned(by: 1).dayForNewEvent(today: today, in: context) == day(1, 15))
         let month = PhonePosition(mode: .month, day: day(1, 20))
         #expect(month.dayForNewEvent(today: today, in: context) == day(1, 20))
     }
@@ -158,6 +153,26 @@ struct PhoneCalendarTests {
         })
     }
 
+    @Test func turningPagesMovesByAPageAndGoingFarLeavesTheNextDayBehind() async {
+        let phone = await started()
+        phone.setMode(.day)
+        let (day, page) = (phone.position.day, phone.travel.page)
+        phone.turn(by: 1)
+        #expect(phone.position.day == day + 1)
+        #expect(phone.travel.page == page + 1)
+        phone.go(to: day)
+        #expect(phone.travel.page == page)
+        // The next day is on screen already, so it can't also stand for a later one.
+        phone.go(to: day + 9)
+        #expect(phone.travel.page == page + 2)
+        phone.setMode(.days)
+        phone.go(to: day)
+        #expect(phone.travel.page == page + 1)
+        // Opening one of the days zooms instead of turning a page.
+        phone.openDay(day + 2)
+        #expect(phone.travel.page == page + 1)
+    }
+
     @Test func openDetailsFollowTheirEventAndCloseWhenItIsDeleted() async throws {
         let phone = await started()
         #expect(await phone.model.wait { $0.occurrences.contains { $0.title == "Roadmap review" } })
@@ -188,17 +203,6 @@ struct PhoneCalendarTests {
 }
 
 #if os(iOS)
-    struct PageSnapTests {
-        @Test func aSwipeRestsOnTheNextPageHoweverFastItIs() {
-            let snap = PageSnap(width: 750)
-            let start: CGFloat = 200 * 750
-            #expect(snap.rest(near: start + 300, from: start) == start)
-            #expect(snap.rest(near: start + 400, from: start) == start + 750)
-            #expect(snap.rest(near: start + 9000, from: start) == start + 750)
-            #expect(snap.rest(near: start - 9000, from: start) == start - 750)
-        }
-    }
-
     /// Verifies that `SidewaysSwipe` captures horizontal gestures without interfering with
     /// vertical list scrolling.
     @MainActor

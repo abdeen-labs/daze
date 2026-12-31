@@ -41,17 +41,16 @@
             let today = model.clock.today
             // Widen today's column only in multi-day week view.
             let wideDay = isWeek ? today : nil
-            let columns = TimeGridGeometry(
-                days: days, width: 0, hourHeight: hourHeight, wideDay: wideDay
-            ).columns
+            let dayCount = days.lowerBound.distance(to: days.upperBound)
             VStack(spacing: 0) {
-                Pages(travel: model.travel) {
+                Pages(travel: model.travel) { offset in
+                    let days = days(onPage: offset)
+                    let columns = columns(of: days, wideDay: wideDay)
                     VStack(spacing: 0) {
                         DayHeaders(days: days, columns: columns, isWeek: isWeek)
                         AllDaySection(
                             row: WeekLayout(
-                                start: days.lowerBound,
-                                dayCount: days.lowerBound.distance(to: days.upperBound),
+                                start: days.lowerBound, dayCount: dayCount,
                                 items: bars + reminders.map { LayoutItem($0, in: context) }),
                             columns: columns, occurrences: occurrences,
                             reminders: Dictionary(
@@ -65,8 +64,10 @@
                     HStack(alignment: .top, spacing: 0) {
                         HourLabels(hourHeight: hourHeight, showsNow: days.contains(today))
                             .frame(width: labelWidth)
-                        Pages(travel: model.travel) {
-                            TimeGridDays(days: days, hourHeight: hourHeight, wideDay: wideDay)
+                        Pages(travel: model.travel) { offset in
+                            TimeGridDays(
+                                days: days(onPage: offset), hourHeight: hourHeight,
+                                wideDay: wideDay)
                         }
                         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
                             updateGeometry(width: width)
@@ -95,8 +96,9 @@
                 .mask {
                     HStack(spacing: 0) {
                         Rectangle().frame(width: labelWidth)
-                        Pages(travel: model.travel) {
-                            LaneTops(columns: columns).flipsForRightToLeftLayoutDirection(true)
+                        Pages(travel: model.travel) { offset in
+                            LaneTops(columns: columns(of: days(onPage: offset), wideDay: wideDay))
+                                .flipsForRightToLeftLayoutDirection(true)
                         }
                         Rectangle().frame(width: scrollBarWidth)
                     }
@@ -104,6 +106,15 @@
                     .geometryGroup()
                 }
             }
+            .swipesPages(of: model.travel, margin: labelWidth + scrollBarWidth) {
+                !session.isActive && !model.isShowingEdit && model.reminders.form == nil
+            } began: {
+                model.closePopovers()
+            } turn: {
+                model.movePeriod(by: $0)
+            }
+            .pinchesToZoom { session.geometry.day(atX: $0.x - labelWidth) }
+            .background { DragFeedback() }
             .motion(Theme.Motion.page, value: model.travel.page)
             .motion(Theme.Motion.page, value: isWeek)
             .motion(
@@ -137,6 +148,16 @@
             .calendarKeyboard(
                 onEscape: { session.cancel() }, onMove: { revealSelection() },
                 onArrow: { model.moveSelectionInTimeGrid($0) })
+        }
+
+        /// The days `offset` pages after the current ones.
+        private func days(onPage offset: Int) -> Range<Day> {
+            let distance = offset * days.lowerBound.distance(to: days.upperBound)
+            return days.lowerBound + distance..<days.upperBound + distance
+        }
+
+        private func columns(of days: Range<Day>, wideDay: Day?) -> DayColumns {
+            TimeGridGeometry(days: days, width: 0, hourHeight: hourHeight, wideDay: wideDay).columns
         }
 
         private func updateGeometry(width: CGFloat) {
@@ -189,6 +210,19 @@
             {
                 Theme.Motion.run(Theme.Motion.page) { position.scrollTo(y: y) }
             }
+        }
+    }
+
+    /// Ticks the trackpad each time a dragged event moves by a step. Kept apart from the grid,
+    /// which would otherwise redraw with every step.
+    private struct DragFeedback: View {
+        @Environment(GridDragSession.self) private var session
+
+        var body: some View {
+            Color.clear
+                .sensoryFeedback(trigger: session.drag) { old, new in
+                    old != nil && new != nil ? .alignment : nil
+                }
         }
     }
 

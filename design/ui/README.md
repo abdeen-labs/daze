@@ -50,6 +50,7 @@ All controls live in `apple/Daze/Support/Theme`:
 
 - **Direction:** Movement shows where things come from. The next period slides in from the side it lies on, opening a day zooms into its cell, and a card grows from the control or event that opened it.
 - **Speed:** Hover and press feedback takes about 0.1 seconds, cards and rows about a quarter of a second, and whole pages about a third. Leaving is faster than arriving.
+- **Gestures:** Pages follow the fingers, and turn when a swipe goes far or fast enough. The hours stay in place while days move beside them, and nothing bounces in a direction it can't scroll.
 - **Continuity:** An event that changes time or day glides to its new place. A preview stays on screen until the saved event replaces it.
 - **Reduce Motion:** Nothing slides, zooms, or grows. Changes appear at once or fade.
 
@@ -57,8 +58,10 @@ All controls live in `apple/Daze/Support/Theme`:
 
 Today's agenda sits in a side column, where selecting an event expands it inline. Selecting an event in the calendar opens a detail card in that event's color adjacent to it. Creating an event opens an editor card next to its slot in the calendar; an expand button enlarges the card into a centered panel over the calendar alongside that day's schedule, and Daze persists the last-used editor size.
 
+On a trackpad, swiping sideways in the day or week view moves to the next or previous day or week. Pinching open goes from the month to a week to a day, at the day under the pointer, and pinching closed goes back.
+
 In narrow windows, day names, the header title, and the view switcher collapse to compact forms.
 
 ## iPhone
 
-The date appears as the header title with search and settings buttons next to it. The view switcher and new-event button float at the bottom of the screen, moving into the header in landscape / on short screens. Events open in a bottom card, and the day view peeks the edge of the next day.
+The date appears as the header title with search and settings buttons next to it. The view switcher and new-event button float at the bottom of the screen, moving into the header in landscape / on short screens. Events open in a bottom card, and the day view peeks the edge of the next day. Swiping sideways moves to the next or previous day, or by the number of days on screen.

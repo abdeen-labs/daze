@@ -6,8 +6,7 @@ import Testing
 
 struct DayColumnsTests {
     @Test(arguments: [
-        DayColumns(count: 7), DayColumns(count: 7, wide: 3), DayColumns(count: 2, peek: 46),
-        DayColumns(count: 4, wide: 0, peek: 46),
+        DayColumns(count: 7), DayColumns(count: 7, wide: 3), DayColumns(count: 3),
     ])
     func columnsShareTheWidthAndAPointFindsItsColumn(columns: DayColumns) {
         let width: CGFloat = 703
@@ -27,12 +26,6 @@ struct DayColumnsTests {
         let columns = DayColumns(count: 7, wide: 3)
         let widths = (0..<7).map { columns.edge($0 + 1, in: 700) - columns.edge($0, in: 700) }
         for (index, width) in widths.enumerated() where index != 3 { #expect(width < widths[3] - 10) }
-    }
-
-    @Test func thePeekKeepsItsWidth() {
-        for width: CGFloat in [330, 390, 800] {
-            #expect(width - DayColumns(count: 2, peek: 46).edge(1, in: width) == 46)
-        }
     }
 }
 

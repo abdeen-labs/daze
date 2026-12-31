@@ -5,7 +5,6 @@ import SwiftUI
 struct ReminderGridChips: View {
     let placed: [ReminderStacks.Placed]
     let days: Range<Day>
-    var peekDay: Day?
 
     var body: some View {
         ForEach(placed) { placed in
@@ -18,14 +17,12 @@ struct ReminderGridChips: View {
                         CalendarReminder(entry: entry, anchor: .block(day: placed.day), isRaised: true)
                             .dragsReminder(entry, isInGrid: true)
                     #else
-                        CalendarReminder(
-                            entry: entry, isRaised: true, isPeek: placed.day == peekDay)
+                        CalendarReminder(entry: entry, isRaised: true)
                     #endif
                 }
             }
             .timeGridSlot(.reminder(placed))
             .accessibilitySortPriority(priority(placed))
-            .accessibilityHidden(placed.day == peekDay)
         }
     }
 
@@ -193,13 +190,12 @@ struct AllDayReminderPreview: View {
         @State private var grips = 0
 
         let entry: ReminderEntry
-        let isEnabled: Bool
 
         func body(content: Content) -> some View {
             content
                 .gesture(
                     TouchDrag(minimumDuration: TouchDrag.hold, space: .allDaySection) { location in
-                        guard isEnabled, entry.reminder.canEdit else { return }
+                        guard entry.reminder.canEdit else { return }
                         start = location
                         grips += 1
                         move(to: location)
@@ -227,8 +223,8 @@ struct AllDayReminderPreview: View {
     }
 
     extension View {
-        func touchDragsReminder(_ entry: ReminderEntry, isEnabled: Bool = true) -> some View {
-            modifier(AllDayReminderTouchDrag(entry: entry, isEnabled: isEnabled))
+        func touchDragsReminder(_ entry: ReminderEntry) -> some View {
+            modifier(AllDayReminderTouchDrag(entry: entry))
         }
     }
 #endif

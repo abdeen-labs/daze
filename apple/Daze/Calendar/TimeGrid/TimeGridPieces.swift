@@ -88,27 +88,25 @@ struct HourLabels: View {
 /// Clip mask giving each day column rounded top corners while its contents scroll.
 nonisolated struct LaneTops: Shape {
     let columns: DayColumns
-    var leading: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
         let radius = Theme.Radius.laneTop
         let margin = Theme.Grid.gap / 2
-        let width = rect.width - leading
         var path = Path()
-        path.addRect(CGRect(x: rect.minX, y: rect.minY, width: leading, height: rect.height))
-        path.addRect(rect.divided(atDistance: radius, from: .minYEdge).remainder)
+        var body = rect.divided(atDistance: radius, from: .minYEdge).remainder
+        // A page on its way out keeps its height, even when there is more room for it now.
+        body.size.height += rect.height
+        path.addRect(body)
         for column in 0..<columns.count {
-            // Keep the trailing corner square on a peek column extending past the screen edge.
-            let isCut = columns.peek != nil && column == columns.count - 1
-            let left = columns.edge(column, in: width) + margin
-            let right = columns.edge(column + 1, in: width) - (isCut ? 0 : margin)
+            let left = columns.edge(column, in: rect.width) + margin
+            let right = columns.edge(column + 1, in: rect.width) - margin
             path.addPath(
                 UnevenRoundedRectangle(
-                    topLeadingRadius: radius, topTrailingRadius: isCut ? 0 : radius
+                    topLeadingRadius: radius, topTrailingRadius: radius
                 )
                 .path(
                     in: CGRect(
-                        x: rect.minX + leading + left, y: rect.minY, width: max(0, right - left),
+                        x: rect.minX + left, y: rect.minY, width: max(0, right - left),
                         height: radius + 1)))
         }
         return path

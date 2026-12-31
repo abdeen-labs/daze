@@ -7,6 +7,7 @@
     struct AllDaySection: View {
         @Environment(AppModel.self) private var model
         @Environment(GridDragSession.self) private var session
+        @Environment(\.isCurrentPage) private var isCurrentPage
         @ScaledMetric(relativeTo: .subheadline) private var line = Theme.Grid.bar
 
         private static let mostLines = 4
@@ -29,6 +30,8 @@
             let fitted = row.fitted(lines: lines)
             let metrics = WeekRowMetrics(
                 header: Theme.Space.xxs, line: line, spacing: Theme.Grid.barSpacing)
+            let height =
+                metrics.header + CGFloat(lines) * (metrics.line + metrics.spacing) + Theme.Space.xs
             WeekRowLayout(start: row.start, metrics: metrics, columns: columns) {
                 ForEach(row.days) { day in
                     AllDayCell(day: day)
@@ -58,16 +61,20 @@
                 edited
             }
             // Preserve a minimal hit target when empty so users can create all-day events.
-            .frame(height: metrics.header + CGFloat(lines) * (metrics.line + metrics.spacing) + Theme.Space.xs)
+            .frame(height: height)
             .clipped()
             .coordinateSpace(.allDaySection)
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { session.allDayHeight = $0 }
+            .onChange(of: isCurrentPage ? height : nil, initial: true) { _, height in
+                if let height { session.allDayHeight = height }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("All-day events")
             .onChange(of: model.openDetail) {
+                guard isCurrentPage else { return }
                 model.openInListIfHidden(in: row, showing: fitted)
             }
             .onChange(of: model.reminders.openDetail) {
+                guard isCurrentPage else { return }
                 model.openReminderInListIfHidden(in: row, showing: fitted)
             }
         }

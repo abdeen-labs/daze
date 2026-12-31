@@ -129,7 +129,7 @@ struct GrowTransition: Transition {
     }
 }
 
-private struct Zoomed: ViewModifier {
+struct Zoomed: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let scale: CGFloat
@@ -150,134 +150,6 @@ extension AnyTransition {
         return .asymmetric(
             insertion: grow.animation(Theme.Motion.appear),
             removal: grow.animation(Theme.Motion.leave))
-    }
-}
-
-// MARK: - Moving between pages and views
-
-/// How a calendar last moved. The transitions below read it while they run instead of
-/// storing a direction, because a view that leaves keeps the transition from its last update.
-@Observable
-final class Travel {
-    /// The page on screen. Later pages have higher numbers, so a page knows which side it is on.
-    private(set) var page = 0
-    fileprivate private(set) var previousPage = 0
-    /// Whether the last change of view was to fewer days.
-    fileprivate private(set) var isZoomingIn = true
-    /// Where the view with fewer days is within the other one.
-    fileprivate private(set) var focus = UnitPoint.center
-
-    func turnPage(forward: Bool) {
-        previousPage = page
-        page += forward ? 1 : -1
-    }
-
-    func zoom(in isZoomingIn: Bool, at focus: UnitPoint) {
-        self.isZoomingIn = isZoomingIn
-        self.focus = focus
-    }
-}
-
-/// Shows one page of a calendar at a time. When `travel` turns the page, the old one moves
-/// aside for the new one. `content` must take the days it shows as values, because the old
-/// page stays on screen while it leaves.
-struct Pages<Content: View>: View {
-    let travel: Travel
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        CurrentPageLayout(page: travel.page) {
-            ForEach([travel.page], id: \.self) { page in
-                content
-                    .transition(PageTransition(travel: travel, page: page))
-                    .layoutValue(key: CurrentPageLayout.Page.self, value: page)
-            }
-        }
-        .clipped()
-    }
-}
-
-/// As large as the current page, so the height settles while the pages move.
-private nonisolated struct CurrentPageLayout: Layout {
-    struct Page: LayoutValueKey {
-        static let defaultValue = 0
-    }
-
-    let page: Int
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let current = subviews.first { $0[Page.self] == page } ?? subviews.first
-        return current?.sizeThatFits(proposal) ?? .zero
-    }
-
-    func placeSubviews(
-        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-    ) {
-        for subview in subviews { subview.place(at: bounds.origin, proposal: proposal) }
-    }
-}
-
-private struct PageTransition: Transition {
-    let travel: Travel
-    let page: Int
-
-    func body(content: Content, phase: TransitionPhase) -> some View {
-        content.modifier(PageMovement(travel: travel, page: page, phase: phase))
-    }
-}
-
-private struct PageMovement: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.layoutDirection) private var layoutDirection
-
-    let travel: Travel
-    let page: Int
-    let phase: TransitionPhase
-
-    func body(content: Content) -> some View {
-        let other = phase == .willAppear ? travel.previousPage : travel.page
-        let side: CGFloat = (page > other) == (layoutDirection == .leftToRight) ? 1 : -1
-        content
-            .modifier(ShiftEffect(pages: phase.isIdentity || reduceMotion ? 0 : side))
-            .opacity(reduceMotion && !phase.isIdentity ? 0 : 1)
-    }
-}
-
-/// Moves a view sideways by a multiple of its own width.
-private nonisolated struct ShiftEffect: GeometryEffect {
-    var pages: CGFloat
-
-    var animatableData: CGFloat {
-        get { pages }
-        set { pages = newValue }
-    }
-
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        ProjectionTransform(CGAffineTransform(translationX: pages * size.width, y: 0))
-    }
-}
-
-/// Zooms between a view of many days and one of fewer, around the days they share.
-struct ZoomTransition: Transition {
-    let travel: Travel
-
-    func body(content: Content, phase: TransitionPhase) -> some View {
-        content.modifier(ZoomMovement(travel: travel, phase: phase))
-    }
-}
-
-private struct ZoomMovement: ViewModifier {
-    let travel: Travel
-    let phase: TransitionPhase
-
-    func body(content: Content) -> some View {
-        // Zooming in, both views grow: the old one past its size, and the new one up to it.
-        // Zooming out, both shrink.
-        let isPastSize = (phase == .didDisappear) == travel.isZoomingIn
-        let scale = phase.isIdentity ? 1 : isPastSize ? 1.12 : 0.92
-        content
-            .modifier(Zoomed(scale: scale, anchor: travel.focus))
-            .opacity(phase.isIdentity ? 1 : 0)
     }
 }
 

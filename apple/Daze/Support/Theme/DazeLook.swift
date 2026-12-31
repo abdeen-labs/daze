@@ -144,6 +144,8 @@ private struct LookModifier: ViewModifier {
             .foregroundStyle(.dazeInk, .dazeMuted, .dazeFaint)
             .tint(DazeColor.dazeAccent)
             .environment(\.dazeLook, settings.look)
+            // Views that only scroll up and down must not move sideways under a swipe.
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             #if os(iOS)
                 .preferredColorScheme(settings.theme.colorScheme)
             #endif

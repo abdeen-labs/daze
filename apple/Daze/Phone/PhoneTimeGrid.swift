@@ -2,10 +2,10 @@
     import DazeFFI
     import SwiftUI
 
-    /// iOS paged time-grid container supporting single-day, 3-day, and 7-day views.
+    /// The day, 3-day, and week views. The hours stay still while a swipe moves the days beside
+    /// them.
     struct PhoneTimeGrid: View {
         @Environment(AppModel.self) private var model
-        @Environment(PhoneCalendar.self) private var phone
         @ScaledMetric(relativeTo: .caption) private var scaledHour = Theme.Grid.hourHeight
 
         /// Passed in so the view keeps its days while it leaves for another view.
@@ -16,90 +16,59 @@
         private var hourHeight: CGFloat { min(scaledHour, Theme.Grid.hourHeight * 1.4) }
 
         var body: some View {
-            let count = position.columnCount ?? 1
-            DayPager(position: position, context: model.clock.context) { first in
-                let days = first..<first + count
-                PhoneGridPage(
-                    // Single-day mode appends a narrow peek column for the following day.
-                    days: count == 1 ? first..<first + 2 : days, hasPeek: count == 1,
-                    hourHeight: hourHeight, openingOffset: openingOffset(for: days),
-                    offset: state.offset)
-            }
-            // Reset pager when switching column count (e.g., 1-day vs 3-day vs 7-day).
-            .id(count)
-            .environment(state)
-            // Handled here because the page to reveal may not exist yet.
-            .onChange(of: phone.revealRequests) { state.reveal() }
-            .dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .task(id: model.settingsRevision) {
-                let settings = try? await model.engine.run { try $0.appSettings() }
-                if let settings { state.newEventMinutes = Int(settings.defaultEventMinutes) }
-            }
+            PhoneGridPages(
+                position: position, state: state, hourHeight: hourHeight,
+                openingOffset: openingOffset)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
 
-        private func openingOffset(for days: Range<Day>) -> CGFloat {
+        private var openingOffset: CGFloat {
             let clock = model.clock
             let minute = clock.context.wallMinutes(at: clock.now())
             let now =
-                days.contains(clock.today)
+                position.page(in: clock.context).contains(clock.today)
                 ? minute - WallSpan.minutes(at: clock.today, minute: 0) : nil
             return CGFloat(TimeGridGeometry.openingMinute(now: now)) / 60 * hourHeight
         }
     }
 
-    /// Shared state across time grid pages.
-    @Observable
-    final class PhoneGridState {
-        /// Settled vertical scroll offset shared across pages; nil before the user scrolls.
-        var offset: CGFloat?
-        var newEventMinutes = 60
-        var showsAllAllDay = false
-        /// Incremented when pages should scroll back to their opening time.
-        private(set) var reveals = 0
-
-        func reveal() {
-            offset = nil
-            reveals += 1
-        }
-    }
-
-    private struct PhoneGridPage: View {
+    private struct PhoneGridPages: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
-        @Environment(PhoneGridState.self) private var state
         @Environment(\.layoutDirection) private var layoutDirection
         @ScaledMetric(relativeTo: .caption) private var labelWidth = Theme.Grid.labelWidth
         @State private var session = GridDragSession()
-        @State private var position: ScrollPosition
+        @State private var scroll: ScrollPosition
         @State private var edges = GridEdges()
 
-        let days: Range<Day>
-        /// True when the final column is a non-primary next-day peek; see `DayColumns.peek`.
-        let hasPeek: Bool
+        let position: PhonePosition
+        let state: PhoneGridState
         let hourHeight: CGFloat
-        /// Initial vertical scroll offset before the user scrolls.
+        /// Where the hours are until the user scrolls, and after going to a day.
         let openingOffset: CGFloat
 
         init(
-            days: Range<Day>, hasPeek: Bool, hourHeight: CGFloat, openingOffset: CGFloat,
-            offset: CGFloat?
+            position: PhonePosition, state: PhoneGridState, hourHeight: CGFloat,
+            openingOffset: CGFloat
         ) {
-            self.days = days
-            self.hasPeek = hasPeek
+            self.position = position
+            self.state = state
             self.hourHeight = hourHeight
             self.openingOffset = openingOffset
-            position = ScrollPosition(y: offset ?? openingOffset)
+            // A position set later than this would be ignored until the first layout.
+            scroll = ScrollPosition(y: state.offset ?? openingOffset)
         }
 
         var body: some View {
-            let peek = hasPeek ? Theme.Phone.peek : nil
-            let peekDay = hasPeek ? days.upperBound - 1 : nil
-            let columns = DayColumns(
-                count: days.lowerBound.distance(to: days.upperBound), peek: peek)
+            let context = model.clock.context
+            let days = position.page(in: context)
+            // A single day leaves room for the start of the next one.
+            let isAlone = position.columnCount == 1
+            let peek = isAlone ? Theme.Phone.peek : 0
             VStack(spacing: 0) {
                 VStack(spacing: Theme.Space.xxs) {
-                    PhoneAllDayRow(days: days, columns: columns, peekDay: peekDay)
-                    PhoneGridHeader(days: days, columns: columns, peekDay: peekDay)
+                    pages(peek: peek) { PhoneAllDayRow(days: $0) }
+                    pages(peek: peek) { PhoneGridHeader(days: $0, isAlone: isAlone) }
                 }
                 // Shared coordinate space so all-day drag gestures span both the bars and day headers.
                 .coordinateSpace(.allDaySection)
@@ -111,22 +80,19 @@
                     HStack(alignment: .top, spacing: 0) {
                         HourLabels(
                             hourHeight: hourHeight, showsNow: days.contains(model.clock.today)
-                                && model.clock.today != peekDay
                         )
                         .frame(width: labelWidth)
-                        PhoneGridDays(
-                            days: days, peekDay: peekDay, hourHeight: hourHeight, edges: edges
-                        ) { y in
-                            position.scrollTo(y: y)
-                            // Sync edge-scrolled offset to adjacent pages.
-                            state.offset = y
+                        pages(peek: peek) {
+                            PhoneGridDays(days: $0, hourHeight: hourHeight, edges: edges) { y in
+                                scroll.scrollTo(y: y)
+                            }
                         }
                         .onGeometryChange(for: CGFloat.self, of: \.size.width) {
-                            session.geometry.width = $0
+                            session.geometry.width = $0 - peek
                         }
                     }
                 }
-                .scrollPosition($position)
+                .scrollPosition($scroll)
                 .onScrollGeometryChange(for: ClosedRange<CGFloat>.self) { geometry in
                     let top = geometry.contentOffset.y
                     // Exclude bottom safe-area/dock inset from visible scroll height.
@@ -135,44 +101,74 @@
                 } action: { _, visible in
                     edges.scroll.visible = visible.lowerBound..<visible.upperBound
                     session.scrolled = max(0, visible.lowerBound)
+                    if state.offset != nil { state.offset = visible.lowerBound }
                 }
                 .onScrollPhaseChange { _, phase, context in
-                    if phase == .idle, isCurrent { state.offset = context.geometry.contentOffset.y }
+                    if phase == .interacting { state.offset = context.geometry.contentOffset.y }
                 }
                 .scrollIndicators(.hidden)
-                // Mask top corners of day columns during vertical scrolling.
+                // Mask top corners of day columns during vertical scrolling. The corners turn with
+                // the page they belong to.
                 .mask {
-                    LaneTops(columns: columns, leading: labelWidth)
-                        .flipsForRightToLeftLayoutDirection(true)
-                        .ignoresSafeArea()
+                    HStack(spacing: 0) {
+                        Rectangle().frame(width: labelWidth)
+                        pages(peek: peek) {
+                            LaneTops(
+                                columns: DayColumns(
+                                    count: $0.lowerBound.distance(to: $0.upperBound)))
+                                .flipsForRightToLeftLayoutDirection(true)
+                        }
+                    }
+                    .ignoresSafeArea()
                 }
             }
+            .swipesPages(of: phone.travel, margin: labelWidth + peek) {
+                !session.isActive && session.drag == nil
+            } turn: {
+                phone.turn(by: $0)
+            }
+            .motion(Theme.Motion.page, value: phone.travel.page)
             .motion(
                 model.isShowingEdit || session.isActive ? nil : Theme.Motion.slide,
                 value: model.reloads)
             .motion(
                 session.isActive ? nil : Theme.Motion.slide, value: model.reminders.reloads)
             .environment(session)
-            .onAppear {
-                session.geometry = TimeGridGeometry(
-                    days: days, width: session.geometry.width, hourHeight: hourHeight,
-                    isRightToLeft: layoutDirection == .rightToLeft,
-                    peek: hasPeek ? Theme.Phone.peek : nil)
+            .environment(state)
+            .onChange(of: days, initial: true) {
+                session.cancel()
+                session.geometry.days = days
+                session.geometry.isRightToLeft = layoutDirection == .rightToLeft
             }
-            .onChange(of: hourHeight) { session.geometry.hourHeight = hourHeight }
-            .onChange(of: state.offset) { if !isCurrent { position.scrollTo(y: state.offset ?? openingOffset) } }
-            .onChange(of: state.reveals) {
-                guard isCurrent else { return position.scrollTo(y: openingOffset) }
-                Theme.Motion.run(Theme.Motion.page) { position.scrollTo(y: openingOffset) }
+            .onChange(of: hourHeight, initial: true) { session.geometry.hourHeight = hourHeight }
+            .onChange(of: phone.revealRequests) {
+                state.offset = nil
+                Theme.Motion.run(Theme.Motion.page) { scroll.scrollTo(y: openingOffset) }
             }
             .onChange(of: model.occurrences) { session.reloaded() }
             .onChange(of: model.reminderEntries) { session.reloaded() }
+            .task(id: model.settingsRevision) {
+                let settings = try? await model.engine.run { try $0.appSettings() }
+                if let settings { state.newEventMinutes = Int(settings.defaultEventMinutes) }
+            }
         }
 
-        private var isCurrent: Bool {
-            days.contains(phone.position.day)
-                && !(hasPeek && phone.position.day == days.upperBound - 1)
+        private func pages(
+            peek: CGFloat, @ViewBuilder content: @escaping (Range<Day>) -> some View
+        ) -> some View {
+            Pages(travel: phone.travel, peek: peek, open: { phone.turn(by: $0) }) { offset in
+                content(position.turned(by: offset).page(in: model.clock.context))
+            }
         }
+    }
+
+    /// What the day and week views have in common.
+    @Observable
+    final class PhoneGridState {
+        /// How far the hours are scrolled, or nil until the user scrolls them.
+        @ObservationIgnored var offset: CGFloat?
+        var newEventMinutes = 60
+        var showsAllAllDay = false
     }
 
     /// Non-observable box updated during scroll/drag to avoid view invalidation.
@@ -182,23 +178,22 @@
 
     // MARK: - Headers & all-day
 
-    /// Day header row; tapping a day in multi-day view or the peek column switches to single-day view.
+    /// Day header row; tapping a day in multi-day view switches to single-day view.
     private struct PhoneGridHeader: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
+        @Environment(\.isCurrentPage) private var isCurrentPage
         @ScaledMetric(relativeTo: .callout) private var height = Theme.Grid.headerHeight
 
         let days: Range<Day>
-        let columns: DayColumns
-        let peekDay: Day?
+        let isAlone: Bool
 
         var body: some View {
             WeekRowLayout(
                 start: days.lowerBound, metrics: WeekRowMetrics(header: 0, line: height),
-                columns: columns
+                columns: DayColumns(count: days.lowerBound.distance(to: days.upperBound))
             ) {
                 ForEach(days) { day in
-                    let isAlone = peekDay != nil && day != peekDay
                     let slot = WeekRowLayout.Slot.day(day)
                     if isAlone {
                         name(of: day).accessibilityAddTraits(.isHeader).weekSlot(slot)
@@ -209,8 +204,6 @@
                             .accessibilityAddTraits([.isHeader, .isButton])
                             .accessibilityHint("Shows only this day")
                             .accessibilityAction { phone.openDay(day) }
-                            // Hidden from VoiceOver because the adjacent page owns this day.
-                            .accessibilityHidden(day == peekDay)
                             .weekSlot(slot)
                     }
                 }
@@ -227,9 +220,10 @@
             let isToday = day == today
             let weekday = Text(context.format(day, context.style.weekday(.abbreviated)))
             return Group {
-                if day == peekDay {
+                if isAlone, !isCurrentPage {
+                    // Little of this page is on screen, so only a short name fits.
                     weekday.foregroundStyle(.dazeMuted)
-                } else if peekDay != nil {
+                } else if isAlone {
                     Group {
                         switch day {
                         case today: Text("Today")
@@ -253,7 +247,7 @@
             .font(Theme.Typeface.text(12, .semibold, relativeTo: .callout))
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .padding(.leading, day == peekDay ? Theme.Space.m : 13)
+            .padding(.leading, 13)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(PhoneDayWording.name(of: day, isToday: isToday, in: context))
@@ -271,8 +265,6 @@
         @ScaledMetric(relativeTo: .subheadline) private var line = Theme.Grid.bar
 
         let days: Range<Day>
-        let columns: DayColumns
-        let peekDay: Day?
 
         var body: some View {
             let context = model.clock.context
@@ -294,22 +286,23 @@
             // layout does not shift under the gesture.
             let isMoving = session.reminderDrag.map { $0.startedInAllDay || $0.shown.minute == nil }
             let room = lines + (session.dayDrag == nil && isMoving != true ? 0 : 1)
-            WeekRowLayout(start: row.start, metrics: metrics, columns: columns) {
+            WeekRowLayout(
+                start: row.start, metrics: metrics, columns: DayColumns(count: days.count)
+            ) {
                 ForEach(fitted.segments) { segment in
                     if let occurrence = occurrences[segment.id] {
-                        let isPeek = row.start + segment.columns.lowerBound == peekDay
                         // Always round the leading edge because the hour gutter sits to the left
                         // rather than the screen edge.
                         PhoneEventChip(
-                            occurrence: occurrence, segment: segment.startingHere, isPeek: isPeek)
+                            occurrence: occurrence, segment: segment.startingHere)
                             .opacity(
                                 occurrence.id == session.occurrence?.id
                                     ? Theme.Event.draggedOpacity : 1)
                             .touchDragsDays(of: occurrence, isEnabled: occurrence.canEdit)
                             .weekSlot(row.slot(of: segment.startingHere))
                     } else if let entry = reminders[segment.id] {
-                        CalendarReminder(entry: entry, isPeek: entry.day == peekDay)
-                            .touchDragsReminder(entry, isEnabled: entry.day != peekDay)
+                        CalendarReminder(entry: entry)
+                            .touchDragsReminder(entry)
                             .weekSlot(row.slot(of: segment))
                     }
                 }
@@ -364,7 +357,6 @@
         @State private var grips = 0
 
         let days: Range<Day>
-        let peekDay: Day?
         let hourHeight: CGFloat
         let edges: GridEdges
         /// Scrolls the enclosing ScrollView to a new vertical offset during edge scrolling.
@@ -377,37 +369,33 @@
             let reminders = ReminderStacks.place(
                 model.reminderEntries, over: blocks.map(\.placed),
                 in: TimeGridGeometry(days: days, width: 0, hourHeight: hourHeight))
-            TimeGridLayout(
-                days: days, hourHeight: hourHeight, peek: peekDay == nil ? nil : Theme.Phone.peek
-            ) {
+            TimeGridLayout(days: days, hourHeight: hourHeight) {
                 ForEach(days) { day in
-                    PhoneGridColumn(day: day, isPeek: day == peekDay)
+                    PhoneGridColumn(day: day)
                         .timeGridSlot(.column(day))
                 }
-                if days.contains(clock.today), clock.today != peekDay {
+                if days.contains(clock.today) {
                     NowLine(hourHeight: hourHeight)
                         .timeGridSlot(.column(clock.today))
                 }
                 ForEach(blocks) { block in
-                    let isPeek = block.placed.piece.day == peekDay
                     PhoneGridBlock(
-                        block: block, hourHeight: hourHeight, isPeek: isPeek,
+                        block: block, hourHeight: hourHeight,
                         isSelected: block.occurrence.id == model.selectedOccurrenceID,
                         isDragged: block.occurrence.id == session.occurrence?.id
                     ) {
                         // Ignore tap if a drag gesture is active.
-                        guard session.drag == nil else { return }
-                        if isPeek { phone.openDay(block.placed.piece.day) } else { phone.open(block.occurrence) }
+                        if session.drag == nil { phone.open(block.occurrence) }
                     }
                     .transition(.grow)
                     .timeGridSlot(.block(block.placed))
                     .accessibilitySortPriority(priority(block.placed.piece))
                 }
-                ReminderGridChips(placed: reminders, days: days, peekDay: peekDay)
+                ReminderGridChips(placed: reminders, days: days)
                 TimeDragPreview(days: days, hourHeight: hourHeight)
                 ReminderDragPreview(days: days, hourHeight: hourHeight)
                 if session.occurrence == nil {
-                    ForEach(blocks.filter { $0.occurrence.id == model.selectedOccurrenceID && $0.placed.piece.day != peekDay }) {
+                    ForEach(blocks.filter { $0.occurrence.id == model.selectedOccurrenceID }) {
                         handles(for: $0)
                     }
                 }
@@ -442,7 +430,7 @@
             // Hit-test reminders first since they render above event blocks.
             if let placed = session.geometry.reminder(at: location, among: reminders) {
                 let entry = placed.entries[0]
-                guard !placed.isMore, placed.day != peekDay, entry.reminder.canEdit else { return }
+                guard !placed.isMore, entry.reminder.canEdit else { return }
                 take(Grip(kind: .move(WallSpan(start: 0, end: 0)), occurrence: nil, reminder: entry, start: location))
                 return
             }
@@ -451,8 +439,6 @@
                 take(.createByTouch(minutes: state.newEventMinutes), nil, at: location)
                 return
             }
-            // Disallow dragging blocks in the narrow peek column.
-            guard block.placed.piece.day != peekDay else { return }
             if block.occurrence.canEdit { take(.move(block.span), block.occurrence, at: location) }
         }
 
@@ -552,21 +538,15 @@
 
     private struct PhoneGridColumn: View {
         @Environment(AppModel.self) private var model
-        @Environment(PhoneCalendar.self) private var phone
 
         let day: Day
-        let isPeek: Bool
 
         var body: some View {
             Rectangle()
                 .fill(day == model.clock.today ? .dazeToday : .dazeLane)
-                .padding(.leading, Theme.Grid.gap / 2)
-                .padding(.trailing, isPeek ? 0 : Theme.Grid.gap / 2)
+                .padding(.horizontal, Theme.Grid.gap / 2)
                 .contentShape(.rect)
-                .onTapGesture {
-                    model.selectedOccurrenceID = nil
-                    if isPeek { phone.openDay(day) }
-                }
+                .onTapGesture { model.selectedOccurrenceID = nil }
                 .accessibilityHidden(true)
         }
     }
@@ -576,7 +556,6 @@
 
         let block: GridBlock
         let hourHeight: CGFloat
-        let isPeek: Bool
         let isSelected: Bool
         let isDragged: Bool
         let open: () -> Void
@@ -584,24 +563,19 @@
         var body: some View {
             let occurrence = block.occurrence
             let piece = block.placed.piece
-            let isLast = block.placed.column + block.placed.width == block.placed.columnCount
             let height = TimeGridGeometry(
                 days: piece.day..<piece.day + 1, width: 0, hourHeight: hourHeight
             ).blockHeight(of: piece)
             EventBlock(
-                title: isPeek ? "" : occurrence.displayTitle, hex: occurrence.color,
-                treatment: occurrence.treatment, time: isPeek ? "" : block.time,
-                location: isPeek ? nil : occurrence.location,
-                isSelected: isSelected && !isDragged && !isPeek,
+                title: occurrence.displayTitle, hex: occurrence.color,
+                treatment: occurrence.treatment, time: block.time,
+                location: occurrence.location,
+                isSelected: isSelected && !isDragged,
                 isPast: occurrence.isPast(nowMs: model.clock.now().ms), height: height,
                 continuesBefore: piece.continuesBefore, continuesAfter: piece.continuesAfter)
-                // Extend past the trailing screen edge so peek blocks clip cleanly.
-                .padding(.trailing, isPeek && isLast ? -24 : 0)
                 .opacity(isDragged ? Theme.Event.draggedOpacity : 1)
                 .onTapGesture(perform: open)
                 .phoneEventAccessibility(occurrence)
-                // Hidden from VoiceOver because the adjacent page owns this day.
-                .accessibilityHidden(isPeek)
         }
     }
 #endif

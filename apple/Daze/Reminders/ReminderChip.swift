@@ -32,8 +32,6 @@ struct ReminderChip: View {
     /// Adds a card fill and border so the chip reads clearly over the time grid and events.
     var isRaised = false
     var isSelected = false
-    /// Renders only the checkbox in narrow off-screen peek columns.
-    var isPeek = false
     var toggle: (() -> Void)?
 
     var body: some View {
@@ -63,25 +61,23 @@ struct ReminderChip: View {
     private func line(note: String?, isFixed: Bool) -> some View {
         HStack(spacing: 0) {
             check
-            if !isPeek {
-                Text(entry.reminder.displayTitle)
-                    .fontWeight(.semibold)
-                    .strikethrough(isDone)
-                    .foregroundStyle(isDone ? .dazeMuted : .dazeInk)
-                    .fixedSize(horizontal: isFixed, vertical: false)
-                Spacer(minLength: isFixed ? Theme.Space.s : 0)
-                if isOverdue {
-                    Icon(.alert, size: 13)
-                        .foregroundStyle(.dazeDanger)
-                        .padding(.leading, Theme.Space.xxs)
-                }
-                if let note {
-                    Text(note)
-                        .monospacedDigit()
-                        .foregroundStyle(isOverdue ? .dazeDanger : .dazeMuted)
-                        .fixedSize()
-                        .padding(.leading, Theme.Space.xs)
-                }
+            Text(entry.reminder.displayTitle)
+                .fontWeight(.semibold)
+                .strikethrough(isDone)
+                .foregroundStyle(isDone ? .dazeMuted : .dazeInk)
+                .fixedSize(horizontal: isFixed, vertical: false)
+            Spacer(minLength: isFixed ? Theme.Space.s : 0)
+            if isOverdue {
+                Icon(.alert, size: 13)
+                    .foregroundStyle(.dazeDanger)
+                    .padding(.leading, Theme.Space.xxs)
+            }
+            if let note {
+                Text(note)
+                    .monospacedDigit()
+                    .foregroundStyle(isOverdue ? .dazeDanger : .dazeMuted)
+                    .fixedSize()
+                    .padding(.leading, Theme.Space.xs)
             }
         }
     }
@@ -263,8 +259,6 @@ struct NewReminderItem: View {
 
         let entry: ReminderEntry
         var isRaised = false
-        /// True when rendered in the narrow next-day peek column.
-        var isPeek = false
 
         var body: some View {
             let reminder = entry.reminder
@@ -272,10 +266,10 @@ struct NewReminderItem: View {
                 let look = ReminderLook(reminder, in: model, at: timeline.date)
                 ReminderChip(
                     entry: entry, isDone: look.isDone, isOverdue: look.isOverdue,
-                    note: entry.note(in: model.clock.context), isRaised: isRaised, isPeek: isPeek
+                    note: entry.note(in: model.clock.context), isRaised: isRaised
                 ) {
                     guard session?.drag == nil else { return }
-                    if isPeek { phone.openDay(entry.day) } else { model.reminders.toggle(reminder) }
+                    model.reminders.toggle(reminder)
                 }
                 .reminderAccessibility(entry, look: look, open: open)
             }
@@ -283,9 +277,8 @@ struct NewReminderItem: View {
             .onTapGesture {
                 // Ignore the tap if a drag is active.
                 guard session?.drag == nil else { return }
-                if isPeek { phone.openDay(entry.day) } else { open() }
+                open()
             }
-            .accessibilityHidden(isPeek)
         }
 
         private func open() { phone.open(entry.reminder) }

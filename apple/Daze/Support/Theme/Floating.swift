@@ -111,10 +111,12 @@ extension View {
     func floatingHost() -> some View {
         // Three nested layers support a card opening a menu that presents a confirmation dialog.
         overlayPreferenceValue(FloatingKey.self) { items in
-            FloatingLayer(items: items)
+            FloatingLayer(items: items, level: 1)
                 .overlayPreferenceValue(FloatingKey.self) { items in
-                    FloatingLayer(items: items)
-                        .overlayPreferenceValue(FloatingKey.self) { FloatingLayer(items: $0) }
+                    FloatingLayer(items: items, level: 2)
+                        .overlayPreferenceValue(FloatingKey.self) {
+                            FloatingLayer(items: $0, level: 3)
+                        }
                 }
         }
     }
@@ -172,6 +174,7 @@ private struct FloatingModifier<Card: View>: ViewModifier {
 
 private struct FloatingLayer: View {
     let items: [FloatingItem]
+    let level: Int
 
     var body: some View {
         GeometryReader { proxy in
@@ -185,12 +188,13 @@ private struct FloatingLayer: View {
                                 .ignoresSafeArea()
                                 .contentShape(.rect)
                                 .onTapGesture(perform: item.dismiss)
+                                .blocksSwipes(level: level)
                                 .accessibilityHidden(true)
                                 .transition(.opacity)
                         }
                         let anchor = proxy[item.anchor]
                         FloatingPlace(anchor: anchor, placement: item.placement) {
-                            item.content
+                            item.content.blocksSwipes(level: level)
                         }
                         .accessibilityAddTraits(item.placement == .side ? [] : .isModal)
                         .accessibilityAction(.escape, item.dismiss)

@@ -59,13 +59,11 @@
 
         let occurrence: OccurrenceView
         let segment: WeekLayout.Segment
-        /// Suppresses title text when rendered inside a narrow peek column.
-        var isPeek = false
 
         var body: some View {
             // Omit inline time label in narrow mobile columns.
             EventChip(
-                title: isPeek ? "" : occurrence.displayTitle, hex: occurrence.color,
+                title: occurrence.displayTitle, hex: occurrence.color,
                 treatment: occurrence.treatment, time: nil, isBar: segment.isBar,
                 isSelected: false, isPast: occurrence.isPast(nowMs: model.clock.now().ms),
                 continuesBefore: segment.continuesBefore, continuesAfter: segment.continuesAfter)

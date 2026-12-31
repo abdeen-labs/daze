@@ -7,10 +7,14 @@
     struct SidewaysSwipe: UIGestureRecognizerRepresentable {
         final class Coordinator: NSObject, UIGestureRecognizerDelegate {
             func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-                guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
-                let movement = pan.translation(in: pan.view)
-                return abs(movement.x) > abs(movement.y)
+                SidewaysSwipe.isSideways(recognizer)
             }
+        }
+
+        static func isSideways(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let movement = pan.translation(in: pan.view)
+            return abs(movement.x) > abs(movement.y)
         }
 
         func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {

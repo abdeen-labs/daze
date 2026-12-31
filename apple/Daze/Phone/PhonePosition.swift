@@ -72,19 +72,10 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         }
     }
 
-    /// Start days for `count` pages before through `count` pages after the current page.
-    func pages(around count: Int, in context: DateContext) -> [Day] {
-        let first = page(in: context).lowerBound
-        return (-count...count).map { first + $0 * (columnCount ?? 1) }
-    }
-
-    /// Computes the updated position after swiping to the page starting on `first`, preserving
-    /// the column offset.
-    func turned(to first: Day, in context: DateContext) -> PhonePosition {
-        let current = page(in: context)
-        guard first != current.lowerBound else { return self }
+    /// The position `pages` pages later, on the same column.
+    func turned(by pages: Int) -> PhonePosition {
         var turned = self
-        turned.day = day + current.lowerBound.distance(to: first)
+        turned.day = day + pages * (columnCount ?? 1)
         return turned
     }
 

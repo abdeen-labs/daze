@@ -44,7 +44,9 @@ struct DayPicker: View {
                     }
                 }
                 .accessibilityHidden(true)
-                Pages(travel: travel) {
+                Pages(travel: travel) { offset in
+                    let grid = MonthGrid(
+                        containing: shown.firstOfMonth.adding(months: offset), in: context)
                     // Always render six rows so the picker height stays constant across months.
                     VStack(spacing: 1) {
                         ForEach(0..<6) { row in
@@ -57,6 +59,7 @@ struct DayPicker: View {
                         }
                     }
                 }
+                .swipesPages(of: travel) { move(months: $0) }
                 .motion(Theme.Motion.page, value: travel.page)
             }
         }
@@ -96,7 +99,7 @@ struct DayPicker: View {
     private func move(months: Int) { show(shown.firstOfMonth.adding(months: months)) }
 
     private func show(_ day: Day) {
-        if day.firstOfMonth != shown.firstOfMonth { travel.turnPage(forward: day > shown) }
+        if day.firstOfMonth != shown.firstOfMonth { travel.turnPage(by: day > shown ? 1 : -1) }
         cursor = day
     }
 

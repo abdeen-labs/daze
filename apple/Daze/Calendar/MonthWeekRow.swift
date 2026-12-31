@@ -5,6 +5,8 @@
     /// Single week row in month view containing seven day cells, event chips, and overflow buttons.
     struct MonthWeekRow: View {
         @Environment(AppModel.self) private var model
+        @Environment(\.layoutDirection) private var layoutDirection
+        @State private var width: CGFloat = 0
 
         let week: WeekLayout
         let fitted: WeekLayout.Fitted
@@ -55,6 +57,11 @@
                 }
             }
             .clipped()
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+            .pinchesToZoom { point in
+                let x = layoutDirection == .leftToRight ? point.x : width - point.x
+                return week.start + DayColumns(count: 7).index(at: x, in: width)
+            }
             .motion(Theme.Motion.slide, value: month)
             .motion(model.isShowingEdit ? nil : Theme.Motion.slide, value: model.reloads)
             .motion(Theme.Motion.slide, value: model.reminders.reloads)

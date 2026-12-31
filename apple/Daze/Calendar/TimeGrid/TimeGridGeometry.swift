@@ -17,8 +17,6 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
     var isRightToLeft = false
     /// Day receiving a wider column when present in `days`.
     var wideDay: Day?
-    /// Trailing peek width for the last column; see `DayColumns.peek`.
-    var peek: CGFloat?
 
     /// Minimum rendered block height (one line of text).
     static let minimumBlockHeight: CGFloat = 20
@@ -32,7 +30,7 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
 
     var columns: DayColumns {
         let wide = wideDay.flatMap { days.contains($0) ? days.lowerBound.distance(to: $0) : nil }
-        return DayColumns(count: dayCount, wide: dayCount > 1 ? wide : nil, peek: peek)
+        return DayColumns(count: dayCount, wide: dayCount > 1 ? wide : nil)
     }
 
     /// Leading x-coordinate of column `index` (rounded to whole points); `index` may equal `dayCount`.

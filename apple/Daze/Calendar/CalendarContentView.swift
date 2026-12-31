@@ -17,6 +17,7 @@
                         .transition(ZoomTransition(travel: model.travel))
                 }
             }
+            .modifier(PinchScale())
             .clipped()
             .motion(Theme.Motion.page, value: isMonth)
         }

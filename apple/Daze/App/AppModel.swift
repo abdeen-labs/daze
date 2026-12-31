@@ -68,6 +68,8 @@ final class AppModel {
     private(set) var todayRequests = 0
     /// How the calendar last moved, for the transitions between pages and views.
     let travel = Travel()
+    /// How large the calendar is drawn while a pinch is about to change the view.
+    var pinch: CGFloat = 1
 
     /// Active day for keyboard navigation and new-event defaults.
     var selectedDay: Day?
@@ -346,6 +348,13 @@ final class AppModel {
         }
     }
 
+    /// Shows more or less time, as when pinching at `day`.
+    func zoom(in isZoomingIn: Bool, at day: Day) {
+        guard let mode = isZoomingIn ? viewMode.closer : viewMode.wider else { return }
+        if isZoomingIn { selectedDay = day }
+        setViewMode(mode)
+    }
+
     /// Moves the period so it contains `day`, and selects the day.
     func go(to day: Day) {
         closePopovers()
@@ -405,7 +414,7 @@ final class AppModel {
         periodDays = viewMode.period(containing: focusedDay, in: clock.context)
         let days = pagedDays ?? viewMode.visibleDays(containing: focusedDay, in: clock.context)
         if turnsPage, viewMode != .month, days.lowerBound != visibleDays.lowerBound {
-            travel.turnPage(forward: days.lowerBound > visibleDays.lowerBound)
+            travel.turnPage(by: days.lowerBound > visibleDays.lowerBound ? 1 : -1)
         }
         visibleDays = days
         loadVisibleDays()

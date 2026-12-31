@@ -14,6 +14,24 @@ nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// The view of less time, if there is one.
+    var closer: ViewMode? {
+        switch self {
+        case .day: nil
+        case .week: .day
+        case .month: .week
+        }
+    }
+
+    /// The view of more time, if there is one.
+    var wider: ViewMode? {
+        switch self {
+        case .day: .week
+        case .week: .month
+        case .month: nil
+        }
+    }
+
     /// Returns the day, week, or month range containing `day`.
     func period(containing day: Day, in context: DateContext) -> Range<Day> {
         switch self {

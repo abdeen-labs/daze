@@ -201,7 +201,7 @@ nonisolated enum Theme {
 
     enum Phone {
         static let margin: CGFloat = 20
-        /// Visible peek width of the adjacent day column on iPhone.
+        /// How much of the next day shows beside a single one on iPhone.
         static let peek: CGFloat = 46
         static let dock: CGFloat = 60
         /// Window-colored halo separating the floating dock from scrolled content beneath it.

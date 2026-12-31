@@ -19,7 +19,7 @@ final class PhoneCalendar {
     private(set) var agendaDays: Range<Day>
     /// Incremented when views should scroll back to the anchor day or current time.
     private(set) var revealRequests = 0
-    /// How the view last changed, for the transition between views.
+    /// How the calendar last moved, for the transitions between pages and views.
     let travel = Travel()
     var sheet: Sheet?
     /// Currently presented event detail sheet; dismissed automatically by prompt-producing commands.
@@ -69,11 +69,28 @@ final class PhoneCalendar {
     }
 
     /// Navigates to `day` within the current view mode.
-    func go(to day: Day) {
+    func go(to day: Day) { go(to: day, turnsPage: true) }
+
+    private func go(to day: Day, turnsPage: Bool) {
+        let old = position
         position.day = day
+        if turnsPage { turnPage(from: old) }
         arrange()
         revealRequests += 1
         moved()
+    }
+
+    /// Slides from the page `old` was on to the current one.
+    private func turnPage(from old: PhonePosition) {
+        guard let columnCount = position.columnCount else { return }
+        let context = model.clock.context
+        let distance = old.page(in: context).lowerBound
+            .distance(to: position.page(in: context).lowerBound)
+        guard distance != 0 else { return }
+        // The next day is already on screen beside a single one. Moving two pages to any other
+        // day lets it leave instead of turning into that day.
+        let isFar = columnCount == 1 && abs(distance) > 1
+        travel.turnPage(by: distance.signum() * (isFar ? 2 : 1))
     }
 
     func goToToday() {
@@ -100,15 +117,16 @@ final class PhoneCalendar {
 
     /// Switches to single-day view for `day`.
     func openDay(_ day: Day) {
+        let isInDayView = position.mode == .day
         zoom(to: .day, around: day)
-        go(to: day)
+        go(to: day, turnsPage: isInDayView)
     }
 
-    /// Commits a horizontal swipe settled on the page beginning at `first`.
-    func turned(to first: Day) {
-        let turned = position.turned(to: first, in: model.clock.context)
-        guard turned != position else { return }
-        position = turned
+    /// Moves by whole pages, as after a swipe.
+    func turn(by pages: Int) {
+        let old = position
+        position = position.turned(by: pages)
+        Theme.Motion.run(Theme.Motion.page) { turnPage(from: old) }
         model.selectedOccurrenceID = nil
         moved()
     }
