@@ -102,7 +102,7 @@ if [[ -z "${SPARKLE_BIN:-}" ]]; then
     "$HOME"/Library/Developer/Xcode/DerivedData/Daze-*/SourcePackages/artifacts/sparkle/Sparkle/bin \
     "$repo/apple/build/SourcePackages/artifacts/sparkle/Sparkle/bin" 2>/dev/null | head -n 1 || true)"
 fi
-[[ -x "$SPARKLE_BIN/generate_appcast" ]] ||
+[[ -x "$SPARKLE_BIN/generate_appcast" && -x "$SPARKLE_BIN/sign_update" ]] ||
   fail "Sparkle's tools are missing. Open the project in Xcode to download them."
 [[ -x "$dmgbuild" ]] || fail "no dmgbuild at $dmgbuild"
 key="$("$SPARKLE_BIN/generate_keys" --account "$sparkle_account" -p)" ||
@@ -124,6 +124,9 @@ appcast="$work/appcast.xml"
 status="$(status_of "$feed" "$appcast")" || fail "can't reach $feed"
 case "$status" in
   200)
+    # This script signs what it downloads here, so the feed must carry the key's signature already.
+    "$SPARKLE_BIN/sign_update" --account "$sparkle_account" --verify "$appcast" >/dev/null ||
+      fail "the published feed has no valid signature. Someone else may have changed it."
     # Drop an entry for this same version, which a failed run may have left.
     VERSION="$version" perl -0777 -i -pe '
       s{[ \t]*<item>.*?</item>\n?}{
@@ -159,7 +162,8 @@ if [[ -f "$dmg" ]] && holds_app; then
   echo "publish-release: dist/$dmg_name already holds this app"
 else
   rm -f "$dmg"
-  "$dmgbuild" -s "$repo/scripts/dmg/settings.py" -D app="$app" Daze "$dmg" >/dev/null
+  "$dmgbuild" -s "$repo/scripts/dmg/settings.py" -D app="$app" \
+    -D background="$repo/scripts/dmg/background.png" Daze "$dmg" >/dev/null
   holds_app || { rm -f "$dmg"; fail "the app in the new DMG is not the exported app"; }
   echo "publish-release: made dist/$dmg_name"
 fi

@@ -60,7 +60,9 @@
    To do this in Xcode instead, run `scripts/build-ffi.sh` first, because Xcode links whatever Rust library is there, even a debug build. Then choose Product > Archive, and Distribute App > Direct Distribution.
 5. Run `scripts/publish-release.sh`. For the first release, set `FIRST_RELEASE=1`. To inspect the DMG and appcast in `dist/` before publishing, run it with `UPLOAD=0` first.
 
-The script stops before uploading if the app is not notarized, its version differs from the project's, the checkout differs from `origin/main`, the Rust library is a debug or outdated build, the Sparkle key is not the app's, the build number is not higher than the published one, or the version has no release notes. It uploads the DMG before the appcast, reads both back, tags `v<version>`, and updates the Homebrew cask if there is one.
+The script stops before uploading if the app is not notarized, its version differs from the project's, the checkout differs from `origin/main`, the Rust library is a debug or outdated build, the Sparkle key is not the app's, the build number is not higher than the published one, the published feed is not signed with the Sparkle key, or the version has no release notes. It uploads the DMG before the appcast, reads both back, tags `v<version>`, and updates the Homebrew cask if there is one.
+
+The DMG window comes from `scripts/dmg/`. After changing `draw-background.swift`, run `swift scripts/dmg/draw-background.swift` and commit the pictures it writes.
 
 If it stops partway, fix the cause and run it again. It never replaces a published DMG; to ship a different build, raise the version.
 
