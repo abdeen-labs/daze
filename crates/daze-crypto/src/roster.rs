@@ -73,25 +73,26 @@
 //! forks. The initial pin arrives sealed inside the account key ([`crate::ReceivedKey`]); the
 //! creating device pins the log it creates.
 //!
-//! Advance the pin whenever a longer log verifies. A server that serves a log without the pin is
-//! not believed: the device stops syncing until it is given a good one again, or the user signs
-//! out and joins again.
+//! Advance the pin whenever a longer log verifies. If the server returns a log without the
+//! pin, reject it: the device stops syncing until the server returns a valid log again, or
+//! the user signs out and rejoins.
 //!
 //! # Removing a device
 //!
-//! Exactly the devices the user picked are removed; the others get a new account key (see
-//! [`crate::Rotation`]). The recovery key stays unless a removed device could know it, which
-//! [`VerifiedRoster::recovery_key_known_to`] answers: a device never stores the recovery key, so
-//! only one that joined with it or replaced it can. Keeping it then would let that device back
-//! in.
+//! Only the devices selected by the user are removed; remaining devices receive a new account
+//! key (see [`crate::Rotation`]). The recovery key is preserved unless a removed device could
+//! know it, as determined by [`VerifiedRoster::recovery_key_known_to`]: devices never store
+//! the recovery key, so only a device that joined using it or replaced it could know it.
+//! Retaining it in that case would allow the removed device to rejoin.
 //!
 //! # Residual trust assumptions
 //!
 //! - All active members have equal privileges. A stolen unlocked device can remove other
 //!   devices before they remove it; recovery requires the recovery key or a new account. It can
-//!   also add devices, which the others point out as new and the user removes one by one.
-//! - Any member can overwrite the roster record with garbage. Every device then stops syncing,
-//!   and the way out is a new account.
+//!   also add devices, which other devices flag as new so the user can remove them
+//!   individually.
+//! - Any member can overwrite the roster record with corrupt data. Every device then stops
+//!   syncing, and recovery requires creating a new account.
 //! - The server can withhold recent entries so a device operates on an older (still pinned)
 //!   roster. This cannot silently corrupt a [`crate::Rotation`]: the server rejects stale
 //!   roster versions, and a server that lies about the version splits the log history, causing
@@ -117,22 +118,22 @@ use crate::{
 const VERSION: u8 = 1;
 pub const MAX_DEVICE_NAME_LEN: usize = 256;
 
-/// What an entry takes in the record besides its value: time, signer, tag, length, signature.
+/// Per-entry record overhead excluding the value: timestamp, signer, tag, length, and signature.
 const ENTRY_OVERHEAD: usize = 8 + 16 + 1 + 2 + 64;
-/// The version and the count.
+/// Record header length: version byte and entry count.
 const HEADER_LEN: usize = 1 + 2;
 
-// The module documentation has the reasons for these. Every device must apply the same ones,
-// or some would refuse a roster that others accept.
+// See module documentation for the rationale behind these limits. All devices must enforce
+// identical limits so rosters are accepted or rejected consistently.
 const ORDINARY_LIMIT: usize = 160 * 1024;
 const RECOVERY_LIMIT: usize = 192 * 1024;
 const MAX_MEMBERS_BY_ADDING: usize = 64;
 const MAX_MEMBERS_BY_RECOVERY: usize = 80;
 
-/// The size of a [`RosterPin`]: sequence number 8, hash 32.
+/// Serialized size of a [`RosterPin`]: 8-byte sequence number and 32-byte hash.
 pub const ROSTER_PIN_LEN: usize = 40;
 
-/// Names one entry of the log and, through the chain of hashes, everything before it.
+/// Identifies a log entry and, via the hash chain, commits to all preceding entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RosterPin {
     sequence: u64,
@@ -176,7 +177,7 @@ enum Change {
 }
 
 impl Change {
-    /// The recovery key that this entry puts in force.
+    /// Returns the recovery recipient activated by this entry, if any.
     fn recovery(&self) -> Option<&RecoveryRecipient> {
         match self {
             Self::Create { recovery, .. } | Self::SetRecovery(recovery) => Some(recovery),
@@ -243,10 +244,10 @@ struct Entry {
     signature: [u8; 64],
 }
 
-/// How a device got into the roster.
+/// Origin of a device's membership in the roster.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddedBy {
-    /// It created the account.
+    /// Created the account.
     Itself,
     Device(DeviceId),
     RecoveryKey,
@@ -256,9 +257,9 @@ pub enum AddedBy {
 pub struct RosterDevice {
     pub keys: DevicePublicKeys,
     pub added_by: AddedBy,
-    /// Unix seconds, by the clock of the device that signed.
+    /// Unix timestamp in seconds according to the signing device's clock.
     pub added_at: i64,
-    /// Empty until the device names itself.
+    /// Empty until the device publishes its name.
     pub name: String,
 }
 
@@ -269,13 +270,13 @@ pub struct RosterDevice {
 pub struct VerifiedRoster {
     account: AccountId,
     entries: Vec<Entry>,
-    /// The hash of each entry.
+    /// Hash of each entry.
     hashes: Vec<[u8; 32]>,
     devices: Vec<RosterDevice>,
-    /// As they were when they were removed.
+    /// Metadata of removed devices at the time of removal.
     removed: HashMap<DeviceId, RosterDevice>,
     recovery: RecoveryRecipient,
-    /// The size of the record's body.
+    /// Serialized record body size in bytes.
     size: usize,
 }
 
@@ -289,7 +290,8 @@ impl fmt::Debug for VerifiedRoster {
 }
 
 impl VerifiedRoster {
-    /// Never leaves this module before entry 0, which sets the recovery key itself, is in.
+    /// Internal constructor; entry 0 (which sets the initial recovery key) is always pushed
+    /// before returning.
     fn empty(account: AccountId, recovery: RecoveryRecipient) -> Self {
         Self {
             account,
@@ -302,7 +304,7 @@ impl VerifiedRoster {
         }
     }
 
-    /// The roster of a new account, with its first device.
+    /// Creates the initial roster for a new account with its first device.
     pub fn create(
         account: AccountId,
         first: &DeviceKeys,
@@ -317,8 +319,8 @@ impl VerifiedRoster {
         roster
     }
 
-    /// Checks a log from the server. It must contain `trusted`: what this device pinned before,
-    /// or received with the account key.
+    /// Verifies a roster record from the server against `trusted` (either the locally pinned
+    /// head or the pin received with the account key).
     pub fn verify(record: &RecordContent, account: AccountId, trusted: &RosterPin) -> Result<Self> {
         let (RecordKind::ROSTER, Some(body)) = (record.kind, &record.body) else {
             return Err(Error::Malformed);
@@ -354,8 +356,8 @@ impl VerifiedRoster {
         Ok(roster)
     }
 
-    /// The record to seal, with the ID [`crate::IdKey::record_id`] gives
-    /// [`RecordKind::ROSTER`] and an empty key.
+    /// Serializes the roster into a [`RecordContent`] to be sealed under
+    /// [`crate::IdKey::record_id`] with [`RecordKind::ROSTER`] and an empty key.
     pub fn to_record(&self) -> Result<RecordContent> {
         let count = u16::try_from(self.entries.len()).map_err(|_| Error::TooLong)?;
         let mut out = vec![VERSION];
@@ -377,7 +379,7 @@ impl VerifiedRoster {
         })
     }
 
-    /// What to pin once the server has this roster.
+    /// Returns the [`RosterPin`] for the latest entry, to be pinned once stored on the server.
     pub fn head(&self) -> RosterPin {
         RosterPin {
             sequence: self.hashes.len() as u64 - 1,
@@ -404,16 +406,17 @@ impl VerifiedRoster {
         self.devices.iter().find(|device| device.keys.id() == id)
     }
 
-    /// A device that used to be in the roster, to show its name.
+    /// Looks up a previously removed device by ID (e.g., for displaying its name).
     pub fn find_removed(&self, id: DeviceId) -> Option<&RosterDevice> {
         self.removed.get(&id)
     }
 
-    /// Whether the device knows the present recovery key: it joined with that key, or was the one
-    /// to set it. Removing it then takes a new recovery key, or it could come straight back.
+    /// Returns whether `id` could know the current recovery key (it either joined with that key
+    /// or set it). Removing such a device requires replacing the recovery key so it cannot
+    /// rejoin.
     ///
-    /// The device that made the account doesn't count for the key it was made with, or
-    /// retiring one's first Mac would always cost the recovery key.
+    /// The account-creating device is excluded for the initial recovery key so retiring the
+    /// original device does not force a recovery key replacement.
     pub fn recovery_key_known_to(&self, id: DeviceId) -> bool {
         let is_set = |entry: &Entry| matches!(entry.change, Change::SetRecovery(_));
         let set = self.entries.iter().rposition(is_set).unwrap_or(0);
@@ -426,13 +429,13 @@ impl VerifiedRoster {
         })
     }
 
-    /// Where backup copies of the account key go.
+    /// Returns the current recovery recipient for wrapping backup copies of the account key.
     pub fn recovery(&self) -> &RecoveryRecipient {
         &self.recovery
     }
 
-    /// Makes the backup copy of the account key: at setup, and after replacing the recovery
-    /// key. A rotation makes its own.
+    /// Wraps the account key for recovery backup during initial setup or recovery key
+    /// replacement. Key rotations produce their own wrapped copy.
     pub fn wrap_for_recovery(
         &self,
         key: &AccountKey,
@@ -441,14 +444,14 @@ impl VerifiedRoster {
         self.recovery.wrap(key, self, rng)
     }
 
-    /// Adds the entry with which `signer` names itself.
+    /// Appends a self-signed rename entry for `signer`.
     pub fn with_name(&self, signer: &DeviceKeys, name: &str, now: i64) -> Result<Self> {
         self.with(signer, Change::Rename(name.to_owned()), now)
     }
 
-    /// Adds the entry that replaces the recovery key, with one this account never had. Upload it
-    /// together with a new [`VerifiedRoster::wrap_for_recovery`], or start a
-    /// [`crate::Rotation`] with it.
+    /// Appends an entry replacing the recovery key with a previously unused key. Upload the
+    /// updated roster alongside a new [`VerifiedRoster::wrap_for_recovery`], or pass it to
+    /// [`crate::Rotation::start`].
     pub fn with_recovery(
         &self,
         signer: &DeviceKeys,
@@ -458,8 +461,8 @@ impl VerifiedRoster {
         self.with(signer, Change::SetRecovery(recovery), now)
     }
 
-    /// Adds the entry with which `signer` removes the devices. Follow it with a
-    /// [`crate::Rotation`], because they still have the account key.
+    /// Appends an entry removing `gone`, signed by `signer`. Follow with a
+    /// [`crate::Rotation`] because removed devices still possess the previous account key.
     pub fn without(&self, signer: &DeviceKeys, gone: &[DeviceId], now: i64) -> Result<Self> {
         if gone.iter().any(|id| self.find(*id).is_none()) {
             return Err(Error::NotInRoster);
@@ -519,7 +522,7 @@ impl VerifiedRoster {
         })
     }
 
-    /// What is signed for an entry that comes after the present ones.
+    /// Encodes the signed payload for the next entry to be appended.
     fn message(&self, at: i64, signer: DeviceId, change: &Change) -> Vec<u8> {
         field_list(
             "daze roster entry v1",
@@ -535,8 +538,8 @@ impl VerifiedRoster {
         )
     }
 
-    /// Checks an entry against the state the ones before it left, and applies it. New entries
-    /// and those from the server take the same path.
+    /// Validates an entry against the current roster state and applies it. Both locally created
+    /// entries and server entries follow this path.
     fn push(&mut self, entry: Entry) -> Result<()> {
         let message = self.message(entry.at, entry.signer, &entry.change);
         let invalid = Err(Error::InvalidRoster);
@@ -601,7 +604,8 @@ impl VerifiedRoster {
         Ok(())
     }
 
-    /// Whether the limits allow this entry, which brings the log to `size`.
+    /// Returns whether size and membership limits permit appending `entry` at total body size
+    /// `size`.
     fn has_room(&self, entry: &Entry, size: usize) -> bool {
         let members = self.devices.len();
         match &entry.change {
@@ -667,7 +671,8 @@ impl VerifiedRoster {
 mod tests {
     use super::*;
 
-    /// Not every client has to be this one: a hostile one signs what it likes.
+    /// Verifies that a roster exceeding size limits is rejected even when validly signed by a
+    /// member.
     #[test]
     fn a_log_that_goes_past_the_limits_is_refused() {
         let mut rng = crate::os_random();

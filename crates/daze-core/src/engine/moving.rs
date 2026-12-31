@@ -1,23 +1,26 @@
-//! Moving events between calendars that can't hand them over, and merging whole calendars.
+//! Cross-calendar event moves (recreate-and-delete) and full calendar merges.
 //!
 //! # Moving one event
 //!
-//! [`crate::moving`] says how an event is made ready for a calendar of another source or
-//! account. It is stored there together with an [`EventMove`], which hides the original. The
-//! original is deleted, and the move forgotten, once the new event is safe: at once for a local
-//! or iCloud calendar, and after Google has taken it for a Google calendar. Until then the
-//! original only seems to be gone. If Google refuses the new event and the user gives it up, or
-//! the calendar it was to go to disappears, the original shows again.
+//! [`crate::moving`] adapts an event for a calendar on a different source or account. The
+//! recreated event is stored in the destination together with an [`EventMove`] record that
+//! hides the original. Once the destination event is durably saved—immediately for local or
+//! iCloud calendars, and after Google accepts the insert for Google calendars—the original is
+//! deleted and the move record is removed. Until then, the original is merely hidden: if
+//! Google rejects the new event and the user discards it, or if the destination calendar
+//! disappears, the original becomes visible again.
 //!
 //! # Merging
 //!
-//! [`Engine::merge_calendar`] moves everything in a calendar to another one, and then deletes it.
-//! That can take long and be interrupted, so it goes in rounds, each of which starts from what
-//! is in the calendar at that moment. The calendar is deleted only after a look at all of it
-//! finds nothing left. An event that can't be moved stays, and so does the calendar then.
+//! [`Engine::merge_calendar`] moves all events from one calendar into another and deletes the
+//! source calendar once empty. Because a merge may be large or interrupted, it runs in
+//! bounded rounds, each starting from the source calendar's current state. The source
+//! calendar is deleted only after a full scan confirms no events remain; any event that
+//! cannot be moved stays in place, and the source calendar is kept.
 //!
-//! Events that involve other people aren't recreated by a merge. It would send out a
-//! cancellation for each, or decline it, without the user having seen which.
+//! A merge never recreates events that involve other attendees, since doing so would
+//! automatically send cancellations or decline invitations without the user reviewing each
+//! event.
 
 use tokio::task::block_in_place;
 
@@ -33,22 +36,22 @@ use crate::provider::{Located, SaveRequest, SaveTarget, WriteContext, stored};
 use crate::recur::EditScope;
 use crate::store::{CalendarMerge, Departure, EventMove, MergeState, PendingMove, StuckEvents};
 
-/// How many events a merge moves before it sends them and looks again. Enough for most
-/// calendars, and few enough that nothing else waits long for the editing lock.
+/// Maximum events moved per merge round before flushing edits and rescanning. Large enough
+/// for most calendars, yet small enough to avoid holding the editing lock for long.
 const ROUND: usize = 50;
 
-/// What a merge is doing.
+/// Status of an active calendar merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeItem {
     pub source: CalendarId,
     pub destination: CalendarId,
-    /// How many events are still to be moved, as of the last look.
+    /// Estimated number of remaining events to move as of the last scan.
     pub left: u32,
-    /// Set when it stopped because only these are left.
+    /// Present when the merge stopped because only unmovable events remain.
     pub stuck: Option<StuckEvents>,
 }
 
-/// The originals of events on their way to another calendar.
+/// Originals of events currently moving to another calendar.
 #[derive(Default)]
 pub(super) struct Departing(Vec<Departure>);
 
@@ -63,17 +66,17 @@ impl Departing {
     }
 }
 
-/// What came of a round of merging.
+/// Outcome of a single merge round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Round {
-    /// There may be more to do right away.
+    /// Work was performed and another round may be able to continue immediately.
     Progress,
-    /// Nothing can be done until something else happens.
+    /// No further progress can be made until external state changes (e.g., network sync).
     Idle,
 }
 
 impl Engine {
-    /// What moving the event to `destination` changes besides its calendar.
+    /// Returns the side effects of moving the event to `destination` beyond changing its calendar.
     pub fn move_effects(
         &self,
         event_id: &EventId,
@@ -97,8 +100,8 @@ impl Engine {
         Ok(effects(&whole.whole(), &from, &to))
     }
 
-    /// The calendars that `source` can be merged into. Empty when it can't be merged at all,
-    /// because deleting it isn't the user's to do.
+    /// Returns the calendars that `source` can be merged into, or an empty list if `source`
+    /// cannot be merged (for example, when the user cannot delete it).
     pub fn merge_destinations(&self, source: &CalendarId) -> Result<Vec<Calendar>> {
         let core = &self.core;
         let source = core.calendar(source)?;
@@ -106,7 +109,7 @@ impl Engine {
             return Ok(Vec::new());
         }
         let merges = core.store.merges()?;
-        // One that others are being merged into has to stay until they are.
+        // A calendar that is currently a merge destination cannot be merged away until those merges finish.
         if merges.iter().any(|merge| merge.destination == source.id) {
             return Ok(Vec::new());
         }
@@ -119,9 +122,9 @@ impl Engine {
         Ok(calendars)
     }
 
-    /// Moves every event of `source` to `destination` and then deletes `source`. Returns once
-    /// that is done or has to wait, for a connection for example; it then goes on by itself.
-    /// See [`Engine::merges`] for how far it is.
+    /// Moves all events from `source` to `destination` and deletes `source` once empty. Returns
+    /// when the merge finishes or must wait (e.g., for network sync), after which it continues
+    /// automatically in the background. See [`Engine::merges`] for current progress.
     pub async fn merge_calendar(
         &self,
         source: &CalendarId,
@@ -130,7 +133,7 @@ impl Engine {
         let choices = self.merge_destinations(source)?;
         if !choices.iter().any(|calendar| calendar.id == *destination) {
             return Err(Error::ReadOnly(format!(
-                "calendar {source} can't be merged into {destination}"
+                "calendar {source} cannot be merged into {destination}"
             )));
         }
         let merge = CalendarMerge {
@@ -159,10 +162,10 @@ impl Engine {
             .collect())
     }
 
-    /// Leaves both calendars as they are now. Events that were moved stay moved.
+    /// Cancels an active merge, leaving both calendars as they are. Already-moved events remain in the destination.
     pub fn stop_merging(&self, source: &CalendarId) -> Result<()> {
         let ended = {
-            // A round in progress would go on with what it is doing, up to deleting the calendar.
+            // Hold the editing lock so an in-progress round cannot delete the source calendar after cancellation.
             let _editing = lock(&self.core.editing);
             self.core.store.end_merge(source)?
         };
@@ -173,12 +176,12 @@ impl Engine {
     }
 }
 
-/// Whether a calendar's events and the calendar itself are the user's to take away.
+/// Returns whether the user owns the calendar and can move its events and delete it.
 fn can_be_emptied(calendar: &Calendar) -> bool {
     let can = calendar.capabilities;
     let is_own = match calendar.source {
         SourceKind::Local | SourceKind::ICloud => true,
-        // For anyone else, deleting it only takes it off their list.
+        // For non-owners, removing a Google calendar only unsubscribes from their list.
         SourceKind::Google => {
             let google = calendar.google.as_ref();
             google.is_some_and(|google| google.role == AccessRole::Owner)
@@ -190,7 +193,7 @@ fn can_be_emptied(calendar: &Calendar) -> bool {
 
 impl Core {
     fn start_merge(&self, merge: &CalendarMerge) -> Result<()> {
-        // Copies of these events would end up next to the events themselves.
+        // Remove any mirroring rule between source and destination to avoid leaving duplicate copies.
         for rule in self.store.mirroring_rules()? {
             let ends = (rule.source.id.as_ref(), rule.destination.id.as_ref());
             if ends == (Some(&merge.source), Some(&merge.destination)) {
@@ -211,8 +214,9 @@ impl Core {
         Ok(self.departing()?.includes(&located.occurrence))
     }
 
-    /// Creates an event in a calendar of another source or account, with `event` as its content,
-    /// and takes the original away as soon as that is safe. The caller holds the editing lock.
+    /// Recreates an event in a calendar on another source or account using `event` as its
+    /// content, then deletes the original once the destination write is safe. Caller must hold
+    /// the editing lock.
     pub(super) fn recreate(
         &self,
         (from, to): (&Calendar, &Calendar),
@@ -248,7 +252,7 @@ impl Core {
         let arrival = prepare(&whole, departure.clone(), to, zone, context.now)?;
         let provider = self.provider(to.source)?;
         let id = provider.adopt(to, &arrival, context).map_err(|error| {
-            // The rule was fine where it was, so it is the calendar that can't have it.
+            // The recurrence rule was valid in the source calendar, so attribute rejection to the destination calendar.
             match error {
                 Error::InvalidRecurrence(why) => Error::InvalidDraft {
                     field: DraftField::Calendar,
@@ -260,10 +264,10 @@ impl Core {
         let moves = self.store.pending_moves()?.into_iter();
         let mut own = moves.rev().filter(|one| one.event.from == departure);
         let Some(own) = own.next() else {
-            return Err(Error::Other("the move wasn't recorded".to_string()));
+            return Err(Error::Other("failed to record event move".to_string()));
         };
         if let Err(error) = self.finish_move(&own) {
-            // The original can't be deleted, so the new event has to go again.
+            // The original could not be deleted, so roll back the newly created event.
             self.take_back(to, &id, &own, context)?;
             return Err(error);
         }
@@ -291,8 +295,8 @@ impl Core {
         self.store.end_move(own.id)
     }
 
-    /// Finds an event to do something with all of it. A stored one is found even when it has no
-    /// occurrence `key` anymore.
+    /// Locates an event for whole-event operations. Stored events are found even if `key` no
+    /// longer matches an occurrence.
     fn locate_whole(&self, id: &EventId, key: &OccurrenceKey) -> Result<Located> {
         let missing = match self.locate_any(id, Some(key)) {
             Err(Error::NotFound(missing)) => missing,
@@ -306,8 +310,8 @@ impl Core {
         stored::locate_whole(whole, &self.device().zone)
     }
 
-    /// Completes a move if the new event is safe. Returns whether the move is over, one way or
-    /// another. The caller holds the editing lock.
+    /// Finalizes a pending move once the destination event is durably saved. Returns whether the
+    /// move record was resolved (completed or aborted). Caller must hold the editing lock.
     fn finish_move(&self, own: &PendingMove) -> Result<bool> {
         let EventMove { calendar, uid, .. } = &own.event;
         let destination = self.store.calendar(calendar)?;
@@ -334,11 +338,11 @@ impl Core {
         Ok(true)
     }
 
-    /// Deletes what was replaced. Returns `false` if its calendar isn't there right now.
+    /// Deletes the source event replaced by a move. Returns `false` if the source calendar is currently unavailable.
     fn take_away(&self, from: &Departure) -> Result<bool> {
         let calendar = match self.calendar(&from.calendar) {
             Ok(calendar) => calendar,
-            // Its row would be gone, and the move with it, if this were for good.
+            // If the calendar were permanently deleted, its row and the move record would have cascaded.
             Err(Error::NotFound(_)) => return Ok(false),
             Err(error) => return Err(error),
         };
@@ -351,7 +355,7 @@ impl Core {
             (EditScope::AllEvents, located)
         };
         let located = match located {
-            // Someone deleted it already.
+            // Already deleted externally.
             Err(Error::NotFound(_)) => return Ok(true),
             located => located?,
         };
@@ -365,8 +369,8 @@ impl Core {
         Ok(true)
     }
 
-    /// Deletes an event. If it was still on its way here from another calendar, the original
-    /// goes too: the user deleted the event, not the move.
+    /// Deletes an event. If it is the destination of an in-flight cross-calendar move, also
+    /// deletes the hidden original so the user's deletion applies to the whole event.
     pub(super) fn remove_event(
         &self,
         calendar: &Calendar,
@@ -389,16 +393,19 @@ impl Core {
         Ok(())
     }
 
-    /// Completes the moves that can be. Returns whether any was. The caller holds the editing
-    /// lock.
+    /// Finalizes all pending moves whose destinations are ready. Returns whether any move was
+    /// resolved. Caller must hold the editing lock.
     pub(super) fn finish_moves(&self) -> Result<bool> {
         let mut changed = false;
         for own in self.store.pending_moves()? {
             match self.finish_move(&own) {
                 Ok(is_over) => changed |= is_over,
                 Err(error) => {
-                    // Both events exist, and hiding one for good would be worse than showing both.
-                    log::warn!("an event couldn't leave its calendar: {}", kind(&error));
+                    // Both copies now exist; exposing both is better than hiding the original permanently.
+                    log::warn!(
+                        "failed to remove moved event from source calendar: {}",
+                        kind(&error)
+                    );
                     self.store.end_move(own.id)?;
                     self.leave_behind(&own.event.from)?;
                     changed = true;
@@ -408,7 +415,7 @@ impl Core {
         Ok(changed)
     }
 
-    /// Keeps a merge from moving an event again that is in the other calendar already.
+    /// Marks an event as refused in any active merge from its source calendar so it is not retried.
     fn leave_behind(&self, from: &Departure) -> Result<()> {
         let mut merges = self.store.merges()?.into_iter();
         if let Some(mut merge) = merges.find(|merge| merge.source == from.calendar) {
@@ -418,7 +425,7 @@ impl Core {
         Ok(())
     }
 
-    /// Sends edits, completes moves and goes on with merges, until all of that has to wait.
+    /// Pushes pending edits, finalizes ready moves, and advances active merges until no immediate progress remains.
     pub(super) async fn carry_on(&self) {
         let _turn = self.carrying_on.lock().await;
         loop {
@@ -430,7 +437,7 @@ impl Core {
             let mut progress = match finished {
                 Ok(changed) => changed,
                 Err(error) => {
-                    log::warn!("unfinished moves: {}", kind(&error));
+                    log::warn!("failed to finish pending moves: {}", kind(&error));
                     return;
                 }
             };
@@ -440,7 +447,7 @@ impl Core {
             for merge in self.store.merges().unwrap_or_default() {
                 match self.merge_round(merge).await {
                     Ok(round) => progress |= round == Round::Progress,
-                    Err(error) => log::warn!("merge: {}", kind(&error)),
+                    Err(error) => log::warn!("calendar merge failed: {}", kind(&error)),
                 }
             }
             if !progress {
@@ -457,17 +464,17 @@ impl Core {
             self.calendar(&merge.source),
             self.calendar(&merge.destination),
         ) else {
-            // Not available right now.
+            // One of the calendars is temporarily unavailable.
             return Ok(Round::Idle);
         };
         if source.source == SourceKind::Google {
-            // What someone added elsewhere has to come along, so look before each round.
+            // Refresh Google sources before each round so events added on other devices are included.
             self.refresh(&source.id, false).await?;
         }
         block_in_place(|| {
             let round = {
                 let _editing = lock(&self.editing);
-                // It may have been stopped or changed since.
+                // Re-check in case the merge was stopped or changed while awaiting refresh.
                 let mut merges = self.store.merges()?.into_iter();
                 match merges.find(|one| one.source == source.id) {
                     Some(own) if own.destination == destination.id => {
@@ -486,7 +493,7 @@ impl Core {
         })
     }
 
-    /// Moves some events. The caller holds the editing lock.
+    /// Moves up to `ROUND` events from `source` to `destination`. Caller must hold the editing lock.
     fn merge_some(
         &self,
         merge: CalendarMerge,
@@ -515,7 +522,7 @@ impl Core {
 
         let copies = self.copies(&self.calendars()?)?;
         let recreates = is_recreated(source, destination);
-        // Looking at everything there ever was takes long, so that comes last.
+        // Full-history scans on live calendars are expensive, so check the recent window first.
         for fully in [false, true] {
             let everything = self
                 .provider(source.source)?
@@ -527,7 +534,7 @@ impl Core {
             let mut movable = Vec::new();
             for located in everything.events {
                 if is_copy(&copies, &located) {
-                    // It goes with the calendar.
+                    // Mirrored copies are discarded when the source calendar is deleted.
                     continue;
                 }
                 if state.refused.contains(&located.root().id) {
@@ -538,7 +545,7 @@ impl Core {
                 let is_blocked = if recreates {
                     company != Company::Nobody
                 } else {
-                    // Only the organizer can move an event to another calendar at Google.
+                    // Google Calendar only allows the organizer to move an event to another calendar.
                     source.source == SourceKind::Google && company == Company::Organizer
                 };
                 if is_blocked {
@@ -554,10 +561,13 @@ impl Core {
                     let id = &located.root().id;
                     let result = self.move_whole((source, destination), located, &context);
                     if let Err(error) = result {
-                        log::warn!("an event stays in its calendar: {}", kind(&error));
+                        log::warn!(
+                            "failed to move event from source calendar: {}",
+                            kind(&error)
+                        );
                         state.refused.push(id.clone());
                     } else if source.source.is_live() && !recreates {
-                        // It should be gone now. If it shows up again, moving it does nothing.
+                        // Live same-source moves take effect immediately; if the event reappears, do not retry it.
                         state.refused.push(id.clone());
                     }
                 }
@@ -578,8 +588,8 @@ impl Core {
         Ok(Round::Progress)
     }
 
-    /// Takes back the events of a merge that Google refused, so they stay where they were.
-    /// Returns whether there were any.
+    /// Discards Google-rejected edits belonging to a merge from `source` so the original events
+    /// remain in place. Returns whether any rejected edits were cleared.
     fn give_up_refused(&self, source: &Calendar, state: &mut MergeState) -> Result<bool> {
         let mut changed = false;
         for own in self.store.pending_moves()? {
@@ -625,11 +635,13 @@ impl Core {
         event.time = located.time.clone();
         let scope = EditScope::AllEvents;
         if is_recreated(from, to) {
-            // Only now is it known whether a changed occurrence has guests of its own.
+            // Inspect detached occurrences for attendees before recreating a live recurring series.
             if from.source.is_live() && located.series.is_some() {
                 let whole = self.provider(from.source)?.complete(located, context)?;
                 if whole.whole().company() != Company::Nobody {
-                    return Err(Error::ReadOnly("an occurrence has guests".to_string()));
+                    return Err(Error::ReadOnly(
+                        "a modified occurrence has guests".to_string(),
+                    ));
                 }
             }
             return self
@@ -652,13 +664,13 @@ impl Core {
             .map(|_| ())
     }
 
-    /// Deletes a calendar that has been emptied. New events go to the other one from now on.
+    /// Deletes an emptied source calendar and transfers the default-calendar setting if it pointed there.
     fn replace_calendar(&self, source: &Calendar, destination: &Calendar) -> Result<()> {
         let default = self.default_calendar()?;
         if default.is_some_and(|(calendar, is_chosen)| is_chosen && calendar.id == source.id) {
             self.choose_default(destination)?;
         }
-        // Deleting it at Google can take a while, and nothing is left to merge.
+        // Remote deletion on Google may take time, and the merge itself is already complete.
         self.store.end_merge(&source.id)?;
         self.provider(source.source)?.remove_calendar(source)?;
         lock(&self.refreshing).remove(&source.id);

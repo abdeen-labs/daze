@@ -31,7 +31,7 @@ async fn removing_a_device_leaves_the_others_working() {
     mac.sync().await;
     second.sync().await;
     mac.sync().await;
-    // The dismissal was made under the ID from before.
+    // The dismissal was recorded under the previous account key's alert ID.
     assert!(mac.due("2027-01-05T15:30:00Z").is_empty());
     second.add("After", timed("2027-01-06T10:00", "2027-01-06T11:00"));
     second.sync().await;
@@ -50,7 +50,7 @@ async fn removing_a_device_leaves_the_others_working() {
 
     assert!(phone.app.sync_now().await.is_err());
     assert_eq!(phone.attention(), [Attention::SignedOut]);
-    // It keeps what it had, and can be paired again.
+    // Local data is preserved and the device can pair again.
     assert_eq!(phone.show("2027-01-05", "2027-01-06").len(), 1);
     phone.app.sign_out().await.unwrap();
     assert_eq!(phone.app.sync_status().phase, Phase::NoAccount);
@@ -79,11 +79,11 @@ async fn the_user_hears_of_a_new_device_until_they_have_acknowledged_it() {
     mac.sync().await;
     let news = [Attention::NewDevices(vec!["Second Mac".into()])];
     assert_eq!(mac.attention(), news);
-    // Also after the app was opened again, before it has reached the server.
+    // Persists across app restarts before contacting the server.
     let again = mac.reopened(&server);
     assert_eq!(again.app.sync_status().phase, Phase::Member);
     assert_eq!(again.attention(), news);
-    // Neither looking at the list nor acknowledging it takes a connection.
+    // Listing and acknowledging devices both work offline.
     again.go_offline(true);
     let list = again.app.devices().await.unwrap();
     let new: Vec<_> = list.iter().filter(|one| one.is_new).collect();
@@ -228,7 +228,7 @@ async fn a_device_signs_out_without_a_connection_only_if_it_is_out_already() {
     assert_eq!(phone.due("2027-01-06T00:00:00Z").len(), 1);
 }
 
-/// The connection breaks after the server has locked the device out.
+/// Simulates a connection drop after the server locks out the removed device.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removal_that_was_cut_short_is_finished_by_the_next_sync() {
     let server = Server::start().await;
@@ -251,7 +251,7 @@ async fn a_removal_that_was_cut_short_is_finished_by_the_next_sync() {
     phone.sync().await;
     mac.sync().await;
     assert_eq!(mac.show("2027-01-06", "2027-01-07").len(), 1);
-    // The signed list has changed, not only the server's.
+    // The signed device list itself was updated, not just the server's view.
     mac.go_offline(true);
     assert_eq!(mac.app.devices().await.unwrap().len(), 2);
 }

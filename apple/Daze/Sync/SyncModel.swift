@@ -20,7 +20,7 @@ import os
 @Observable
 final class SyncModel {
     private(set) var state = SyncState.off
-    /// The account's devices as last loaded, or nil before loading or without an account.
+    /// Last loaded device list, or nil before loading or without an account.
     private(set) var devices: [DeviceView]?
     /// Error from the most recent device list load.
     private(set) var devicesFailure: UserNotice?
@@ -220,11 +220,11 @@ final class SyncModel {
 
     var newDevices: [DeviceView] { devices?.filter(\.isNew) ?? [] }
 
-    /// True if no other device is in the account, or nil while the devices aren't known.
+    /// True if this is the only device on the account, or nil if the device list hasn't loaded.
     var isOnlyDevice: Bool? { devices?.allSatisfy(\.isThisDevice) }
 
-    /// Records that the user saw these devices. Pass only the ones that were on screen, so a
-    /// device added meanwhile still gets its warning.
+    /// Marks the specified device IDs as acknowledged. Pass only the IDs currently shown so newly
+    /// added devices still trigger a notice.
     func acknowledgeDevices(_ ids: [String]) async throws {
         try await call { try await $0.acknowledgeDevices(deviceIds: ids) }
         await loadDevices()
@@ -236,9 +236,8 @@ final class SyncModel {
         await loadDevices()
     }
 
-    /// Removes another device. Returns false, with nothing changed, if that needs a new recovery
-    /// key first. Another device can make the key necessary at any moment, so the engine may
-    /// still ask for one after saying that none is needed.
+    /// Removes another device. Returns false without modifying state if a new recovery key is
+    /// required first (including if another device rotates keys between the pre-check and removal).
     @discardableResult
     func removeDevice(_ id: String, newRecoveryKey: RecoveryKey? = nil) async throws -> Bool {
         if newRecoveryKey == nil,
@@ -263,7 +262,7 @@ final class SyncModel {
         try await call { try await $0.replaceRecoveryKey(newKey: key) }
     }
 
-    /// Signs this device out, also when it can't sync anymore. Its local data stays.
+    /// Signs this device out, including when it can no longer sync. Local data remains intact.
     func signOut() async throws {
         try await call { try await $0.signOutOfSyncAccount() }
         await reread()
@@ -294,7 +293,7 @@ nonisolated extension SyncState {
     static let off = SyncState(
         phase: .off, isSyncing: false, lastSyncedMs: nil, trouble: nil, attention: [])
 
-    /// True when this device can't sync anymore, and signing out is the only thing left to do.
+    /// True when the server rejects this device and signing out is required to recover.
     var isOut: Bool { attention.contains(.signedOut) }
 }
 

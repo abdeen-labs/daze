@@ -659,7 +659,7 @@ impl ICloudProvider {
             .map(|(found, _)| found)
     }
 
-    /// Like [`ICloudProvider::fetch`], with how many occurrences had to be left out.
+    /// Like [`ICloudProvider::fetch`], also returning the number of skipped occurrences.
     fn fetch_counting(
         &self,
         window: Window,
@@ -716,7 +716,7 @@ impl ICloudProvider {
                 Ok(event) => found.push(event),
                 Err(_) => {
                     left_out += 1;
-                    log::warn!("an iCloud event was left out: its times can't be used");
+                    log::warn!("skipped iCloud event with invalid times");
                 }
             }
         }
@@ -1152,7 +1152,7 @@ impl CalendarProvider for ICloudProvider {
         fully: bool,
         context: &WriteContext<'_>,
     ) -> Result<Everything> {
-        // An unknown calendar would look empty.
+        // Verify the calendar exists; otherwise an unknown calendar would appear empty.
         self.system_id(&calendar.id)?;
         self.all_events(calendar, fully, context)
     }

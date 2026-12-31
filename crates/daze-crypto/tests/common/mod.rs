@@ -87,12 +87,12 @@ pub fn tablet() -> DeviceKeys {
     DeviceKeys::from_bytes(&range::<64>(0xc0)).unwrap()
 }
 
-/// The roster of an account with only the Mac.
+/// Creates a new account roster containing only the Mac.
 pub fn new_roster() -> VerifiedRoster {
     VerifiedRoster::create(account(), &mac(), recovery_key().recipient(), NOW)
 }
 
-/// Adds a device the way the app does, by pairing.
+/// Adds a device to the roster through the pairing flow.
 pub fn add(roster: &VerifiedRoster, adder: &DeviceKeys, device: &DeviceKeys) -> VerifiedRoster {
     let waiting = NewMac::start(device, NOW, &mut TestRng::new(70));
     ScannedMac::scan(&waiting.code(), adder, NOW)
@@ -102,7 +102,7 @@ pub fn add(roster: &VerifiedRoster, adder: &DeviceKeys, device: &DeviceKeys) -> 
         .roster
 }
 
-/// The Mac and the phone it added.
+/// Creates a roster containing the Mac and its paired phone.
 pub fn roster() -> VerifiedRoster {
     add(&new_roster(), &mac(), &phone())
 }
@@ -111,7 +111,7 @@ pub fn ids(devices: &[RosterDevice]) -> Vec<DeviceId> {
     devices.iter().map(|device| device.keys.id()).collect()
 }
 
-/// Has the Mac remove `device`.
+/// Removes `device` from `roster`, signed by the Mac.
 pub fn without(roster: &VerifiedRoster, device: &DeviceKeys) -> VerifiedRoster {
     roster.without(&mac(), &[device.id()], NOW).unwrap()
 }
@@ -146,7 +146,7 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Every copy of `bytes` with one byte changed.
+/// Yields copies of `bytes` with each byte flipped in turn.
 pub fn flips(bytes: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
     (0..bytes.len()).map(|index| {
         let mut copy = bytes.to_vec();

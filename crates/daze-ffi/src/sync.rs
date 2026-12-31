@@ -72,19 +72,19 @@ pub enum SyncTrouble {
     Failed,
 }
 
-/// What the user can do something about.
+/// Actionable sync warnings and alerts.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum SyncAttention {
-    /// This device can't sync with the account anymore: it was removed, the account was
-    /// deleted, it missed too much, or the server's device list can't be verified. Don't
-    /// distinguish the causes. Offer `sign_out_of_sync_account`, after which the device can
-    /// join again. Goes away by itself if a good device list arrives.
+    /// This device can no longer sync with the account: it was removed, the account was
+    /// deleted, too many updates were missed, or the server's device list failed verification.
+    /// Do not distinguish between these causes. Offer `sign_out_of_sync_account`, after which
+    /// the device can re-join. Clears automatically if a valid device list arrives.
     SignedOut,
-    /// Someone who isn't in the device list used the recovery key. Offer
+    /// A device not in the signed device list used the recovery key. Offer
     /// `replace_recovery_key`.
     RecoveryKeyUsed,
-    /// Devices that another device let in and the user hasn't acknowledged here. Show the
-    /// device list, and call `acknowledge_devices` for those the user saw.
+    /// Devices approved by another device that have not been acknowledged here. Show the
+    /// device list and call `acknowledge_devices` with the devices shown to the user.
     NewDevices { names: Vec<String> },
     /// Another device wrote data requiring a newer version of Daze.
     UpdateNeeded,
@@ -254,7 +254,7 @@ pub struct DeviceView {
     pub added_by: AddedByView,
     pub added_ms: i64,
     pub is_this_device: bool,
-    /// Another device let it in, and the user hasn't acknowledged it on this device.
+    /// True if approved by another device and not yet acknowledged on this device.
     pub is_new: bool,
     /// `None` when offline.
     pub kind: Option<DeviceKind>,
@@ -411,7 +411,7 @@ impl DazeEngine {
     }
 
     /// Generates a draft recovery key for account creation, key replacement, or a removal
-    /// that needs one. Takes effect only when passed to one of those operations.
+    /// that requires one. Takes effect only when passed to one of those operations.
     pub fn draft_recovery_key(&self) -> Result<Arc<RecoveryKey>> {
         Ok(Arc::new(RecoveryKey(Arc::new(
             self.app.draft_recovery_key()?,
@@ -535,13 +535,14 @@ impl DazeEngine {
 
     // ----- Devices -----
 
-    /// The devices in the account. Offline, these are the ones in the last verified list.
-    /// Devices that signed out or are being removed are left out.
+    /// Returns the devices in the account (when offline, uses the last verified list).
+    /// Excludes devices that have signed out or are being removed.
     pub async fn devices(&self) -> Result<Vec<DeviceView>> {
         Ok(views(&self.app.devices().await?))
     }
 
-    /// Stops pointing out these devices as new. Pass only devices that the user was shown.
+    /// Marks the given devices as acknowledged so they are no longer flagged as new. Pass
+    /// only device IDs shown to the user.
     pub async fn acknowledge_devices(&self, device_ids: Vec<String>) -> Result<()> {
         let ids: Result<Vec<_>> = device_ids.iter().map(|id| device_id(id)).collect();
         Ok(self.app.acknowledge_devices(ids?).await?)
@@ -551,20 +552,21 @@ impl DazeEngine {
         Ok(self.app.rename_this_device(name).await?)
     }
 
-    /// Whether removing this device takes a new recovery key, because it knows the present one
-    /// or someone who isn't in the list has used that.
+    /// Returns true if removing this device requires a new recovery key because the device
+    /// knows the current key or an unlisted device used it.
     pub async fn removal_needs_recovery_key(&self, device_id: String) -> Result<bool> {
         let id = self::device_id(&device_id)?;
         Ok(self.app.removal_needs_recovery_key(id).await?)
     }
 
-    /// Removes another device from the account and changes the account key. For this device,
-    /// there is `sign_out_of_sync_account`.
+    /// Removes another device from the account and rotates the account key. To sign out this
+    /// device, use `sign_out_of_sync_account`.
     ///
-    /// Fails with `NewRecoveryKeyNeeded` if it takes a new recovery key and none was given, which
-    /// can also turn out only now: let the user save one, and call this again with it. After
-    /// `Offline` or `Busy`, nothing has changed. Once the server has locked the device out, this
-    /// succeeds, and the rest finishes by itself even after a crash.
+    /// Fails with `NewRecoveryKeyNeeded` if a new recovery key is required and none was
+    /// provided (this may only be discovered during the call); prompt the user to save a new
+    /// key and retry with it. After `Offline` or `Busy`, no state has changed. Returns once
+    /// the server locks out the target device; remaining steps resume automatically, even
+    /// after a crash.
     pub async fn remove_device(
         &self,
         device_id: String,
@@ -575,18 +577,18 @@ impl DazeEngine {
         Ok(self.app.remove_device(id, key).await?)
     }
 
-    /// Replaces the recovery key, invalidating the previous key. Also changes the account key
-    /// and locks out intruders when that is needed.
+    /// Replaces the recovery key, invalidating the previous key immediately. Also rotates the
+    /// account key and revokes unlisted devices if needed.
     pub async fn replace_recovery_key(&self, new_key: Arc<RecoveryKey>) -> Result<()> {
         Ok(self.app.replace_recovery_key(new_key.0.clone()).await?)
     }
 
     // ----- Leaving -----
 
-    /// Signs this device out while keeping local calendars, rules, and settings. The other
-    /// devices change the account key by themselves; if there is no other device, only the
-    /// recovery key can regain access. Also the way out of `SyncAttention::SignedOut`, and then
-    /// works offline, too. Otherwise, `Offline` means that nothing has changed.
+    /// Signs this device out while preserving local calendars, rules, and settings. Remaining
+    /// devices rotate the account key automatically; if no other device remains, only the
+    /// recovery key can restore access. Also clears `SyncAttention::SignedOut` and succeeds
+    /// offline in that state; otherwise, `Offline` leaves state unchanged.
     pub async fn sign_out_of_sync_account(&self) -> Result<()> {
         Ok(self.app.sign_out().await?)
     }

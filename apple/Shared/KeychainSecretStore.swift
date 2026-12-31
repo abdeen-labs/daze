@@ -10,15 +10,13 @@ import Security
 /// iOS notification service extension (`AlertKeySecrets`), exposing only alert decryption keys.
 /// All other items stay in the app's primary access group.
 ///
-/// **macOS:** Release builds always use the data protection keychain, which the entitlements in
-/// `Config/Daze.entitlements` open to them. macOS lets no other app read those items unless it is
-/// signed by the same team for the same access group. Debug builds have no provisioning profile, so
-/// they use the login keychain, which ignores accessibility and access groups and asks the user
-/// before another app reads an item. The two keychains share no items.
+/// **macOS:** Release builds use the data protection keychain via `Config/Daze.entitlements`,
+/// restricting access to apps signed by the same team with matching access groups. Debug builds
+/// lack a provisioning profile and use the login keychain, which ignores accessibility and access
+/// groups and prompts before another app reads an item. The two keychains do not share items.
 nonisolated final class KeychainSecretStore: SecretStore {
     enum Keychain: Equatable, Sendable {
-        /// `sharedGroup` is the access group, with its team prefix, that the notification service
-        /// extension can read.
+        /// Shared access group (with team prefix) readable by the notification service extension.
         case dataProtection(sharedGroup: String)
         #if DEBUG && os(macOS)
             case login
@@ -47,8 +45,8 @@ nonisolated final class KeychainSecretStore: SecretStore {
         self.keychain = keychain
     }
 
-    /// Reads a value the build puts in Info.plist. Stops without it, because guessing could reach
-    /// the items of another build.
+    /// Reads a build-configured Info.plist string; traps if missing to avoid accessing another
+    /// build's Keychain items.
     private static func buildValue(_ key: String) -> String {
         guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String, !value.isEmpty
         else { fatalError("\(key) is missing from Info.plist") }

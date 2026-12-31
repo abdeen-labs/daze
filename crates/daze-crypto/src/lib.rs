@@ -120,7 +120,7 @@ pub enum Error {
     #[error("invalid device roster")]
     InvalidRoster,
     /// Roster is internally valid but does not descend from this device's pinned history
-    /// (rollback or fork). Keep the current roster and use nothing that came with this one.
+    /// (rollback or fork). Keep the current roster and reject everything accompanying this one.
     #[error("device roster does not descend from trusted roster")]
     RosterNotTrusted,
     #[error("device not in roster")]

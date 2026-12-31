@@ -3,17 +3,18 @@
 //! Because a removed device retains the old account key and all derived keys, revoking server
 //! access alone is insufficient. The rotating device:
 //!
-//! 1. has the server lock out every device that isn't to stay, and open a rotation, which
-//!    freezes the account's data;
-//! 2. verifies the roster against its pin and signs what changes in it: the removed devices
-//!    ([`VerifiedRoster::without`]) and, if they or anyone else who shouldn't know the recovery
-//!    key, a new one ([`VerifiedRoster::with_recovery`]);
-//! 3. calls [`Rotation::start`] with that roster. Nothing has to change in it, since a device
-//!    that was never in the roster may have the account key, too;
+//! 1. instructs the server to revoke every device being removed and open a rotation, freezing
+//!    account writes;
+//! 2. verifies the roster against its pin and signs the roster changes: the removed devices
+//!    ([`VerifiedRoster::without`]) and, if any removed or unauthorized device may know the
+//!    recovery key, a new recovery key ([`VerifiedRoster::with_recovery`]);
+//! 3. calls [`Rotation::start`] with that roster (the roster may remain unchanged if an
+//!    unlisted device may possess the account key);
 //! 4. re-encrypts every record via [`Rotation::record`] and every alert via [`Rotation::alert`];
 //! 5. seals the updated roster, device keys, and recovery backup via [`Rotation::roster`],
 //!    [`Rotation::seal_to_devices`], and [`Rotation::wrap_for_recovery`];
-//! 6. uploads it all and commits atomically, then pins the new roster and activates the new key.
+//! 6. uploads staged data and commits atomically, then pins the new roster and activates the new
+//!    key.
 //!
 //! Skip any record or alert that fails to open or returns [`Error::Misplaced`], since a
 //! malicious member could plant corrupt items to block its own removal.
@@ -73,7 +74,8 @@ pub struct ResealedAlert {
 }
 
 impl Rotation {
-    /// `roster` is the one to go on with: every device in it gets the new key.
+    /// Starts a rotation with the target `roster`; every active device in `roster` receives the
+    /// new key.
     pub fn start(
         current: &AccountKey,
         roster: VerifiedRoster,
@@ -89,7 +91,7 @@ impl Rotation {
         })
     }
 
-    /// The roster, to pin after the commit.
+    /// Returns the updated roster to pin after commit.
     pub fn remaining(&self) -> &VerifiedRoster {
         &self.roster
     }
@@ -98,8 +100,8 @@ impl Rotation {
         &self.new
     }
 
-    /// The new key for every device that stays, including the sender itself: its copy
-    /// saves it if it crashes between the commit and updating its Keychain.
+    /// Seals the new account key to every remaining device, including the sender (so the sender
+    /// can recover if it crashes between committing and updating its Keychain).
     pub fn seal_to_devices(
         &self,
         sender: &DeviceKeys,

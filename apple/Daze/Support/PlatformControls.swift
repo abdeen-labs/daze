@@ -176,13 +176,13 @@ struct WordsBetweenControls<Leading: View, Words: View, Trailing: View>: View {
     }
 }
 
-/// Centers a control on the first line of the title beside it. The control is taller than that line,
-/// so on its own it would push whatever comes below away from the title.
+/// Vertically centers a control against the first line of an adjacent title without expanding
+/// the line's layout height.
 struct BesideTitle<Control: View>: View {
     @ScaledMetric(relativeTo: .body) private var icon: CGFloat = 18
 
     let font: Font
-    /// Defaults to an icon's width, so that an icon button's icon ends where the content does.
+    /// Explicit width override; defaults to standard icon width so icon buttons align with content edges.
     var width: CGFloat?
     @ViewBuilder let control: Control
 
@@ -271,8 +271,7 @@ extension View {
 }
 
 #if os(iOS)
-    /// Closes the keyboard, so that a field keeps what was typed into it. Tapping a button
-    /// doesn't do this by itself.
+    /// Dismisses the keyboard so focused text fields commit pending edits before button actions run.
     func endTyping() {
         UIApplication.shared.sendAction(
             #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)

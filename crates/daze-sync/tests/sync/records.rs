@@ -1,4 +1,4 @@
-//! Rules, settings and events between devices, and what happens when both change them.
+//! Record synchronization, conflict merging, and tamper-resistance tests.
 
 use std::sync::atomic::Ordering;
 
@@ -29,7 +29,7 @@ pub fn rule(id: &str, name: &str) -> RuleRecord {
 
 fn name(device: &Device, id: &str) -> Option<String> {
     let shown: Option<RuleRecord> = device.shown(id);
-    // What the app was told is what sync has.
+    // Confirm host-visible state matches sync record storage.
     let stored: Option<RuleRecord> = device.state(|state| records::get(state, id)).unwrap();
     assert_eq!(shown, stored);
     shown.map(|rule| rule.name)
@@ -111,7 +111,7 @@ async fn edits_made_offline_on_both_devices_are_both_kept() {
     mac.save(&rule("r1", "Work meetings"));
     let error = mac.client.sync(&*mac.data).await.unwrap_err();
     assert_eq!(error, Error::Offline);
-    // The app is quit and started again before there is a connection.
+    // Restart the app while still offline.
     mac.restart();
     phone.save(&RuleRecord {
         enabled: false,
@@ -134,14 +134,14 @@ async fn both_devices_end_up_with_the_same_name() {
     sync_all(&[&mac, &phone]).await;
     mac.save(&rule("r1", "From the Mac"));
     phone.save(&rule("r1", "From the phone"));
-    // At the same moment: the phone's upload arrives between the Mac's download and upload.
+    // Simulate a concurrent upload from the phone between the Mac's pull and push.
     let other = phone.clone();
     mac.wire.before("POST", "/v1/records", async move {
         other.sync().await;
     });
     assert_eq!(mac.sync().await.waiting, 0);
     phone.sync().await;
-    // The Mac's was the later to arrive.
+    // The Mac's write wins as the later write.
     assert_eq!(name(&mac, "r1").unwrap(), "From the Mac");
     assert_eq!(name(&phone, "r1").unwrap(), "From the Mac");
 }
@@ -161,7 +161,7 @@ async fn deleting_reaches_the_others_but_loses_to_an_edit() {
         assert_eq!(name(device, "gone"), None);
         assert_eq!(name(device, "edited").unwrap(), "New");
     }
-    // And one that was never uploaded isn't at all.
+    // A record created and deleted locally before ever uploading sends no request.
     let before = posts(&mac);
     mac.save(&rule("brief", "Oops"));
     mac.delete::<RuleRecord>("brief");
@@ -169,8 +169,8 @@ async fn deleting_reaches_the_others_but_loses_to_an_edit() {
     assert_eq!(posts(&mac), before);
 }
 
-/// The Mac's rename arrives, but the Mac doesn't hear of it. The phone sees it and takes it
-/// back. If the Mac took its own change for not made, it would make it again.
+/// Verifies that a record upload whose response was lost is not re-applied after another device
+/// subsequently reverts it.
 #[tokio::test]
 async fn a_change_whose_answer_was_lost_isnt_made_twice() {
     let server = Server::start().await;
@@ -179,7 +179,7 @@ async fn a_change_whose_answer_was_lost_isnt_made_twice() {
     sync_all(&[&mac, &phone]).await;
 
     mac.save(&rule("r1", "Renamed"));
-    // The account, the devices and the changes come before the upload.
+    // Account refresh, device list, and change pull precede the record upload.
     mac.wire.cut_after(4, Fault::AnswerLost);
     mac.client.sync(&*mac.data).await.unwrap_err();
     phone.sync().await;
@@ -208,7 +208,8 @@ async fn an_edit_during_the_upload_of_an_earlier_one_goes_out_too() {
     assert_eq!(name(&phone, "r1").unwrap(), "Second");
 }
 
-/// The server refuses a batch if more than 4 MiB would come back as the present versions.
+/// Verifies that a record batch returning `TooLarge` due to conflict payloads is split and
+/// retried.
 #[tokio::test]
 async fn a_batch_with_too_many_conflicts_is_sent_in_parts() {
     let server = Server::start().await;
@@ -224,7 +225,7 @@ async fn a_batch_with_too_many_conflicts_is_sent_in_parts() {
         other.sync().await;
     });
     assert_eq!(mac.sync().await.waiting, 0);
-    // One refused, its parts, and the merged ones.
+    // Initial rejected batch, split retries, and merged uploads.
     assert!(posts(&mac) >= 4, "{} uploads", posts(&mac));
     phone.sync().await;
     for id in &ids {
@@ -253,7 +254,7 @@ async fn more_records_than_fit_a_request_or_a_page_all_arrive() {
     assert_eq!(refused.unwrap_err(), Error::TooLarge);
 }
 
-/// A rule as a later version of Daze might write it.
+/// Simulates a rule schema written by a newer version of Daze.
 #[derive(Serialize, Deserialize)]
 struct RuleWithMore<const VERSION: u64> {
     #[serde(flatten)]
@@ -285,21 +286,21 @@ async fn an_older_version_of_daze_doesnt_damage_what_it_cant_read() {
     mac.sync().await;
     phone.sync().await;
 
-    // A field it doesn't know survives its edit.
+    // Unknown fields are preserved across edits by older clients.
     phone.save(&rule("more", "Renamed"));
     sync_all(&[&phone, &mac]).await;
     let more: RuleWithMore<1> = mac.shown("more").unwrap();
     assert_eq!(more.rule.name, "Renamed");
     assert_eq!(more.sound.unwrap(), "Chime");
 
-    // A record in a newer format is left alone.
+    // Records requiring a newer schema version cannot be edited by older clients.
     let edit = phone.state(|state| records::put(state, &rule("different", "Renamed")));
     assert_eq!(edit.unwrap_err(), Error::NeedsUpdate);
     let readable: Vec<RuleRecord> = phone.state(|state| records::list(state)).unwrap();
     assert_eq!(readable.len(), 1);
 }
 
-/// One record that nobody can open must not stop the others.
+/// Verifies that a single corrupted record does not prevent other records from syncing.
 #[tokio::test]
 async fn a_damaged_record_doesnt_stop_the_rest() {
     let server = Server::start().await;
@@ -320,8 +321,8 @@ async fn a_damaged_record_doesnt_stop_the_rest() {
     assert_eq!(phone.shown::<RuleRecord>("r1"), None);
 }
 
-/// Three devices edit the same few records in no particular order, with a connection that
-/// breaks at every other step.
+/// Verifies convergence across three devices making concurrent edits under frequent network
+/// faults.
 #[tokio::test]
 async fn devices_agree_after_any_mixture_of_edits_and_accidents() {
     let server = Server::start().await;
@@ -330,7 +331,7 @@ async fn devices_agree_after_any_mixture_of_edits_and_accidents() {
     let devices = [&mac, &phone, &second];
     let mut seed = 7u64;
     let mut random = |below: u64| {
-        // An LCG. The same run every time, so that a failure can be looked into.
+        // Deterministic LCG for reproducible fault injection.
         seed = seed
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
@@ -350,7 +351,7 @@ async fn devices_agree_after_any_mixture_of_edits_and_accidents() {
             }
         }
     }
-    // Everyone's last word on one record is known, so it can be checked too.
+    // Verify convergence and that a final write propagates to all devices.
     sync_all(&devices).await;
     mac.save(&rule("r0", "The end"));
     sync_all(&devices).await;
@@ -380,7 +381,8 @@ async fn set_record(server: &Server, id: RecordId, sealed: &[u8], version: i64) 
         .unwrap();
 }
 
-/// The server holds back an edit and shows garbage under its version, or a later one.
+/// Verifies that an unauthenticated server payload never causes a device to overwrite a
+/// concurrent peer edit.
 #[tokio::test]
 async fn a_record_that_isnt_from_the_account_never_makes_a_device_overwrite_an_edit() {
     for ahead in [0, 7] {
@@ -392,7 +394,7 @@ async fn a_record_that_isnt_from_the_account_never_makes_a_device_overwrite_an_e
         phone.sync().await;
         let id = mac.account_key().id_key().record_id(RecordKind::RULE, "r1");
         let (genuine, version) = record(&server, id).await;
-        // Short enough that not even its header is there, and long enough to look like one.
+        // Test both truncated bytes (shorter than a header) and full-length invalid bytes.
         for garbage in [vec![1; 3], vec![1; 300]] {
             set_record(&server, id, &garbage, version + ahead).await;
             mac.save(&RuleRecord {
@@ -403,7 +405,7 @@ async fn a_record_that_isnt_from_the_account_never_makes_a_device_overwrite_an_e
             mac.save(&rule(&other, "Another"));
             let report = mac.sync().await;
             assert_eq!((report.unreadable, report.waiting), (1, 1));
-            // It holds up nothing else, and wasn't written over.
+            // Other records continue syncing, and the server slot is not blindly overwritten.
             phone.sync().await;
             assert_eq!(name(&phone, &other).unwrap(), "Another");
             assert_eq!(record(&server, id).await, (garbage, version + ahead));
@@ -420,7 +422,7 @@ async fn a_record_that_isnt_from_the_account_never_makes_a_device_overwrite_an_e
     }
 }
 
-/// Only a device with the account key can have written it, and nobody can read it.
+/// Verifies that an authenticated but misplaced record can be overwritten by a subsequent edit.
 #[tokio::test]
 async fn a_record_that_makes_no_sense_is_replaced_by_the_next_change() {
     let server = Server::start().await;
@@ -444,7 +446,8 @@ async fn a_record_that_makes_no_sense_is_replaced_by_the_next_change() {
     assert_eq!(name(&phone, "r1").unwrap(), "Replaced");
 }
 
-/// An envelope that makes no sense must not block the record for good.
+/// Verifies that an authenticated record with a malformed envelope does not permanently block
+/// updates.
 #[tokio::test]
 async fn an_edit_replaces_a_record_with_a_damaged_envelope() {
     let server = Server::start().await;

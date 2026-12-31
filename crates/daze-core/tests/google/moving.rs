@@ -1,4 +1,4 @@
-//! Moving events into and out of Google calendars and between accounts, and merging calendars.
+//! Tests for moving events into, out of, and between Google calendars and accounts, and calendar merges.
 
 use daze_core::model::*;
 use daze_core::moving::MoveEffect;
@@ -16,9 +16,9 @@ const TUESDAY: &str = "2027-01-05T09:00";
 const TEN: &str = "2027-01-05T10:00";
 const ALL: EditScope = EditScope::AllEvents;
 const REST: EditScope = EditScope::ThisAndFollowing;
-/// A second calendar of the same account.
+/// Secondary calendar in the primary Google account.
 const TEAM: &str = "team@group.calendar.google.com";
-/// Another account.
+/// Secondary Google account.
 const OTHER: &str = "other@example.com";
 const OTHER_SUB: &str = "555";
 
@@ -39,7 +39,7 @@ impl Signed {
         effects.unwrap()
     }
 
-    /// Titles in a calendar on Google.
+    /// Returns sorted titles of non-canceled events in a Google calendar.
     fn at_google(&self, calendar: &str) -> Vec<String> {
         let events = self.fake.events(calendar).into_iter();
         let live = events.filter(|event| event["status"] != "cancelled");
@@ -50,7 +50,7 @@ impl Signed {
         titles
     }
 
-    /// Sends and completes everything, after any pause that failures have caused.
+    /// Advances the clock past retry backoff and runs a refresh to settle pending moves and merges.
     fn settle(&self) {
         later(&self.bench, 60);
         wait(self.engine.refresh_due_calendars()).unwrap();
@@ -113,7 +113,7 @@ fn an_event_leaves_its_calendar_only_once_google_has_it() {
     signed.add("Lunch", timed(TUESDAY, TEN));
     signed.fake.set_offline(true);
     signed.move_to(TUESDAY, ALL, &signed.id(ME));
-    // There is one, in the new calendar, although Google knows nothing of it.
+    // Event already appears in the destination calendar while offline.
     assert_eq!(signed.find(TUESDAY).calendar_id, signed.id(ME));
 
     let signed = signed.restart();
@@ -123,7 +123,10 @@ fn an_event_leaves_its_calendar_only_once_google_has_it() {
     assert_eq!(signed.at_google(ME), ["Lunch"]);
     assert_eq!(signed.january().len(), 1);
     wait(signed.engine.sign_out(&signed.account, false)).unwrap();
-    assert!(signed.january().is_empty(), "the original is gone");
+    assert!(
+        signed.january().is_empty(),
+        "original event should be deleted"
+    );
     assert!(signed.exists(&local));
 }
 
@@ -340,7 +343,10 @@ fn a_local_calendar_merges_into_google_once_there_is_a_connection() {
     }
     signed.fake.set_offline(true);
     signed.merge(&local, &signed.id(ME));
-    assert!(signed.exists(&local), "nothing has arrived yet");
+    assert!(
+        signed.exists(&local),
+        "source calendar must remain until events arrive"
+    );
     assert_eq!(
         signed.calendars_of("2027-01-01", "2027-02-01"),
         [signed.id(ME)]
@@ -395,7 +401,7 @@ fn a_google_calendar_merges_into_another_one_of_its_account() {
         .fake
         .put(TEAM, with(event("sync", "Sync", TUESDAY), guests(ME)));
     signed.sync();
-    // Added elsewhere since then.
+    // Event added remotely after initial sync.
     signed
         .fake
         .put(TEAM, event("late", "Late", "2027-01-07T09:00"));

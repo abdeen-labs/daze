@@ -26,7 +26,7 @@ struct EventChip: View {
         let isFilled = isBar || isSelected
         HStack(spacing: Theme.Space.s) {
             if !isBar {
-                // A selected chip keeps its dot, so that the title stays where it is.
+                // Keep the dot space when selected so the title doesn't shift horizontally.
                 CalendarDot(hex: hex, size: 8, isHollow: treatment == .tentative)
                     .opacity(isSelected ? 0 : isPast || treatment == .declined ? 0.45 : 1)
                     .overlay {

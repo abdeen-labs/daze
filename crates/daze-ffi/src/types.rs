@@ -81,7 +81,8 @@ pub struct CalendarView {
     pub capabilities: CalendarCapabilities,
     /// This calendar's own default alerts. `None` means it uses the app default.
     pub default_alerts: Option<AlertDefaultsView>,
-    /// True if Daze sends no alerts for this calendar's events, whatever their settings say.
+    /// True if alerts are suppressed for all events in this calendar, overriding event and rule
+    /// settings.
     pub muted: bool,
     /// Set for link calendars.
     pub link: Option<LinkStatus>,
@@ -152,7 +153,7 @@ pub struct OccurrenceView {
     pub has_guests: bool,
     pub has_conference: bool,
     pub has_notes: bool,
-    /// True for a birthday from Contacts or Google, but not for an anniversary.
+    /// True for a birthday event from Contacts or Google (false for anniversaries).
     pub is_birthday: bool,
     pub can_edit: bool,
 }

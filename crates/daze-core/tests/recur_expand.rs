@@ -820,14 +820,14 @@ fn an_interval_of_any_size_is_counted_from_the_start() {
             "2200-01-01",
         )
     };
-    // 100,000 days, 10,000 weeks and 2,724 months.
+    // 100,000 days, 10,000 weeks, and 2,724 months.
     assert_eq!(far("FREQ=DAILY;INTERVAL=100000"), ["18000131", "20731115"]);
     assert_eq!(
         far("FREQ=WEEKLY;INTERVAL=10000"),
         ["18000131", "19910927", "21830523"]
     );
     assert_eq!(far("FREQ=MONTHLY;INTERVAL=2724"), ["18000131", "20270131"]);
-    // Past the last year there is, and past what the number is stored in.
+    // Intervals exceeding the maximum representable year and integer range.
     for freq in ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] {
         for interval in ["70000000", "4294967295", "99999999999999999999"] {
             let rule = format!("FREQ={freq};INTERVAL={interval}");
@@ -838,7 +838,7 @@ fn an_interval_of_any_size_is_counted_from_the_start() {
 
 #[test]
 fn a_rule_with_centuries_between_its_dates_is_still_followed() {
-    // 2100, 2200 and 2300 aren't leap years.
+    // 2100, 2200, and 2300 are not leap years.
     let rule = "FREQ=YEARLY;INTERVAL=100;BYMONTH=2;BYMONTHDAY=29;COUNT=3";
     let event = series(all_day("2000-02-29", "2000-03-01"), &[rule]);
     assert_eq!(
@@ -905,7 +905,7 @@ fn bounds_contain_every_occurrence_and_are_open_only_for_endless_series() {
 
 #[test]
 fn a_counted_series_with_no_dates_after_its_start_ends_there() {
-    // The start is a Thursday.
+    // 2027-07-01 is a Thursday.
     for rule in [
         "FREQ=DAILY;INTERVAL=7;BYDAY=FR;COUNT=2",
         "FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30;COUNT=2",
@@ -1072,9 +1072,9 @@ fn an_unknown_zone_is_reported() {
     assert_eq!(result, Err(Error::UnknownTimeZone("Mars/Base".into())));
 }
 
-/// Runs a hostile case and fails if it isn't prompt. Every case below is bounded by the
-/// shared budget of 250,000 dates, times and periods per query, which takes a second or two
-/// at most in a debug build; without the bound each one does tens of millions.
+/// Runs a hostile recurrence case and asserts it completes promptly. Each case is bounded by
+/// the shared budget of 250,000 dates, times, and periods per query (a second or two at most
+/// in debug builds), whereas unbounded expansion would inspect tens of millions.
 fn promptly<T>(what: &str, run: impl FnOnce() -> T) -> T {
     let began = Instant::now();
     let result = run();
@@ -1086,23 +1086,23 @@ fn promptly<T>(what: &str, run: impl FnOnce() -> T) -> T {
 
 #[test]
 fn dates_a_filter_rejects_count_against_the_budget_and_the_window() {
-    // No month has a 53rd weekday, so every day is looked at and then rejected, by each of
-    // the 64 rules a series may have.
+    // No month has a 53rd weekday, so every candidate day is inspected and rejected across all
+    // 64 rules allowed on a series.
     let never = "FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;\
                  BYDAY=53MO,53TU,53WE,53TH,53FR,53SA,53SU";
     let start = timed("0001-01-01T09:00", "0001-01-01T10:00", NEW_YORK);
     let window = window("2027-06-01", "2027-09-01");
     let device = tz(NEW_YORK);
 
-    // Without a count each rule looks at the window and no further.
+    // Without COUNT, each rule stops at the end of the query window.
     let endless = series(start.clone(), &[never; 64]);
     let found = promptly("rejected dates, windowed", || {
         expand(&endless, &[], window, &device)
     });
     assert_eq!(found, Ok(Vec::new()));
 
-    // A counted rule starts in the year 1 and goes on for 400 years, when it is known to
-    // have no dates. That is 4,800 months, and 64 times as many don't fit in the budget.
+    // With COUNT, each rule starts in year 1 and scans 400 years before proving no date matches
+    // (4,800 months per rule; 64 rules exceed the shared budget).
     let counted = format!("{never};COUNT=5");
     let counted = series(start, &[counted.as_str(); 64]);
     let found = promptly("rejected dates, counted", || {

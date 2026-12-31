@@ -1,11 +1,11 @@
 import DazeFFI
 import Foundation
 
-/// What a warning's button does.
+/// User action that resolves a sync attention item.
 nonisolated enum SyncRemedy: Hashable, Sendable {
     case signOut
     case replaceRecoveryKey
-    /// Acknowledges the devices that the warning names, and no others.
+    /// Acknowledges only the exact device IDs named in the notice.
     case acknowledge(deviceIDs: [String])
     case showCalendars
 
@@ -19,14 +19,14 @@ nonisolated enum SyncRemedy: Hashable, Sendable {
     }
 }
 
-/// The title, message, and button of a `SyncAttention`.
+/// User-facing title, message, and action for a `SyncAttention` state.
 nonisolated struct SyncAttentionNotice: Equatable, Sendable {
     let title: String
     let message: String
     let remedy: SyncRemedy?
 
-    /// `newDevices` are the new ones in the loaded device list. The warning names them instead
-    /// of those the engine reported, so that its button covers exactly what it says.
+    /// Pass `newDevices` from the loaded device list so the notice names the exact devices that
+    /// its acknowledge action will mark as seen.
     init(_ attention: SyncAttention, newDevices: [DeviceView] = []) {
         switch attention {
         case .signedOut:
@@ -34,14 +34,14 @@ nonisolated struct SyncAttentionNotice: Equatable, Sendable {
                 localized: "\(DeviceWording.thisDeviceFirst) can’t sync with your account")
             message = String(
                 localized:
-                    "It may have been removed, or the account deleted. Sign out here, then join again. Your calendars, rules, and settings stay on \(DeviceWording.thisDevice)."
+                    "It may have been removed, or the account may have been deleted. Sign out, then pair again. Local calendars, rules, and settings remain on \(DeviceWording.thisDevice)."
             )
             remedy = .signOut
         case .recoveryKeyUsed:
-            title = String(localized: "Someone used your recovery key")
+            title = String(localized: "Recovery key compromised")
             message = String(
                 localized:
-                    "It wasn’t one of your devices. Replace the key so it can’t be used again.")
+                    "An unapproved device used your recovery key. Replace it to revoke access.")
             remedy = .replaceRecoveryKey
         case .newDevices(let reported):
             let names = newDevices.isEmpty ? reported : newDevices.map(\.name)
@@ -50,12 +50,12 @@ nonisolated struct SyncAttentionNotice: Equatable, Sendable {
                 title = String(localized: "New device")
                 message = String(
                     localized:
-                        "\(list) was added to your account. If it wasn’t you, remove it below.")
+                        "\(list) was added to your account. Remove it below if you don’t recognize it.")
             } else {
                 title = String(localized: "New devices")
                 message = String(
                     localized:
-                        "\(list) were added to your account. If it wasn’t you, remove them below.")
+                        "\(list) were added to your account. Remove any you don’t recognize below.")
             }
             remedy = newDevices.isEmpty ? nil : .acknowledge(deviceIDs: newDevices.map(\.id))
         case .updateNeeded:
@@ -112,7 +112,7 @@ nonisolated enum DeviceWording {
     }
 }
 
-/// The two ways out of an account, each with the question asked first.
+/// Confirmation flow for signing out of or deleting a sync account.
 nonisolated enum Leaving: Equatable, Sendable {
     case signOut, delete
 
@@ -137,39 +137,39 @@ nonisolated enum Leaving: Equatable, Sendable {
         }
     }
 
-    /// `isOut` means that this device can't sync anymore. `isOnlyDevice` is nil when the
-    /// account's devices aren't known.
+    /// Confirmation message. `isOut` is true when this device can no longer sync; `isOnlyDevice`
+    /// is nil when the device list has not loaded.
     func message(isOut: Bool, isOnlyDevice: Bool?) -> String {
         switch self {
         case .delete:
             return String(
                 localized:
-                    "All your devices stop syncing, and iPhone gets no alerts while Daze is closed. Your calendars, rules, and settings stay on each device. You can’t undo this, even with your recovery key."
+                    "Stops syncing on all devices and disables iPhone alerts while Daze is closed. Local calendars, rules, and settings remain on each device. This can’t be undone, even with your recovery key."
             )
         case .signOut:
             let stays = String(
                 localized:
-                    "Your calendars, rules, and settings stay on \(DeviceWording.thisDevice).")
+                    "Local calendars, rules, and settings remain on \(DeviceWording.thisDevice).")
             if isOut { return stays }
             #if os(macOS)
                 let stops = String(localized: "This Mac stops syncing.")
             #else
                 let stops = String(
                     localized:
-                        "This iPhone stops syncing and gets no alerts while Daze is closed.")
+                        "This iPhone stops syncing and won’t receive alerts while Daze is closed.")
             #endif
             let gettingBack: String? =
                 switch isOnlyDevice {
                 case true?:
                     String(
                         localized:
-                            "This is your only device, so you’ll need your recovery key to get back in."
+                            "This is your only device. You’ll need your recovery key to sign back in."
                     )
                 case false?: nil
                 case nil:
                     String(
                         localized:
-                            "If this is your only device, you’ll need your recovery key to get back in."
+                            "If this is your only device, you’ll need your recovery key to sign back in."
                     )
                 }
             return [stops, stays, gettingBack].compactMap(\.self).joined(separator: " ")

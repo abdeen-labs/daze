@@ -1,22 +1,24 @@
-//! The device list, who may know the recovery key, and push tokens.
+//! Device list management, recovery key exposure tracking, and push token registration.
 //!
 //! # Known devices
 //!
-//! The user is told about devices that another device let in. Everything in the list when this
-//! device joined is known, and so is everything it let in itself. Others are new until
-//! [`SyncClient::acknowledge_devices`].
+//! Devices added by another member are surfaced to the user as new until confirmed via
+//! [`SyncClient::acknowledge_devices`]. Devices already present when this device joined, as well
+//! as devices this device approved itself, are treated as known.
 //!
-//! # Exposure of the recovery key
+//! # Recovery key exposure
 //!
-//! The server gives a device access before it is in the signed list only if it logs in with the
-//! recovery key. A device that is recovering puts itself in the list right after that. One that
-//! doesn't has the recovery key and the account key, and may have no business having them. Such
-//! a sighting is stored at once, so that nothing the server says later can take it back, and
-//! stands until the device turns up in the list or the recovery key is replaced.
+//! The server grants API access to an unlisted device only when it authenticates with the
+//! recovery key. A legitimate recovering device appends itself to the signed roster immediately
+//! afterward. A device that fails to do so holds both the recovery key and the account key and
+//! may be unauthorized. Any such observation is persisted immediately so later server responses
+//! cannot erase it, and remains active until the device appears in the signed roster or the
+//! recovery key is replaced.
 //!
-//! The user hears of it only once the device has had [`RECOVERING_SECONDS`] to finish. Until the
-//! matter is settled the account key isn't changed without the user: that would lock out a
-//! device that is still recovering, and an intruder would get the next key with the recovery key.
+//! Warnings are suppressed for [`RECOVERING_SECONDS`] to allow legitimate recovery to complete.
+//! While an exposure is unresolved, automatic account key rotation is paused: rotating would
+//! revoke a legitimately recovering device, whereas an unauthorized device could still obtain
+//! the next key using the recovery key.
 
 use daze_crypto::{AddedBy, DeviceId, RosterDevice, VerifiedRoster};
 use daze_proto::{DevicesResponse, ErrorCode, Platform, ReplaceRecoveryRequest};
@@ -31,8 +33,8 @@ use crate::state::{State, meta, space};
 use crate::transport::Call;
 use crate::{Error, Result, SyncClient};
 
-/// How long a device that logged in with the recovery key may take to get into the device list
-/// before the user is warned.
+/// Grace period for a recovery-authenticated device to append itself to the signed roster
+/// before warning the user.
 const RECOVERING_SECONDS: u64 = 5 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,22 +46,22 @@ pub struct DeviceInfo {
     /// Unix seconds.
     pub added_at: i64,
     pub is_this_device: bool,
-    /// Another device let it in, and the user hasn't acknowledged it here.
+    /// Added by another device and not yet acknowledged on this device.
     pub is_new: bool,
     /// Server-reported platform, or `None` when offline.
     pub is_iphone: Option<bool>,
 }
 
-/// Someone who has the recovery key and shouldn't.
+/// Recorded observation of a device that may have unauthorized possession of a recovery key.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 struct Exposure {
     device: String,
-    /// Which recovery key: its public login key.
+    /// Hex-encoded public login key identifying the exposed recovery key.
     login_key: String,
-    /// Unix seconds, by this device's clock.
+    /// Unix timestamp in seconds according to this device's clock.
     seen_at: i64,
-    /// It was in the device list and has been locked out. Otherwise it never was, which it can
-    /// still make up for.
+    /// True if the device was a roster member that was revoked; false if it was never listed
+    /// (and may still be completing recovery).
     was_member: bool,
 }
 
@@ -88,8 +90,8 @@ pub(crate) fn was_listed(roster: &VerifiedRoster, id: DeviceId) -> bool {
 }
 
 impl SyncClient {
-    /// The devices in the account. When the server can't be reached, these are the ones in the
-    /// last list that this device verified.
+    /// Returns the active devices in the account, falling back to the last verified local roster
+    /// when the server is unreachable.
     pub async fn devices(&self) -> Result<Vec<DeviceInfo>> {
         let turn = self.turn.lock().await;
         let listed = async {
@@ -103,7 +105,7 @@ impl SyncClient {
         }
     }
 
-    /// The last list that this device verified, without contacting the server.
+    /// Returns the last locally verified device list without contacting the server.
     pub fn known_devices(&self) -> Result<Vec<DeviceInfo>> {
         let mut identity = self.identity()?;
         let mut roster = self.known_roster(&identity);
@@ -120,9 +122,8 @@ impl SyncClient {
         self.list(&session, None)
     }
 
-    /// Leaves out the devices that signed out or are about to be removed: they are gone as far
-    /// as the user is concerned, and the change of the account key that takes them off the
-    /// signed list follows by itself.
+    /// Builds the user-visible device list, excluding devices that have signed out or have a
+    /// pending removal (their signed roster removal follows automatically with key rotation).
     pub(crate) fn list(
         &self,
         session: &Session,
@@ -158,7 +159,8 @@ impl SyncClient {
         Ok(devices.map(info).collect())
     }
 
-    /// Stops pointing out these devices as new. Pass only devices that the user was shown.
+    /// Marks the specified devices as acknowledged so they are no longer flagged as new. Pass
+    /// only devices displayed to the user.
     pub async fn acknowledge_devices(&self, devices: &[DeviceId]) -> Result<()> {
         let _turn = self.turn.lock().await;
         self.identity()?;
@@ -174,7 +176,8 @@ impl SyncClient {
         })
     }
 
-    /// Fetches the server's device list and verifies the signed one that comes with it.
+    /// Fetches the server's device list, verifies the accompanying signed roster, and records
+    /// any unlisted devices.
     pub(crate) async fn server_devices(&self, session: &mut Session) -> Result<ServerDevices> {
         let answer: DevicesResponse = self
             .transport
@@ -194,7 +197,8 @@ impl SyncClient {
         })
     }
 
-    /// Stores that these devices have the present recovery key and shouldn't.
+    /// Persists exposure records for devices that may possess the current recovery key without
+    /// authorization.
     pub(crate) fn note_exposure(
         &self,
         session: &Session,
@@ -208,7 +212,7 @@ impl SyncClient {
         self.state.within(|state| {
             let mut all = exposures(state)?;
             let before = all.len();
-            // Whoever had a former key has nothing now.
+            // Prune exposure records for previously replaced recovery keys.
             all.retain(|it| it.login_key == login_key);
             let mut has_changed = all.len() != before;
             for device in devices.iter().map(DeviceId::to_string) {
@@ -230,7 +234,7 @@ impl SyncClient {
         })
     }
 
-    /// Those who have the present recovery key and shouldn't.
+    /// Returns active exposure records for the current recovery key.
     fn present_exposures(&self, session: &Session) -> Result<Vec<Exposure>> {
         let login_key = login_key(&session.roster);
         let mut all = self.state.within(exposures)?;
@@ -246,8 +250,8 @@ impl SyncClient {
         Ok(!self.present_exposures(session)?.is_empty())
     }
 
-    /// Whether to tell the user about it, which a device that may still be recovering is no
-    /// reason for.
+    /// Returns true if an unresolved recovery key exposure should be reported to the user,
+    /// excluding unlisted devices still within the [`RECOVERING_SECONDS`] grace period.
     pub(crate) fn recovery_key_misused(&self, session: &Session) -> Result<bool> {
         let now = self.runtime.now();
         let is_certain = |exposure: &Exposure| {
@@ -313,9 +317,10 @@ impl SyncClient {
     /// Replaces the recovery key, invalidating the previous key. Safe to retry with the same key
     /// after a temporary error.
     ///
-    /// If someone else has the previous key or the account key, this changes the account key as
-    /// well and locks out every device that isn't in the list. As with
-    /// [`SyncClient::remove_device`], that finishes by itself once it has begun.
+    /// If another device holds the previous recovery key or a key rotation is already due, this
+    /// also rotates the account key and revokes unlisted devices. As with
+    /// [`SyncClient::remove_device`], once started, rotation completes automatically on future
+    /// syncs.
     pub async fn replace_recovery_key(&self, new: &RecoveryKeyDraft) -> Result<()> {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;

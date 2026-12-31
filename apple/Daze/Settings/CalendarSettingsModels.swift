@@ -2,7 +2,7 @@ import DazeFFI
 import Foundation
 
 nonisolated extension CalendarView {
-    /// Whether settings offers “Refresh Now”.
+    /// Whether settings shows the "Refresh now" action.
     var canRefresh: Bool { source == .link }
 
     /// Applies user-edited fields without altering engine-managed metadata.
@@ -16,7 +16,7 @@ nonisolated extension CalendarView {
     }
 }
 
-/// The calendars page: the order of the list, and deleting.
+/// Manages calendar list ordering and deletion in Settings.
 @Observable
 final class CalendarListModel {
     /// Every calendar's ID, in sidebar order.
@@ -28,7 +28,7 @@ final class CalendarListModel {
         self.commands = commands
     }
 
-    /// The calendars in the order to show, by group.
+    /// Returns calendars sorted by sidebar order and grouped by account.
     func groups(of calendars: [CalendarView]) -> [CalendarGroup] {
         let places = Dictionary(
             uniqueKeysWithValues: order.value.enumerated().map { ($1, $0) })
@@ -38,7 +38,7 @@ final class CalendarListModel {
         return CalendarGroup.groups(of: sorted.map(\.element))
     }
 
-    /// Puts one group's calendars in a new order.
+    /// Persists a reordered group of calendar IDs.
     func reorder(_ group: [String]) async {
         let ids = ListOrder.applying(group, to: order.value)
         await order.change(to: ids) {
@@ -54,15 +54,14 @@ final class CalendarListModel {
     }
 }
 
-/// One calendar's details. Every change the calendar doesn't allow is ignored; the page
-/// hides or disables the control as well.
+/// Manages optimistic edits and refresh state for a single calendar. Disallowed edits are ignored.
 @Observable
 final class CalendarDetailModel {
     let calendar: OptimisticValue<CalendarView>
     /// In-progress name draft, saved on blur or submit.
     var nameDraft: String
     private(set) var isRefreshing = false
-    /// Why “Refresh Now” failed, until the calendar reports a reason itself.
+    /// Last manual refresh error, cleared once the calendar reports an error itself.
     private(set) var refreshFailure: String?
     @ObservationIgnored private let commands: SettingsCommands
 
@@ -72,7 +71,7 @@ final class CalendarDetailModel {
         self.commands = commands
     }
 
-    /// Takes the engine's current version, keeping a name that is being typed.
+    /// Updates state from the engine while preserving an in-progress name edit.
     func receive(_ updated: CalendarView) {
         let isTyping = nameDraft != calendar.value.name
         calendar.receive(updated)
@@ -102,7 +101,7 @@ final class CalendarDetailModel {
         await update(CalendarPatch(name: nil, color: nil, visible: visible, muted: nil))
     }
 
-    /// Turns every alert for the calendar's events off, or back on as they were.
+    /// Mutes or unmutes all alerts for this calendar's events.
     func setMuted(_ muted: Bool) async {
         await update(CalendarPatch(name: nil, color: nil, visible: nil, muted: muted))
     }
@@ -122,7 +121,7 @@ final class CalendarDetailModel {
 
     // MARK: Alerts
 
-    /// Gives the calendar alerts of its own, starting from the app's, or takes them away.
+    /// Enables custom per-calendar default alerts (seeded from app defaults) or reverts to app defaults.
     func setUsesOwnAlerts(_ own: Bool, appDefaults: AlertDefaultsView) async {
         guard own != (calendar.value.defaultAlerts != nil) else { return }
         await setAlerts(own ? appDefaults : nil)
@@ -166,7 +165,7 @@ final class CalendarDetailModel {
         }
     }
 
-    /// Why the calendar couldn't be refreshed last time, in plain words.
+    /// User-facing error message from the most recent subscription refresh failure.
     var linkProblem: String? {
         refreshFailure ?? calendar.value.link?.lastError
     }

@@ -4,7 +4,7 @@
 
     /// The sample engine's account: its devices, and what the server would answer.
     ///
-    /// It checks nothing and encrypts nothing; the rules are in `daze-crypto`.
+    /// Performs no validation or encryption; the actual rules live in `daze-crypto`.
     nonisolated struct SampleSync: Sendable {
         /// What was asked of the engine, so tests can check it.
         enum Call: Equatable, Sendable {
@@ -40,8 +40,8 @@
         var calls: [Call] = []
         /// What the next call but `syncNow` and `devices` fails with.
         var nextFailure: SyncError?
-        /// What removing any device needs, and what the engine says about it when asked. They
-        /// differ when another device changes the account in between.
+        /// Whether device removal requires a new key vs. what the pre-check reports.
+        /// These differ when another device modifies the account in between.
         var needsNewKey = (toRemove: false, whenAsked: false)
         /// The answers to the next checks of a pairing code. After them it stays as it is.
         var checks: [Check] = [.waiting, .waiting, .waiting, .waiting, .used, .joined]
@@ -76,7 +76,7 @@
             devices = []
         }
 
-        /// Warns about the devices that are still new, as the engine does.
+        /// Adds an attention item for any unacknowledged new devices, matching engine behavior.
         mutating func updateNewDevices() {
             state.attention.removeAll { if case .newDevices = $0 { true } else { false } }
             let names = devices.filter(\.isNew).map(\.name)

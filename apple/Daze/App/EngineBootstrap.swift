@@ -98,13 +98,13 @@ nonisolated enum EngineBootstrap {
             return host
         }
 
-        /// Whether `host`, which may include a port, names this computer.
+        /// Whether `host` (optionally including a port) refers to localhost.
         static func isOnThisComputer(_ host: String) -> Bool {
             ["localhost", "127.0.0.1", "[::1]"].contains(host.replacing(/:\d+$/, with: ""))
         }
 
-        /// True when this launch must not touch anything of the user's: tests, previews, sample
-        /// data, and the local sync server.
+        /// True when this launch must not access user data (tests, previews, sample data, or the local
+        /// sync server).
         static var isIsolated: Bool {
             isAutomated || UserDefaults.standard.bool(forKey: "DazeSampleData")
                 || localSyncHost != nil
@@ -186,9 +186,9 @@ nonisolated enum EngineBootstrap {
 
     // MARK: Release builds
 
-    /// Quits a release build that was launched for tests, previews, sample data, or the local sync
-    /// server. Only a debug build can isolate those launches, and a release build would open the
-    /// user's real data instead. Call it before anything else runs.
+    /// Terminates a release build launched for tests, previews, sample data, or the local sync
+    /// server. Only debug builds isolate those launches; a release build would open the user's
+    /// real data. Call before any other initialization.
     static func quitUnlessLaunchedForUse() {
         #if !DEBUG
             let process = ProcessInfo.processInfo

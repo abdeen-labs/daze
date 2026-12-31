@@ -134,7 +134,7 @@
                         pendingRemoval = assistant
                     }
                 }
-                // The card belongs to one row, because a section repeats its modifiers on every row.
+                // Attach the confirmation dialog to a single row; modifiers on a Section apply to every row.
                 Button("Add assistant", icon: .plus, action: add)
                     .buttonStyle(.dazeSmall)
                     .question(

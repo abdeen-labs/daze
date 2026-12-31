@@ -160,7 +160,7 @@ pub enum SyncError {
     #[error("device list is full")]
     DeviceListFull,
     /// See `SyncAttention::SignedOut`.
-    #[error("this device can't sync with the account anymore")]
+    #[error("device can no longer sync with the account")]
     SignedOut,
     /// Another device uses a newer version of Daze.
     #[error("newer version of Daze required")]

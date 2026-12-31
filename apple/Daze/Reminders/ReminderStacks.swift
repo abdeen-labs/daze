@@ -126,7 +126,7 @@ nonisolated enum ReminderStacks {
 nonisolated extension TimeGridGeometry {
     func frame(of placed: ReminderStacks.Placed) -> CGRect {
         let index = days.lowerBound.distance(to: placed.day)
-        // The same area that events get, so that both end at the same edges.
+        // Use the same horizontal bounds as events so both align on the same edges.
         let margin = Theme.Grid.gap / 2
         let left = edge(index) + margin + 4
         let width = max(0, edge(index + 1) - margin - 8 - left)

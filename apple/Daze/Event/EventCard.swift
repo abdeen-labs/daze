@@ -160,7 +160,7 @@ struct EventActions: View {
     let palette: EventPalette
 
     var body: some View {
-        // Without either action there is no view at all, so spacing added around it disappears too.
+        // Omit the view entirely when neither action is present so surrounding stack spacing collapses.
         if call != nil || reply != nil { buttons }
     }
 

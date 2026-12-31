@@ -188,12 +188,12 @@ final class EventForm: RepeatEditing {
 
     // MARK: Calendar
 
-    /// The calendars the event can be in.
+    /// Calendars available for this event.
     var availableCalendars: [CalendarView] {
         calendars.filter { $0.id == original.calendarId || $0.capabilities.editEvents }
     }
 
-    /// The event and the calendar it is to move to, or nil if it stays where it is.
+    /// The event and destination calendar for a pending move, or nil if the calendar hasn't changed.
     var pendingMove: PendingMove? {
         guard let id = original.eventId, let key = original.key, calendarID != original.calendarId
         else { return nil }
@@ -211,7 +211,7 @@ final class EventForm: RepeatEditing {
         calendars.first { $0.id == calendarID }?.capabilities
     }
 
-    /// Whether the calendar the event will be in has its alerts turned off.
+    /// Whether alerts are muted on the selected calendar.
     var isCalendarMuted: Bool { calendars.first { $0.id == calendarID }?.muted == true }
 
     var showsAvailability: Bool { capabilities?.availability ?? true && savedKind.isOrdinary }
@@ -563,7 +563,7 @@ final class EventForm: RepeatEditing {
                 message = AttachmentEdits.tooMany
             } else if draftField == .calendar {
                 message = String(
-                    localized: "“\(calendar?.name ?? "")” can’t hold this event. It may not support how the event repeats.")
+                    localized: "“\(calendar?.name ?? "")” doesn’t support this event or its repeat rule.")
             } else if scope == .thisEvent, original.alerts != nil, draft.alerts == nil {
                 field = .alerts
                 message = String(

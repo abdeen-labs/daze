@@ -59,7 +59,7 @@ final class ICloudConnection {
 
     /// Rechecks authorization state after a change in System Settings.
     func recheck() async {
-        // While the prompt is up, `connect()` handles the answer.
+        // While the permission prompt is active, `connect()` handles the result.
         guard let bridge, state != .unavailable, !isAsking else { return }
         if await Self.state(of: bridge) != state { await changed() }
     }

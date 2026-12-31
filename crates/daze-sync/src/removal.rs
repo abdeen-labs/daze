@@ -1,31 +1,32 @@
-//! Changing the account key, to remove devices and to replace a recovery key that others know.
+//! Account key rotation for device removal and compromised recovery key replacement.
 //!
-//! Three things lead to it: [`SyncClient::remove_device`], a
-//! [`SyncClient::replace_recovery_key`] while someone else has the present one, and a device that
-//! signed out, which [`SyncClient::sync`] follows up without asking or telling anyone.
+//! Rotation is triggered in three cases: [`SyncClient::remove_device`],
+//! [`SyncClient::replace_recovery_key`] while the current recovery key is exposed or a rotation
+//! is pending, and a device signing itself out (which [`SyncClient::sync`] completes
+//! automatically without user interaction).
 //!
-//! It goes in rounds, and each works out anew what there is to do: every device in the signed
-//! list stays, except the ones that the user picked and those that the server doesn't have
-//! anymore. Whatever else the server lists is locked out. Then the server freezes the account,
-//! this device encrypts everything again, and the server puts all of it in force at once. If
-//! the devices or the list have changed meanwhile, the next round takes over.
+//! Rotation runs in retry rounds, recomputing the required actions on each round: every device
+//! in the signed roster remains except those selected by the user and those already absent from
+//! the server. Any other device reported by the server is revoked first. The server then freezes
+//! account writes while this device re-encrypts all records and alerts and commits the new key
+//! atomically. If the device set or roster changes concurrently, the next round retries.
 //!
-//! # Interruptions
+//! # Crash and network recovery
 //!
-//! What the user asked for, a new recovery key included, is in the Keychain before the server
-//! hears of it. Until the server has put the new key in force, devices have been locked out and
-//! nothing else has happened, so the next sync simply starts over with another key. If only the
-//! server's last answer was lost, the next request finds that the key has changed and fetches it
-//! the way every other device does.
+//! The pending removal request (including any replacement recovery key) is persisted in Keychain
+//! before contacting the server. Until commit succeeds, only server-side device revocations have
+//! taken effect, so the next sync safely restarts rotation with a fresh key. If only the commit
+//! response is lost, the next request observes the incremented generation and fetches the
+//! rotated key like any other device.
 //!
-//! # When it takes a new recovery key
+//! # When a new recovery key is required
 //!
-//! - A device that is being removed knows the present one: it joined with it, or set it (see
-//!   [`daze_crypto::VerifiedRoster::recovery_key_known_to`]).
-//! - Someone who isn't in the list has used it (see [`crate::devices`]).
+//! - A device being removed knows the current recovery key because it joined with it or set it
+//!   (see [`daze_crypto::VerifiedRoster::recovery_key_known_to`]).
+//! - An unlisted device has used the current recovery key (see [`crate::devices`]).
 //!
-//! Without a new one, either could come straight back. A device that signed out by itself is no
-//! reason to replace it.
+//! Without replacing the recovery key, either device could rejoin. A voluntary sign-out does not
+//! require replacing the recovery key.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -53,20 +54,20 @@ use crate::{Error, Result, SyncClient};
 /// Maximum retry attempts when an alert set changes while reading it during rotation.
 const READ_ATTEMPTS: usize = 3;
 
-/// What there is to do, going by the devices and the list as they are now.
+/// Rotation actions computed from the current server device set and signed roster.
 pub(crate) struct Work {
-    /// To take off the signed list.
+    /// Devices to remove from the signed roster.
     leaving: Vec<DeviceId>,
-    /// To lock out at the server first.
+    /// Devices to revoke on the server before starting rotation.
     lock_out: Vec<DeviceId>,
-    /// To put in force.
+    /// Replacement recovery key to activate on commit.
     recovery: Option<RecoveryKey>,
-    /// It takes a new recovery key, and there is none.
+    /// True when rotation requires a new recovery key that has not been provided.
     lacks_recovery_key: bool,
 }
 
 impl SyncClient {
-    /// Whether removing this device takes a new recovery key.
+    /// Returns whether removing `device` requires supplying a new recovery key.
     pub async fn removal_needs_recovery_key(&self, device: DeviceId) -> Result<bool> {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;
@@ -77,21 +78,22 @@ impl SyncClient {
     fn needs_recovery_key(&self, session: &Session, device: DeviceId) -> Result<bool> {
         let unfinished = PendingRemoval::load(&*self.secrets)?;
         if unfinished.is_some_and(|it| it.recovery_key.is_some()) {
-            // One is about to come into force.
+            // A replacement recovery key is already queued for activation.
             return Ok(false);
         }
         Ok(session.roster.recovery_key_known_to(device) || self.recovery_key_exposed(session)?)
     }
 
-    /// Removes another device from the account and changes the account key.
+    /// Removes another device from the account and rotates the account key.
     ///
-    /// Fails with [`Error::NewRecoveryKeyNeeded`] if it takes a new recovery key and there is
-    /// none, which can also come up only now; call it again with one. A new key that is passed
-    /// always comes into force, since the user has written it down.
+    /// Fails with [`Error::NewRecoveryKeyNeeded`] if a new recovery key is required and none was
+    /// supplied (including if exposure is discovered during this call); retry with a draft key.
+    /// Any supplied recovery key is always activated once accepted, since the user has already
+    /// recorded it.
     ///
-    /// After a [temporary](Error::is_temporary) error nothing has changed. Once the server has locked the device out,
-    /// this succeeds even if the connection breaks: the rest follows with the next
-    /// [`SyncClient::sync`].
+    /// On a [temporary](Error::is_temporary) error before server revocation, no state changes.
+    /// Once the server has revoked the device, this method succeeds even if the connection drops,
+    /// and key rotation finishes on the next [`SyncClient::sync`].
     pub async fn remove_device(
         &self,
         device: DeviceId,
@@ -100,7 +102,7 @@ impl SyncClient {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;
         if device == session.me() {
-            // That is what signing out is for.
+            // Self-removal must use `sign_out`.
             return Err(Error::Crypto(daze_crypto::Error::InvalidRoster));
         }
         let server = self.server_devices(&mut session).await?;
@@ -119,8 +121,8 @@ impl SyncClient {
             .await
     }
 
-    /// Carries out what the user `wanted`. If that fails before the server has heard of it,
-    /// what was `unfinished` before is all that remains.
+    /// Persists and executes `wanted`. If the operation fails before the server observes any
+    /// mutation, restores the previous `unfinished` state.
     pub(crate) async fn request(
         &self,
         turn: &Turn<'_>,
@@ -143,21 +145,22 @@ impl SyncClient {
                 Err(error)
             }
             Err(error) if error.is_temporary() => {
-                log::info!("the account key will be changed with the next sync: {error}");
+                log::info!("account key rotation deferred to next sync: {error}");
                 Ok(())
             }
             done => done,
         }
     }
 
-    /// Whether a device has left that still has the account key.
+    /// Returns true if a removed or signed-out device still holds the current account key.
     pub(crate) fn is_key_change_due(&self, session: &Session, server: &ServerDevices) -> bool {
         let is_gone = |id| id != session.me() && server.find(id).is_none();
         let mut members = session.roster.devices().iter();
         server.rotation_needed || members.any(|device| is_gone(device.keys.id()))
     }
 
-    /// `None` if the account key can stay, which also settles what the user asked for.
+    /// Computes pending rotation work, returning `None` (and clearing any pending removal) if no
+    /// rotation is needed.
     pub(crate) fn work(&self, session: &Session, server: &ServerDevices) -> Result<Option<Work>> {
         let unfinished = PendingRemoval::load(&*self.secrets)?;
         let is_unfinished = unfinished.is_some();
@@ -180,8 +183,8 @@ impl SyncClient {
         let on_server = server.devices.iter().map(|device| device_in(device.id));
         let lock_out: Vec<DeviceId> = on_server
             .filter(|id| {
-                // One that isn't in the list may still be recovering. Only a new recovery key
-                // makes it clear that it isn't to stay.
+                // Unlisted devices may still be completing recovery; only revoke them when
+                // replacing the recovery key or if they were previously in the roster.
                 let is_stranger =
                     roster.find(*id).is_none() && (recovery.is_some() || was_listed(roster, *id));
                 *id != me && (is_picked(*id) || is_stranger)
@@ -209,7 +212,8 @@ impl SyncClient {
         }))
     }
 
-    /// `is_told` is set as soon as the server may have done something about it.
+    /// Runs account key rotation retry rounds, setting `is_told` once any server mutation may
+    /// have occurred.
     pub(crate) async fn change_account_key(
         &self,
         turn: &Turn<'_>,
@@ -246,7 +250,7 @@ impl SyncClient {
                     return Err(error);
                 }
             }
-            // This also finds out whether a commit whose answer was lost has succeeded.
+            // Also detects whether a commit with a lost response actually succeeded.
             session = self.refresh(turn).await?;
             server = self.server_devices(&mut session).await?;
         }
@@ -258,8 +262,8 @@ impl SyncClient {
         let _ = self.transport.delete(&session.identity.device, &path).await;
     }
 
-    /// Gives up what the user asked for, because it takes a new recovery key. The devices that
-    /// were locked out stay out, and the matter of the recovery key stays open.
+    /// Aborts the pending removal when a new recovery key is required. Any already-revoked
+    /// devices remain revoked, and recovery key exposure remains recorded until replaced.
     fn give_up(&self, session: &Session, leaving: &[DeviceId]) -> Result<bool> {
         let knows = |id: &&DeviceId| session.roster.recovery_key_known_to(**id);
         let picked = PendingRemoval::load(&*self.secrets)?.map_or(Vec::new(), |it| it.remove);
@@ -274,10 +278,10 @@ impl SyncClient {
         Err(Error::NewRecoveryKeyNeeded)
     }
 
-    /// Runs staging and commit for a started rotation. Returns `false` if something changed
-    /// meanwhile, so that it takes another round.
+    /// Stages re-encrypted data and commits an open rotation. Returns `false` if concurrent
+    /// state changes require another retry round.
     async fn rotate(&self, session: &mut Session, id: RotationId) -> Result<bool> {
-        // The account is frozen now, but someone may have joined right before that.
+        // Account writes are now frozen, but a device may have joined immediately beforehand.
         let server = self.server_devices(session).await?;
         let Some(work) = self.work(session, &server)? else {
             return Ok(false);
@@ -322,7 +326,7 @@ impl SyncClient {
             alert_count,
         };
         if let Some(mut pending) = PendingRemoval::load(&*self.secrets)? {
-            // Before sending, so that success is recognized even if the answer gets lost.
+            // Persist before sending so success is recognized even if the response is lost.
             pending.committed = Some(remaining.head());
             pending.save(&*self.secrets)?;
         }
@@ -349,8 +353,8 @@ impl SyncClient {
         Ok(true)
     }
 
-    /// The signed list as it is to be. `None` if the new recovery key isn't new: it was in
-    /// force before and has been replaced since.
+    /// Constructs the updated signed roster. Returns `None` if the supplied recovery key was
+    /// already used and replaced earlier in the roster history.
     fn sign_changes(&self, session: &Session, work: &Work) -> Result<Option<VerifiedRoster>> {
         let (device, now) = (&session.identity.device, self.runtime.now());
         let mut roster = session.roster.clone();

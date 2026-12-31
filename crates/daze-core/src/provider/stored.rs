@@ -137,7 +137,7 @@ pub fn everything(
     let (whole, mut unreadable) = store.whole_events(calendar)?;
     let mut events = Vec::with_capacity(whole.len());
     for whole in whole {
-        // What is left of an event that was deleted shows nothing.
+        // Skip canceled tombstones.
         if whole.event.is_cancelled() {
             continue;
         }
@@ -149,8 +149,8 @@ pub fn everything(
     Ok(Everything { events, unreadable })
 }
 
-/// The event at its start. A series is taken to have an occurrence there, which is enough to
-/// change or delete all of it.
+/// Builds a [`Located`] anchored at the event's start time, sufficient for whole-event edits
+/// or deletions of a series or single event.
 pub fn locate_whole(whole: WholeEvent, device_zone: &TimeZone) -> Result<Located> {
     let WholeEvent {
         mut event,

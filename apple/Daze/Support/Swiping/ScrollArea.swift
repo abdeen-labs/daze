@@ -9,9 +9,9 @@ import SwiftUI
         @Entry var floatingLevel = 0
     }
 
-    /// Marks a region whose horizontal scrolling goes to `swipe` (or nowhere when nil).
-    /// SwiftUI has no scroll gesture, so the region registers with its window's
-    /// `SwipeResponder`, which receives the events.
+    /// Registers a hit-test region that routes horizontal trackpad swipes to `swipe` (or blocks
+    /// them when nil). Because SwiftUI lacks a scroll-wheel gesture, the region registers with its
+    /// window's `SwipeResponder`.
     struct ScrollArea: NSViewRepresentable {
         let swipe: SwipeHandler?
 
@@ -39,24 +39,24 @@ import SwiftUI
         }
     }
 
-    /// Receives the horizontal scrolling that no view in its window uses, and passes it to the
-    /// `ScrollArea` under the pointer.
+    /// Window-level `NSResponder` that handles unclaimed horizontal scroll events and forwards them
+    /// to the frontmost `ScrollArea` under the pointer.
     ///
-    /// It sits in the responder chain right after the window. A scroll view offers a gesture
-    /// that starts sideways to the chain when a responder asks for it, so vertical scrolling
-    /// never comes here and needs no special handling. Mouse wheels need
-    /// `passesSidewaysWheel()` inside the scroll view.
+    /// Inserted immediately after `NSWindow` in the responder chain. Because it opts into
+    /// horizontal forwarded scroll events, `NSScrollView` forwards horizontal gestures directly
+    /// while keeping vertical scrolling intact. Discrete horizontal mouse wheels inside a vertical
+    /// scroll view require `passesSidewaysWheel()`.
     final class SwipeResponder: NSResponder {
-        /// How often a swipe in progress checks that its window is still there, in seconds.
+        /// Timeout interval (in seconds) for checking window visibility during event tracking.
         private static let checkInterval: TimeInterval = 1
 
         private weak var window: NSWindow?
         private let areas = NSHashTable<ScrollArea.AreaView>.weakObjects()
         private var wheel = WheelSteps()
-        /// True once the direction of the current gesture is known.
+        /// True once the active gesture's axis has been determined.
         private var isDecided = true
 
-        /// Returns the responder of `window`, inserting one if it has none.
+        /// Returns the `SwipeResponder` attached to `window`, inserting one if needed.
         static func of(_ window: NSWindow) -> SwipeResponder {
             var next = window.nextResponder
             while let responder = next {
@@ -72,8 +72,8 @@ import SwiftUI
 
         func add(_ area: ScrollArea.AreaView) { areas.add(area) }
 
-        /// Leaves the responder chain along with the last area, because the chain doesn't keep
-        /// its responders alive.
+        /// Detaches from the responder chain once the last `ScrollArea` unregisters (the responder
+        /// chain does not retain responders).
         func remove(_ area: ScrollArea.AreaView) {
             areas.remove(area)
             guard areas.allObjects.isEmpty else { return }
@@ -104,9 +104,8 @@ import SwiftUI
             }
         }
 
-        /// Follows the fingers from `first` until they lift, as scroll views do: by taking the
-        /// rest of the gesture's events from the window. The run loop keeps running meanwhile,
-        /// so the views redraw.
+        /// Tracks a horizontal trackpad swipe from `first` until release using a window
+        /// event-tracking loop so views continue redrawing on the run loop.
         private func follow(_ swipe: SwipeHandler, from first: NSEvent) {
             var speed = ScrollSpeed()
             func move(_ event: NSEvent) {
@@ -119,7 +118,7 @@ import SwiftUI
                 matching: .scrollWheel, timeout: Self.checkInterval, mode: .eventTracking
             ) { event, stop in
                 guard let event else {
-                    // A window that closed mid-swipe gets no more events.
+                    // End the swipe if the window closes mid-gesture and stops delivering events.
                     if !window.isVisible {
                         swipe.ended(0)
                         stop.pointee = true
@@ -145,9 +144,9 @@ import SwiftUI
     }
 
     extension View {
-        /// Lets sideways mouse wheels over this view reach `swipesPages` from inside a vertical
-        /// scroll view, which otherwise drops them. A horizontal scroll view with nothing to
-        /// scroll passes them on.
+        /// Allows discrete horizontal mouse-wheel events to forward through an enclosing vertical
+        /// scroll view to `swipesPages` by wrapping content in a non-scrollable horizontal scroll
+        /// view.
         func passesSidewaysWheel() -> some View {
             ScrollView(.horizontal) { containerRelativeFrame(.horizontal) }
                 .scrollIndicators(.never)

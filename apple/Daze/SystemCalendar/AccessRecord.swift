@@ -1,8 +1,8 @@
 import DazeFFI
 import Synchronization
 
-/// This app's access to calendars or reminders. After the user allows access, EventKit can go on
-/// reporting that it never asked until the app restarts, so an allowed request counts as access.
+/// Tracks calendar or reminders authorization. After access is granted, EventKit can continue
+/// reporting `.notDetermined` until app restart, so an allowed request is cached as `.full`.
 nonisolated final class AccessRecord: Sendable {
     private let reported: @Sendable () -> SystemAccess
     private let wasAllowed = Mutex(false)

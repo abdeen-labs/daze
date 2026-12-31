@@ -55,7 +55,7 @@
         }
 
         private static func lines(of code: String) -> String {
-            // As many as fit beside the QR code. A longer line would wrap once more by itself.
+            // Maximum characters per line alongside the QR code without triggering automatic wrapping.
             let length = 24
             var rest = code[...]
             var lines: [Substring] = []

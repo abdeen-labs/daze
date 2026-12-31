@@ -1,4 +1,4 @@
-//! Progress of moves between calendars and of merges, both only of interest to this device.
+//! Device-local persistence for cross-calendar event moves and calendar merges.
 
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -8,44 +8,44 @@ use super::{Store, from_json, skip_damaged, to_json};
 use crate::error::Result;
 use crate::model::{CalendarId, Event, EventId, OccurrenceKey};
 
-/// An event that was created again in another calendar and has yet to leave the old one.
+/// Pending cross-calendar move whose destination copy has been created while the source remains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventMove {
     pub from: Departure,
-    /// The calendar it goes to.
+    /// Destination calendar ID.
     pub calendar: CalendarId,
-    /// The new event's `uid`, which it keeps wherever it goes within its account.
+    /// Destination event `uid`, preserved across same-account moves.
     pub uid: String,
 }
 
-/// What leaves a calendar when its replacement is safe.
+/// Identifies the source event or series suffix to delete once the move completes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Departure {
     pub calendar: CalendarId,
-    /// The series, or the event that doesn't repeat.
+    /// Root event ID (the series ID for repeating events, or the event ID for single events).
     pub event: EventId,
-    /// An occurrence of it.
+    /// Anchor occurrence key.
     pub key: OccurrenceKey,
-    /// Only the occurrences from `key` on leave.
+    /// When true, only occurrences at or after `key` are moving.
     pub only_following: bool,
     pub notify_guests: bool,
 }
 
 impl Departure {
-    /// Whether an occurrence of the event `id` is among what leaves.
+    /// Returns whether the occurrence `(id, key)` is hidden by this pending departure.
     pub fn includes(&self, id: &EventId, key: &OccurrenceKey) -> bool {
         self.event == *id && (!self.only_following || *key >= self.key)
     }
 }
 
-/// A stored [`EventMove`] and its number.
+/// Stored [`EventMove`] paired with its database row ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingMove {
     pub id: i64,
     pub event: EventMove,
 }
 
-/// A calendar whose events go to another one.
+/// Active merge moving all events from `source` into `destination`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarMerge {
     pub source: CalendarId,
@@ -55,24 +55,24 @@ pub struct CalendarMerge {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeState {
-    /// How many events are still to be moved, as of the last look.
+    /// Estimated number of events still to be moved as of the last scan.
     pub left: u32,
-    /// Events that couldn't be moved and aren't tried again.
+    /// Event IDs that failed to move and will not be retried.
     pub refused: Vec<EventId>,
-    /// Set when only events that can't be moved are left. The calendar is then kept.
+    /// Populated when only unmovable events remain, keeping the source calendar intact.
     pub stuck: Option<StuckEvents>,
 }
 
-/// Events that a merge leaves where they are.
+/// Counts of events that a merge cannot move.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StuckEvents {
-    /// Moving these would send cancellations or decline invitations.
+    /// Events skipped because moving them would send cancellations or decline invitations.
     pub with_others: u32,
-    /// The other calendar can't hold these, or refused them.
+    /// Events the destination calendar cannot represent or rejected.
     pub unsupported: u32,
 }
 
-/// An event with its changed occurrences, if it repeats.
+/// Root event paired with its modified occurrences (if repeating).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WholeEvent {
     pub event: Event,
@@ -89,7 +89,7 @@ pub(super) fn add(conn: &Connection, event: &EventMove) -> Result<()> {
 }
 
 impl Store {
-    /// Every move that isn't complete, oldest first.
+    /// Returns all incomplete event moves, oldest first.
     pub fn pending_moves(&self) -> Result<Vec<PendingMove>> {
         self.read(|tx| {
             let mut statement =
@@ -136,7 +136,7 @@ impl Store {
         })
     }
 
-    /// Starts a merge, or replaces the one of the same calendar.
+    /// Starts a merge for `merge.source`, or replaces an existing one.
     pub fn set_merge(&self, merge: &CalendarMerge) -> Result<()> {
         self.write(|tx| {
             tx.execute(
@@ -154,7 +154,7 @@ impl Store {
         })
     }
 
-    /// Notes how far a merge is. One that was stopped in the meantime stays stopped.
+    /// Persists updated merge progress; no-ops if the merge was already stopped.
     pub fn update_merge(&self, source: &CalendarId, state: &MergeState) -> Result<()> {
         self.write(|tx| {
             tx.execute(
@@ -165,7 +165,7 @@ impl Store {
         })
     }
 
-    /// Returns whether there was one.
+    /// Removes the merge record for `source` and returns whether one existed.
     pub fn end_merge(&self, source: &CalendarId) -> Result<bool> {
         self.write(|tx| {
             let sql = "DELETE FROM calendar_merges WHERE source_id = ?1";
@@ -173,8 +173,8 @@ impl Store {
         })
     }
 
-    /// Everything in a calendar, with how many rows couldn't be read. An override without its
-    /// series counts as an event of its own.
+    /// Loads all events in `calendar` grouped with their overrides, along with the count of
+    /// unreadable rows. Orphan overrides without a parent series are returned as standalone events.
     pub fn whole_events(&self, calendar: &CalendarId) -> Result<(Vec<WholeEvent>, u32)> {
         self.read(|tx| {
             let count: u32 = tx.query_row(
@@ -182,7 +182,7 @@ impl Store {
                 [calendar.as_str()],
                 |row| row.get(0),
             )?;
-            // Overrides come last.
+            // Base events precede overrides in query order.
             let rows = events::all_in(tx, calendar)?;
             let damaged = count - rows.len() as u32;
             let mut whole: Vec<WholeEvent> = Vec::new();

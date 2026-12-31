@@ -1,4 +1,4 @@
-//! Drives the server the way devices do: real keys, real signatures, real encryption.
+//! Integration test harness driving the server with real keys, signatures, and encryption.
 
 use std::sync::Arc;
 
@@ -28,7 +28,7 @@ pub struct Server {
     pub db: TestDatabase,
 }
 
-/// Limits that no test reaches by accident.
+/// Permissive rate limits for tests not testing rate limiting.
 pub fn roomy() -> RateLimits {
     let rate = Rate {
         burst: 1_000_000,
@@ -97,7 +97,7 @@ impl Server {
             .unwrap()
     }
 
-    /// An account with one Mac.
+    /// Creates an account with a single Mac.
     pub async fn account(&self) -> Account {
         let mac = self.device(Platform::Macos);
         let new = NewAccount::make(&mac, Some(self.invite().await));
@@ -112,7 +112,7 @@ impl Server {
         }
     }
 
-    /// An account with a Mac and an iPhone that can be pushed to.
+    /// Creates an account with a Mac and a push-registered iPhone.
     pub async fn account_with_phone(&self) -> (Account, Client) {
         let mut account = self.account().await;
         let phone = account.add_phone(self).await;
@@ -130,7 +130,7 @@ impl Server {
     }
 }
 
-/// A push token of its own for each device.
+/// Derives a deterministic push token for `device`.
 pub fn token(device: &Client) -> String {
     format!("{0}{0}", device.id())
 }
@@ -143,7 +143,7 @@ pub struct Client {
     pub platform: Platform,
 }
 
-/// A request before it is signed, so that a test can change any part of it.
+/// Unsigned request builder allowing tests to tamper with any field before signing.
 pub struct Draft {
     pub host: String,
     pub method: String,
@@ -410,14 +410,14 @@ pub fn rule(name: &str, body: &str) -> RecordContent {
     }
 }
 
-/// What the devices of an account share, and its first Mac.
+/// Shared state for a test account and its initial Mac.
 pub struct Account {
     pub key: AccountKey,
     pub roster: VerifiedRoster,
     pub roster_version: u64,
     pub recovery: RecoveryKey,
     pub mac: Client,
-    /// Every pairing code that was shown.
+    /// Pairing codes generated during the test.
     pub codes: Vec<String>,
 }
 
@@ -569,7 +569,7 @@ impl Account {
         CalendarId(*self.key.id_key().calendar_id(name).as_bytes())
     }
 
-    /// An alert of the calendar `calendar`, sealed for `version`.
+    /// Seals a test alert for `calendar` at `version`.
     pub fn alert(
         &self,
         calendar: &str,
@@ -595,7 +595,7 @@ impl Account {
         }
     }
 
-    /// Publishes a set with one alert as the calendar's first, and returns the alert's ID.
+    /// Publishes an initial single-alert set for a calendar and returns the alert ID.
     pub async fn publish_one(&self, event: &str, send_at: i64, expires_at: i64) -> AlertId {
         let calendar = format!("calendar of {event}");
         let alert = self.alert(&calendar, event, 1, send_at, expires_at);
@@ -611,7 +611,7 @@ impl Account {
         id
     }
 
-    /// Opens what was pushed, as the notification extension does.
+    /// Decrypts a pushed alert payload as the notification extension does and returns its title.
     pub fn open_push(&self, push: &AlertPush) -> String {
         self.key
             .alert_key()
@@ -669,9 +669,10 @@ pub fn alert_of(push: &daze_server::push::OutgoingPush) -> AlertPush {
     }
 }
 
-/// A recovery login with everything right about it.
+/// Builds a valid signed recovery login request.
 pub fn recovery_login(device: &Client, recovery: &RecoveryKey) -> Request<Body> {
-    // The login signature leaves out the body, so it can be made before the body exists.
+    // The recovery login signature excludes the request body, so it can be computed before
+    // serializing the body.
     let mut draft = device.draft("POST", "/v1/recovery/login", Vec::new());
     let login_signature = recovery.sign_login(&draft.to_sign(&device.keys));
     let request = RecoveryLoginRequest {
@@ -683,7 +684,7 @@ pub fn recovery_login(device: &Client, recovery: &RecoveryKey) -> Request<Body> 
     draft.sign(&device.keys)
 }
 
-/// A rotation on its way from one device through the server.
+/// In-progress rotation staged against the server.
 pub struct Rotating {
     pub id: RotationId,
     pub rotation: Rotation,
@@ -698,8 +699,8 @@ impl Rotating {
 }
 
 impl Account {
-    /// Signs the removal of `remove` and, if asked to, a new recovery key, opens a rotation,
-    /// uploads everything sealed again, and leaves only the commit to do.
+    /// Signs the removal of `remove` and an optional new recovery key, opens a rotation,
+    /// stages all re-encrypted records and alerts, and returns the pending commit request.
     pub async fn prepare_rotation(
         &self,
         server: &Server,
@@ -833,7 +834,7 @@ impl Account {
         }
     }
 
-    /// Commits, and goes on with the new key.
+    /// Commits a staged rotation and updates local account state to the new key.
     pub async fn commit_rotation(&mut self, by: &Client, rotating: Rotating) {
         let response: CommitRotationResponse = by
             .post(&rotating.path("/commit"), &rotating.commit)
@@ -874,7 +875,7 @@ impl Account {
     }
 }
 
-/// Everything in the database about one account, as text.
+/// Dumps all database rows belonging to `account` as text.
 pub async fn contents(server: &Server, account: &Account) -> Vec<String> {
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT table_name::text FROM information_schema.columns

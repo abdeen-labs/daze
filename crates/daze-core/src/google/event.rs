@@ -432,8 +432,8 @@ fn read_type(resource: &Value) -> EventType {
     }
 }
 
-/// Whether an event of the birthday type stands for something else: Google also uses that type
-/// for the anniversaries and other dates of a contact.
+/// Returns whether a Google birthday-type event represents a non-birthday date (such as an
+/// anniversary or custom contact date).
 pub fn marks_another_date(event: &Event) -> bool {
     let raw = event.raw.as_deref();
     let resource = raw.and_then(|raw| serde_json::from_str::<Value>(raw).ok());
@@ -934,8 +934,9 @@ pub mod write {
     }
 }
 
-/// What an event says that still holds once it is another account's: neither its guests nor
-/// anything that only Google may write. `None` if it can't be read.
+/// Strips account-specific and server-managed fields (such as attendees and read-only flags)
+/// from raw Google event JSON so it can be reused in another account. Returns `None` if `raw`
+/// is not valid JSON.
 pub fn portable(raw: &str, with_meeting: bool) -> Option<String> {
     let mut resource: Value = serde_json::from_str(raw).ok()?;
     let fields = resource.as_object_mut()?;

@@ -43,7 +43,7 @@
         }
     }
 
-    /// Shows and hides the sidebar, from the same place beside the window's own buttons either way.
+    /// Toggles the sidebar while remaining in a fixed position next to the window controls.
     private struct SidebarButton: View {
         @Environment(AppModel.self) private var model
 
@@ -57,8 +57,8 @@
         }
     }
 
-    /// Gives the window an empty toolbar, which makes its title bar as tall as `CalendarToolbar`.
-    /// The close, minimize, and zoom buttons then sit on one line with the title and controls.
+    /// Adds an empty toolbar so the title bar matches the height of `CalendarToolbar`,
+    /// vertically aligning the close, minimize, and zoom buttons with the title and controls.
     private struct TallTitleBar: NSViewRepresentable {
         final class TitleBarView: NSView {
             override func viewDidMoveToWindow() {

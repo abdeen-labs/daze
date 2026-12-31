@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Shared layout measurements and typography. Motion lives in `Motion.swift`, and colors in
+/// Shared layout metrics and typography. Motion tokens are in `Motion.swift`; colors are in
 /// `ThemeColors.swift`, `CalendarTone`, and `EventPalette`.
 nonisolated enum Theme {
     enum Space {
@@ -73,7 +73,7 @@ nonisolated enum Theme {
         static let outline: CGFloat = 2
         #if os(macOS)
             static let dot: CGFloat = 10
-            /// The gift in front of a birthday's title.
+            /// Gift icon size for birthday events.
             static let gift: CGFloat = 14
         #else
             static let dot: CGFloat = 12
@@ -87,8 +87,7 @@ nonisolated enum Theme {
             static let textLine: CGFloat = 18
             static let inset = CGSize(width: 11, height: 7)
         #endif
-        /// Space before the title of an all-day bar. Everything else in the all-day section starts
-        /// there too.
+        /// Leading inset for all-day bar titles and aligned all-day controls.
         static let barInset: CGFloat = 11
         /// Below this width, clip titles without an ellipsis to preserve readable characters.
         static let legibleWidth: CGFloat = 44
@@ -130,15 +129,16 @@ nonisolated enum Theme {
     }
 
     enum Toolbar {
-        /// As tall as a window's title bar with a toolbar, which centers the window's buttons in it.
+        /// Matches standard macOS toolbar title-bar height so traffic-light controls stay centered.
         static let height: CGFloat = 52
         /// Minimum calendar width to show the title label on the New Event button.
         static let wordsWidth: CGFloat = 780
         /// Minimum calendar width to show the segmented view switcher instead of a dropdown menu.
         static let switcherWidth: CGFloat = 720
-        /// Where the sidebar button starts, after the window's own buttons.
+        /// Leading offset for the sidebar toggle button past the window traffic-light controls.
         static let sidebarButton: CGFloat = 88
-        /// Where the title starts, after those buttons, while the sidebar is hidden.
+        /// Leading offset for the window title past the traffic-light and sidebar buttons when the
+        /// sidebar is hidden.
         static let titleBesideButtons: CGFloat = 132
     }
 

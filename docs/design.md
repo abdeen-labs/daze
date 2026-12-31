@@ -6,7 +6,7 @@
 - **Color hierarchy:** The window background is white with soft gray day columns, leaving event colors as the highest-saturation elements. The accent color is reserved for today, the current-time indicator, selection, and primary buttons.
 - **Surfaces and elevation:** Controls and cards use flat, rounded geometry with no card borders, no group boxes, and no grid lines except in day view. Only floating overlays cast a shadow.
 - **Event state styling:** Each visual treatment maps to one state: filled for confirmed, outlined for awaiting reply, pale for free time, struck through for declined, and faded for past events.
-- **Birthdays:** A birthday keeps its calendar's color and gets a gift in front of its title. Its card opens with a large gift in a circle.
+- **Birthdays:** A birthday uses its calendar's color with a gift icon before its title. Its detail card displays a large circular gift icon at the top.
 - **Reminders:** Reminders are never drawn as events. Each renders a circular checkbox in its list color and a title, with no background fill. Completed reminders are struck through and dimmed; overdue reminders display their original due date in the danger color.
 
 ## Color
@@ -38,10 +38,10 @@ All controls live in `apple/Daze/Support/Theme`:
 
 - **Buttons** (`DazeButtonStyle`): primary uses the accent fill, secondary uses soft gray, and quiet has no background fill until hovered.
 - **Menus** (`ChoiceMenu` for value selection, `ActionMenu` for commands), **pickers** (`DayPicker`, `TimeField`), **cards**, and **confirmation dialogs** (`.question`) float inside their host window. See `Floating.swift`.
-- **Entering a time:** On macOS, `TimeField` is a text field. On iPhone it opens Daze's number pad (`TimePad`) in place of the system keyboard: digits, delete, quarter hours, and AM/PM on a 12-hour clock. Next moves from the start time to the end time.
+- **Entering a time:** On macOS, `TimeField` is a text field. On iPhone it opens Daze's number pad (`TimePad`) in place of the system keyboard: digits, delete, quarter hours, and AM/PM on a 12-hour clock. Next advances from the start time to the end time.
 - **Choices:** `ChoicePills` presents a small set of options inline, and `SegmentedChoice` switches views.
-- **Merging a calendar:** Offered on the calendar's settings page and in the dialog for deleting it. A card asks for the other calendar. The settings page then shows the progress, or why some events stayed.
-- **The account:** A warning on the Sync page is a title, a sentence or two, and at most one button. Removing a device, signing out, and deleting the account each take one question. A new recovery key gets a sheet of its own.
+- **Merging a calendar:** Offered on the calendar's settings page and in its delete confirmation dialog. A card prompts for the destination calendar; the settings page then displays merge progress or explains why remaining events could not be moved.
+- **Account:** Each warning on the Sync page consists of a title, one or two sentences, and at most one action button. Removing a device, signing out, and deleting the account each use a single confirmation dialog. A new recovery key is presented in a dedicated sheet.
 - **Switches and checkboxes** (`DazeToggles`), **fields** (`fieldSurface(_:)`), and **forms** (`.formStyle(.daze)`).
 
 `Theme.Control` defines control dimensions, using larger touch targets on iPhone.
@@ -56,11 +56,11 @@ All controls live in `apple/Daze/Support/Theme`:
 
 ## Mac
 
-The header's title and controls share one center line with the window's own buttons, with the side column shown or hidden. Today's agenda sits in a side column, which ⌘S and a button beside the window's own buttons show and hide, and where selecting an event expands it inline. Selecting an event in the calendar opens a detail card in that event's color adjacent to it. Creating an event opens an editor card next to its slot in the calendar; an expand button enlarges the card into a centered panel over the calendar alongside that day's schedule, and Daze persists the last-used editor size.
+The header title and controls align vertically with the window controls whether the sidebar is shown or hidden. Today's agenda sits in a collapsible sidebar toggled via ⌘S or a button beside the window controls, where selecting an event expands it inline. Selecting an event in the calendar opens a detail card in that event's color adjacent to it. Creating an event opens an editor card next to its slot in the calendar; an expand button enlarges the card into a centered panel over the calendar alongside that day's schedule, and Daze persists the last-used editor size.
 
 On a trackpad, horizontal swipes in day or week view move to the next or previous day or week. Pinching outward zooms from month to week to day at the hovered day; pinching inward zooms back out.
 
-Text in a group starts at one edge: a day's number, its all-day bars, their reminders, and "4 more" in week view, and event and reminder titles in month view. Selecting an event in the calendar never moves its title.
+Text within a column aligns to a single leading edge: the day number, all-day bars, reminders, and overflow label ("4 more") in week view, and event and reminder titles in month view. Selecting an event in the calendar does not shift its title.
 
 In narrow windows, day names, the header title, and the view switcher collapse to compact forms.
 

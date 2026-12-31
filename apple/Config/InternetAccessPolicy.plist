@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<!-- What Little Snitch shows about Daze's connections. scripts/internet-access-policy.sh fills in
-     the sync server and puts the result in the Mac app. -->
+<!-- Little Snitch Internet Access Policy for Daze on macOS.
+     scripts/internet-access-policy.sh substitutes DAZE_SYNC_HOST and embeds this file in the app bundle. -->
 <dict>
 	<key>ApplicationDescription</key>
-	<string>Daze is a calendar for your Google and iCloud calendars, calendars you subscribe to, and calendars kept on your Mac. It has no ads or analytics.</string>
+	<string>Daze is a calendar app for Google, iCloud, subscribed, and local calendars. No ads or analytics.</string>
 	<key>DeveloperName</key>
 	<string>Abdeen Industries</string>
 	<key>Connections</key>
@@ -20,9 +20,9 @@
 			<key>Port</key>
 			<string>443</string>
 			<key>Purpose</key>
-			<string>If you add a Google account, signs in to it, checks your Google calendars for changes every few minutes, and saves the changes you make to them.</string>
+			<string>Signs in to Google, syncs your Google calendars every few minutes, and uploads edits.</string>
 			<key>DenyConsequences</key>
-			<string>If you deny these connections, you can't add a Google account, and your Google calendars stop updating. Changes you make to them wait on this Mac.</string>
+			<string>If denied, you cannot add a Google account and Google calendars stop syncing. Unsynced edits remain queued on this Mac.</string>
 		</dict>
 		<dict>
 			<key>IsIncoming</key>
@@ -34,9 +34,9 @@
 			<key>Port</key>
 			<string>443</string>
 			<key>Purpose</key>
-			<string>If you set up sync, keeps your settings, alert rules, and local calendars the same on your devices, and sends event alerts to your iPhone. Your Mac encrypts all of it first. The server can see when an alert is due, but not what it's for.</string>
+			<string>Syncs your settings, alert rules, and local calendars across devices and delivers event alerts to your iPhone. All synced data is encrypted on your Mac before upload; the server sees alert send times but not event contents.</string>
 			<key>DenyConsequences</key>
-			<string>If you deny these connections, your devices stop syncing with this Mac, and your iPhone doesn't get alerts for changes made here. Your calendars and the alerts on this Mac keep working.</string>
+			<string>If denied, this Mac stops syncing with other devices and your iPhone will not receive alerts for edits made on this Mac. Local calendars and Mac alerts are unaffected.</string>
 		</dict>
 		<dict>
 			<key>IsIncoming</key>
@@ -46,9 +46,9 @@
 			<key>NetworkProtocol</key>
 			<string>TCP</string>
 			<key>Purpose</key>
-			<string>Loads the calendars you subscribe to by link, once an hour, from the addresses you entered.</string>
+			<string>Fetches subscribed calendar feeds once per hour from the URLs you added.</string>
 			<key>DenyConsequences</key>
-			<string>If you deny these connections, calendars you subscribe to from this server stop updating.</string>
+			<string>If denied, calendars subscribed from this server stop updating.</string>
 		</dict>
 		<dict>
 			<key>IsIncoming</key>
@@ -58,9 +58,9 @@
 			<key>NetworkProtocol</key>
 			<string>TCP</string>
 			<key>Purpose</key>
-			<string>Lets AI assistants on this Mac use the calendars you share with them. This is off until you turn it on in Settings, and only accepts connections from this Mac.</string>
+			<string>Exposes shared calendars to local AI assistants over MCP when enabled in Settings. Accepts local connections only.</string>
 			<key>DenyConsequences</key>
-			<string>If you deny these connections, AI assistants can't use Daze.</string>
+			<string>If denied, local AI assistants cannot connect to Daze.</string>
 		</dict>
 	</array>
 	<key>Services</key>
@@ -71,7 +71,7 @@
 			<key>Name</key>
 			<string>iCloud calendars and reminders</string>
 			<key>Purpose</key>
-			<string>If you connect them, shows your iCloud calendars and reminders and saves the changes you make. macOS syncs them with iCloud.</string>
+			<string>Displays and saves changes to your iCloud calendars and reminders, which macOS syncs with iCloud.</string>
 		</dict>
 	</array>
 </dict>

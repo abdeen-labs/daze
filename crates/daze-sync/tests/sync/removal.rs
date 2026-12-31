@@ -1,5 +1,4 @@
-//! Changing the account key: who stays, what moves, when it takes a new recovery key, and what an
-//! interruption leaves.
+//! Device removal, account key rotation, recovery key exposure, and crash-recovery tests.
 
 use daze_crypto::{RecordContent, Rotation, VerifiedRoster, os_random};
 use daze_sync::kinds::RuleRecord;
@@ -23,7 +22,7 @@ pub async fn remove(device: &Device, gone: &Device) {
     device.client.remove_device(id(gone), None).await.unwrap();
 }
 
-/// Has what the user asked for been carried out, or is it still waiting?
+/// Returns true if a pending removal secret is still stored in Keychain.
 fn is_unfinished(device: &Device) -> bool {
     device
         .secrets
@@ -56,7 +55,7 @@ async fn a_removed_device_is_out_and_the_rest_go_on_with_everything() {
         })
         .unwrap();
     phone.sync().await;
-    // What isn't uploaded yet when the key changes.
+    // Queue a local edit before key rotation begins.
     phone.save(&rule("r2", "Lunch"));
 
     let needs_key = mac.client.removal_needs_recovery_key(id(&second)).await;
@@ -75,7 +74,7 @@ async fn a_removed_device_is_out_and_the_rest_go_on_with_everything() {
         assert_eq!(rule_name(device, "r1").unwrap(), "Meetings");
         assert_eq!(rule_name(device, "r2").unwrap(), "Lunch");
         assert_eq!(device.client.devices().await.unwrap().len(), 2);
-        // The alerts moved, and planning finds nothing to add.
+        // Alerts migrated cleanly under the new key, so re-planning publishes nothing.
         assert_eq!(device.publish(&plan).await, Published::default());
     }
     server.clock.set(NOW + 1200);
@@ -86,7 +85,7 @@ async fn a_removed_device_is_out_and_the_rest_go_on_with_everything() {
         .collect();
     titles.sort();
     assert_eq!(titles, ["Review", "Standup"]);
-    // The stolen device's key opens none of them.
+    // The removed device's old key cannot decrypt any rotated alerts.
     for push in &pushes {
         open_alert(&*second.secrets, &push.payload, server.now()).unwrap_err();
     }
@@ -109,8 +108,7 @@ async fn a_device_that_missed_two_removals_catches_up() {
     assert_eq!(rule_name(&mac, "r2").unwrap(), "Lunch");
 }
 
-/// The new key comes from a device that this one never heard of. The server could have made it
-/// up.
+/// Verifies that a rotated account key sealed by an unknown sender is rejected.
 #[tokio::test]
 async fn a_key_from_an_unknown_device_isnt_taken() {
     let server = Server::start().await;
@@ -123,7 +121,7 @@ async fn a_key_from_an_unknown_device_isnt_taken() {
     let error = phone.client.sync(&*phone.data).await.unwrap_err();
     assert_eq!(error, Error::SignedOut);
 
-    // Pairing again is all it takes. The new device has the rule from before.
+    // Signing out and re-pairing restores access along with existing records.
     phone.client.sign_out().await.unwrap();
     let mut invite = mac.client.show_invite().await.unwrap();
     let code = invite.code().unwrap();
@@ -176,7 +174,7 @@ async fn what_was_delivered_or_dismissed_stays_so_under_the_new_key() {
     phone.sync().await;
     mac.sync().await;
 
-    // The next one becomes due while the key is being replaced, and is sent under the old one.
+    // The third alert becomes due during rotation and is delivered under the previous alert key.
     server.clock.advance(10);
     remove(&mac, &second).await;
     let late = &visible(server.send_due().await)[0];
@@ -200,7 +198,7 @@ async fn what_was_delivered_or_dismissed_stays_so_under_the_new_key() {
     let new = mac.ids().id(&dismissed.0).unwrap();
     assert!(mac.handled(new, NOW).unwrap().dismissed_at.is_some());
 
-    // The phone's notification still has the old ID. The Mac dismisses the new one.
+    // The phone's notification uses the pre-rotation ID while the Mac dismisses the rotated ID.
     mac.state(|state| alerts::dismiss(state, mac.ids().id(&shown.0).unwrap(), NOW, None, NOW))
         .unwrap();
     mac.sync().await;
@@ -213,8 +211,8 @@ async fn what_was_delivered_or_dismissed_stays_so_under_the_new_key() {
     );
 }
 
-/// The server forgets a removed device's channels, and the others' are for calendar IDs that
-/// nobody has anymore.
+/// Verifies that Google push channels are re-registered under the rotated calendar IDs after
+/// removal.
 #[tokio::test]
 async fn google_channels_are_made_again_after_a_removal() {
     let server = Server::start().await;
@@ -253,7 +251,7 @@ async fn google_channels_are_made_again_after_a_removal() {
         .await
         .unwrap();
     server.send_due().await;
-    // The server doesn't wake a phone more often than this.
+    // Advance past the server's phone nudge throttle interval.
     server
         .clock
         .advance(daze_proto::PHONE_NUDGE_INTERVAL_SECONDS);
@@ -269,9 +267,8 @@ async fn google_channels_are_made_again_after_a_removal() {
     );
 }
 
-/// Everything the removed device could write before it went: an alert set that turns into
-/// another one's, alerts in the place of others, and garbage. None of it may keep the removal
-/// from going through or replace what is real.
+/// Verifies that forged, misplaced, or corrupted alerts planted by a removed device cannot
+/// block rotation or overwrite legitimate alerts.
 #[tokio::test]
 async fn alerts_planted_by_the_removed_device_dont_stop_its_removal() {
     let server = Server::start().await;
@@ -290,11 +287,11 @@ async fn alerts_planted_by_the_removed_device_dont_stop_its_removal() {
     let first = daze_crypto::AlertId::from_bytes([0; 16]);
     let last = daze_crypto::AlertId::from_bytes([0xFF; 16]);
     for (set, revision, id, calendar, uid) in [
-        // Two sets for the same calendar, with different revisions.
+        // Duplicate alert set for the same calendar with a different revision.
         (unknown, 7, genuine, WORK, "a"),
-        // A set that would become another calendar's.
+        // Alert whose embedded calendar key mismatches its alert set.
         (work, 1, first, "elsewhere", "a"),
-        // One that would take the place of the real alert for the same event.
+        // Alert planted under a different ID for the same event.
         (work, 1, last, WORK, "a"),
         (other, 1, last, WORK, "b"),
     ] {
@@ -385,7 +382,7 @@ async fn a_record_under_anothers_id_doesnt_replace_the_real_one() {
             .record_key()
             .seal(id, 5, &content, &mut os_random())
             .unwrap();
-        // Before the real one in the list of changes.
+        // Insert with an earlier `change_seq` than the legitimate record.
         sqlx::query(
             "INSERT INTO records (account_id, record_id, version, sealed, change_seq)
              SELECT account_id, $1, 5, $2, 1 FROM accounts",
@@ -397,14 +394,14 @@ async fn a_record_under_anothers_id_doesnt_replace_the_real_one() {
         .unwrap();
     }
     remove(&mac, &second).await;
-    // One that has only what the server has.
+    // Verify from a newly paired device syncing exclusively from the server.
     let new = server.add_phone(&mac).await;
     new.sync().await;
     assert_eq!(rule_name(&new, "r1").unwrap(), "Meetings");
 }
 
-/// The commit went through unheard, and before this device finds out, another one adds a
-/// device. The user agreed to those that remained, not to that one.
+/// Verifies that if a commit response is lost and another device adds a new member before
+/// catch-up, the newly added device is still flagged as new.
 #[tokio::test]
 async fn a_device_added_after_the_removal_is_still_pointed_out() {
     let server = Server::start().await;
@@ -424,7 +421,8 @@ async fn a_device_added_after_the_removal_is_still_pointed_out() {
     assert_eq!(report.new_devices, ["Third Mac"]);
 }
 
-/// The removed device knows the former alert key. With it, it could go on ringing the phone.
+/// Verifies that the previous alert key rejects post-rotation due times and expires after the
+/// grace window.
 #[tokio::test]
 async fn the_former_alert_key_soon_opens_nothing() {
     let server = Server::start().await;
@@ -444,13 +442,13 @@ async fn the_former_alert_key_soon_opens_nothing() {
         "Standup"
     );
 
-    // The same alert, said to be due after the key was replaced.
+    // Reject the same alert if claimed to be due after rotation.
     let forged = String::from_utf8(due.payload.clone()).unwrap();
     let forged = forged.replace(&NOW.to_string(), &(NOW + 3600).to_string());
     assert_ne!(forged.as_bytes(), due.payload);
     open(forged.as_bytes(), NOW + 3600).unwrap_err();
 
-    // A day later it is refused, even before the app has had a chance to delete it.
+    // Reject after the 24-hour grace period even before the key is purged from Keychain.
     let later = NOW + 25 * 60 * 60;
     open(&due.payload, later).unwrap_err();
     let has_old_key = || {
@@ -464,7 +462,7 @@ async fn the_former_alert_key_soon_opens_nothing() {
     assert!(!has_old_key());
 }
 
-/// While a removal replaces the key, a call for a Google channel would use the old calendar ID.
+/// Verifies that Google channel calls serialize behind an in-progress key rotation.
 #[tokio::test]
 async fn channel_calls_wait_for_a_removal_to_finish() {
     let server = Server::start().await;
@@ -483,8 +481,8 @@ async fn channel_calls_wait_for_a_removal_to_finish() {
     assert_eq!(needed.await.unwrap().unwrap(), [WORK]);
 }
 
-/// A removal drops the traces of deleted records. A device that was away must still delete
-/// them, and not bring them back.
+/// Verifies that records deleted before rotation remain deleted on devices that were offline
+/// during rotation (tombstones are garbage-collected on rotation).
 #[tokio::test]
 async fn what_was_deleted_before_a_removal_stays_deleted() {
     let server = Server::start().await;
@@ -504,7 +502,7 @@ async fn what_was_deleted_before_a_removal_stays_deleted() {
     }
 }
 
-/// More than fits into one request of each kind.
+/// Verifies that rotation stages records and alerts across multiple batches for large accounts.
 #[tokio::test]
 async fn a_large_account_moves_whole() {
     let server = Server::start().await;
@@ -545,9 +543,9 @@ fn is_out(result: Result<SyncReport>) -> bool {
     result.is_err_and(|error| error == Error::SignedOut)
 }
 
-/// The removal is broken off at every request in turn, with the request or its answer lost,
-/// and the app is started again. Either nothing has happened, or it is finished without the
-/// user, with the recovery key that they wrote down.
+/// Faults every request step during device removal (both dropped requests and lost responses)
+/// across app restarts, verifying that each case either aborts cleanly or finishes
+/// automatically with any supplied recovery key.
 #[tokio::test]
 async fn a_removal_interrupted_anywhere_is_either_off_or_finished() {
     for (fault, with_key) in [
@@ -605,9 +603,9 @@ async fn a_removal_interrupted_anywhere_is_either_off_or_finished() {
                 recover(&server, &text).await.unwrap();
             }
             if !was_cut {
-                // Fewer requests than this can't make up a removal.
+                // A full removal requires more than 8 requests.
                 assert!(step > 8, "only {step} steps");
-                // Only looking at the account and the list comes before the server is told.
+                // Only initial read requests precede the first server-side revocation.
                 assert!((2..=4).contains(&called_off), "{called_off} called off");
                 break;
             }
@@ -633,7 +631,7 @@ async fn a_device_that_knows_the_recovery_key_goes_only_with_a_new_one() {
         assert!(!needs_key(&phone).await.unwrap());
         let refused = mac.client.remove_device(id(&thief), None).await;
         assert_eq!(refused, Err(Error::NewRecoveryKeyNeeded));
-        // Nothing has happened.
+        // Removal was rejected without modifying server state.
         thief.sync().await;
         assert!(!mac.sync().await.recovery_key_used);
 
@@ -652,7 +650,8 @@ async fn a_device_that_knows_the_recovery_key_goes_only_with_a_new_one() {
     }
 }
 
-/// Once someone else has replaced it, those who knew the former recovery key are like any other.
+/// Verifies that devices that only knew a previously replaced recovery key do not require
+/// another replacement on removal.
 #[tokio::test]
 async fn a_former_recovery_key_is_nothing_to_worry_about() {
     let server = Server::start().await;
@@ -665,7 +664,8 @@ async fn a_former_recovery_key_is_nothing_to_worry_about() {
     recover(&server, &present).await.unwrap();
 }
 
-/// The thief replaces the recovery key after the user was told that it can stay.
+/// Verifies that if a device being removed concurrently replaces the recovery key, removal
+/// aborts with `NewRecoveryKeyNeeded` and flags exposure.
 #[tokio::test]
 async fn a_recovery_key_that_leaks_during_a_removal_is_asked_for() {
     for by_replacing in [false, true] {
@@ -680,8 +680,8 @@ async fn a_recovery_key_that_leaks_during_a_removal_is_asked_for() {
         let asked = mac.client.remove_device(id(&second), None).await;
         assert_eq!(asked, Err(Error::NewRecoveryKeyNeeded));
         assert!(!is_unfinished(&mac));
-        // It is locked out, and could return with the recovery key: no reason to wait before
-        // saying so, or to give it the next account key.
+        // The device is revoked but knows the current recovery key: report exposure immediately
+        // without rotating until a new recovery key is supplied.
         assert!(is_out(second.client.sync(&*second.data).await));
         let report = mac.sync().await;
         assert!(report.recovery_key_used && !report.key_changed);
@@ -706,7 +706,8 @@ async fn a_recovery_key_that_leaks_during_a_removal_is_asked_for() {
     }
 }
 
-/// Someone has the recovery key and logs in with it, but never signs the device into the list.
+/// Verifies that an unlisted device authenticating with the recovery key is reported after the
+/// grace period and revoked when the recovery key is replaced.
 #[tokio::test]
 async fn an_intruder_with_the_recovery_key_is_reported_and_shut_out() {
     for signs_out in [false, true] {
@@ -715,10 +716,11 @@ async fn an_intruder_with_the_recovery_key_is_reported_and_shut_out() {
         let phone = server.add_phone(&mac).await;
         let thief = intruder(&server, &key).await;
 
-        // It could be a device of the user's that is just about to join.
+        // Within the grace period, the device may still be completing legitimate recovery.
         assert!(!mac.sync().await.recovery_key_used);
         if signs_out {
-            // The server says that it was there, but someone could take that back.
+            // Even if the unlisted device disappears from the server, the persisted exposure
+            // remains.
             sqlx::query("DELETE FROM devices WHERE device_id = $1")
                 .bind(thief.as_bytes().as_slice())
                 .execute(&server.db.pool)
@@ -729,7 +731,7 @@ async fn an_intruder_with_the_recovery_key_is_reported_and_shut_out() {
         mac.restart();
         let report = mac.sync().await;
         assert!(report.recovery_key_used);
-        // It isn't in the list, so there is nothing about it in there.
+        // Unlisted devices never appear in `new_devices` or `devices()`.
         assert!(report.new_devices.is_empty());
         assert_eq!(mac.client.devices().await.unwrap().len(), 2);
         let needs_key = mac.client.removal_needs_recovery_key(id(&phone)).await;
@@ -746,7 +748,7 @@ async fn an_intruder_with_the_recovery_key_is_reported_and_shut_out() {
             Some(Error::RecoveryKeyUnknown)
         );
         recover(&server, &new).await.unwrap();
-        // The new one has been used by a device that is in the list.
+        // A legitimate recovery join using the new key does not trigger an exposure warning.
         server.clock.advance(301);
         assert!(!mac.sync().await.recovery_key_used);
     }
@@ -762,8 +764,8 @@ async fn an_ordinary_new_recovery_key_leaves_the_account_key_alone() {
     assert!(!phone.sync().await.key_changed);
 }
 
-/// A device is there with the recovery key, but not in the list yet, when the others look and
-/// have a reason to change the account key.
+/// Verifies that automatic key rotation pauses while an unlisted device is within its recovery
+/// grace period, then completes once the device joins the roster.
 #[tokio::test]
 async fn a_device_in_the_middle_of_its_recovery_is_left_alone() {
     let server = Server::start().await;
@@ -777,7 +779,7 @@ async fn a_device_in_the_middle_of_its_recovery_is_left_alone() {
         assert!(!report.recovery_key_used && !report.key_changed);
     });
     recovering.client.recover(&key, "Recovered").await.unwrap();
-    // The hook has run.
+    // Confirm the sync hook executed during recovery.
     assert!(mac.wire.requests() > 0);
     server.clock.advance(301);
     let report = mac.sync().await;
@@ -803,14 +805,15 @@ async fn a_recovery_during_a_removal_stays() {
     assert!(is_out(phone.client.sync(&*phone.data).await));
 }
 
-/// The user goes on removing devices before the first one is through.
+/// Verifies that a second removal incorporates an earlier unfinished removal and its recovery
+/// key.
 #[tokio::test]
 async fn a_removal_takes_an_unfinished_one_along() {
     let server = Server::start().await;
     let (mac, phone, second) = three(&server).await;
     let third = server.add_mac(&phone, "Third Mac").await;
     mac.sync().await;
-    // After the account, the list, and the lockout.
+    // Cut connection after account refresh, device list fetch, and server revocation.
     mac.wire.cut_after(4, Fault::Dropped);
     let (key, text) = recovery_key(&mac);
     let begun = mac.client.remove_device(id(&second), Some(&key)).await;
@@ -830,8 +833,7 @@ async fn a_removal_takes_an_unfinished_one_along() {
     recover(&server, &text).await.unwrap();
 }
 
-/// Signing out is the way to remove this device. Taking itself off the list would leave it
-/// with an account that it isn't in.
+/// Verifies that a device cannot remove itself via `remove_device` (it must use `sign_out`).
 #[tokio::test]
 async fn a_device_doesnt_remove_itself() {
     let server = Server::start().await;
@@ -846,7 +848,7 @@ async fn a_device_doesnt_remove_itself() {
 async fn the_account_key_changes_by_itself_after_a_device_signed_out() {
     let server = Server::start().await;
     let (mac, phone, second) = three(&server).await;
-    // Even if it knows the recovery key, nobody is bothered.
+    // Voluntary sign-out does not require replacing the recovery key even if the device knew it.
     replace_key(&second).await;
     mac.save(&rule("r1", "Meetings"));
     mac.sync().await;
@@ -860,14 +862,14 @@ async fn the_account_key_changes_by_itself_after_a_device_signed_out() {
     assert!(report.key_changed && !report.recovery_key_used);
     assert!(report.new_devices.is_empty());
     assert!(mac.account_key().generation() > old_key.generation());
-    // Once is enough.
+    // Key rotates only once.
     let generation = mac.account_key().generation();
     phone.sync().await;
     mac.sync().await;
     assert_eq!(mac.account_key().generation(), generation);
     assert_eq!(phone.account_key().generation(), generation);
     assert_eq!(rule_name(&phone, "r1").unwrap(), "Meetings");
-    // The signed list has gone along, not only the server's.
+    // The signed roster itself was updated, not just the server's device table.
     phone
         .wire
         .offline
@@ -913,7 +915,7 @@ async fn an_automatic_change_whose_answer_is_lost_isnt_done_twice() {
     second.client.sign_out().await.unwrap();
     mac.wire.fault("POST", "/commit", Fault::AnswerLost);
     let before = mac.account_key().generation();
-    // It may find out within the same round.
+    // Catch-up may succeed within the same sync round or after restart.
     let _ = mac.client.sync(&*mac.data).await;
     mac.restart();
     mac.sync().await;
@@ -922,8 +924,8 @@ async fn an_automatic_change_whose_answer_is_lost_isnt_done_twice() {
     assert_eq!(phone.account_key().generation(), before + 1);
 }
 
-/// The user wrote a new recovery key down. Another device has removed the thief before this one
-/// got to it, but that paper is still what they will reach for.
+/// Verifies that a user-recorded replacement recovery key still takes effect even if another
+/// device completes the device removal first.
 #[tokio::test]
 async fn a_recovery_key_that_was_written_down_comes_into_force() {
     let server = Server::start().await;
@@ -931,7 +933,7 @@ async fn a_recovery_key_that_was_written_down_comes_into_force() {
     phone.sync().await;
     replace_key(&thief).await;
     let (key, text) = recovery_key(&mac);
-    // The account, the list, and the lockout.
+    // Cut connection after account refresh, device list fetch, and server revocation.
     mac.wire.cut_after(4, Fault::Dropped);
     let begun = mac.client.remove_device(id(&thief), Some(&key)).await;
     begun.unwrap();
@@ -945,8 +947,8 @@ async fn a_recovery_key_that_was_written_down_comes_into_force() {
     recover(&server, &text).await.unwrap();
 }
 
-/// The thief is out. It has made a new account key and a list without the others, and even the
-/// server is on its side.
+/// Verifies that a removed device colluding with the server cannot force remaining devices onto
+/// a forged account key and roster.
 #[tokio::test]
 async fn a_removed_device_cant_get_back_in_with_the_servers_help() {
     let server = Server::start().await;
@@ -990,7 +992,7 @@ async fn a_removed_device_cant_get_back_in_with_the_servers_help() {
     assert!(known.iter().all(|device| device.id != id(&thief)));
 }
 
-/// The list on the server, as this device would verify it.
+/// Fetches and verifies the server's current roster from `device`'s perspective.
 async fn roster_of(server: &Server, device: &Device) -> VerifiedRoster {
     let (sealed, version) = roster(server).await;
     let key = device.account_key();
@@ -999,7 +1001,8 @@ async fn roster_of(server: &Server, device: &Device) -> VerifiedRoster {
     VerifiedRoster::verify(&content, key.account_id(), &device.roster_pin()).unwrap()
 }
 
-/// A member has used up the list's room with new names for itself.
+/// Verifies that a member exhausting the roster's regular size budget cannot block sync,
+/// recovery, or its own removal.
 #[tokio::test]
 async fn a_full_list_stops_neither_recovery_nor_sync() {
     let server = Server::start().await;
@@ -1032,7 +1035,7 @@ async fn a_full_list_stops_neither_recovery_nor_sync() {
     recovered.client.recover(&text, "Recovered").await.unwrap();
     recovered.save(&rule("r1", "Meetings"));
     recovered.sync().await;
-    // Renaming is what doesn't work, and it says so. The rest of the sync does.
+    // Renaming fails with `DeviceListFull`, while record sync continues normally.
     let error = mac.client.rename_this_device("My Mac").await.unwrap_err();
     assert_eq!(error, Error::DeviceListFull);
     mac.sync().await;
@@ -1046,11 +1049,11 @@ async fn a_full_list_stops_neither_recovery_nor_sync() {
     let error = mac.client.check_invite(&mut invite).await.unwrap_err();
     assert_eq!(error, Error::DeviceListFull);
 
-    // The culprit can still go.
+    // The malicious member can still be removed.
     remove(&mac, &thief).await;
 }
 
-/// An app that can't store what comes in.
+/// Test sink that fails when applying incoming records.
 struct Broken;
 
 impl RecordSink for Broken {
@@ -1068,7 +1071,7 @@ async fn a_failure_to_take_over_records_hides_no_warning() {
     phone.sync().await;
     server.add_mac(&phone, "Second Mac").await.sync().await;
     intruder(&server, &text).await;
-    // The first sync notices the intruder, and the second says so.
+    // First sync records the unlisted device; second sync after the grace period reports exposure.
     mac.client.sync(&Broken).await.unwrap();
     server.clock.advance(301);
     let report = mac.client.sync(&Broken).await.unwrap();

@@ -223,8 +223,8 @@ impl Core {
         stored.map(|_| ())
     }
 
-    /// Lists only those devices as new that the user hasn't acknowledged by now. That doesn't
-    /// have to wait for a connection.
+    /// Updates the persisted `NewDevices` attention item from local state without requiring
+    /// network access, retaining only unacknowledged devices.
     pub fn check_new_devices(&self) -> Result<()> {
         let known = self.client.known_devices()?.into_iter();
         let new: Vec<String> = known.filter(|it| it.is_new).map(|it| it.name).collect();
@@ -365,7 +365,8 @@ impl Core {
             attention.push(Attention::UpdateNeeded);
         }
         let shown = self.change_attention(|all| {
-            // The report is about everything else. This is found out when publishing alerts.
+            // `TooManyCalendars` is updated during alert publishing rather than record exchange;
+            // all other items are re-derived from the sync report.
             all.retain(|one| *one == Attention::TooManyCalendars);
             all.extend(attention.iter().cloned());
         });

@@ -44,7 +44,7 @@ nonisolated enum SyncProgress: Equatable, Sendable {
 }
 
 struct SyncStatusLine: View {
-    /// Shared with the notices below the line, so that all their text starts at one edge.
+    /// Leading icon column width shared with attention notices to align text edges.
     static let iconColumn: CGFloat = 20
 
     let progress: SyncProgress

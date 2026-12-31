@@ -247,7 +247,7 @@ pub fn anchor(event: &mut Event, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Names an occurrence of a series that [`anchor`] gave the time `anchored`.
+/// Converts an occurrence `key` to match a series whose start time was anchored by [`anchor`].
 pub(crate) fn anchor_key(key: &OccurrenceKey, anchored: &EventTime) -> Result<OccurrenceKey> {
     let EventTime::Timed {
         start, start_zone, ..

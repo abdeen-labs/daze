@@ -1,7 +1,7 @@
-//! Events that come from another source or account, on their way into Google Calendar.
+//! Cross-calendar events arriving in Google Calendar from another source or account.
 //!
-//! What such an event replaces may only be deleted once Google has the new one with all of its
-//! changed occurrences: an insert can be refused, or wait for days without a connection.
+//! The original event is deleted only after Google accepts the new event and all of its
+//! modified occurrences, since an insert may be rejected or queued offline for days.
 
 use super::GoogleProvider;
 use super::edit::Op;
@@ -12,14 +12,14 @@ use crate::moving::Arrival;
 use crate::provider::WriteContext;
 use crate::store::{EditState, EventMove, OutboxId};
 
-/// How far an event is on its way to Google.
+/// Delivery status of a newly moved event queued for Google Calendar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Delivery {
     Waiting,
-    /// Google won't take it, unless the user has it tried again.
+    /// Rejected by Google; remains blocked unless the user retries it.
     Refused(OutboxId),
     Arrived,
-    /// The event isn't there anymore, not even here.
+    /// No longer queued and not present in the local store.
     Gone,
 }
 
@@ -46,7 +46,7 @@ pub(super) fn adopt(
         .flat_map(|(_, changes)| &changes.upsert)
         .find(|row| row.id == id)
         .map(|row| row.uid.clone())
-        .ok_or_else(|| Error::Other("the new event wasn't written".to_string()))?;
+        .ok_or_else(|| Error::Other("failed to write moved event".to_string()))?;
     writer.queue.batch.moves.push(EventMove {
         from: arrival.from.clone(),
         calendar: calendar.id.clone(),
@@ -57,8 +57,8 @@ pub(super) fn adopt(
 }
 
 impl GoogleProvider {
-    /// How far the event `uid` is, which was created in `calendar`. It may have been moved
-    /// within its account since.
+    /// Returns the delivery status of the event with `uid` created in `calendar`, tracking it
+    /// even if it was subsequently moved to another calendar in the same account.
     pub(crate) fn delivery(&self, calendar: &Calendar, uid: &str) -> Result<Delivery> {
         let queue = Queue::load(self)?;
         let own = |id: &CalendarId| {
@@ -90,8 +90,8 @@ impl GoogleProvider {
         Ok(Delivery::Gone)
     }
 
-    /// Events that are being moved out of `calendar` within its account, by the ID each had
-    /// there, with the edit of those that Google refused to move.
+    /// Returns events currently queued to move out of `calendar` within the same account, paired
+    /// with the outbox ID if Google rejected the move.
     pub(crate) fn leaving(
         &self,
         calendar: &CalendarId,

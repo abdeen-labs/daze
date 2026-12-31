@@ -1,7 +1,7 @@
-//! Whole iCloud events, for moving them out of, into and between iCloud calendars.
+//! Full-series iCloud event loading and adoption for cross-calendar moves.
 //!
-//! EventKit creates a series with nothing but its rule. Occurrences that differ from the rule
-//! are changed or deleted afterward, one by one, on the series it made.
+//! EventKit creates a recurring series from its rule alone; modified and deleted occurrences
+//! are applied afterward one by one on the created series.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -18,7 +18,7 @@ use crate::platform::{SystemChange, SystemRemoval, SystemSpan};
 use crate::provider::{Everything, Located, SaveRequest, WriteContext, stored};
 use crate::store::{EventMove, LiveAlerts};
 
-/// How far from where its rule puts it an occurrence is looked for.
+/// Padding around occurrence keys when fetching newly created EventKit occurrences.
 const NEARBY: i64 = 9 * WEEK;
 
 fn within_reason(from: i64, to: i64) -> Result<Window> {
@@ -26,8 +26,8 @@ fn within_reason(from: i64, to: i64) -> Result<Window> {
 }
 
 impl ICloudProvider {
-    /// See [`CalendarProvider::complete`](crate::provider::CalendarProvider::complete). Looks as
-    /// far ahead as [`GUEST_HORIZON`]: EventKit has no list of what differs from the rule.
+    /// See [`CalendarProvider::complete`](crate::provider::CalendarProvider::complete). Scans
+    /// up to [`GUEST_HORIZON`] ahead because EventKit provides no direct list of overrides.
     pub(super) fn complete_series(
         &self,
         of: &Located,
@@ -54,10 +54,10 @@ impl ICloudProvider {
         }
         let whole = self.whole(&group, window, zone)?.ok_or_else(gone)?;
         let mut event = whole.event;
-        // Alerts can change along a series. What the located part of it has is what goes along.
+        // Preserve the alerts associated with the located series.
         event.alerts = series.alerts.clone();
         let mut overrides = whole.overrides;
-        // EventKit doesn't know about Daze's alerts, so having its own doesn't detach one.
+        // EventKit is unaware of Daze's custom alerts, so per-occurrence alerts do not detach occurrences.
         let alerts = self.store.live_alerts()?.remove(&name.uid);
         for (key, specs) in alerts.iter().flat_map(|alerts| &alerts.one) {
             let regular = group
@@ -101,7 +101,7 @@ impl ICloudProvider {
         let zone = context.device_zone;
         let (found, unreadable) = self.fetch_counting(window, Some(&calendar.id), zone)?;
         let mut events: BTreeMap<EventId, &Found> = BTreeMap::new();
-        // The next regular occurrence stands for a series, or else the last one.
+        // Prefer the next upcoming non-detached occurrence as the representative, else the most recent one.
         let rank = |one: &Found| {
             let start = one.reference.start.as_second();
             let is_over = start < now;
@@ -134,7 +134,7 @@ impl ICloudProvider {
                 && recurrence.extra_dates.is_empty();
             if !is_plain || stored::with_first_match(event, zone)?.time != event.time {
                 return Err(Error::InvalidRecurrence(
-                    "iCloud calendars can't repeat an event this way".to_string(),
+                    "iCloud calendars do not support this repeat rule".to_string(),
                 ));
             }
         }
@@ -157,9 +157,9 @@ impl ICloudProvider {
                 })
             });
         if let Err(error) = result {
-            // Half of a series is worse than none: the original is still there.
+            // Roll back partial series creation; the original event is still intact.
             if let Err(error) = self.take_back(&name) {
-                log::warn!("an incomplete iCloud event was left behind: {error}");
+                log::warn!("left incomplete iCloud event behind: {error}");
             }
             return Err(error);
         }
@@ -169,7 +169,7 @@ impl ICloudProvider {
         Ok(id)
     }
 
-    /// Makes the occurrences of a new series what they are in the original.
+    /// Applies modified occurrences, exclusions, and per-occurrence alerts to a newly created iCloud series.
     fn fit_occurrences(
         &self,
         calendar: &Calendar,
@@ -207,7 +207,7 @@ impl ICloudProvider {
         for (key, row) in &changed {
             let at = regular.get(*key).ok_or_else(|| {
                 Error::InvalidRecurrence(
-                    "a changed occurrence has no place in the iCloud event".to_string(),
+                    "modified occurrence does not match the iCloud series".to_string(),
                 )
             })?;
             let mut changes = content_changes(&at.placed.event, row);
@@ -226,7 +226,7 @@ impl ICloudProvider {
                 own.push(((*key).clone(), specs.clone()));
             }
         }
-        // One that isn't there needs no deleting.
+        // Exclusions whose occurrences were not generated require no removal.
         let removals: Vec<SystemRemoval> = excluded
             .iter()
             .filter(|key| !changed.contains_key(**key))

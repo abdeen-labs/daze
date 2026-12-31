@@ -3,7 +3,7 @@ import Testing
 
 @testable import Daze
 
-/// What keeps tests, previews, sample data, and debug builds away from the data of the Daze you use.
+/// Verifies that tests, previews, sample data, and debug launches stay isolated from real user data.
 struct LaunchIsolationTests {
     @Test(
         arguments: [
@@ -26,7 +26,7 @@ struct LaunchIsolationTests {
                 arguments: ["Daze", "-Theme", "dark"], environment: ["HOME": "/Users/alex"]))
     }
 
-    /// Xcode decides how a test run looks from inside the app, so this checks a real one.
+    /// Verifies detection against the actual process environment Xcode sets for a test run.
     @Test func thisTestRunWouldBeRefused() {
         let process = ProcessInfo.processInfo
         #expect(

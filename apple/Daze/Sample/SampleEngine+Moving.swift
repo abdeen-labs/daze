@@ -40,8 +40,8 @@
 
         func merges() throws -> [MergeView] { read { $0.merges } }
 
-        /// Takes a moment, and leaves events with other people where they are if the accounts
-        /// differ.
+        /// Simulates a brief delay, leaving events with attendees in place when moving across
+        /// accounts.
         func mergeCalendar(calendarId: String, destinationId: String) async throws {
             try change(calendars: true) { state in
                 _ = try state.calendarIndex(destinationId)

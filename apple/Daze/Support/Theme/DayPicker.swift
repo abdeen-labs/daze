@@ -104,12 +104,12 @@ struct DayPicker: View {
         cursor = day
     }
 
-    /// The highlighted days of one week, as a single shape because separate ones show their seams.
+    /// Renders a single continuous highlight pill for a week's highlighted range to avoid per-cell seams.
     @ViewBuilder private func highlight(from start: Day) -> some View {
         if let days = band?.clamped(to: start..<start + 7), !days.isEmpty {
             GeometryReader { area in
                 let column = area.size.width / 7
-                // Around the first and last day rather than to the edges of their columns.
+                // Inset to match the day cell bounds rather than spanning full column widths.
                 let inset = max(0, (column - Self.cell) / 2)
                 RoundedRectangle(cornerRadius: Theme.Radius.field)
                     .fill(.dazeHighlight)

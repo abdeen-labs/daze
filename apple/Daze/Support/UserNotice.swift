@@ -54,7 +54,7 @@ nonisolated enum EngineActivity: Sendable {
         case .addPhone: String(localized: "Couldn’t add iPhone")
         case .addMac: String(localized: "Couldn’t add Mac")
         case .loadDevices: String(localized: "Couldn’t load devices")
-        case .acknowledgeDevices: String(localized: "Couldn’t dismiss this warning")
+        case .acknowledgeDevices: String(localized: "Couldn’t dismiss warning")
         case .renameDevice: String(localized: "Couldn’t rename device")
         case .removeDevice: String(localized: "Couldn’t remove device")
         case .makeRecoveryKey: String(localized: "Couldn’t create recovery key")
@@ -187,7 +187,7 @@ nonisolated extension UserNotice {
         case .Offline:
             String(localized: "Couldn’t reach the sync server. Check your internet connection and try again.")
         case .Busy:
-            String(localized: "The sync server is busy. Try again in a moment.")
+            String(localized: "The sync server is busy. Try again shortly.")
         case .SecretsUnavailable:
             String(localized: "The Keychain is locked. Unlock this device and try again.")
         case .InvalidInvite:
@@ -199,7 +199,7 @@ nonisolated extension UserNotice {
         case .RecoveryKeyUnknown:
             String(localized: "No account matches this recovery key. It may have been replaced or deleted.")
         case .NewRecoveryKeyNeeded:
-            String(localized: "You need a new recovery key first. Try again to get one.")
+            String(localized: "A new recovery key is required. Try again to generate one.")
         case .PairingExpired:
             String(localized: "This pairing code has expired. Codes are valid for five minutes.")
         case .WrongCode:
@@ -217,7 +217,7 @@ nonisolated extension UserNotice {
         case .DeviceListFull:
             String(localized: "This account has reached its device limit. Remove unused devices and try again.")
         case .SignedOut:
-            String(localized: "This device can’t sync with your account. Sign out in Sync settings, then join again.")
+            String(localized: "This device can’t sync with your account. Sign out in Sync settings, then pair again.")
         case .UpdateNeeded:
             String(localized: "Another device uses a newer version of Daze. Update Daze and try again.")
         case .TooLarge:

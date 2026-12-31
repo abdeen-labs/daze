@@ -26,18 +26,18 @@ pub enum Trouble {
     Failed,
 }
 
-/// What the user can do something about, ordered from highest to lowest severity.
+/// Actionable sync warnings and alerts, ordered from highest to lowest severity.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Attention {
-    /// This device can't sync with the account anymore: it was removed, the account was
-    /// deleted, it missed too much, or the server's device list can't be verified. The way out
-    /// is [`crate::App::sign_out`], and then joining again. Goes away by itself if a good device
-    /// list arrives.
+    /// This device can no longer sync with the account: it was removed, the account was
+    /// deleted, too many updates were missed, or the server's device list failed verification.
+    /// Recover by calling [`crate::App::sign_out`] and re-joining. Clears automatically if a
+    /// valid device list arrives.
     SignedOut,
-    /// Someone who isn't in the device list used the recovery key. The way out is
+    /// A device not in the signed device list used the recovery key. Resolve via
     /// [`crate::App::replace_recovery_key`].
     RecoveryKeyUsed,
-    /// Names of the devices that another device let in and the user hasn't acknowledged here.
+    /// Names of devices approved by another device that have not been acknowledged here.
     NewDevices(Vec<String>),
     /// Another device wrote data requiring a newer version of Daze.
     UpdateNeeded,

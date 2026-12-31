@@ -108,15 +108,15 @@ pub trait CalendarProvider: Send + Sync {
         context: &WriteContext<'_>,
     ) -> Result<()>;
 
-    /// Finds what `located` leaves out of its series: excluded dates and occurrences changed on
-    /// their own.
+    /// Loads full series details omitted from `located`, including excluded dates and modified
+    /// occurrences.
     fn complete(&self, located: &Located, context: &WriteContext<'_>) -> Result<Located> {
         let _ = context;
         Ok(located.clone())
     }
 
-    /// One occurrence of every event in the calendar, enough to move or delete the whole event.
-    /// A live source may look only at the years around now unless `fully` is set.
+    /// Returns one occurrence per event in `calendar`, sufficient to move or delete each event.
+    /// Live sources may scan only a bounded window around now unless `fully` is true.
     fn everything(
         &self,
         calendar: &Calendar,
@@ -125,13 +125,13 @@ pub trait CalendarProvider: Send + Sync {
     ) -> Result<Everything> {
         let _ = (fully, context);
         Err(Error::ReadOnly(format!(
-            "calendar {} can't give its events away",
+            "calendar {} cannot export events",
             calendar.id
         )))
     }
 
-    /// Creates an event that comes from another source or account, all or nothing, and stores an
-    /// [`EventMove`](crate::store::EventMove) for what it replaces. The caller deletes that.
+    /// Atomically creates an event moved from another source or account and records an
+    /// [`EventMove`](crate::store::EventMove) for the original. The caller deletes the original.
     fn adopt(
         &self,
         calendar: &Calendar,
@@ -140,7 +140,7 @@ pub trait CalendarProvider: Send + Sync {
     ) -> Result<EventId> {
         let _ = (arrival, context);
         Err(Error::ReadOnly(format!(
-            "calendar {} doesn't accept new events",
+            "calendar {} is read-only",
             calendar.id
         )))
     }
@@ -230,7 +230,7 @@ pub struct Located {
 }
 
 impl Located {
-    /// The event as a whole, as far as this knows it.
+    /// Returns the root event and all loaded overrides as a [`WholeEvent`].
     pub fn whole(&self) -> WholeEvent {
         WholeEvent {
             event: self.root().clone(),
@@ -238,17 +238,17 @@ impl Located {
         }
     }
 
-    /// The series, or the event itself if it doesn't repeat.
+    /// Returns the parent series for a repeating event, or the event itself for a single event.
     pub fn root(&self) -> &Event {
         self.series.as_ref().unwrap_or(&self.event)
     }
 }
 
-/// The events of a calendar.
+/// All events discovered in a calendar.
 #[derive(Debug, Default)]
 pub struct Everything {
     pub events: Vec<Located>,
-    /// How many more there are that can't be read.
+    /// Count of events that could not be parsed or loaded.
     pub unreadable: u32,
 }
 

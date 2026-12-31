@@ -103,8 +103,8 @@ pub const MAX_REMOVED_DEVICES: usize = 2000;
 /// `devices` is server-reported only. **Never encrypt an account key to a device solely because
 /// it appears in this list**, as the server could inject its own. Device names, keys, inviter,
 /// and timestamps must come from the verified `roster`. A device present only in `devices`
-/// logged in with the recovery key: it is about to sign itself into the roster, or it is
-/// unauthorized, and then the recovery key has to be replaced.
+/// logged in with the recovery key: it is either still appending itself to the roster or
+/// unauthorized (in which case the recovery key must be replaced).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DevicesResponse {
     pub devices: Vec<Device>,

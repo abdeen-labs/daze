@@ -96,7 +96,7 @@ struct Icon: View {
 }
 
 extension View {
-    /// Puts a gift in front of a birthday's title. Leaves other events as they are.
+    /// Prepends a gift icon to birthday event titles.
     func giftForBirthday(_ isBirthday: Bool, size: CGFloat = Theme.Event.gift) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: size * 0.35) {
             if isBirthday { Icon(.gift, size: size) }

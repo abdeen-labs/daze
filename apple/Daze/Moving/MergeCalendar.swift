@@ -2,8 +2,8 @@ import DazeFFI
 import SwiftUI
 
 extension View {
-    /// Asks before deleting or unsubscribing from `calendar`, and offers to keep its events by
-    /// merging it into another calendar.
+    /// Prompts before deleting or unsubscribing from `calendar`, offering to merge its events
+    /// into another calendar.
     func removesCalendar(
         _ calendar: Binding<CalendarView?>, commands: SettingsCommands,
         delete: @escaping (CalendarView) -> Void
@@ -11,7 +11,7 @@ extension View {
         modifier(CalendarRemoval(calendar: calendar, commands: commands, delete: delete))
     }
 
-    /// Asks which calendar to merge `calendar` into.
+    /// Presents a card to choose a destination calendar for merging `calendar`.
     func mergesCalendar(_ calendar: Binding<CalendarView?>, commands: SettingsCommands) -> some View
     {
         centerCard(
@@ -122,7 +122,7 @@ private struct MergeCard: View {
                 try $0.mergeDestinations(calendarId: id)
             }
             destinations = app.calendars.filter { ids?.contains($0.id) == true }
-            // One of the same kind keeps events as they are, guests included.
+            // Prefer a calendar in the same account to preserve events and guests without changes.
             let same = destinations.first(where: calendar.sharesAccount)
             destinationID = (same ?? destinations.first)?.id
         }
@@ -135,14 +135,14 @@ private struct MergeCard: View {
     private func merge() {
         guard let destinationID else { return }
         close()
-        // The calendar's page shows how far it is.
+        // Progress is displayed on the calendar's settings page.
         Task { await commands.merge(calendar.id, into: destinationID) }
     }
 }
 
-/// How far a calendar's merge is, on its settings page.
+/// Displays merge progress or stalled-merge status on a calendar's settings page.
 struct MergeSection: View {
-    /// Identifies the first row, for scrolling to it.
+    /// Scroll anchor identifier for the top row of the merge section.
     static let place = "merge"
 
     @Environment(AppModel.self) private var app
@@ -189,7 +189,7 @@ extension SettingsCommands {
     }
 }
 
-/// Marks a calendar in a list whose merge stopped before the calendar was empty.
+/// Warning indicator for a calendar whose merge stalled with remaining events.
 struct StoppedMergeIcon: View {
     @Environment(AppModel.self) private var app
 
@@ -212,7 +212,7 @@ extension AppModel {
         merges.first { $0.sourceId == calendar.id }
     }
 
-    /// Whether the calendar is the user's to empty and delete, and there is another to fill.
+    /// Whether the calendar can be merged into another editable calendar and deleted.
     func canMerge(_ calendar: CalendarView) -> Bool {
         google.rights(to: calendar).removal == .delete && calendar.capabilities.editEvents
             && calendars.contains { $0.id != calendar.id && $0.capabilities.editEvents }

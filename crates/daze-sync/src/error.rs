@@ -30,10 +30,11 @@ pub enum Error {
     /// Unhandled server error code (typically a client/server bug).
     #[error("server refused request: {0:?}")]
     Refused(ErrorCode),
-    /// This device can't sync with the account: it was removed, the account was deleted, the
-    /// server doesn't know it, it missed too much, or the server's device list doesn't descend
-    /// from the one this device trusts. Nothing is synced until a good list arrives. Local data
-    /// stays; the way out is [`crate::SyncClient::sign_out`] and joining again.
+    /// This device can no longer sync with the account: it was removed, the account was deleted,
+    /// the server does not recognize it, it missed too many key rotations, or the server's roster
+    /// does not descend from this device's trusted pin. Syncing halts until a valid roster
+    /// arrives. Local data is preserved; recover by calling [`crate::SyncClient::sign_out`] and
+    /// rejoining.
     #[error("device can no longer sync with the account")]
     SignedOut,
 
@@ -76,7 +77,8 @@ pub enum Error {
     /// Account reached the server's calendar alert-set limit; retrying will not succeed.
     #[error("too many calendars with alerts")]
     TooManyCalendars,
-    /// The device to remove knows the recovery key, or someone else does who shouldn't.
+    /// The device being removed knows the recovery key, or an unauthorized recovery key exposure
+    /// is active.
     #[error("new recovery key required for removal")]
     NewRecoveryKeyNeeded,
     /// Server address was not a valid `host` or `host:port`.

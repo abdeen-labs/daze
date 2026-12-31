@@ -1,9 +1,9 @@
 #!/bin/sh
-# Puts the Internet Access Policy, which Little Snitch reads, in the Mac app. Run by the Daze
+# Embeds the Little Snitch Internet Access Policy in the macOS app bundle. Run by the Daze
 # target's "Add Internet Access Policy" build phase.
 #
-# The sync server's host is a build setting that isn't in the repository, and Xcode only fills
-# build settings into Info.plist, so this fills it in. A build without a server leaves it out.
+# Xcode expands build settings only in Info.plist, so this script substitutes DAZE_SYNC_HOST
+# into the policy and omits the sync server entry when DAZE_SYNC_HOST is unset.
 set -eu
 
 [ "$PLATFORM_NAME" = macosx ] || exit 0
@@ -20,7 +20,7 @@ while entry=$(plutil -extract "Connections.$index.Host" raw "$policy" 2>/dev/nul
         if [ -z "$host" ]; then
             plutil -remove "Connections.$index" "$policy"
         else
-            # Little Snitch never matches a host written with a port or capital letters.
+            # Little Snitch does not match a host with a port suffix or uppercase letters.
             name=$(printf %s "${host%:*}" | tr '[:upper:]' '[:lower:]')
             plutil -replace "Connections.$index.Host" -string "$name" "$policy"
             case "$host" in

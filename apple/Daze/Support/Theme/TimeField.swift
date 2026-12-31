@@ -36,7 +36,8 @@ nonisolated enum TimeText {
         return hour * 60 + minute
     }
 
-    /// Reads an hour without AM or PM as whichever is nearest `current`.
+    /// Resolves a 12-hour time without an AM/PM indicator to whichever half-day is nearest
+    /// `current`.
     static func nearest(hour: Int, minute: Int, to current: Int) -> Int {
         let early = (hour % 12) * 60 + minute
         let late = early + 720
@@ -62,15 +63,15 @@ nonisolated extension DateContext {
     }
 }
 
-/// Inline editable time-of-day field: a text field on macOS, and a number pad on iOS. The
-/// keyboard's Up and Down arrow keys adjust by 5 minutes.
+/// Inline editable time-of-day field: text field on macOS, custom number pad on iOS.
+/// Up/Down arrow keys adjust by 5 minutes.
 struct TimeField: View {
     #if os(macOS)
         @FocusState private var isFocused: Bool
         @State private var text = ""
     #else
         @State private var isFocused = false
-        /// What has been typed of a new time, until it is complete or the pad closes.
+        /// Active digit entry while editing; committed on completion or pad dismissal.
         @State private var entry: TimeEntry?
         @State private var ownSession = TimePadSession()
     #endif
@@ -79,9 +80,9 @@ struct TimeField: View {
     let minute: Int
     let context: DateContext
     var isInvalid = false
-    /// Lets another field open this one's number pad.
+    /// Optional external session allowing another field to focus this time pad.
     var session: TimePadSession?
-    /// The field that the number pad's Next key goes to.
+    /// Next field session focused when tapping the pad's Next button.
     var next: TimePadSession?
     let change: (Int) -> Void
 
@@ -127,7 +128,7 @@ struct TimeField: View {
         var body: some View {
             let session = session ?? ownSession
             ZStack(alignment: .leading) {
-                // Keeps the field's width while there are fewer digits.
+                // Preserve field width while fewer digits are entered.
                 Text(verbatim: shown).opacity(0)
                 Text(verbatim: entry?.text(in: context) ?? shown)
                     .foregroundStyle(isInvalid ? .dazeDanger : .dazeInk)
@@ -136,7 +137,7 @@ struct TimeField: View {
             .monospacedDigit()
             .fixedSize()
             .background {
-                // Marks the whole time as what the first digit replaces.
+                // Highlight the current time to indicate that the first digit replaces it.
                 if isFocused, entry == nil {
                     RoundedRectangle(cornerRadius: 6).fill(.dazeAccent.opacity(0.28))
                         .padding(.horizontal, -4)
@@ -157,7 +158,7 @@ struct TimeField: View {
                     if !isFocused { take() }
                     self.isFocused = isFocused
                 }
-                // Makes room for a finger around the digits.
+                // Expand touch target around the compact time label.
                 .padding(-10)
             }
             .onChange(of: minute) { entry = nil }

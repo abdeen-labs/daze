@@ -38,14 +38,14 @@ final class RecoveryKeyModel {
     }
 }
 
-/// Shows a new recovery key and then puts it in force, by itself or as part of removing a device.
+/// Presents a new recovery key and activates it, either standalone or while removing a device.
 ///
-/// Trying again uses the same key: the person may have written it down, and the failed attempt
+/// Retries reuse the same key because the user may have already saved it and the failed request
 /// may have reached the server.
 @Observable
 final class KeyReplacement {
     let key: RecoveryKeyModel
-    /// The device whose removal needs the new key, or nil to replace only the key.
+    /// Device whose removal requires a new recovery key, or nil for a standalone key replacement.
     let device: DeviceView?
     private(set) var isWorking = false
     private(set) var isDone = false

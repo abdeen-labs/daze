@@ -151,8 +151,8 @@ extension View {
     }
 }
 
-/// Space beside an event's text. A very narrow event gets less of it, which leaves room for more of
-/// the title.
+/// Horizontal padding around an event's text, reduced on very narrow events to leave more room
+/// for the title.
 private struct SideInsets: Layout {
     let leading: CGFloat
     let trailing: CGFloat

@@ -774,8 +774,8 @@ fn fill(
         event.visibility = visibility;
     }
     // For calendars without native conferencing, detect links from text fields so video-link
-    // alert rules still match.
-    // A meeting of its own goes along to a calendar without them, as a link in the text.
+    // alert rules still match. Preserve native conference data so moving to a non-conference
+    // calendar can copy the link into the event text.
     if !calendar.capabilities.conference && !has_own_meeting(event) {
         event.conference = detect_conference(
             event.location.as_deref(),

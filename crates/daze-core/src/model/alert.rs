@@ -7,8 +7,8 @@
 //! 3. the calendar's default ([`super::calendar::Calendar::default_alerts`]);
 //! 4. the app default.
 //!
-//! A conditional rule either replaces the calendar default or adds to it. Nothing in a
-//! [muted](super::calendar::Calendar::muted) calendar alerts, whatever these say.
+//! A conditional rule either replaces the calendar default or adds to it. Muted calendars
+//! ([`super::calendar::Calendar::muted`]) suppress all alerts regardless of these settings.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};

@@ -42,11 +42,11 @@ pub struct SyncReport {
     /// True if the account key rotated since the last sync; refresh [`SyncClient::alert_ids`],
     /// re-publish calendars in [`crate::alerts::unpublished`], and re-check Google channels.
     pub key_changed: bool,
-    /// Names of the devices that another device let in and the user hasn't acknowledged here; see
-    /// [`SyncClient::acknowledge_devices`].
+    /// Names of devices added by another member that have not yet been acknowledged on this
+    /// device; see [`SyncClient::acknowledge_devices`].
     pub new_devices: Vec<String>,
-    /// Someone who isn't in the device list has used the recovery key. **Warn the user**; the
-    /// way out is [`SyncClient::replace_recovery_key`].
+    /// True if an unlisted or revoked device may hold the current recovery key. **Warn the
+    /// user** and prompt them to call [`SyncClient::replace_recovery_key`].
     pub recovery_key_used: bool,
     /// True if a record requires a newer version of Daze.
     pub needs_update: bool,
@@ -70,12 +70,12 @@ struct Cursor {
 }
 
 impl SyncClient {
-    /// Runs a full sync round: checks the device list, finishes any change of the account key,
-    /// drains queued mutations, pulls remote changes, and pushes local record edits.
+    /// Runs a full sync round: refreshes the device list, completes any pending account key
+    /// rotation, drains queued mutations, pulls remote changes, and pushes local record edits.
     ///
     /// Invoke on launch, after local edits, on [`PushNotice::Sync`], on app foreground, and
-    /// periodically while active. Other non-transient errors than [`Error::SignedOut`] are
-    /// returned via [`SyncReport::incomplete`] so that warnings are never masked.
+    /// periodically while active. Non-transient errors other than [`Error::SignedOut`] are
+    /// returned via [`SyncReport::incomplete`] so security warnings are never masked.
     pub async fn sync(&self, sink: &dyn RecordSink) -> Result<SyncReport> {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;
@@ -85,7 +85,7 @@ impl SyncClient {
             let is_told = &mut false;
             let changed = self.change_account_key(&turn, session, server, is_told);
             match changed.await {
-                // That has become a matter of the recovery key, which is reported below.
+                // Recovery key exposure is surfaced via `report.recovery_key_used` below.
                 Ok(()) | Err(Error::NewRecoveryKeyNeeded) => {}
                 Err(error) if ends_round(&error) => return Err(error),
                 Err(error) => key_failure = Some(error),
@@ -128,7 +128,7 @@ impl SyncClient {
         self.pull(session, report).await?;
         self.push(session, sink, report).await?;
         match self.apply_name(session).await {
-            // Everything else still works.
+            // Do not fail the sync round when the roster is full.
             Err(Error::DeviceListFull) => {
                 log::warn!("device list full; skipping device name update")
             }
@@ -188,7 +188,7 @@ impl SyncClient {
             let dismissed = self.state.within(|state| {
                 for record in &page.records {
                     if record.id == roster_id {
-                        // Match by ID before decrypting so that one that can't be opened isn't skipped.
+                        // Match by ID before decrypting so an unreadable roster still triggers verification failure.
                         roster = Some(record);
                         continue;
                     }
@@ -201,7 +201,7 @@ impl SyncClient {
                         }
                         // Skip unreadable records so the remaining records still sync.
                         Err(error) => {
-                            // Only believe the format is newer if an account member wrote it.
+                            // Only flag `needs_update` if the record was authenticated by an account member.
                             report.needs_update |=
                                 matches!(error, daze_crypto::Error::UnsupportedVersion(_))
                                     && session.identity.key.record_key().is_authentic(
@@ -492,7 +492,7 @@ pub enum PushOutcome {
     Sync,
 }
 
-/// Whether nothing else would work either.
+/// Returns true if the error prevents any further sync operations in this round.
 fn ends_round(error: &Error) -> bool {
     error.is_temporary() || *error == Error::SignedOut
 }

@@ -31,7 +31,7 @@ Core and server share a Cargo workspace and the same request/response types. Swi
 | SQLite | `rusqlite`, bundled |
 | HTTP | `reqwest` with `rustls` |
 | Time zones | `jiff` |
-| Recurrence | None: `daze-core/src/recur`, checked against RFC 5545 and Google's own expansion |
+| Recurrence | Custom (`daze-core/src/recur`), validated against RFC 5545 and Google's own expansion |
 | Encryption | `chacha20poly1305`, `hkdf`, `hpke`, `ed25519-dalek` |
 | Server | `axum`, `sqlx`, Postgres |
 | Assistants (MCP) | `rmcp` |
@@ -72,10 +72,10 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 **Birthdays**
 
 - Read via EventKit calendar access without requiring Contacts permission, and available without an iCloud account.
-- Read-only; birthdays are edited in Contacts. Hiding the calendar, turning off its alerts, and default alerts work as with other calendars, but per-event alerts are not supported.
+- Read-only; birthdays are edited in Contacts. Hiding the calendar, disabling its alerts, and configuring default alerts work as with other calendars, but per-event alerts are not supported.
 - Each device generates birthday events locally with distinct EventKit identifiers. Daze matches them across devices by title minus the age suffix so alerts fire once; devices configured in different languages generate localized titles and may each alert.
 - Appears alongside Google Calendar's birthday calendar if both are visible, duplicating shared entries.
-- Birthdays from Contacts and from Google look the same: a gift in front of the title, which is shown as the source wrote it, and a card without the kind, repeat rule, and free time that every birthday has. Google gives anniversaries and other dates the same event type; they are shown as ordinary events.
+- Birthdays from Contacts and Google render identically: a gift icon precedes the unmodified title from the source, and the detail card omits fields common to all birthdays (event type, recurrence rule, and free-time status). Google assigns the birthday event type to anniversaries and other special dates as well; those render as ordinary events.
 
 **Reminders**
 
@@ -93,21 +93,21 @@ Offline edits queue in an outbox and are replayed in order once the device recon
 
 ## Moving events and merging calendars
 
-An event can move to any calendar that accepts events. Within iCloud, or within one Google account, the event itself moves. Between services or accounts, Daze creates it again and then deletes the original.
+An event can be moved to any writable calendar. Within iCloud or within a single Google account, the event moves in place. Across services or accounts, Daze recreates the event on the destination calendar and deletes the original.
 
-- The original is deleted only once the new event is safe, which for Google means that Google has accepted it. Until then the original is hidden. If the new event is discarded, the original shows again.
-- A series moves with its edited and deleted occurrences, as a whole or from one occurrence on. A single occurrence can't change calendars.
-- Guests of an event the user organizes are invited again if the new calendar supports guests. An event someone else organizes becomes a private copy without guests.
-- The editor says what will change before saving. A meeting link goes into the URL or notes when the new calendar has no video calls, and attachment links go into the notes.
-- iCloud accepts a series only if one rule describes it, because EventKit can't add extra dates. Occurrences that iCloud changed on their own are read up to 12 years ahead.
+- The original event is deleted only after the replacement is durably saved (for Google, once the API accepts the write). Until then, the original is hidden; if the replacement is discarded, the original is restored.
+- A recurring series moves with its modified and deleted occurrences, either as a whole or starting from a chosen occurrence. A single occurrence cannot move to another calendar.
+- When moving an event organized by the user, guests are re-invited if the destination calendar supports guests. Events organized by others become private copies without guests.
+- The editor previews any field changes before saving. If the destination calendar does not support video calls, the meeting link moves to the URL or notes; attachment links move to the notes.
+- iCloud accepts a recurring series only when expressible as a single recurrence rule, because EventKit does not support extra dates. Individually modified iCloud occurrences are read up to 12 years ahead.
 
-Merging a calendar moves all its events to another one and then deletes it. It is offered for calendars the user may delete for good, as an alternative to deleting them with their events.
+Merging a calendar moves all its events to a destination calendar and then deletes the source calendar. It is offered for permanently deletable calendars as an alternative to deleting the calendar and its events.
 
-- A merge continues in the background, survives quitting, and waits for a connection if it needs one.
-- The calendar is deleted only after a look at all of it finds nothing left to move. For Google this look follows a sync.
-- Events with other people don't move between services or accounts, because each would send a cancellation or decline an invitation. If any stay behind, or an event is refused, the calendar is kept and Daze says why.
-- Mirroring from the calendar into the one it merges into ends, and its copies are deleted.
-- Moved events without alerts of their own follow the new calendar's default alerts.
+- A merge runs in the background, persists across app restarts, and waits for connectivity when required.
+- The source calendar is deleted only after a full scan confirms no events remain to move (for Google, following a sync).
+- Events with guests do not move across services or accounts because doing so would send cancellations or decline invitations. If any events remain unmoved or are rejected by the destination, the source calendar is kept and Daze reports the reason.
+- Any mirroring rule from the source calendar to the destination calendar is removed along with its copies.
+- Moved events without per-event alerts inherit the destination calendar's default alerts.
 
 ## Mirroring
 
@@ -134,7 +134,7 @@ Daze extracts join links from an event's location, URL, or notes, identifies the
 
 ## Device database
 
-Each device maintains one SQLite file. Tokens and keys stay in the Keychain, never in SQLite. On the Mac, release builds use the data protection keychain, where items can't be restored to another Mac and only apps signed by the same team for Daze's access groups can read them. Debug builds use the login keychain instead, so the two never share items.
+Each device maintains one SQLite file. Tokens and keys stay in the Keychain, never in SQLite. On macOS, release builds use the data protection keychain, where items cannot be restored to another Mac and only apps signed by the same team for Daze's access groups can read them. Debug builds use the login keychain instead, so the two never share items.
 
 An edit in Daze must never overwrite or clear a Google field that Daze does not display.
 
@@ -151,7 +151,7 @@ The most specific match wins:
 3. The calendar's default
 4. The app default
 
-Turning off a calendar's alerts silences all of these and its snoozed alerts, on every device. The settings are kept for when they are turned on again. Hiding a calendar does not silence it.
+Disabling a calendar's alerts silences all of these levels as well as its snoozed alerts across every device while preserving the underlying alert settings for when alerts are re-enabled. Hiding a calendar does not silence it.
 
 A conditional rule either replaces or adds to the calendar default. Conditions cover all-day, has guests, has a location, has a video link, RSVP status, event type, title text, duration, and time of day.
 
@@ -239,23 +239,23 @@ Pairing codes expire after five minutes and are single-use.
 
 ### Device list
 
-- Every change to the device list is signed by a device in it and chained to the previous one by hash. Each device remembers the last state it verified, so the server can neither add a device nor roll the list back or alter it.
-- A device that joins treats every device already in the list as known, and so does the device that lets it in. The other devices point it out as new until the user acknowledges it there.
-- A device that can no longer sync with the account says so in one way, whether it was removed, the account was deleted, it missed too much, or the server's device list doesn't verify. It syncs nothing in that state. The way out is to sign out and join again, and it ends by itself if a good device list arrives.
+- Every device-list update is signed by an existing member device and hash-chained to the previous entry. Each device stores its last verified state, preventing the server from adding devices, rolling back history, or tampering with the list.
+- A newly joined device treats all preexisting devices in the list as known, and the approving device treats the new device as known. Other devices flag the new device for review until the user acknowledges it on those devices.
+- A device that can no longer sync with the account presents a single generic signed-out state regardless of cause—whether it was removed, the account was deleted, its history fell too far behind, or the server's device list failed verification. Sync halts in this state. Recovery requires signing out and rejoining, unless a valid device list subsequently arrives, which clears the state automatically.
 
 ### Recovery key
 
 - Setup displays the recovery key once with a copy button and does not require a verification quiz.
 - Losing all devices and the recovery key permanently loses synced rules, settings, and local calendars. Google and iCloud events are unaffected.
-- A new recovery key makes the previous one useless.
-- If someone logs in with the recovery key but doesn't appear in the device list within five minutes, Daze warns that it was used. Replacing the recovery key then also changes the account key and locks that device out.
+- Generating a new recovery key invalidates the previous one.
+- If an unknown login uses the recovery key without appearing in the device list within five minutes, Daze warns that the recovery key was used. Replacing the recovery key then also rotates the account key and locks out that device.
 
 ### Removing a device and signing out
 
-- Removing a device locks it out at the server, changes the account key, and re-encrypts all stored records. If this is interrupted after the lockout, it finishes with the next sync.
-- Removal requires a new recovery key only if the removed device joined with the present one or set it, or if someone outside the list has used it. Daze doesn't trace which devices a stolen, unlocked device may have added; they appear as new on the other devices, and the user can remove them.
-- A device that signs out disappears from the list. The other devices change the account key by themselves, without asking or telling anyone, unless there is a warning about the recovery key to settle first.
-- Signing out needs a connection while the device is still in the account. Local calendars, rules, and settings stay on the device.
+- Removing a device revokes its server access, rotates the account key, and re-encrypts all stored records. If interrupted after revocation, rotation completes on the next sync.
+- Removal requires generating a new recovery key only if the removed device joined with or created the current recovery key, or if an unlisted device has used it. Daze does not track which devices a stolen, unlocked device may have paired; any such devices appear as new on other devices so the user can remove them.
+- When a device signs out, it is removed from the device list. Remaining devices rotate the account key automatically without prompting or notifying the user, unless an unresolved recovery-key warning must be addressed first.
+- Signing out requires network connectivity while the device is still in the account. Local calendars, rules, and settings remain on the device.
 
 ### Server visibility
 

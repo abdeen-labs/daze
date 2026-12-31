@@ -67,7 +67,7 @@ private struct RulesSection: View {
                     }
                 }
             }
-            // The card belongs to one row, because a section repeats its modifiers on every row.
+            // Attach the confirmation dialog to a single row; modifiers on a Section apply to every row.
             Button("Add rule", icon: .plus) { edit(nil) }
                 .buttonStyle(.dazeSmall)
                 .disabled(calendars.count < 2 || model.destinations.isEmpty)

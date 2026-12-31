@@ -183,12 +183,12 @@ struct EventSearch: View {
     }
 }
 
-/// Width of the magnifying glass. The results center their dots in the same width, so that their
-/// titles start where the search text does.
+/// Width of the search icon. Result dots are centered in this same width so result titles align
+/// with the search text.
 private let searchIcon: CGFloat = 18
 
-/// Space around the results and inside each row. Together they put a row's dot below the magnifying
-/// glass, which sits further in on iPhone because the search field is a pill there.
+/// Insets around the results list and inside each row, aligning each row's dot with the search
+/// icon (which sits farther in on iPhone because the search field is pill-shaped).
 #if os(macOS)
     private let listInset: CGFloat = 6
     private let rowInset: CGFloat = 10

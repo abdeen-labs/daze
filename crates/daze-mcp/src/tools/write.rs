@@ -392,8 +392,8 @@ struct UpdateEvent {
     /// IANA time zone for start and end; also updates the event's stored time zone. When omitted,
     /// start and end use the user's device time zone and the event keeps its existing time zone.
     time_zone: Option<String>,
-    /// Move the event to this calendar ID. Between accounts or services, the event is created
-    /// again and the original deleted, so its ID changes.
+    /// Move the event to this calendar ID. Between accounts or services, the event is recreated
+    /// and the original deleted, so its ID changes.
     calendar_id: Option<String>,
     /// New location. Pass an empty string to clear.
     location: Option<String>,
@@ -642,7 +642,7 @@ fn check_guests(
     Ok(())
 }
 
-/// Blocks unconfirmed moves that cancel, decline or repeat an invitation.
+/// Blocks unconfirmed moves that cancel, decline, or re-send an invitation.
 fn check_move(
     reach: &Reach<'_>,
     detail: &EventDetail,
@@ -653,7 +653,7 @@ fn check_move(
         .engine
         .move_effects(&detail.event.id, &detail.key, destination)?;
     let consequence = effects.iter().find_map(|effect| match effect {
-        MoveEffect::InvitesAgain => Some("cancels the event for its guests and invites them again"),
+        MoveEffect::InvitesAgain => Some("cancels the event for its guests and re-invites them"),
         MoveEffect::CancelsForGuests => Some("cancels the event for its guests"),
         MoveEffect::LeavesInvitation => {
             Some("declines the organizer's invitation and keeps a private copy")

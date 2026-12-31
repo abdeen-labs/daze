@@ -1,15 +1,15 @@
 import Foundation
 
-/// A time of day being typed on the iPhone's number pad, one digit at a time.
+/// Incremental digit-by-digit time-of-day entry state for the iOS time pad.
 ///
-/// Digits fill in from the right, as `TimeText` reads them: "930" is 9:30, and "1300" passes
-/// through 1:30 on its way to 13:00.
+/// Parses digits left-to-right like `TimeText`: "930" resolves to 9:30, and "1300" transitions
+/// through 1:30 before completing at 13:00.
 nonisolated struct TimeEntry: Equatable, Sendable {
     private(set) var digits: [Int] = []
-    /// AM or PM as chosen on the pad. Until then, it is whichever is nearest `base`.
+    /// Explicit AM/PM selection; when nil, resolves to the half-day nearest `base`.
     var isEvening: Bool?
 
-    /// Minutes after midnight of the time being replaced.
+    /// Original time (minutes since midnight) being replaced.
     private let base: Int
     private let uses24Hours: Bool
 
@@ -18,7 +18,7 @@ nonisolated struct TimeEntry: Equatable, Sendable {
         uses24Hours = context.uses24Hours
     }
 
-    /// Starts with the digits of the current time, so that deleting works from the end of it.
+    /// Pre-populates digits from `base` so backspace edits from the trailing digit.
     init(editing base: Int, in context: DateContext) {
         self.init(replacing: base, in: context)
         let (hour, minute) = (base / 60, base % 60)
@@ -32,7 +32,7 @@ nonisolated struct TimeEntry: Equatable, Sendable {
         digits += [minute / 10, minute % 10]
     }
 
-    /// Whether `digit` can come next.
+    /// Returns true if appending `digit` produces a valid time prefix.
     func canTake(_ digit: Int) -> Bool { split(digits + [digit]) != nil }
 
     mutating func take(_ digit: Int) {
@@ -41,10 +41,10 @@ nonisolated struct TimeEntry: Equatable, Sendable {
 
     mutating func deleteLast() { _ = digits.popLast() }
 
-    /// Whether the time is finished, so that another digit would start a new one.
+    /// True when no additional digit can be appended to the current entry.
     var isComplete: Bool { digits.count >= 3 && !(0...9).contains(where: canTake) }
 
-    /// Minutes after midnight. A minute with one digit counts in tens: "9:3" is 9:30.
+    /// Resolved minutes since midnight. Single-digit minutes represent tens (e.g., "9:3" -> 9:30).
     var minute: Int {
         guard !digits.isEmpty, let (hours, minutes) = split(digits) else { return base }
         let hour = hours.reduce(0) { $0 * 10 + $1 }
@@ -56,7 +56,7 @@ nonisolated struct TimeEntry: Equatable, Sendable {
         return (hour % 12 + (isEvening ? 12 : 0)) * 60 + minute
     }
 
-    /// The digits so far, written as `context` writes a time.
+    /// Formats the entered digits using the locale separator and AM/PM conventions of `context`.
     func text(in context: DateContext) -> String {
         let whole = context.timeOfDay(minute: minute)
         guard let (hours, minutes) = split(digits),
@@ -72,14 +72,14 @@ nonisolated struct TimeEntry: Equatable, Sendable {
         return whole.replacingCharacters(in: first...last, with: typed)
     }
 
-    /// Splits digits into hour and minute, or returns nil if no time starts with them.
+    /// Splits `digits` into valid hour and minute groups, or returns nil if invalid.
     private func split(_ digits: [Int]) -> (hour: [Int], minute: [Int])? {
         func isHour(_ pair: ArraySlice<Int>) -> Bool {
             (uses24Hours ? 0...23 : 1...12).contains(pair.reduce(0) { $0 * 10 + $1 })
         }
         guard digits.count > 1 else { return (digits, []) }
         let isPair = isHour(digits.prefix(2))
-        // One digit for the hour, unless it is a zero.
+        // Allow a single-digit non-zero hour followed by a valid tens-of-minutes digit.
         let isSingle = digits[0] != 0 && digits[1] < 6
         switch digits.count {
         case 2 where isPair: return (digits, [])

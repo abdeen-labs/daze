@@ -32,7 +32,7 @@ enum SyncSheet: Hashable, Identifiable {
     /// Pair this device (`join`) or another device (`addDevice`).
     case join, addDevice
     case replaceKey
-    /// Shows the new recovery key that removing this device needs.
+    /// Presents a new recovery key required to complete removing this device.
     case remove(DeviceView)
 
     var id: Self { self }
@@ -161,7 +161,7 @@ private struct SyncAccountView: View {
             #if os(iOS)
                 PushPermissionSection(isOnSyncPage: true)
             #endif
-            // A device that can't sync anymore can't manage the account.
+            // Hide account management sections while the server rejects this device.
             if state.phase == .member, !state.isOut {
                 DevicesSection(sync: sync, commands: commands, show: show)
                 RecoveryKeySection(show: show)
@@ -247,7 +247,7 @@ private struct AttentionSections: View {
                     if let remedy = notice.remedy {
                         Button(remedy.label) { resolve(remedy) }
                             .buttonStyle(DazeButtonStyle(kind: .primary, size: .small))
-                            // Align the button with the notice text above.
+                            // Align button with the notice text above.
                             .padding(
                                 .leading,
                                 typeSize.isAccessibilitySize
@@ -301,7 +301,7 @@ private struct DevicesSection: View {
     @State private var isRenaming = false
     @State private var name = ""
     @State private var pendingRemoval: DeviceView?
-    /// The device being removed right now.
+    /// ID of the device currently being removed.
     @State private var removing: String?
 
     #if os(macOS)
@@ -351,7 +351,7 @@ private struct DevicesSection: View {
                         .buttonStyle(.dazeSecondary)
                 }
             }
-            // The cards belong to one row, because a section repeats its modifiers on every row.
+            // Attach sheet/alert modifiers to a single row since Section applies modifiers to every row.
             Button(Self.addTitle, icon: .plus) { show(.addDevice) }
                 .buttonStyle(.dazeSmall)
                 .renameCard(
@@ -372,7 +372,7 @@ private struct DevicesSection: View {
                     CommandButton("Cancel", role: .cancel) {}
                 } message: { device in
                     Text(
-                        "“\(DeviceWording.name(device.name))” stops syncing. What’s already on it stays there."
+                        "“\(DeviceWording.name(device.name))” will stop syncing. Local data remains on that device."
                     )
                 }
         } header: {
@@ -409,7 +409,7 @@ private struct RecoveryKeySection: View {
         Section("Recovery key") {
             TextWithActions {
                 Text(
-                    "Gets you back in if you lose all your devices. Daze can’t show it again, only replace it."
+                    "Required to recover your account if you lose all devices. Daze can’t show your current key, only replace it."
                 )
                 .foregroundStyle(.dazeMuted)
                 .fixedSize(horizontal: false, vertical: true)

@@ -1,8 +1,8 @@
 import DazeFFI
 import SwiftUI
 
-/// Detail metadata rows shown below the card header, omitting empty fields. A birthday also omits
-/// what is true of every birthday: its kind, that it repeats yearly, and that it is free time.
+/// Detail metadata rows shown below the card header, omitting empty fields. Birthdays also omit
+/// redundant defaults: event kind, yearly recurrence, and free availability.
 struct DetailRows: View {
     let detail: EventDetail
     let more: EventMoreView?
@@ -13,7 +13,7 @@ struct DetailRows: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            // A birthday has its gift, and Google gives anniversaries the birthday type too.
+            // Birthdays already show a gift icon, and Google also classifies anniversaries as birthdays.
             if detail.eventType != .default, detail.eventType != .birthday {
                 DetailRow("Kind", icon: .tag) {
                     Text(detail.eventType.label)
@@ -168,7 +168,7 @@ struct DetailRow<Content: View>: View {
     let iconWidth: CGFloat?
     let content: Content
 
-    /// `iconWidth` widens the icon's column to match what the title above the rows starts with.
+    /// `iconWidth` widens the icon column to align row content with the title above.
     init(
         _ label: LocalizedStringKey, icon: DazeIcon, iconWidth: CGFloat? = nil,
         @ViewBuilder content: () -> Content

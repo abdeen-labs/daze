@@ -1,5 +1,5 @@
-//! Moving events between local and iCloud calendars, and merging those calendars. Moves to
-//! Google are tested with it, in `tests/google/moving.rs`.
+//! Tests for moving events between local and iCloud calendars and merging calendars.
+//! Google moves and merges are tested in `tests/google/moving.rs`.
 
 mod engine_support;
 
@@ -42,7 +42,7 @@ fn move_to(bench: &Bench, start: &str, scope: EditScope, to: &CalendarId) {
     edit(bench, start, scope, |draft| draft.calendar_id = to.clone()).unwrap();
 }
 
-/// Each occurrence in a stretch, as start, title and calendar.
+/// Returns `(local_start, title, calendar_id)` for each occurrence in the window.
 fn table(bench: &Bench, from: &str, to: &str) -> Vec<(String, String, CalendarId)> {
     let shown = bench.show(from, to).into_iter();
     shown
@@ -61,7 +61,7 @@ fn system_titles(system: &FakeSystem, calendar: &str) -> Vec<String> {
     titles
 }
 
-/// Standup every Monday at 9:00 from January 4, 2027, later on the 11th and not on the 18th.
+/// Creates a weekly Monday 9:00 standup starting 2027-01-04, rescheduled on Jan 11 and deleted on Jan 18.
 fn system_standup(bench: &Bench, system: &FakeSystem) {
     let first = system_event(
         "work",
@@ -105,7 +105,7 @@ fn person(address: &str, is_current_user: bool) -> SystemAttendee {
     }
 }
 
-/// An event between the user and one other person, organized by either.
+/// Creates a two-person meeting organized either by the current user or by another attendee.
 fn meeting(calendar: &str, id: &str, start: &str, end: &str, is_mine: bool) -> SystemEvent {
     let mut event = system_event(calendar, id, id, start, end);
     event.attendees = vec![
@@ -316,7 +316,7 @@ fn exists(bench: &Bench, id: &CalendarId) -> bool {
     calendars.iter().any(|calendar| calendar.id == *id)
 }
 
-/// Local calendars "Old" and "Personal", and the iCloud ones.
+/// Creates an iCloud bench with an additional local calendar named `"Old"`.
 fn with_old() -> (Bench, Arc<FakeSystem>, CalendarId) {
     let (bench, system) = icloud_bench();
     let old = bench.engine.create_local_calendar("Old", "#336699");
@@ -333,7 +333,7 @@ fn add_to(bench: &Bench, calendar: &CalendarId, title: &str, start: &str, end: &
 fn merging_moves_every_event_however_old_and_deletes_the_calendar() {
     for destination in ["Personal", "Home"] {
         let (bench, _system, old) = with_old();
-        // More than one round's worth.
+        // Exceeds a single merge round (`ROUND`).
         for day in 1..=28 {
             for hour in [10, 11, 12] {
                 let start = format!("2027-02-{day:02}T{hour}:00");
@@ -400,7 +400,7 @@ fn a_merge_into_another_source_stops_at_events_with_other_people() {
     };
     assert_eq!(bench.engine.merges().unwrap()[0].stuck, Some(stuck));
 
-    // Without the meeting, trying again completes it.
+    // Removing the blocking meeting lets a retry finish the merge.
     system.delete("theirs");
     bench.engine.system_calendars_changed().unwrap();
     merge(&bench, &work, &personal);

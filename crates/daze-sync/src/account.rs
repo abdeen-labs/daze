@@ -188,8 +188,8 @@ impl SyncClient {
                     let version = record.version + 1;
                     return self.join(&session.identity, &session.roster, version, name);
                 }
-                // Another device changed the list, or locked this one out before it was in it.
-                // Logging in again shows what became of it.
+                // Another device updated the roster or revoked this device before it was listed;
+                // retry recovery login to observe the current state.
                 Ok(false) | Err(Error::SignedOut) => {}
                 Err(error) => return Err(error),
             }
@@ -227,11 +227,11 @@ impl SyncClient {
         parse(&answer)
     }
 
-    /// Removes this device from the account and erases local sync state. The other devices
-    /// change the account key by themselves. Local events, rules, and settings remain.
+    /// Removes this device from the account and erases local sync state. Remaining devices
+    /// rotate the account key automatically. Local events, rules, and settings remain intact.
     ///
-    /// If this device is out of the account already, only the local part is left to do, and
-    /// that works offline, too. For a member, [`Error::Offline`] means that nothing changed.
+    /// If this device is already signed out, only local state is cleared (which works offline).
+    /// For an active member, [`Error::Offline`] means no changes were made.
     pub async fn sign_out(&self) -> Result<()> {
         let _turn = self.turn.lock().await;
         let Some(identity) = Identity::load(&*self.secrets)? else {
@@ -260,7 +260,7 @@ impl SyncClient {
         let _turn = self.turn.lock().await;
         let identity = self.identity()?;
         match self.transport.delete(&identity.device, "/v1/account").await {
-            // It was gone when the request was sent again after a lost answer.
+            // Account was already deleted before retrying after a lost response.
             Err(failure) if failure.uncertain && failure.error == Error::SignedOut => {}
             answer => answer?,
         }

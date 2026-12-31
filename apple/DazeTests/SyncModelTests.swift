@@ -54,7 +54,7 @@ import Testing
         #expect(bench.engine.syncCalls.count { $0 == .syncNow } == before + 1)
     }
 
-    /// Also when the account doesn't take this device anymore.
+    /// Signing out clears local account state even when the device is already signed out.
     @Test(arguments: [[], [SyncAttention.signedOut]])
     func signingOutForgetsTheAccount(attention: [SyncAttention]) async throws {
         let bench = await SyncBench()
@@ -79,7 +79,7 @@ import Testing
         func message(isOut: Bool = false) -> String {
             Leaving.signOut.message(isOut: isOut, isOnlyDevice: bench.sync.isOnlyDevice)
         }
-        #expect(message().contains("If this is your only device"), "The devices aren’t known yet")
+        #expect(message().contains("If this is your only device"), "Device list has not loaded yet")
         await bench.sync.loadDevices()
         #expect(!message().contains("recovery key"))
         bench.engine.updateSync { $0.devices.removeAll { !$0.isThisDevice } }
@@ -95,10 +95,10 @@ import Testing
             try #require(bench.sync.state.attention.first), newDevices: bench.sync.newDevices)
         #expect(notice.message.contains("Alex’s Old iPhone was added"))
         guard case .acknowledge(let ids) = notice.remedy else {
-            Issue.record("It can’t be dismissed: \(String(describing: notice.remedy))")
+            Issue.record("Expected acknowledge remedy, got: \(String(describing: notice.remedy))")
             return
         }
-        // Another device joins while the warning is on screen, and has to get its own.
+        // A device joining while the notice is displayed must still receive its own notice.
         bench.engine.updateSync {
             $0.devices.append(
                 .sample(id: "late", name: "Late", by: .recoveryKey, addedMs: 0, isNew: true))
@@ -131,7 +131,7 @@ import Testing
     }
 }
 
-// MARK: - The recovery key
+// MARK: - Recovery key
 
 @MainActor struct RecoveryKeyTests {
     /// The displayed recovery key must match the key submitted to the engine.
@@ -143,7 +143,7 @@ import Testing
         // Repeated `load()` calls must not regenerate the key.
         await model.load()
         guard case .showing(let groups) = model.phase else {
-            Issue.record("No key: \(model.phase)")
+            Issue.record("Expected .showing phase, got: \(model.phase)")
             return
         }
         #expect(try #require(model.key).text() == groups.joined(separator: "-"))
@@ -184,7 +184,7 @@ import Testing
         #expect(await bench.wait { model.isWaitingForServer })
         #expect(await bench.wait { !model.isWaitingForServer })
         guard case .showing = model.phase else {
-            Issue.record("The code is gone: \(model.phase)")
+            Issue.record("Expected .showing phase, got: \(model.phase)")
             return
         }
     }
@@ -204,7 +204,7 @@ import Testing
         let model = pairing(bench, .addPhone)
         await model.run()
         guard case .failed(let failure) = model.phase else {
-            Issue.record("It goes on: \(model.phase)")
+            Issue.record("Expected .failed phase, got: \(model.phase)")
             return
         }
         #expect(failure.isAlarm)
@@ -216,7 +216,7 @@ import Testing
         let model = pairing(bench, .addPhone)
         await model.run()
         guard case .failed(let failure) = model.phase else {
-            Issue.record("It goes on: \(model.phase)")
+            Issue.record("Expected .failed phase, got: \(model.phase)")
             return
         }
         #expect(!failure.isAlarm)

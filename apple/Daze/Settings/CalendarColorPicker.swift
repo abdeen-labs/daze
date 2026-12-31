@@ -11,7 +11,7 @@ struct CalendarColorPicker: View {
                 HStack(spacing: 4) { choices }
             #else
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), alignment: .leading)]) { choices }
-                    // A swatch is smaller than the space it is tapped in.
+                    // Offset the tap-target padding so the first swatch aligns with the leading edge.
                     .padding(.leading, -7)
             #endif
         }

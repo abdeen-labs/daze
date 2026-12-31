@@ -6,17 +6,17 @@ use crate::convert::{each, key, same_cases};
 use crate::engine::DazeEngine;
 use crate::error::{DazeError, bad_input};
 
-/// Something that changes when an event moves to a calendar of another source or account, where
-/// it is created again.
+/// Side effect of moving an event to a calendar on a different source or account, where the
+/// event is recreated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum MoveEffectView {
-    /// Guests get a cancellation and a new invitation.
+    /// Guests receive a cancellation and a new invitation.
     InvitesAgain,
-    /// Guests get a cancellation, and the event has none anymore.
+    /// Guests receive a cancellation and are removed from the event.
     CancelsForGuests,
-    /// Declines someone else's invitation. The user keeps a copy.
+    /// Declines the organizer's invitation; the user keeps a copy.
     LeavesInvitation,
-    /// Focus time, out of office and the like become ordinary events.
+    /// Special event types (focus time, out of office, etc.) become standard events.
     BecomesOrdinary,
     LosesColor,
     LosesVisibility,
@@ -33,29 +33,31 @@ same_cases!(core::MoveEffect => MoveEffectView {
     AttachmentsInNotes,
 });
 
-/// A calendar whose events are on their way to another one.
+/// State of a calendar merge into another calendar.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MergeView {
     pub source_id: String,
     pub destination_id: String,
-    /// Events still to be moved, as of the last look.
+    /// Remaining events to move as of the last check.
     pub left: u32,
-    /// Set when the merge stopped because only these are left. The calendar is kept then.
+    /// Present when the merge stopped with only unmovable events remaining; the source calendar
+    /// is kept.
     pub stuck: Option<StuckEventsView>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct StuckEventsView {
-    /// Events with guests or from someone else, which moving would cancel or decline.
+    /// Events with guests or invitations from other organizers that moving would cancel or
+    /// decline.
     pub with_others: u32,
-    /// Events the other calendar can't hold or refused.
+    /// Events the destination calendar does not support or rejected.
     pub unsupported: u32,
 }
 
 #[uniffi::export]
 impl DazeEngine {
-    /// What moving the event to another calendar changes, for a note before saving. Empty when
-    /// it stays the same event.
+    /// Side effects of moving the event to `destination_id`, for warning the user before saving.
+    /// Empty when the event moves in place without being recreated.
     pub fn move_effects(
         &self,
         event_id: String,
@@ -69,14 +71,14 @@ impl DazeEngine {
         Ok(each(effects.map_err(bad_input)?))
     }
 
-    /// IDs of the calendars that this one can be merged into. Empty when it can't be merged.
+    /// IDs of calendars that `calendar_id` can be merged into. Empty if it cannot be merged.
     pub fn merge_destinations(&self, calendar_id: String) -> Result<Vec<String>, DazeError> {
         let calendars = self.engine.merge_destinations(&calendar_id.into());
         let calendars = calendars.map_err(bad_input)?.into_iter();
         Ok(calendars.map(|calendar| calendar.id.0).collect())
     }
 
-    /// Merges in progress and those that stopped.
+    /// Active and stopped calendar merges.
     pub fn merges(&self) -> Result<Vec<MergeView>, DazeError> {
         let merges = self.engine.merges().map_err(bad_input)?.into_iter();
         Ok(merges
@@ -92,7 +94,8 @@ impl DazeEngine {
             .collect())
     }
 
-    /// Ends a merge, or dismisses one that stopped. Events that were moved stay moved.
+    /// Cancels an active merge or dismisses a stopped one. Already moved events remain in the
+    /// destination calendar.
     pub fn stop_merging(&self, calendar_id: String) -> Result<(), DazeError> {
         self.engine
             .stop_merging(&calendar_id.into())
@@ -102,8 +105,9 @@ impl DazeEngine {
 
 #[uniffi::export]
 impl DazeEngine {
-    /// Moves every event to the other calendar and then deletes this one. Returns once that is
-    /// done or has to wait, such as for a connection; the engine then goes on by itself.
+    /// Moves all events from `calendar_id` to `destination_id` and deletes `calendar_id`.
+    /// Returns once the merge finishes or pauses (for example, while offline); the engine
+    /// resumes automatically.
     pub async fn merge_calendar(
         &self,
         calendar_id: String,

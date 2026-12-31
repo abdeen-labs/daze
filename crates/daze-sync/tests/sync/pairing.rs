@@ -1,4 +1,4 @@
-//! Adding devices, and everybody who shouldn't be added.
+//! Device pairing flows and pairing security tests.
 
 use daze_crypto::pairing::JoiningIphone;
 use daze_crypto::{DeviceKeys, os_random};
@@ -13,11 +13,11 @@ async fn both_ways_of_pairing_lead_to_the_same_account() {
     let second = server.add_mac(&phone, "Second Mac").await;
     second.save(&crate::records::rule("r1", "Meetings"));
     second.sync().await;
-    // Its name comes with its first sync.
+    // The new Mac publishes its name on its first sync.
     phone.sync().await;
-    // Whoever joins has been let in by one of these devices, and approves none of them.
+    // A newly joined device treats existing devices as known.
     assert!(second.sync().await.new_devices.is_empty());
-    // The one that let it in knows about it. The other is told.
+    // The approving device treats the new device as known; other devices flag it as new.
     assert!(phone.sync().await.new_devices.is_empty());
     assert_eq!(mac.sync().await.new_devices, ["Second Mac"]);
     for device in [&mac, &phone, &second] {
@@ -37,7 +37,7 @@ async fn a_device_that_just_joined_isnt_asked_about_the_one_that_let_it_in() {
     let list = phone.client.devices().await.unwrap();
     assert_eq!(list.len(), 2);
     assert!(list.iter().all(|device| !device.is_new));
-    // Also once the Mac has done something to the list.
+    // Subsequent roster updates by existing devices still do not flag them as new.
     mac.client.rename_this_device("My Mac").await.unwrap();
     assert!(phone.sync().await.new_devices.is_empty());
 }
@@ -55,13 +55,13 @@ async fn acknowledging_covers_only_the_devices_that_were_shown() {
         .map(|it| it.id)
         .collect();
     assert_eq!(shown.len(), 1);
-    // Between showing the list and the answer.
+    // Another device joins after the list was displayed to the user.
     server.add_mac(&phone, "Third Mac").await.sync().await;
     assert_eq!(mac.sync().await.new_devices, ["Second Mac", "Third Mac"]);
     mac.client.acknowledge_devices(&shown).await.unwrap();
     mac.restart();
     assert_eq!(mac.sync().await.new_devices, ["Third Mac"]);
-    // What one device knows doesn't count for another.
+    // Acknowledgment state is per device.
     let fourth = server.add_phone(&mac).await;
     fourth.sync().await;
     assert_eq!(phone.sync().await.new_devices, ["Phone"]);
@@ -90,7 +90,7 @@ async fn a_lost_answer_at_any_step_doesnt_stop_a_pairing() {
     }
 }
 
-/// The approval arrives, but the phone never hears of it and asks again later.
+/// Verifies that approving a Mac is idempotent when the initial approval response is lost.
 #[tokio::test]
 async fn an_approval_can_be_repeated_after_the_connection_broke() {
     let server = Server::start().await;
@@ -99,7 +99,7 @@ async fn an_approval_can_be_repeated_after_the_connection_broke() {
     let mut joining = new.client.show_joining_code("Second Mac").await.unwrap();
     let code = joining.code().unwrap();
     let mut scanned = phone.client.scan_mac_code(&code).unwrap();
-    // The account, then the approval.
+    // Fault the second request: account refresh, then pairing approval.
     phone.wire.cut_after(2, Fault::AnswerLost);
     let error = phone.client.approve_mac(&mut scanned).await.unwrap_err();
     assert_eq!(error, Error::Offline);
@@ -154,7 +154,8 @@ async fn a_code_is_good_for_five_minutes_on_both_sides() {
     assert!(joining.code().is_none() && invite.code().is_none());
 }
 
-/// The server holds the approval back until the code is old, by the new device's own clock.
+/// Verifies that the joining device rejects an approval after the pairing code expires on its
+/// own clock.
 #[tokio::test]
 async fn an_approval_that_comes_too_late_is_refused() {
     let server = Server::start().await;
@@ -191,7 +192,8 @@ async fn a_code_for_the_other_kind_of_device_is_refused() {
     assert_eq!(already, Some(Error::AlreadySetUp));
 }
 
-/// Somebody photographed the screen and was faster.
+/// Verifies that a pairing code claimed by a second device reports `PairingCodeUsed` and
+/// terminates the session.
 #[tokio::test]
 async fn the_second_iphone_to_use_a_code_is_told() {
     let server = Server::start().await;
@@ -206,17 +208,17 @@ async fn the_second_iphone_to_use_a_code_is_told() {
     let mut joining = phone.client.scan_invite(&code, "Phone").unwrap();
     let error = phone.client.check_joining(&mut joining).await.unwrap_err();
     assert_eq!(error, Error::PairingCodeUsed);
-    // It is over, and not something to keep trying.
+    // The session is terminated and cannot be retried.
     let after = phone.client.check_joining(&mut joining).await;
     assert_eq!(after.unwrap_err(), Error::PairingOver);
 
-    // The code goes off the screen as soon as it is used, and the list says by whom.
+    // The invite code is invalidated once claimed, and the claiming device appears in the roster.
     mac.client.check_invite(&mut invite).await.unwrap();
     assert!(invite.code().is_none());
     assert_eq!(mac.client.devices().await.unwrap().len(), 2);
 }
 
-/// Whoever knows the session but not the secret in the code, such as the server.
+/// Verifies that the server cannot substitute another device's keys into a pairing claim.
 #[tokio::test]
 async fn an_iphone_that_never_saw_the_code_is_not_let_in() {
     let server = Server::start().await;
@@ -227,7 +229,7 @@ async fn an_iphone_that_never_saw_the_code_is_not_let_in() {
     let mut joining = phone.client.scan_invite(&code, "Phone").unwrap();
     phone.client.check_joining(&mut joining).await.unwrap();
 
-    // The server puts another device's keys in the place of the phone's.
+    // Server replaces the claimed device keys with an attacker's keys.
     let keys = DeviceKeys::generate(&mut os_random());
     let iphone = JoiningIphone::scan(&code, &keys, server.now()).unwrap();
     assert_eq!(iphone.claim(&keys).device, *keys.public());
@@ -250,7 +252,8 @@ async fn an_iphone_that_never_saw_the_code_is_not_let_in() {
     assert_eq!(after.unwrap_err(), Error::PairingOver);
 }
 
-/// The server answers the new Mac with something of its own making.
+/// Verifies that a joining Mac rejects a forged sealed key or a mismatched roster from the
+/// server.
 #[tokio::test]
 async fn a_new_mac_accepts_neither_a_made_up_key_nor_another_device_list() {
     let server = Server::start().await;
@@ -267,7 +270,7 @@ async fn a_new_mac_accepts_neither_a_made_up_key_nor_another_device_list() {
         phone.client.approve_mac(&mut scanned).await.unwrap();
         let mut other: Option<(Vec<u8>, i64)> = None;
         if made_up == "key" {
-            // Its last byte is part of the signature.
+            // Corrupt the last byte of the sealed key signature.
             sqlx::query(
                 "UPDATE pairing_sessions SET sealed_key =
                      set_byte(sealed_key, 204, (get_byte(sealed_key, 204) + 1) % 256)
@@ -306,7 +309,7 @@ pub async fn set_roster(server: &Server, (sealed, version): &(Vec<u8>, i64)) {
     .unwrap();
 }
 
-/// Logs in with the recovery key, but never signs itself into the list.
+/// Registers an unlisted device via recovery login without appending it to the roster.
 pub async fn intruder(server: &Server, key: &str) -> DeviceId {
     let known: Vec<Vec<u8>> = device_ids(server).await;
     let thief = server.device(ThisDevice::Mac);
@@ -332,22 +335,22 @@ pub async fn roster(server: &Server) -> (Vec<u8>, i64) {
     .unwrap()
 }
 
-/// Neither an old list, which could bring a removed device back, nor a made-up one is ever used.
-/// Until there is a good one again, nothing is synced.
+/// Verifies that a corrupted, rolled-back, or forged roster is never accepted and halts syncing
+/// until the server returns a valid roster.
 #[tokio::test]
 async fn a_spoiled_device_list_isnt_used_for_anything() {
     let server = Server::start().await;
     let (mut mac, key) = server.mac_with_key().await;
     let old = roster(&server).await;
     let phone = server.add_phone(&mac).await;
-    // Its name comes with its first sync, and changes the list.
+    // The phone publishes its name on first sync, advancing the roster.
     phone.sync().await;
     mac.sync().await;
     let good = roster(&server).await;
 
     let mut unreadable = good.clone();
     unreadable.0[60] ^= 1;
-    // Another account's list, encrypted with this one's key under the version that is known.
+    // A freshly forged roster encrypted under this account's key at the current version.
     let account = mac.account_key();
     let made_up = daze_crypto::VerifiedRoster::create(
         account.account_id(),
@@ -375,7 +378,7 @@ async fn a_spoiled_device_list_isnt_used_for_anything() {
         let records = server
             .count("SELECT sum(version)::bigint FROM records")
             .await;
-        // Also after a restart.
+        // Sync remains blocked across restarts.
         for _ in 0..2 {
             let refused = mac.client.sync(&*mac.data).await;
             assert_eq!(refused.unwrap_err(), Error::SignedOut, "{name}");
@@ -387,7 +390,7 @@ async fn a_spoiled_device_list_isnt_used_for_anything() {
             .count("SELECT sum(version)::bigint FROM records")
             .await;
         assert_eq!(records, after, "{name}");
-        // What was trusted before still is.
+        // Previously verified local device list remains intact.
         assert_eq!(mac.client.known_devices().unwrap().len(), 2, "{name}");
 
         set_roster(&server, &good).await;

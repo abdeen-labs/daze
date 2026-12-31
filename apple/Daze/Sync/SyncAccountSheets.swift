@@ -250,15 +250,15 @@ struct RecoverAccountSheet: View {
     }
 }
 
-// MARK: - A new recovery key
+// MARK: - Replacing the recovery key
 
-/// Replaces the recovery key, or finishes removing a device that needs a new one.
+/// Replaces the recovery key or completes a device removal that requires a new recovery key.
 struct NewRecoveryKeySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model: KeyReplacement
     @State private var isAtKey: Bool
 
-    /// Pass the device whose removal needs the key, or nil to replace only the key.
+    /// Pass the device whose removal requires a new key, or nil for a standalone key replacement.
     init(removing device: DeviceView? = nil, sync: SyncModel) {
         model = KeyReplacement(removing: device, sync: sync)
         isAtKey = device != nil
@@ -267,19 +267,19 @@ struct NewRecoveryKeySheet: View {
     var body: some View {
         SyncSheetFrame(title: model.device == nil ? "Replace recovery key" : "New recovery key") {
             if model.isDone {
-                Text("Your new recovery key is active. The old one no longer works.")
+                Text("Your new recovery key is active and the old key no longer works.")
                     .fixedSize(horizontal: false, vertical: true)
                 DoneButton { dismiss() }
             } else {
                 if !isAtKey {
                     Text(
-                        "You’ll get a new recovery key. The old one stops working once you replace it."
+                        "Generates a new recovery key. The old key stops working once replaced."
                     )
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
                     if let device = model.device {
                         Text(
-                            "Removing “\(DeviceWording.name(device.name))” needs a new recovery key."
+                            "Removing “\(DeviceWording.name(device.name))” requires a new recovery key."
                         )
                         .fixedSize(horizontal: false, vertical: true)
                     }

@@ -45,7 +45,7 @@ struct KeychainSecretStoreTests {
     }
 #endif
 
-/// What the store asks of the Keychain. Nothing here touches a keychain.
+/// Verifies Keychain query dictionaries built by the store without touching the actual Keychain.
 struct KeychainItemTests {
     private let store = KeychainSecretStore(
         service: "dev.abdeen.calendar.tests",
@@ -69,8 +69,8 @@ struct KeychainItemTests {
     }
 
     #if os(macOS)
-        /// Debug builds on the Mac have no entitlement, and naming a group would make every call
-        /// fail.
+        /// macOS debug builds lack the Keychain sharing entitlement, so specifying an access group
+        /// causes every call to fail.
         @Test func aDebugBuildOnTheMacKeepsToTheLoginKeychain() {
             let item = KeychainSecretStore().newItem("sync-alert-keys", value: Data())
             #expect(item[kSecUseDataProtectionKeychain] as? Bool == false)

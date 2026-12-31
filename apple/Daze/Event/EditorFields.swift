@@ -198,7 +198,7 @@ private struct CalendarChoice: View {
                 effects = []
                 return
             }
-            // Saving reports what goes wrong, so a note that can't be made is only left out.
+            // Saving surfaces any move error, so silently omit the preview note if loading effects fails.
             let loaded = try? await model.engine.run {
                 try $0.moveEffects(
                     eventId: move.eventID, key: move.key, destinationId: move.destinationID)

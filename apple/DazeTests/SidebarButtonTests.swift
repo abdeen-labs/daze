@@ -6,8 +6,8 @@
     @testable import Daze
 
     extension EventQueueTests {
-        /// Clicks the sidebar button with real mouse events, because it lies in the title bar, where
-        /// the window can take a click for itself.
+        /// Tests the sidebar button with real mouse events because it sits in the title bar,
+        /// where the window may intercept clicks.
         @MainActor
         struct SidebarButtonTests {
             @Test func theSameSpotHidesAndShowsTheSidebar() async throws {
@@ -26,8 +26,8 @@
                 window.contentView = NSHostingView(rootView: MainWindow().environment(model))
                 defer { window.close() }
 
-                // The window's own buttons are centered in the header, like everything else in it.
-                // They move there once the window has laid out its title bar.
+                // Standard window buttons are vertically centered in the header once title bar
+                // layout finishes.
                 window.contentView?.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(500))
                 let close = try #require(window.standardWindowButton(.closeButton))

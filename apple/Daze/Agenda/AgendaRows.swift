@@ -237,12 +237,12 @@ private struct OpenAgendaEvent: View {
                     occurrence: occurrence, detail: detail, more: more, palette: palette)
                     .padding(.top, Theme.Space.l)
             }
-            // Beside every line, so that they all start where the title does.
+            // Applied beside every line so all rows align with the title's leading edge.
             .giftForBirthday(occurrence.isBirthday, size: 18)
             .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(palette.text.color)
-        // The same margin as the rows around it, so that the text keeps to one edge.
+        // Matches the horizontal margin of surrounding rows so text aligns along one edge.
         .padding(.horizontal, Theme.Agenda.margin)
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -263,7 +263,7 @@ private struct OpenAgendaEvent: View {
     private func time(_ detail: EventDetail?) -> String {
         let context = model.clock.context
         let time = row.time.wording(in: context)
-        // Every birthday repeats yearly.
+        // Birthdays always repeat yearly, so omit the repeat text.
         guard !row.occurrence.isBirthday, let detail,
             let repeats = detail.repeats(on: row.day, in: context)
         else { return time }

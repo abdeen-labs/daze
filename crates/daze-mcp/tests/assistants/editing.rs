@@ -427,7 +427,7 @@ fn adding_a_guest_keeps_the_others_and_what_daze_does_not_show() {
     assert!(client.call("update_event", stranger).is_err());
 }
 
-/// Such a move cancels the event for its guests.
+/// Moving an event with guests to a calendar that does not support guests cancels it for them.
 #[test]
 fn moving_an_event_away_from_its_guests_needs_a_yes_first() {
     let google = Google::new(meeting());

@@ -86,7 +86,7 @@ import Testing
             #expect(pairing.phase == .done)
             #expect(await bench.wait { bench.sync.state.phase == .member })
         }
-        // Nothing about the devices that were there before is asked, or answered unasked.
+        // Joining does not query or emit attention items for preexisting devices.
         #expect(calls == [.scanInvite(name: "Alex’s iPhone")])
         #expect(bench.sync.state.attention.isEmpty)
     }

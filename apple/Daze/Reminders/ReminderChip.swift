@@ -21,12 +21,12 @@ struct ReminderCheck: View {
     }
 }
 
-/// Where a reminder's chip is. Decides the space around its checkbox, so that the chip lines up
-/// with the events around it.
+/// Display context for a reminder chip, determining checkbox insets so it aligns with surrounding
+/// events.
 enum ReminderPlace {
     case grid, allDay, month
 
-    /// In month view the checkbox is centered where events have their dot.
+    /// Leading inset before the checkbox; in month view, centers it under event dots.
     var beforeCheck: CGFloat {
         switch self {
         case .grid: Theme.Space.s

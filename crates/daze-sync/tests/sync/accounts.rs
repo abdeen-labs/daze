@@ -1,4 +1,4 @@
-//! Creating, recovering, signing out of and deleting an account, and the recovery key.
+//! Account creation, recovery, sign-out, deletion, and recovery key lifecycle tests.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -34,7 +34,7 @@ async fn an_account_whose_answer_was_lost_is_finished_after_a_restart() {
 
     mac.restart();
     assert_eq!(mac.client.membership().unwrap(), Membership::Unfinished);
-    // A second account would strand the first, with the invite code used up.
+    // Starting a second account would strand the first after consuming the invite code.
     let again = mac.client.create_account(Some(&invite), "Mac", &key).await;
     assert_eq!(again.unwrap_err(), Error::AlreadySetUp);
     mac.wire.repair();
@@ -63,8 +63,8 @@ async fn a_refused_invite_code_leaves_nothing_behind() {
         .unwrap();
 }
 
-/// The first launch after a restart of the phone may come before it is unlocked. Taking that for
-/// "no account" would offer to set up another one.
+/// Launching after a reboot before first unlock must report `SecretsUnavailable` rather than
+/// `Membership::None` so the app does not prompt to create a duplicate account.
 #[tokio::test]
 async fn a_locked_keychain_is_not_an_absent_account() {
     struct Locked;
@@ -95,14 +95,14 @@ async fn the_recovery_key_alone_brings_everything_back() {
     mac.save(&crate::records::rule("r1", "Meetings"));
     mac.sync().await;
 
-    // Typed by hand, on a device that never saw the account.
+    // Manually entered with lowercase letters and spaces on a fresh device.
     let typed = key.to_lowercase().replace('-', " ");
     let new = recovered(&server, &typed).await.unwrap();
     new.sync().await;
     let rule: kinds::RuleRecord = new.shown("r1").unwrap();
     assert_eq!(rule.name, "Meetings");
 
-    // Whoever recovers knows their devices. The others are told about the new one.
+    // The recovering device treats existing devices as known; existing devices flag the new one.
     assert!(new.sync().await.new_devices.is_empty());
     assert_eq!(mac.sync().await.new_devices, ["Recovered"]);
     let list = mac.client.devices().await.unwrap();
@@ -113,7 +113,7 @@ async fn the_recovery_key_alone_brings_everything_back() {
 
 #[tokio::test]
 async fn an_interrupted_recovery_works_at_the_next_try() {
-    // The login and the upload of the roster are the two requests.
+    // Fault both requests in the recovery flow: recovery login and roster upload.
     for step in 1..=2 {
         for fault in [Fault::Dropped, Fault::AnswerLost] {
             let server = Server::start().await;
@@ -155,7 +155,7 @@ async fn a_replaced_recovery_key_stops_working() {
     let phone = server.add_phone(&mac).await;
     let (new_key, new) = recovery_key(&mac);
 
-    // The other device changes the list at the same moment, and then the answer is lost.
+    // Another device updates the roster concurrently with the recovery key replacement.
     let other = phone.clone();
     mac.wire.before("PUT", "/v1/recovery", async move {
         other.client.rename_this_device("My phone").await.unwrap();
@@ -180,7 +180,7 @@ async fn replacing_the_recovery_key_survives_a_lost_answer() {
         let (key, text) = recovery_key(&mac);
         mac.client.devices().await.unwrap();
         let requests = mac.wire.requests();
-        // Account, roster, and then the one in question.
+        // Fault the third request: account refresh, device list fetch, then PUT /v1/recovery.
         mac.wire.cut_after(3, Fault::AnswerLost);
         mac.client.replace_recovery_key(&key).await.unwrap_err();
         let log = mac.wire.log.lock().unwrap()[requests + 2].clone();
@@ -205,9 +205,9 @@ async fn deleting_the_account_leaves_nothing_even_if_the_answer_is_lost() {
     assert!(mac.secrets.keys().is_empty());
     assert_eq!(server.count("SELECT count(*) FROM accounts").await, 0);
     assert_eq!(server.count("SELECT count(*) FROM records").await, 0);
-    // The app's own rule is the user's, and stays.
+    // Local user data remains intact after account deletion.
     assert!(mac.shown::<kinds::RuleRecord>("r1").is_some());
-    // The phone isn't told why, and keeps what it has.
+    // Other devices observe `Error::SignedOut` and retain local membership state until sign-out.
     let error = phone.client.sync(&*phone.data).await.unwrap_err();
     assert_eq!(error, Error::SignedOut);
     assert_eq!(phone.client.membership().unwrap(), Membership::Member);
@@ -227,7 +227,7 @@ async fn a_new_name_waits_for_the_connection() {
     );
 }
 
-/// Requests are signed with the time, and a computer's clock can be hours off.
+/// Verifies that devices with skewed local clocks compensate and continue syncing.
 #[tokio::test]
 async fn a_wrong_clock_doesnt_keep_a_device_out() {
     let server = Server::start().await;
@@ -237,11 +237,11 @@ async fn a_wrong_clock_doesnt_keep_a_device_out() {
     assert_eq!(mac.sync().await.waiting, 0);
 }
 
-/// What a device looks like once it is out of the account for good.
+/// Asserts that all local sync secrets and metadata are erased while user data remains.
 fn assert_erased(device: &Device) {
     assert_eq!(device.client.membership().unwrap(), Membership::None);
     assert!(device.secrets.keys().is_empty());
-    // The app's own rule is the user's, and stays.
+    // Local user data remains intact.
     assert!(device.shown::<kinds::RuleRecord>("r1").is_some());
     assert_eq!(
         device.state(|state| state.list("sync.meta")).unwrap().len(),
@@ -269,7 +269,7 @@ async fn a_member_signs_out_only_with_a_connection() {
     phone.sync().await;
     assert_eq!(mac.client.devices().await.unwrap().len(), 2);
 
-    // The server has done it, but the phone doesn't hear of it until the next try.
+    // Server processed the sign-out, but the response was lost; retrying completes local erasure.
     phone.wire.cut_after(1, Fault::AnswerLost);
     assert_eq!(phone.client.sign_out().await, Err(Error::Offline));
     phone.wire.repair();
@@ -278,7 +278,8 @@ async fn a_member_signs_out_only_with_a_connection() {
     assert_eq!(names(&mac.client.devices().await.unwrap()), ["First Mac"]);
 }
 
-/// However a device got out of the account, it says the same, and signing out clears it up.
+/// Verifies that a device can sign out (online or offline) and rejoin after removal, account
+/// deletion, or a corrupted roster.
 #[tokio::test]
 async fn a_device_that_is_out_of_the_account_can_sign_out_and_join_again() {
     for cause in ["removed", "account deleted", "spoiled list"] {
@@ -298,7 +299,7 @@ async fn a_device_that_is_out_of_the_account_can_sign_out_and_join_again() {
                 }
             }
             if offline {
-                // It has to have noticed before.
+                // Device must have already observed the signed-out state before signing out offline.
                 let error = phone.client.sync(&*phone.data).await.unwrap_err();
                 assert_eq!(error, Error::SignedOut, "{case}");
                 phone.restart();

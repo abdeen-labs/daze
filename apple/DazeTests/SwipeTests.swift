@@ -53,8 +53,8 @@ struct PageSwipeTests {
         }
     }
 
-    /// Tests that put events in the app's one event queue. They run one at a time, because a swipe
-    /// takes over the queue until it ends and holds up the clicks of any other test.
+    /// Serialized tests that post synthetic events to the shared app event queue.
+    /// Swipes monopolize the queue until completion and would block clicks from concurrent tests.
     @Suite(.serialized) enum EventQueueTests {}
 
     extension EventQueueTests {
@@ -75,7 +75,7 @@ struct PageSwipeTests {
                 let still = try picture(of: window)
 
                 try await swipe(-60, 1, times: 5, in: window) {
-                    // The page follows the fingers before they lift.
+                    // The page tracks the gesture live before the swipe ends.
                     let moving = try picture(of: window)
                     #expect(moving != still)
                     #expect(hours.contentView.bounds.origin == CGPoint(x: 0, y: top))
@@ -97,7 +97,7 @@ struct PageSwipeTests {
                 defer { window.close() }
                 let hours = try #require(scrollView(in: window.contentView))
                 let top = hours.contentView.bounds.minY
-                // A gesture that starts down the page stays scrolling, even if it then drifts sideways.
+                // A gesture that starts vertically stays locked to scrolling even if it later drifts horizontally.
                 try await post(.mayBegin, 0, 0, in: window)
                 try await post(.began, 2, 40, in: window)
                 for _ in 0..<3 { try await post(.changed, 5, 40, in: window) }
@@ -185,7 +185,7 @@ struct PageSwipeTests {
                     rootView: view.frame(width: Self.size.width, height: Self.size.height)
                         .dazeLook(model.appearance).environment(model))
                 let window = PlacingWindow(
-                    // Scroll views move only in a window that is on a screen.
+                    // Scroll views only respond to scroll events when hosted in an on-screen window.
                     contentRect: CGRect(origin: CGPoint(x: 100, y: 100), size: Self.size),
                     styleMask: .borderless, backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
@@ -205,7 +205,7 @@ struct PageSwipeTests {
             ) async throws {
                 try await post(.began, x, y, in: window)
                 for _ in 1..<times { try await post(.changed, x, y, in: window) }
-                // Pause before `.ended` so velocity decays to zero and only distance determines the turn.
+                // Pause before `.ended` so velocity decays to zero and only distance determines whether the page turns.
                 try await Task.sleep(for: .milliseconds(120))
                 try check()
                 try await post(.ended, 0, 0, in: window)
@@ -220,7 +220,7 @@ struct PageSwipeTests {
                     CGEvent(
                         scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(y),
                         wheel2: Int32(x), wheel3: 0))
-                // A wheel has neither phase.
+                // Discrete mouse wheels have no gesture or momentum phase.
                 let isWheel = phase == [] && momentum == 0
                 event.setIntegerValueField(.scrollWheelEventIsContinuous, value: isWheel ? 0 : 1)
                 // Core Graphics uses raw integer phase values and stores the target window number in field 51.
@@ -234,7 +234,7 @@ struct PageSwipeTests {
                 event.setIntegerValueField(
                     try #require(CGEventField(rawValue: 51)), value: Int64(window.windowNumber))
                 let placed = try #require(NSEvent(cgEvent: event))
-                // Swipes and scroll views read the rest of a gesture from the queue.
+                // Gesture recognizers and scroll views consume subsequent gesture events from the queue.
                 NSApp.postEvent(placed, atStart: false)
                 try await Task.sleep(for: .milliseconds(16))
             }
@@ -276,7 +276,7 @@ struct PageSwipeTests {
         }
     }
 
-    /// Puts the scroll events it gets at its center, because the event queue loses their location.
+    /// Rewrites incoming scroll events to target the window's center, since the event queue drops their location.
     private final class PlacingWindow: NSWindow {
         override func sendEvent(_ event: NSEvent) {
             if event.type == .scrollWheel { object_setClass(event, PlacedEvent.self) }

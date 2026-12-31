@@ -215,8 +215,8 @@ impl App {
         self.run(|core| async move {
             let key = new_recovery_key.as_deref();
             let removed = core.client.remove_device(device, key).await;
-            // The next round finishes what the connection has cut short, and finds out about
-            // the rest.
+            // Wake even on error so the next round resumes any interrupted rotation and reconciles
+            // state.
             core.wake_fully();
             Ok(removed?)
         })
@@ -241,7 +241,7 @@ impl App {
         self.run(|core| async move {
             let _round = core.pause_rounds().await;
             if let Err(error) = core.hand_back_alerts() {
-                // For a device that is out of the account already, there is no other way on.
+                // Best-effort when already signed out; must not block clearing local sync state.
                 if !core.client.is_signed_out()? {
                     return Err(error);
                 }

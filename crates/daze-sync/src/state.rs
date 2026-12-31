@@ -127,7 +127,7 @@ pub(crate) mod space {
 pub(crate) mod meta {
     /// Prefix followed by account key generation for cached encrypted rosters.
     pub const ROSTER: &str = "roster.";
-    /// Present while this device can't sync with the account; see [`crate::Error::SignedOut`].
+    /// Present while this device cannot sync with the account; see [`crate::Error::SignedOut`].
     pub const SIGNED_OUT: &str = "signed_out";
     pub const CURSOR: &str = "cursor";
     /// Monotonic local sequence counter.
@@ -135,10 +135,9 @@ pub(crate) mod meta {
     /// Flag set when the account key rotated until reported to the host.
     pub const KEY_CHANGED: &str = "key_changed";
     pub const DEVICE_NAME: &str = "device_name";
-    /// IDs of the devices that were there when this one joined or that the user has
-    /// acknowledged since.
+    /// IDs of devices present when this device joined or subsequently acknowledged by the user.
     pub const KNOWN_DEVICES: &str = "known_devices";
-    /// Who has the recovery key and shouldn't.
+    /// Recorded observations of unauthorized recovery key exposures.
     pub const EXPOSURES: &str = "recovery_key_exposures";
 }
 

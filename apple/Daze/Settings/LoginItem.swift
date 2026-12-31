@@ -2,7 +2,7 @@
     import Foundation
     import ServiceManagement
 
-    /// Whether macOS opens Daze at login.
+    /// Registration state of Daze's macOS login item.
     nonisolated enum LoginItemStatus: Equatable, Sendable {
         case off
         case on
@@ -10,23 +10,22 @@
         case requiresApproval
     }
 
-    /// The system's list of login items, as far as Daze is concerned. Tests use a fake, so
-    /// they never touch this Mac's list.
+    /// Abstraction over macOS login item management so tests avoid modifying system state.
     nonisolated protocol LoginItemService: Sendable {
         func status() async -> LoginItemStatus
         func register() async throws
         func unregister() async throws
-        /// Shows the Login Items pane of System Settings.
+        /// Opens the Login Items pane in System Settings.
         @MainActor func openSystemSettings()
     }
 
-    /// The real login item. Its calls go to another process, so they stay off the main thread.
+    /// Production `SMAppService` wrapper; runs IPC calls off the main thread.
     nonisolated struct SystemLoginItemService: LoginItemService {
         @concurrent func status() async -> LoginItemStatus {
             switch SMAppService.mainApp.status {
             case .enabled: .on
             case .requiresApproval: .requiresApproval
-            // An app that was never registered can report either of these.
+            // Unregistered apps can report either `.notRegistered` or `.notFound`.
             case .notRegistered, .notFound: .off
             @unknown default: .off
             }
@@ -46,8 +45,8 @@
     }
 
     #if DEBUG
-        /// Stands in for the system in isolated launches (`EngineBootstrap.isIsolated`), so none
-        /// changes what opens at login.
+        /// No-op implementation used in isolated launches (`EngineBootstrap.isIsolated`) to avoid
+        /// modifying system login items.
         actor InertLoginItemService: LoginItemService {
             private var current = LoginItemStatus.off
 
@@ -58,13 +57,13 @@
         }
     #endif
 
-    /// The “Open at Login” setting.
+    /// View model for the "Open at Login" preference.
     @Observable
     final class LoginItemModel {
-        /// Nil until the system has answered.
+        /// Current status, or nil until the initial query completes.
         private(set) var status: LoginItemStatus?
         private(set) var isChanging = false
-        /// Why the last change failed.
+        /// Error message from the most recent registration change.
         private(set) var failure: LocalizedStringResource?
         @ObservationIgnored private let service: any LoginItemService
 
@@ -75,7 +74,7 @@
         /// Whether the user requested opening at login, even if System Settings still blocks it.
         var isRequested: Bool { status == .on || status == .requiresApproval }
 
-        /// Reads the status again. It can change in System Settings while Daze runs.
+        /// Refreshes status, which may have changed externally in System Settings.
         func refresh() async {
             guard !isChanging else { return }
             let current = await service.status()
@@ -95,8 +94,7 @@
             }
             status = await service.status()
             isChanging = false
-            // Registering also throws when approval is needed or nothing had to change, and
-            // then the status says so.
+            // `register()` also throws when approval is required or already registered; re-check status.
             if failed, requested != isRequested {
                 failure =
                     requested
@@ -126,7 +124,7 @@
             #endif
         }
 
-        /// If the system refuses, the next launch tries again.
+        /// Registers the login item once, retrying on future launches if registration fails.
         static func turnOnOnce(service: any LoginItemService, defaults: UserDefaults) async {
             guard !defaults.bool(forKey: turnedOnKey) else { return }
             if await service.status() == .off {

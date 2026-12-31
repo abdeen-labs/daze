@@ -24,8 +24,8 @@ import Testing
         #expect(bench.sync.devices?.contains { $0.id == "studio" } == true)
     }
 
-    /// The engine may say that no new key is needed and then ask for one, when another device
-    /// changed the account in between.
+    /// The engine may require a new recovery key at removal time even after the pre-check returned
+    /// false, if another device modified the account in between.
     @Test(arguments: [true, false])
     func aNewKeyIsShownBeforeTheDeviceGoes(isKnownBefore: Bool) async throws {
         let bench = await SyncBench {
@@ -45,7 +45,7 @@ import Testing
         #expect(bench.sync.devices?.contains(studio) == false)
     }
 
-    /// The key on screen may be written down already, so a retry has to use it too.
+    /// Retries must reuse the displayed recovery key because the user may have already saved it.
     @Test(arguments: [true, false])
     func aFailureKeepsTheNewKeyForTheNextTry(removesDevice: Bool) async throws {
         let bench = await SyncBench { $0.needsNewKey = (toRemove: true, whenAsked: true) }
@@ -83,15 +83,15 @@ import Testing
         #expect(SyncAttentionNotice(attention).remedy == remedy)
     }
 
-    /// Without the devices there is no telling which ones OK would cover.
+    /// Without a loaded device list, the notice cannot determine which device IDs to acknowledge.
     @Test func newDevicesAreNamedBeforeTheyCanBeDismissed() {
         let notice = SyncAttentionNotice(.newDevices(names: ["Studio", ""]))
         #expect(notice.message.contains("Studio and Unnamed device were added"))
         #expect(notice.remedy == nil)
     }
 
-    /// Someone whose code was taken has to look where the devices are listed, which a Mac that
-    /// isn't in the account yet can't show.
+    /// When a pairing code is compromised during join, instruct the user to check devices on an
+    /// already-paired device since this device isn't in the account yet.
     @Test func aTakenCodePointsToWhereTheDevicesAre() {
         let joining = UserNotice(SyncError.PairingCodeUsed, during: .joinAccount)
         #expect(joining.message.contains("On a device that’s already in the account"))
@@ -100,7 +100,7 @@ import Testing
     }
 }
 
-/// The real engine, with a server that is never reached.
+/// Integration tests against the real engine with an unreachable sync host.
 @MainActor struct SyncEngineTests {
     private nonisolated final class LockedSecrets: SecretStore {
         func get(key: String) throws -> Data? { throw SecretError.Unavailable(message: "locked") }
@@ -121,9 +121,9 @@ import Testing
     }
 }
 
-/// Against `daze-server` on this computer, only when its address is given:
-/// `TEST_RUNNER_DAZE_LOCAL_SYNC_HOST=localhost:8080 xcodebuild … test`. `docs/server.md` says
-/// how to run it, here with `INVITES_REQUIRED=off`.
+/// End-to-end tests against a local `daze-server` instance. Enabled when
+/// `TEST_RUNNER_DAZE_LOCAL_SYNC_HOST=localhost:8080` is set (run the server with
+/// `INVITES_REQUIRED=off`; see `docs/server.md`).
 @MainActor struct LocalServerTests {
     private nonisolated static let host =
         ProcessInfo.processInfo.environment["DAZE_LOCAL_SYNC_HOST"] ?? ""
@@ -140,7 +140,7 @@ import Testing
         let key = RecoveryKeyModel(sync: first)
         await key.load()
         guard case .showing(let groups) = key.phase else {
-            Issue.record("No key: \(key.phase)")
+            Issue.record("Expected .showing phase, got: \(key.phase)")
             return
         }
         let isReady = try await first.createAccount(
@@ -153,21 +153,22 @@ import Testing
             recoveryKey: groups.joined(separator: " ").lowercased(), name: "Second Mac")
         await second.loadDevices()
         #expect(Set(second.devices?.map(\.name) ?? []) == ["First Mac", "Second Mac"])
-        // A device that just got in is never asked about the ones that were there before.
+        // A newly joined device does not flag pre-existing devices as new.
         #expect(second.newDevices.isEmpty)
         #expect(second.state.attention.isEmpty)
         await first.syncNow()
         await first.loadDevices()
         #expect(first.newDevices.map(\.name) == ["Second Mac"])
 
-        // The second replaces the recovery key, so the first needs a new one to remove it.
+        // Rotating the recovery key on the second device forces a new key when the first removes it.
         let newKey = RecoveryKeyModel(sync: second)
         await newKey.load()
         try await second.replaceRecoveryKey(with: try #require(newKey.key))
         await first.loadDevices()
         let other = try #require(first.devices?.first { !$0.isThisDevice })
         #expect(
-            try await !first.removeDevice(other.id), "It kept a key that the second one knows")
+            try await !first.removeDevice(other.id),
+            "Removal should require a new recovery key because the second device rotated it")
         let removal = KeyReplacement(removing: other, sync: first)
         await removal.key.load()
         await removal.finish(with: try #require(removal.key.key))
@@ -182,7 +183,7 @@ import Testing
         #expect(first.state.phase == .noAccount)
     }
 
-    /// Both ways a device gets in by scanning, with the codes that the other one really shows.
+    /// Tests both QR/code pairing directions using real engine-generated codes.
     @Test(.enabled(if: host.hasPrefix("localhost:"))) func pairsByScanningBothWays() async throws {
         let databases = [try RealEngine(), try RealEngine(), try RealEngine()]
         let engines = try zip(databases, [DeviceKind.mac, .iphone, .mac]).map {
@@ -199,7 +200,7 @@ import Testing
         _ = try await mac.createAccount(
             name: "Mac", inviteCode: "", recoveryKey: try #require(key.key))
 
-        // The iPhone scans what the Mac shows.
+        // iPhone joins using an invite code generated by the Mac.
         let invite = PairingModel(.addPhone, every: .milliseconds(50)) { try await mac.invite() }
         let inviting = Task { await invite.run() }
         let phoneCode = try await code(of: invite)
@@ -211,7 +212,7 @@ import Testing
         #expect(invite.phase == .done)
         await #expect(throws: SyncError.WrongCode) { try await phone.scanMac(phoneCode) }
 
-        // Then it scans what a new Mac shows.
+        // iPhone approves a new Mac by scanning its joining code.
         let waiting = PairingModel(.joinAccount, every: .milliseconds(50)) {
             try await newMac.joiningCode(name: "New Mac")
         }
@@ -223,17 +224,17 @@ import Testing
         await showing.value
         #expect(waiting.phase == .done)
 
-        // Each device tells its own name with a sync, so the first Mac comes last to see the others'.
+        // Sync each device to publish its name; sync the original Mac last so it sees both new names.
         for model in [newMac, phone, mac] {
             await model.syncNow()
             await model.loadDevices()
         }
         #expect(Set(phone.devices?.map(\.name) ?? []) == ["Mac", "Phone", "New Mac"])
-        // Only the Mac that had no part in it is told about the new one.
+        // Only the uninvolved Mac receives a new-device notice for the newly paired Mac.
         #expect(phone.newDevices.isEmpty)
         #expect(newMac.newDevices.isEmpty)
         #expect(mac.newDevices.map(\.name) == ["New Mac"])
-        // The server takes the iPhone's token, and forgets it.
+        // Register and unregister the iPhone's push token.
         try await phone.setPushToken(Data(repeating: 7, count: 32), environment: .development)
         try await phone.removePushToken()
         try await mac.deleteAccount()
@@ -248,7 +249,7 @@ import Testing
         return try #require(code, "\(pairing.phase)")
     }
 
-    /// As it looks when it was typed from the lines on the Mac.
+    /// Simulates line breaks from manually entering a multi-line code displayed on macOS.
     private func broken(_ code: String) -> String {
         code.enumerated().map { $0 % 28 == 27 ? "\($1)\n" : "\($1)" }.joined()
     }

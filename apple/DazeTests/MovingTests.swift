@@ -59,19 +59,20 @@ struct MovingTests {
         let google = CalendarView.sample(
             id: "g", source: .google, name: "Launch", color: "#1A73E8")
         let local = CalendarView.sample(id: "l", source: .local, name: "Home", color: "#33B679")
-        #expect(MoveWording.warning(merging: google, into: local).contains("other people"))
-        #expect(!MoveWording.warning(merging: google, into: google).contains("other people"))
+        #expect(MoveWording.warning(merging: google, into: local).contains("guests"))
+        #expect(!MoveWording.warning(merging: google, into: google).contains("guests"))
     }
 
     @Test func theNoteSaysOnlyWhatChanges() {
         #expect(MoveWording.note(for: []) == nil)
         #expect(
             MoveWording.note(for: [.cancelsForGuests, .losesColor])
-                == "Guests are removed and told the event is canceled. Its color is lost.")
+                == "Guests are removed and notified that the event is canceled. Event color is removed."
+        )
         let stuck = MoveWording.explanation(StuckEventsView(withOthers: 1, unsupported: 3))
         #expect(
             stuck
-                == "1 event with other people stayed here, because moving it would cancel or decline it. 3 events couldn’t be moved."
+                == "1 event with guests stayed in this calendar to avoid canceling or declining it. 3 events couldn’t be moved."
         )
     }
 }

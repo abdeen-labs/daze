@@ -1,20 +1,19 @@
-//! The dates a daily or longer rule falls on.
+//! Period-by-period date generation for daily and coarser recurrence rules.
 //!
-//! A rule names periods of time and days inside them. `FREQ` and `INTERVAL` pick the
-//! periods, such as every second week counted from the one the series starts in, and the
-//! `BYxxx` parts pick the days. [`Days`] works the same way: it goes from one period to the
-//! next and tests each day of it with [`Rule::matches_date`]. It gives the days of a period
-//! together, because that is the set `BYSETPOS` counts in.
+//! A rule selects periods via `FREQ` and `INTERVAL` (for example, every second week starting
+//! from the week of `DTSTART`) and selects dates within each period via its `BYxxx` parts.
+//! [`Days`] advances period by period and filters dates with [`Rule::matches_date`], yielding
+//! each period's matching dates together so `BYSETPOS` can index the complete period set.
 //!
-//! The dates of a [filled](Rule::filled) rule depend on the start of the series only through
-//! the phase of `INTERVAL`, so [`Days`] can begin at any period in phase instead of walking
-//! there from the start.
+//! For a [filled](Rule::filled) rule, matching dates depend on `DTSTART` only through the
+//! `INTERVAL` phase, allowing [`Days`] to jump directly to any in-phase period instead of
+//! iterating from `DTSTART`.
 //!
-//! The year of a yearly rule is always the calendar year, even with `BYWEEKNO`. The two
-//! differ around New Year: January 1, 2027 is in week 53 of 2026. RFC 5545 doesn't say
-//! whether `INTERVAL` and `BYSETPOS` should count that day with 2026 or with 2027, and
-//! calendar apps disagree. Daze counts it with 2027, so `FREQ=YEARLY;INTERVAL=2;BYWEEKNO=53`
-//! starting in 2026 doesn't fall on it.
+//! Yearly rules always partition by calendar year, even when `BYWEEKNO` is present. Around
+//! New Year, calendar years and ISO week-years can differ (for example, January 1, 2027 falls
+//! in ISO week 53 of 2026). RFC 5545 leaves ambiguous whether `INTERVAL` and `BYSETPOS` group
+//! such dates with 2026 or 2027, and calendar clients disagree; Daze groups them by calendar
+//! year, so `FREQ=YEARLY;INTERVAL=2;BYWEEKNO=53` starting in 2026 excludes January 1, 2027.
 
 use jiff::SignedDuration;
 use jiff::civil::Date;
@@ -23,31 +22,31 @@ use super::budget::Budget;
 use super::rule::{Freq, Rule};
 use crate::error::Result;
 
-/// Walks through the periods (days, weeks, months or years) of a daily or longer rule.
+/// Iterates over the periods (days, weeks, months, or years) of a daily or coarser rule.
 ///
-/// Periods are numbered from the one the series starts in, which is 0.
+/// Periods are zero-indexed starting from the period containing `DTSTART`.
 pub(super) struct Days<'a> {
     rule: &'a Rule,
     start: Date,
-    /// How many days the series start is into its week.
+    /// Offset in days of `start` from the beginning of its week (per `WKST`).
     into_week: i64,
-    /// The next period to look at. Always a multiple of the interval.
+    /// Next period index to inspect; always a multiple of `rule.interval`.
     next: i64,
-    /// How many periods in a row had no matching day.
+    /// Consecutive in-phase periods that produced no matching dates.
     empty: i64,
-    /// The matching days of the last period looked at.
+    /// Matching dates collected for the most recently inspected period.
     found: Vec<Date>,
 }
 
-/// What [`Days::next`] found.
+/// Result of advancing [`Days::next`].
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Next<'a> {
-    /// Every matching day of the next period that has any, in order. The first ones can be
-    /// before the start of the series, and the last ones after the date asked for.
+    /// Sorted matching dates for the next non-empty period. May include dates before `DTSTART`
+    /// or after the requested end date.
     Period(&'a [Date]),
-    /// The periods that are left begin after the last date asked for.
+    /// All remaining periods begin after the requested end date.
     PastEnd,
-    /// The rule has no more dates at all, so asking about a later range is pointless.
+    /// The rule cannot produce any further dates, so later ranges need not be searched.
     Dry,
 }
 
@@ -55,14 +54,14 @@ fn days_between(from: Date, to: Date) -> i64 {
     to.duration_since(from).as_hours() / 24
 }
 
-/// Months since the start of the year 0.
+/// Zero-based month index since year 0.
 fn month_number(date: Date) -> i64 {
     i64::from(date.year()) * 12 + i64::from(date.month()) - 1
 }
 
 impl<'a> Days<'a> {
-    /// Begins at the period `from` is in, or at the one in phase before it. `from` must be
-    /// on or after the series' `start`.
+    /// Starts at the period containing `from`, or the nearest in-phase period preceding it.
+    /// `from` must be on or after `start`.
     pub fn new(rule: &'a Rule, start: Date, from: Date) -> Self {
         let into_week = (start.weekday().to_monday_zero_offset() - rule.week_start).rem_euclid(7);
         let mut days = Self {
@@ -78,7 +77,7 @@ impl<'a> Days<'a> {
         days
     }
 
-    /// The number of the period a date is in.
+    /// Returns the zero-based period index containing `date`.
     fn period_of(&self, date: Date) -> i64 {
         match self.rule.freq {
             Freq::Weekly => (days_between(self.start, date) + self.into_week).div_euclid(7),
@@ -88,10 +87,10 @@ impl<'a> Days<'a> {
         }
     }
 
-    /// The first and last day of a period, or `None` when it is past the last year that
-    /// dates can have.
+    /// Returns the inclusive `(first, last)` date span of `period`, or `None` if `period`
+    /// overflows the supported date range.
     fn span(&self, period: i64) -> Option<(Date, Date)> {
-        // Days counted from the start. A week can be cut short by either end of the calendar.
+        // Clamp week boundaries to the representable date range.
         let day = |offset: i64| {
             self.start
                 .saturating_add(SignedDuration::from_hours(offset * 24))
@@ -114,16 +113,15 @@ impl<'a> Days<'a> {
             }
             _ => (day(period), day(period)),
         };
-        // Past the end, `day` gives the last date there is, which is in an earlier period.
+        // If `day` saturated at the date limit, `first` belongs to an earlier period.
         (self.period_of(first) == period).then_some((first, last))
     }
 
-    /// How many periods there are in 400 years.
+    /// Number of periods in a 400-year Gregorian cycle.
     ///
-    /// The calendar repeats exactly after that time, because it is also a whole number of
-    /// weeks. Whatever the interval, this many periods in a row that are in phase go through
-    /// every combination of date, weekday and leap year the rule will ever meet. If none of
-    /// them has a matching day, none ever will.
+    /// Because 400 Gregorian years contain an exact number of weeks (146,097 days = 20,871
+    /// weeks), this many consecutive in-phase periods cover every combination of date, weekday,
+    /// and leap year regardless of `INTERVAL`. If none match, the rule will never match again.
     fn periods_in_a_cycle(&self) -> i64 {
         match self.rule.freq {
             Freq::Weekly => 20_871,
@@ -133,12 +131,12 @@ impl<'a> Days<'a> {
         }
     }
 
-    /// The matching days of the next period that has any, unless it begins after `last`.
+    /// Advances to the next period with matching dates, stopping if a period starts after `last`.
     ///
-    /// Every period is charged before it is looked at, whether or not it has a matching day,
-    /// so a rule that never matches still stops.
+    /// Each inspected period is charged to `budget` before scanning, ensuring unsatisfiable
+    /// rules still terminate within budget.
     pub fn next(&mut self, last: Date, budget: &Budget) -> Result<Next<'_>> {
-        // A year costs as much as the months in it.
+        // Charge yearly periods by their 12 months.
         let cost = if self.rule.freq == Freq::Yearly {
             12
         } else {
@@ -164,11 +162,11 @@ impl<'a> Days<'a> {
         Ok(Next::Period(&self.found))
     }
 
-    /// Collects the matching days from `first` to `last`.
+    /// Appends all dates matching `self.rule` in `first..=last` to `self.found`.
     fn find(&mut self, first: Date, last: Date) {
         let mut day = Some(first);
         while let Some(date) = day.filter(|date| *date <= last) {
-            // A month the rule leaves out is passed over whole.
+            // Skip entire months excluded by BYMONTH.
             let done = if !self.rule.matches_month(date) {
                 date.last_of_month()
             } else {

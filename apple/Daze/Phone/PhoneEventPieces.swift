@@ -79,7 +79,7 @@
 
     struct PhoneMoreButton: View {
         let count: Int
-        /// Space before the text, which lines up with what the day shows above it.
+        /// Leading inset that aligns the label with the items above it.
         let inset: CGFloat
         let action: () -> Void
 

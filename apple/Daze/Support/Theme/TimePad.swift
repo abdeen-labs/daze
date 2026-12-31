@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Lets one time field open the number pad of another.
+/// Handle for programmatically focusing or dismissing a `TimeField`'s number pad.
 final class TimePadSession {
     #if os(iOS)
         fileprivate weak var anchor: TimePadAnchor?
@@ -13,28 +13,28 @@ final class TimePadSession {
 #if os(iOS)
     import UIKit
 
-    /// A key of the pad, or the same action from a hardware keyboard.
+    /// Input action triggered by the on-screen time pad or a hardware keyboard.
     enum TimeKey: Equatable {
         case digit(Int)
-        /// Sets the minutes and keeps the hour.
+        /// Sets the minute component while preserving the current hour.
         case minutes(Int)
         case evening(Bool)
         case delete
-        /// Moves the time by this many minutes.
+        /// Adjusts the time by a signed minute offset.
         case step(Int)
-        /// Goes to the next field, or closes the pad.
+        /// Advances to the next field or dismisses the time pad.
         case finish
     }
 
-    /// Number pad for entering a time of day, in place of the keyboard.
+    /// Custom numeric input view for entering a time of day on iOS.
     struct TimePad: View {
         @Environment(\.verticalSizeClass) private var height
 
         let label: LocalizedStringKey
         let context: DateContext
-        /// Digits that can come next; the others are dimmed.
+        /// Valid next digits; all other digit keys are disabled.
         let digits: Set<Int>
-        /// Nil where the clock has 24 hours.
+        /// Current AM/PM state, or nil in 24-hour locales.
         let isEvening: Bool?
         let hasNext: Bool
         let press: (TimeKey) -> Void
@@ -89,7 +89,10 @@ final class TimePadSession {
                 Text(verbatim: ":" + minute.formatted(.number.precision(.integerLength(2))))
                     .font(Theme.Typeface.section)
             }
-            .accessibilityLabel(Text("\(minute) minutes past the hour"))
+            .accessibilityLabel(
+                Text(
+                    minute == 0
+                        ? String(localized: "00 minutes") : String(localized: "\(minute) minutes")))
         }
 
         private func half(_ symbol: String, _ value: Bool, _ isEvening: Bool) -> some View {
@@ -131,7 +134,7 @@ final class TimePadSession {
         }
     }
 
-    /// Takes the taps on a time field, and the keyboard's place while the time is edited.
+    /// UIKit bridge that presents `TimePad` as a custom `inputView` when the time field is tapped.
     struct TimePadHost: UIViewRepresentable {
         let pad: TimePad
         let session: TimePadSession
@@ -150,7 +153,7 @@ final class TimePadSession {
         }
     }
 
-    /// The pad with the look of the view it belongs to, because it is shown in another window.
+    /// Propagates theme and locale into the separate input-view window hosting `TimePad`.
     private struct TimePadRoot: View {
         let pad: TimePad
         let look: DazeLook
@@ -201,10 +204,11 @@ final class TimePadSession {
             return true
         }
 
-        /// SwiftUI scrolls only to its own text fields.
+        /// Scrolls the enclosing `UIScrollView` to reveal this field (SwiftUI only auto-scrolls
+        /// native text fields).
         private func scrollIntoView() {
             Task {
-                // Once the pad is up and the scroll view has made room for it.
+                // Wait for the input view animation and scroll-view inset adjustment to settle.
                 try? await Task.sleep(for: .milliseconds(350))
                 guard isFirstResponder else { return }
                 var view = superview
@@ -262,7 +266,8 @@ final class TimePadSession {
         override func loadView() {
             let pad = PadView(frame: .zero, inputViewStyle: .keyboard)
             pad.allowsSelfSizing = true
-            // Otherwise the system keeps the empty frame above instead of the pad's own height.
+            // Required for UIKit to use the input view's intrinsic height instead of the zero
+            // initial frame.
             pad.translatesAutoresizingMaskIntoConstraints = false
             inputView = pad
         }

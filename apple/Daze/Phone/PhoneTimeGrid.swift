@@ -120,7 +120,7 @@
                                 .flipsForRightToLeftLayoutDirection(true)
                         }
                     }
-                    // Only up and down: sideways, the cutouts would no longer sit over the columns.
+                    // Ignore vertical safe area only; ignoring horizontal edges would misalign the cutouts with the columns.
                     .ignoresSafeArea(edges: .vertical)
                 }
             }

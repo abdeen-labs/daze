@@ -6,12 +6,12 @@
 
     @testable import Daze
 
-    /// Types into the real time fields of the iPhone editor, as the number pad's keys do.
+    /// Drives the actual iPhone editor time fields by sending key input like the number pad.
     @MainActor @Suite(.serialized) struct TimePadTests {
         private let form: EventForm
         private let window: UIWindow
 
-        /// An event from 9:00 to 10:00.
+        /// Initializes a form with an event from 9:00 to 10:00.
         init() throws {
             let context = DateContext.test(locale: "en_GB")
             form = EventForm(
@@ -41,7 +41,7 @@
                 }
                 try await Task.sleep(for: .milliseconds(20))
             }
-            Issue.record("The two time fields didn't appear")
+            Issue.record("Expected two time fields to appear")
             return []
         }
 
@@ -78,7 +78,7 @@
             #expect(pad.bounds.height >= 200)
         }
 
-        /// "Add event" can be tapped while the pad is still open.
+        /// Verifies that tapping "Add event" while the number pad is still open commits the partial time.
         @Test func anUnfinishedTimeCountsOnceTypingEnds() async throws {
             defer { window.isHidden = true }
             let fields = try await fields()

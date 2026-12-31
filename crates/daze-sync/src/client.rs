@@ -243,14 +243,16 @@ impl SyncClient {
         }
         let mut session = self.session(identity).await?;
         if was_out {
-            // The cached list is still a good one. What was wrong may be the server's.
+            // Re-verify the server's roster even though the local cache is valid, since a server
+            // roster mismatch may have caused the signed-out state.
             self.update_roster(&mut session).await?;
         }
         session.check_membership()?;
         Ok(session)
     }
 
-    /// Whether this device was unable to sync with the account when it last tried.
+    /// Returns true if the last sync attempt determined this device can no longer sync with the
+    /// account.
     pub fn is_signed_out(&self) -> Result<bool> {
         self.state
             .within(|state| Ok(state.get(space::META, meta::SIGNED_OUT)?.is_some()))
@@ -312,8 +314,8 @@ impl SyncClient {
         session.check_membership()
     }
 
-    /// Decrypts and verifies a server roster against the pinned head. One that fails is not used
-    /// for anything, and nothing is synced until the server has a good one.
+    /// Decrypts and verifies a server roster against the pinned head. Invalid or untrusted
+    /// rosters are rejected and block syncing until the server returns a valid one.
     fn read_roster(&self, identity: &Identity, record: &EncryptedRecord) -> Result<VerifiedRoster> {
         let content = open_record(&identity.key, record);
         content
@@ -392,12 +394,12 @@ impl SyncClient {
             .get(&identity.device, "/v1/devices/me/key")
             .await;
         let rotated = match answer {
-            // The key was changed without a copy for this device.
+            // Account key was rotated without sealing a copy to this device.
             Err(failure) if failure.is(ErrorCode::NotFound) => return Err(Error::SignedOut),
             answer => answer?,
         };
-        // Require the sender to be present in our previously verified roster. If it isn't, this
-        // device missed the removal of everyone it knew.
+        // Require the sender to be present in the previously verified roster; if absent, this
+        // device missed the removal of all devices it previously trusted.
         let known = self.known_roster(identity)?;
         let sealed = SealedAccountKey::from_bytes(&rotated.sealed_key.0)?;
         let record = &rotated.roster;
@@ -412,7 +414,7 @@ impl SyncClient {
                 received.finish(&content)
             });
         let (key, roster) = opened.map_err(|error| {
-            log::error!("rejected a changed account key: {error}");
+            log::error!("rejected rotated account key: {error}");
             Error::SignedOut
         })?;
         if key.generation() != rotated.generation {
@@ -476,16 +478,15 @@ impl SyncClient {
         let pending = PendingRemoval::load(&*self.secrets)?;
         let committed = pending.and_then(|pending| pending.committed);
         if committed.is_some_and(|head| roster.contains(&head)) {
-            // This was the change that the user had asked for on this device.
+            // The committed rotation matches the pending removal requested on this device.
             self.secrets.delete(REMOVAL_SECRET)?;
         }
         self.state
             .within(|state| state.delete(space::META, &roster_key(old.key.generation())))
     }
 
-    /// Initializes local state and Keychain items upon joining an account. The devices that are
-    /// there already are nothing new to the user, who has just used one of them or the recovery
-    /// key to get in.
+    /// Initializes local state and Keychain items upon joining an account. Existing roster
+    /// members are recorded as already known so the user is not prompted about them.
     pub(crate) fn join(
         &self,
         identity: &Identity,

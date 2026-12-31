@@ -1,5 +1,5 @@
-//! Repeating events checked against RFC 5545 itself: first the examples it prints, then many
-//! generated rules compared with a slow, literal reading of its text.
+//! RFC 5545 recurrence conformance tests: section 3.8.5.3 examples followed by randomized
+//! rules cross-checked against a slow, literal reference implementation of section 3.3.10.
 
 mod recur_support;
 
@@ -9,9 +9,9 @@ use jiff::civil::{Date, DateTime, Weekday, date};
 use jiff::tz::TimeZone;
 use recur_support::*;
 
-// ---- The examples of section 3.8.5.3 ----
+// ---- RFC 5545 section 3.8.5.3 examples ----
 
-/// Reads dates written as `1997-09: 2-30; 1997-10: 1,15`.
+/// Parses compact date specifications such as `1997-09: 2-30; 1997-10: 1,15`.
 fn days(text: &str) -> Vec<Date> {
     let mut days = Vec::new();
     for part in text.split(';') {
@@ -26,9 +26,9 @@ fn days(text: &str) -> Vec<Date> {
     days
 }
 
-/// Every example whose occurrences are all at 9:00, with the dates the RFC prints. Where it
-/// gives two rules for the same dates, both are here. Where it leaves out dates in between
-/// ("2,4,6,8...24,26,28,30") they are filled in.
+/// RFC 5545 §3.8.5.3 examples whose occurrences fall at 9:00, paired with their expected
+/// dates. Equivalent rules from the RFC are both included, and elided sequences
+/// (`2,4,6,8...24,26,28,30`) are written out in full.
 #[rustfmt::skip]
 const EXAMPLES: &[(&str, &str, &str)] = &[
     ("1997-09-02", "FREQ=DAILY;COUNT=10", "1997-09: 2-11"),
@@ -95,7 +95,7 @@ const EXAMPLES: &[(&str, &str, &str)] = &[
         "1997-06: 5,12,19,26; 1997-07: 3,10,17,24,31; 1997-08: 7,14,21,28; \
          1998-06: 4,11,18,25; 1998-07: 2,9,16,23,30; 1998-08: 6,13,20,27; \
          1999-06: 3,10,17,24; 1999-07: 1,8,15,22,29; 1999-08: 5,12,19,26"),
-    // The RFC excludes the start here, which isn't a Friday the 13th.
+    // RFC 5545 omits DTSTART here because 1997-09-02 is not a Friday the 13th.
     ("1997-09-02", "FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13",
         "1998-02: 13; 1998-03: 13; 1998-11: 13; 1999-08: 13; 2000-10: 13"),
     ("1997-09-13", "FREQ=MONTHLY;BYDAY=SA;BYMONTHDAY=7,8,9,10,11,12,13",
@@ -129,7 +129,7 @@ fn the_examples_in_the_standard_give_the_dates_it_prints() {
         if !printed.starts_with(&start[..7]) {
             exclude(&mut event, &[&start.replace('-', "")]);
         }
-        // An endless rule is printed up to some date, so only that much can be compared.
+        // Endless rules are truncated in the RFC examples, so only compare through the last printed date.
         let is_endless = !rule.contains("COUNT") && !rule.contains("UNTIL");
         let last = *expected.last().unwrap();
         let end = if is_endless {
@@ -156,7 +156,7 @@ fn the_examples_in_the_standard_give_the_times_it_prints() {
             .collect()
     };
     for (rule, expected) in [
-        // As corrected by erratum 3883. The RFC printed 17:00 UTC, which is 1 PM there.
+        // Per RFC 5545 erratum 3883 (the RFC text erroneously printed 17:00 UTC, which is 13:00 local).
         (
             "FREQ=HOURLY;INTERVAL=3;UNTIL=19970902T210000Z",
             on_the_second(&[(9, 0), (12, 0), (15, 0)]),
@@ -221,8 +221,8 @@ fn week_numbers_agree_with_the_iso_calendar() {
 
 #[test]
 fn an_interval_with_week_numbers_goes_by_calendar_years() {
-    // Week 53 of 2026 ends on January 3, 2027, and 2027 is a year the rule leaves out. The
-    // standard doesn't say what should happen to those three days, and calendar apps differ.
+    // ISO week 53 of 2026 runs through January 3, 2027, which falls in an excluded calendar
+    // year. RFC 5545 does not specify how to handle those three days, and clients differ.
     let rule = format!("FREQ=YEARLY;INTERVAL=2;BYWEEKNO=53;{WHOLE_WEEK}");
     let event = series(all_day("2026-12-28", "2026-12-29"), &[&rule]);
     assert_eq!(
@@ -234,13 +234,13 @@ fn an_interval_with_week_numbers_goes_by_calendar_years() {
     );
 }
 
-// ---- A literal reading of section 3.3.10 ----
+// ---- Reference implementation of RFC 5545 section 3.3.10 ----
 
-/// The same numbers on every run, so a failure can be repeated.
+/// Deterministic PRNG so randomized test failures are reproducible.
 struct Dice(u64);
 
 impl Dice {
-    /// A number from `low` to `high`.
+    /// Returns a pseudo-random integer in `low..=high`.
     fn roll(&mut self, low: i64, high: i64) -> i64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -256,7 +256,7 @@ impl Dice {
         list[self.roll(0, list.len() as i64 - 1) as usize].clone()
     }
 
-    /// Up to `most` numbers from 1 to `high`, some of them negative.
+    /// Returns up to `most` sorted distinct values in `1..=high`, randomly signed.
     fn either_way(&mut self, most: i64, high: i64) -> Vec<i64> {
         let count = self.roll(1, most);
         sorted((0..count).map(|_| self.roll(1, high) * self.one(&[1, 1, -1])))
@@ -288,7 +288,7 @@ const WEEK: [(&str, Weekday); 7] = [
     ("SU", Weekday::Sunday),
 ];
 
-/// A rule as the standard describes it. An empty list is a part that isn't there.
+/// Literal representation of an RFC 5545 rule; empty vectors indicate omitted parts.
 struct Plain {
     every: Every,
     interval: i64,
@@ -298,23 +298,23 @@ struct Plain {
     week_numbers: Vec<i64>,
     year_days: Vec<i64>,
     month_days: Vec<i64>,
-    /// Places in [`WEEK`], each with a position or 0.
+    /// Indices into [`WEEK`], each paired with an ordinal position or 0.
     weekdays: Vec<(usize, i64)>,
     hours: Vec<i64>,
     set_positions: Vec<i64>,
-    /// A place in [`WEEK`].
+    /// Index into [`WEEK`].
     week_start: usize,
 }
 
-/// Which one of its kind `day` is from `first` up to but not including `next`, going in
-/// steps of seven days: counted from the front, and counted from the back as a negative.
+/// Returns the 1-based forward and negative backward weekday ordinals of `day` within
+/// `first..next` (stepping by 7 days).
 fn places(day: Date, first: Date, next: Date) -> [i64; 2] {
     let front = (0i64..).take_while(|weeks| day - (weeks * 7).days() >= first);
     let back = (0i64..).take_while(|weeks| day + (weeks * 7).days() < next);
     [front.count() as i64, -(back.count() as i64)]
 }
 
-/// Whether `day` is the `nth` day from `first` up to but not including `next`.
+/// Returns whether `day` is the `nth` day (positive from `first`, negative from `next`) in `first..next`.
 fn is_nth_day(day: Date, nth: i64, first: Date, next: Date) -> bool {
     if nth > 0 {
         first + (nth - 1).days() == day
@@ -365,7 +365,7 @@ impl Plain {
             rule.month_days = dice.either_way(6, 31);
         }
         if dice.chance(60) {
-            // Positions belong to monthly and yearly rules, and not beside week numbers.
+            // Ordinal weekday positions apply only to monthly and yearly rules without BYWEEKNO.
             let most = match every {
                 Every::Month => 5,
                 Every::Year if !rule.week_numbers.is_empty() => 0,
@@ -443,7 +443,7 @@ impl Plain {
         text
     }
 
-    /// Whether a new day, week, month or year begins on `day`.
+    /// Returns whether `day` starts a new recurrence period (day, week, month, or year).
     fn begins_period(&self, day: Date) -> bool {
         match self.every {
             Every::Day => true,
@@ -453,8 +453,8 @@ impl Plain {
         }
     }
 
-    /// "Week number one of the calendar year is the first week that contains at least four
-    /// (4) days in that calendar year", which is the week January 4 is in.
+    /// Returns the start of week 1 for `year` per RFC 5545 ("the first week that contains at
+    /// least four (4) days in that calendar year", i.e., the week containing January 4).
     fn week_one(&self, year: i16) -> Date {
         let mut day = date(year, 1, 4);
         while day.weekday() != WEEK[self.week_start].1 {
@@ -463,12 +463,12 @@ impl Plain {
         day
     }
 
-    /// Asks each part of the rule in turn whether it allows `day`.
+    /// Returns whether all `BYxxx` filters in this rule match `day`.
     fn allows(&self, day: Date, start: Date) -> bool {
         if !self.months.is_empty() && !self.months.contains(&day.month().into()) {
             return false;
         }
-        // The first day of the month or year `day` is in, and of the one after it.
+        // Inclusive start and exclusive end of the calendar month or year containing `day`.
         let month = || (day.first_of_month(), day.first_of_month() + 1.month());
         let year = || (day.first_of_year(), day.first_of_year() + 1.year());
         if !self.month_days.is_empty() {
@@ -499,8 +499,8 @@ impl Plain {
             }
         }
         if !self.week_numbers.is_empty() {
-            // The first days of January can be in the last week of the year before, and the
-            // last ones of December in the first week of the year after.
+            // Early January dates may belong to the previous year's last week, and late December
+            // dates may belong to the next year's first week.
             let fits = (day.year() - 1..=day.year() + 1).any(|year| {
                 let (first, next) = (self.week_one(year), self.week_one(year + 1));
                 let numbers = places(day, first, next);
@@ -527,14 +527,14 @@ impl Plain {
         true
     }
 
-    /// Goes over every day from the start and keeps what the rule allows, up to `end` or a
-    /// little past it.
+    /// Generates all matching occurrences by iterating day by day from `start` through (or
+    /// slightly past) `end`.
     fn occurrences(&self, start: DateTime, end: Date) -> Vec<DateTime> {
         let mut day = start.date();
         while !self.begins_period(day) {
             day = day.yesterday().unwrap();
         }
-        // The start is always the first occurrence.
+        // DTSTART is always included as the first occurrence.
         let mut found = vec![start];
         let mut period = 0;
         let mut set = Vec::new();
@@ -551,7 +551,7 @@ impl Plain {
             if !self.begins_period(day) {
                 continue;
             }
-            // The period is over, so its set is complete.
+            // End of period; apply BYSETPOS to the completed period set.
             period += 1;
             let size = set.len() as i64;
             for (index, moment) in set.drain(..).enumerate() {
@@ -590,7 +590,7 @@ fn generated_rules_agree_with_a_day_by_day_reading_of_the_standard() {
         let text = rule.text();
         let time = timed(&start.to_string(), &(start + 1.minute()).to_string(), "UTC");
         let event = series(time, &[&text]);
-        // Everything, and then a window that opens long after the start.
+        // Check both a full window from DTSTART and a late window starting far after DTSTART.
         let late = first + (years * 300).days();
         for (from, to) in [(first, end), (late, late + 100.days())] {
             let found = expand(
@@ -612,5 +612,8 @@ fn generated_rules_agree_with_a_day_by_day_reading_of_the_standard() {
             assert_eq!(found, expected, "{text} from {start}, {from} to {to}");
         }
     }
-    assert!(repeating > RULES * 2 / 3, "only {repeating} rules repeat");
+    assert!(
+        repeating > RULES * 2 / 3,
+        "expected more repeating rules, got {repeating}"
+    );
 }

@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Everything about one calendar.
+/// Detail form for viewing and editing a single calendar's settings.
 struct CalendarDetailView: View {
     @Environment(AppModel.self) private var app
     @State private var model: CalendarDetailModel
@@ -25,7 +25,7 @@ struct CalendarDetailView: View {
         let merge = app.merge(of: calendar)
         ScrollViewReader { proxy in
             form(shown, rights: rights, merge: merge)
-                // Its section is at the top, and the button that starts a merge at the bottom.
+                // Scroll to the merge progress section at the top when a merge starts from the bottom button.
                 .onChange(of: merge?.sourceId) { _, id in
                     if id != nil {
                         Theme.Motion.run(Theme.Motion.page) {
@@ -107,7 +107,7 @@ private struct CalendarIdentitySection: View {
                     set: { visible in Task { await model.setVisible(visible) } })
             ) {
                 LabelWithNote(
-                    "Show in calendar", note: "Hiding a calendar doesn’t turn off its alerts.")
+                    "Show in calendar", note: "Hidden calendars still trigger alerts.")
             }
             Toggle(
                 isOn: Binding(
@@ -115,7 +115,7 @@ private struct CalendarIdentitySection: View {
                     set: { alerts in Task { await model.setMuted(!alerts) } })
             ) {
                 LabelWithNote(
-                    "Alerts", note: "When off, Daze never alerts you about these events.")
+                    "Alerts", note: "Silences all alerts for this calendar.")
             }
         }
     }
@@ -174,7 +174,7 @@ private struct LinkSection: View {
     }
 }
 
-/// A calendar's color in a form. The swatches need a line of their own on iPhone.
+/// Form field for selecting a calendar's color; stacks swatches on their own line on iPhone.
 struct ColorField: View {
     let hex: String
     var note: LocalizedStringResource?

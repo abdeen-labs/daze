@@ -1,4 +1,4 @@
-//! What the server, a removed device, or both can try with the roster.
+//! Adversarial roster verification and growth-limit tests.
 
 mod common;
 
@@ -22,7 +22,8 @@ fn verify(roster: &RecordContent, trusted: &RosterPin) -> Result<VerifiedRoster>
     VerifiedRoster::verify(roster, account(), trusted)
 }
 
-/// One entry's bytes: time 8, signer 16, tag 1, length 2, value, signature 64.
+/// Splits a roster record body into individual encoded entries (timestamp 8, signer 16, tag 1,
+/// length 2, value, and signature 64).
 fn entries(record: &RecordContent) -> Vec<Vec<u8>> {
     let mut rest = &record.body.as_ref().unwrap()[3..];
     let mut out = Vec::new();
@@ -72,8 +73,7 @@ fn a_pin_survives_the_keychain() {
 
 #[test]
 fn a_device_the_server_inserts_is_rejected() {
-    // Someone who has the record key but isn't in the account writes an entry for itself.
-    // It signs correctly, in another account's log, and splices the entry in.
+    // A non-member with the record key signs a valid entry in a separate log and splices it in.
     let theirs = VerifiedRoster::create(account(), &stranger(), recovery_key().recipient(), NOW);
     let theirs = add(&theirs, &stranger(), &tablet());
     let mut spliced = entries(&record(&roster()));
@@ -82,7 +82,7 @@ fn a_device_the_server_inserts_is_rejected() {
         verify(&from_entries(&spliced), &roster().head()),
         Err(Error::InvalidRoster)
     );
-    // Claiming that the Mac signed it doesn't help.
+    // Spoofing the Mac's device ID as the signer fails signature verification.
     let last = spliced.last_mut().unwrap();
     last[8..24].copy_from_slice(mac().id().as_bytes());
     assert_eq!(
@@ -169,7 +169,7 @@ fn a_removed_device_can_change_nothing_and_never_returns() {
 
 #[test]
 fn a_swapped_recovery_recipient_is_rejected() {
-    // Put the bytes of another recovery key where the real one is.
+    // Replace the recovery recipient bytes with a different recovery key.
     let genuine = record(&roster());
     let theirs = VerifiedRoster::create(account(), &mac(), other_recovery().recipient(), NOW);
     let mut swapped = entries(&genuine);
@@ -180,7 +180,7 @@ fn a_swapped_recovery_recipient_is_rejected() {
         verify(&from_entries(&swapped), &roster().head()),
         Err(Error::BadSignature)
     );
-    // The same change, signed by a device that isn't in the roster.
+    // A recovery key replacement signed by a non-member is rejected.
     assert_eq!(
         roster().with_recovery(&stranger(), other_recovery().recipient(), NOW),
         Err(Error::InvalidRoster)
@@ -211,12 +211,12 @@ fn the_recovery_key_is_known_to_whoever_used_or_set_the_present_one() {
             .filter(|id| roster.recovery_key_known_to(*id))
             .collect()
     };
-    // Whoever set up the account wrote the key down. That is no reason to replace it.
+    // The account creator is not counted for the initial recovery key.
     assert_eq!(knowing(&roster()), []);
 
     let joined = join(&roster(), &recovery_key(), &tablet());
     assert_eq!(knowing(&joined), [tablet().id()]);
-    // Nor do the devices it lets in know it.
+    // Devices added by a recovered device do not inherit recovery-key knowledge.
     let joined = add(&joined, &tablet(), &stranger());
     assert_eq!(knowing(&joined), [tablet().id()]);
 
@@ -224,7 +224,7 @@ fn the_recovery_key_is_known_to_whoever_used_or_set_the_present_one() {
         .with_recovery(&phone(), other_recovery().recipient(), NOW)
         .unwrap();
     assert_eq!(knowing(&replaced), [phone().id()]);
-    // What comes after it changes nothing about that.
+    // Subsequent unrelated entries do not clear recovery-key knowledge.
     let replaced = replaced.with_name(&mac(), "Mac", NOW).unwrap();
     let last = device(668);
     let replaced = join(&replaced, &other_recovery(), &last);
@@ -244,7 +244,7 @@ fn a_rotated_key_is_not_released_with_another_roster() {
         .open_rotated(&account_key(), &known, &phone())
         .unwrap();
     assert!(received.finish(&record(rotation.remaining())).is_ok());
-    // The roster from before the removal, and one where the tablet acted instead.
+    // Both the pre-removal roster and a forked roster with an entry from the tablet fail verification.
     let hijacked = known.with_name(&tablet(), "Mac", NOW).unwrap();
     for roster in [&known, &hijacked] {
         assert_eq!(
@@ -260,7 +260,7 @@ fn recovery_joins_the_roster_and_other_devices_accept_it() {
         .wrap_for_recovery(&account_key(), &mut TestRng::new(1))
         .unwrap();
     let recovered = recovery_key().unwrap(account(), &wrapped).unwrap();
-    // The roster may have grown since the copy was made.
+    // The roster may have advanced since the backup copy was wrapped.
     let (key, joined) = recovered
         .finish(&record(&roster()), &recovery_key(), &tablet(), NOW)
         .unwrap();
@@ -282,7 +282,7 @@ fn recovery_refuses_a_roster_that_is_not_the_users() {
     let replaced = roster()
         .with_recovery(&mac(), other_recovery().recipient(), NOW)
         .unwrap();
-    // A stranger's, one from before the copy was made, and one whose recovery key is another.
+    // Reject an unrelated roster, a roster older than the backup pin, and a roster with a different recovery key.
     for roster in [theirs, new_roster(), replaced] {
         let result = recovered.finish(&record(&roster), &recovery_key(), &tablet(), NOW);
         assert_eq!(result, Err(Error::RosterNotTrusted));
@@ -340,7 +340,8 @@ fn a_rotation_with_a_new_recovery_key_shuts_the_old_one_out() {
     assert!(recovery_key().unwrap(account(), &wrapped).is_err());
 }
 
-/// The phone writes until nothing more is taken: the largest names, then smaller ones.
+/// Appends rename entries from the phone until the size limit is reached (largest names first,
+/// then smaller).
 fn fill_with_names(mut log: VerifiedRoster) -> VerifiedRoster {
     for len in [MAX_DEVICE_NAME_LEN, 16, 0] {
         loop {
@@ -356,7 +357,8 @@ fn fill_with_names(mut log: VerifiedRoster) -> VerifiedRoster {
     log
 }
 
-/// The phone adds devices until no more are taken, and returns them.
+/// Adds devices from the phone until the membership or size limit is reached, returning the
+/// added devices.
 fn fill_with_devices(mut log: VerifiedRoster) -> (VerifiedRoster, Vec<DeviceKeys>) {
     let mut added = Vec::new();
     loop {
@@ -381,14 +383,14 @@ fn a_device_that_fills_the_roster_still_gets_removed() {
     let known = roster().head();
     let (log, accomplices) = fill_with_devices(roster());
     let mut log = fill_with_names(log);
-    // Recovery keys go on for longer.
+    // Recovery key replacements have a higher size limit.
     let mut seeds = 10_000..;
     let mut next_key = || RecoveryKey::generate(&mut TestRng::new(seeds.next().unwrap()));
     while let Ok(next) = log.with_recovery(&phone(), next_key().recipient(), NOW) {
         log = next;
     }
-    // Last, the one thing that always works: each accomplice goes by itself, with a new
-    // recovery key every time, and leaves only one for the Mac to deal with.
+    // Even at the limit, single-device removals followed by a recovery key replacement remain
+    // permitted; exhaust all but one accomplice.
     for accomplice in &accomplices[1..] {
         log = log
             .without(&phone(), &[accomplice.id()], NOW)
@@ -399,7 +401,7 @@ fn a_device_that_fills_the_roster_still_gets_removed() {
         assert_eq!(more, Err(Error::RosterFull));
     }
 
-    // The Mac gets this from the server, and removes both.
+    // The Mac verifies the filled log and still has room to remove both remaining attackers.
     let log = verify(&record(&log), &known).unwrap();
     let remaining = log
         .without(&mac(), &[phone().id(), accomplices[0].id()], NOW)
@@ -417,7 +419,7 @@ fn a_device_that_fills_the_roster_still_gets_removed() {
 fn a_device_that_fills_the_roster_cannot_keep_the_user_from_recovering() {
     let (log, accomplices) = fill_with_devices(roster());
     let mut log = fill_with_names(log);
-    // It can't remove more than it could add.
+    // A malicious member can remove at most as many devices as it added.
     for accomplice in &accomplices[1..] {
         log = log.without(&phone(), &[accomplice.id()], NOW).unwrap();
     }
@@ -425,7 +427,7 @@ fn a_device_that_fills_the_roster_cannot_keep_the_user_from_recovering() {
     let recovered = join(&log, &recovery_key(), &new);
     assert!(recovered.without(&new, &[phone().id()], NOW).is_ok());
 
-    // Nor by leaving no place for another member.
+    // Filling the regular member limit still leaves reserved slots for recovery joins.
     let (crowded, _) = fill_with_devices(roster());
     assert!(
         join(&crowded, &recovery_key(), &new)

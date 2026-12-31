@@ -121,7 +121,7 @@ struct Core {
     /// Serializes read-modify-write event edits so concurrent edits to the same series cannot
     /// overwrite each other.
     editing: Arc<Mutex<()>>,
-    /// Held while moves and merges are carried on with, which one task at a time does.
+    /// Serializes background move completion and calendar merges so only one task runs them at a time.
     carrying_on: tokio::sync::Mutex<()>,
     refreshing: Mutex<HashMap<CalendarId, Arc<tokio::sync::Mutex<()>>>>,
     id_key: Mutex<Option<Vec<u8>>>,
@@ -665,8 +665,8 @@ impl Core {
         Ok(self.store.setting(DEFAULT_EVENT_MINUTES)?.unwrap_or(60))
     }
 
-    /// Finds an occurrence in whichever source has it. The original of an event that was moved
-    /// to another calendar counts as gone.
+    /// Finds an occurrence across all sources. The original copy of an event currently moving
+    /// to another calendar is treated as absent.
     fn locate(&self, event_id: &EventId, key: Option<&OccurrenceKey>) -> Result<Located> {
         let located = self.locate_any(event_id, key)?;
         if self.is_departing(&located)? {

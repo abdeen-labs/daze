@@ -170,7 +170,7 @@ impl Walk<'_> {
                     continue;
                 }
                 if *day > start && *day < lo_day {
-                    // Before the range, so all that matters is how many there are.
+                    // Before the query window; only decrement remaining COUNT.
                     if rule.count.is_some() {
                         self.left = self.left.saturating_sub(times.len() as u32);
                     }

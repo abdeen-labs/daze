@@ -1,19 +1,21 @@
-//! Moving an event to a calendar that its own can't hand it to: one of another source, or of
-//! another account.
+//! Adapting events for moves across sources or accounts.
 //!
-//! No service can move an event out to another one, so it is created again there, and the
-//! original is deleted once the new event is safe. This module turns the original into what the
-//! other calendar can hold, and says what is lost on the way. [`crate::engine`] carries it out.
+//! Because calendar providers cannot transfer events across different sources or accounts,
+//! cross-boundary moves recreate the event in the destination and delete the original once
+//! the destination write is safe. This module transforms the source event to fit the
+//! destination calendar's capabilities and reports any resulting side effects;
+//! [`crate::engine`] executes the move.
 //!
-//! What another calendar can't hold is kept as text where that makes sense: a meeting link goes
-//! in the URL field or the notes, and so do links to attachments.
+//! Unsupported structured data is preserved as text where possible: native meeting links are
+//! copied to the URL field or notes, and attachment links are appended to notes.
 //!
 //! # Guests
 //!
-//! A service only lets the organizer invite people. Guests of an event the user organizes are
-//! invited again when the other calendar supports guests. An event that someone else organizes
-//! becomes the user's own private copy, without guests: inviting other people's guests to it
-//! would be wrong, and deleting the original declines the invitation.
+//! Providers only allow the organizer to send invitations. When the user is the organizer,
+//! guests are re-invited if the destination supports guests. When someone else is the
+//! organizer, the moved event becomes a private copy without guests, since re-inviting
+//! another organizer's attendees is inappropriate and deleting the original declines the
+//! invitation.
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -29,45 +31,45 @@ use crate::model::{
 };
 use crate::store::{Departure, WholeEvent};
 
-/// Something that changes when an event is created again in another calendar.
+/// Side effect caused by recreating an event in a different calendar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MoveEffect {
-    /// Guests are invited to the new event, and told that the old one is canceled.
+    /// Guests are invited to the new event and notified that the original was canceled.
     InvitesAgain,
-    /// The new event has no guests. They are told that the event is canceled.
+    /// Guests are dropped from the new event and notified that the original was canceled.
     CancelsForGuests,
-    /// Someone else organizes the event. They see that the user declined, and the user keeps a
-    /// copy that no longer follows theirs.
+    /// The event is organized by someone else; deleting the original declines the invitation,
+    /// and the user keeps an independent copy without guests.
     LeavesInvitation,
-    /// Focus time, out of office and the like become ordinary events.
+    /// Special event types (focus time, out of office, and similar) become standard events.
     BecomesOrdinary,
     LosesColor,
     LosesVisibility,
-    /// Links to the attachments go in the notes.
+    /// Attachment links are appended to the event notes.
     AttachmentsInNotes,
 }
 
-/// Who an event is between.
+/// Attendee relationship for an event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Company {
     Nobody,
-    /// The user's own guests.
+    /// Organized by the user with other attendees.
     Guests,
-    /// The user is a guest of someone else.
+    /// Organized by someone else.
     Organizer,
 }
 
-/// An event made ready for another calendar.
+/// Prepared event payload ready to be adopted by a destination calendar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrival {
     pub whole: WholeEvent,
-    /// What it replaces.
+    /// Source event or trailing series slice that this arrival replaces.
     pub from: Departure,
-    /// Rows of the original and those that replace them, so snoozed alerts can follow.
+    /// Mapping from source event IDs to destination event IDs so snoozed alerts can follow.
     pub renamed: Vec<(EventId, EventId)>,
 }
 
-/// Whether moving between these calendars means creating the event again.
+/// Returns whether moving between `from` and `to` requires recreating the event.
 pub fn is_recreated(from: &Calendar, to: &Calendar) -> bool {
     from.source != to.source || from.account_id != to.account_id
 }
@@ -96,7 +98,7 @@ fn company(event: &Event) -> Company {
     }
 }
 
-/// What moving changes besides the calendar, in a fixed order.
+/// Returns the side effects of moving `whole` from `from` to `to`, in deterministic order.
 pub(crate) fn effects(whole: &WholeEvent, from: &Calendar, to: &Calendar) -> Vec<MoveEffect> {
     if !is_recreated(from, to) {
         return Vec::new();
@@ -136,15 +138,15 @@ pub(crate) fn effects(whole: &WholeEvent, from: &Calendar, to: &Calendar) -> Vec
 fn keeps_type(event: &Event, to: &Calendar) -> bool {
     match event.event_type {
         EventType::Default => true,
-        // Google makes these itself, and an event from Gmail is an ordinary one to its reader.
+        // Gmail-generated events appear as standard events when recreated elsewhere.
         EventType::FromGmail => true,
         EventType::Birthday => false,
         _ => to.capabilities.event_types,
     }
 }
 
-/// Makes the event ready for `to`. `zone` is the device's, for calendars in which every event
-/// needs one.
+/// Adapts `whole` for insertion into `to`. `zone` is the device time zone, used when the
+/// destination requires explicit time zones.
 pub(crate) fn prepare(
     whole: &WholeEvent,
     from: Departure,
@@ -161,10 +163,10 @@ pub(crate) fn prepare(
     event.id = EventId::generate();
     event.uid = event.id.0.clone();
     if event.override_of.take().is_some() {
-        // Its series is somewhere Daze can't see, and a stray rule on it means nothing.
+        // Orphan overrides have no visible parent series, so clear any stray recurrence rule.
         event.recurrence = None;
     }
-    // An occurrence deleted at Google is a row, which other calendars have no use for.
+    // Google represents deleted occurrences as canceled override rows; convert them to EXDATEs.
     let (deleted, changed): (Vec<_>, Vec<_>) =
         whole.overrides.iter().partition(|row| row.is_cancelled());
     if let Some(recurrence) = &mut event.recurrence {
@@ -209,7 +211,7 @@ pub(crate) fn prepare(
     })
 }
 
-/// The row without what `to` can't hold, or what belongs to the original alone.
+/// Returns a copy of `row` stripped of source-specific metadata and unsupported fields for `to`.
 fn fitted(row: &Event, to: &Calendar, keeps_guests: bool, now: Timestamp) -> Event {
     let can = to.capabilities;
     let mut row = row.clone();
@@ -225,7 +227,7 @@ fn fitted(row: &Event, to: &Calendar, keeps_guests: bool, now: Timestamp) -> Eve
     let has_meeting = has_own_meeting(&row);
     let keeps_type = keeps_type(&row, to);
     let raw = row.raw.take().filter(|_| keeps_type);
-    // Only a Google event has one. In another calendar it would be of no use.
+    // Raw provider JSON is Google-specific and meaningless on other sources.
     row.raw = raw
         .filter(|_| to.source == SourceKind::Google)
         .and_then(|raw| portable(&raw, can.conference));
@@ -265,8 +267,8 @@ fn fitted(row: &Event, to: &Calendar, keeps_guests: bool, now: Timestamp) -> Eve
     row
 }
 
-/// Makes sure the text of an event has the link to its meeting, because that is all there is of
-/// a meeting where calendars don't have them.
+/// Preserves a native meeting link in the event's URL or notes when the destination calendar
+/// lacks native conferencing support.
 fn keep_meeting_link(row: &mut Event) {
     let link = row.conference.take().filter(|one| !one.is_requested());
     let link = link.and_then(|one| web_url(&one.url).map(str::to_string));
@@ -289,7 +291,7 @@ fn conference_in_text(row: &Event) -> Option<Conference> {
     )
 }
 
-/// Whether the event has a meeting besides links in its text.
+/// Returns whether the event has native Google conference data beyond links in its text.
 pub(crate) fn has_own_meeting(event: &Event) -> bool {
     let raw = event.raw.as_deref();
     let raw = raw.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
@@ -304,7 +306,7 @@ fn add_note(row: &mut Event, line: &str) {
     notes.push_str(line);
 }
 
-/// The whole event after an edit of it, reduced to the part that has the saved content.
+/// Applies `plan` to `whole` and extracts the resulting root event with its remaining overrides.
 pub(crate) fn edited(
     whole: &WholeEvent,
     plan: crate::provider::stored::SavePlan,
@@ -318,7 +320,7 @@ pub(crate) fn edited(
         }
     }
     let at = rows.iter().position(|row| row.id == plan.saved);
-    let at = at.ok_or_else(|| crate::Error::Other("an edit changed nothing".to_string()))?;
+    let at = at.ok_or_else(|| crate::Error::Other("edit made no changes".to_string()))?;
     let event = rows.swap_remove(at);
     let is_its = |row: &Event| {
         let of = row.override_of.as_ref();
@@ -332,7 +334,7 @@ pub(crate) fn edited(
     })
 }
 
-/// The zone's name, for calendars in which every event needs one.
+/// Returns the IANA name of `zone`, falling back to `"UTC"` for unnamed zones.
 pub(crate) fn zone_name(zone: &TimeZone) -> &str {
     zone.iana_name().unwrap_or("UTC")
 }

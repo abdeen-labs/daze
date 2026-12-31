@@ -297,12 +297,13 @@ impl Setup {
     }
 }
 
-/// What the user asked for, kept until the account key has been changed accordingly.
+/// Pending user-requested device removals and recovery key replacement, persisted until key
+/// rotation completes.
 #[derive(Default, Clone)]
 pub(crate) struct PendingRemoval {
     pub remove: Vec<DeviceId>,
-    /// The new recovery key to put in force. The user has written it down, so it comes into
-    /// force even if it turns out not to be needed anymore.
+    /// Replacement recovery key recorded by the user; always applied once supplied, even if
+    /// another device resolves the removal first.
     pub recovery_key: Option<Zeroizing<String>>,
     /// Roster head of the last commit attempt, used to recognize success after a lost response.
     pub committed: Option<RosterPin>,
