@@ -16,6 +16,9 @@ nonisolated final class SystemReminderBridge: SystemReminderStore {
 
     func access() -> SystemAccess { store.access }
 
+    /// Call when access is granted while the app runs. See `reconnect()` of the store.
+    func reconnect() { turn.withLock { store.reconnect() } }
+
     func lists() throws -> [SystemReminderList] {
         try call { store.lists.map { SystemReminderList($0) } }
     }

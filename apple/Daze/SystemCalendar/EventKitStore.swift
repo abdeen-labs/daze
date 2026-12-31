@@ -1,27 +1,38 @@
 import CoreGraphics
 import DazeFFI
 import EventKit
+import Synchronization
 
 /// Live `EventStore` backed by `EKEventStore`. Creating it and checking access never prompt the user.
 ///
 /// `EKEventStore` is thread-safe, but its returned objects are not; `SystemCalendarBridge`
 /// serializes access.
 nonisolated final class EventKitStore: EventStore, @unchecked Sendable {
-    private let store = EKEventStore()
+    private let current = Mutex(EKEventStore())
+    private var store: EKEventStore { current.withLock { $0 } }
+    private let record = AccessRecord {
+        SystemAccess(EKEventStore.authorizationStatus(for: .event))
+    }
 
-    var access: SystemAccess { SystemAccess(EKEventStore.authorizationStatus(for: .event)) }
+    var access: SystemAccess { record.access }
 
     func requestAccess() async {
         // Refusal is reflected in `access`, not treated as a thrown error.
-        _ = try? await store.requestFullAccessToEvents()
+        if (try? await store.requestFullAccessToEvents()) == true { record.allow() }
     }
+
+    func reconnect() { current.withLock { $0 = EKEventStore() } }
 
     var changes: AsyncStream<Void> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let center = NotificationCenter.default
             nonisolated(unsafe) let token = center.addObserver(
-                forName: .EKEventStoreChanged, object: store, queue: nil
-            ) { _ in continuation.yield() }
+                forName: .EKEventStoreChanged, object: nil, queue: nil
+            ) { [weak self] change in
+                // Observes every store because `reconnect()` replaces this one.
+                guard let self, change.object as? EKEventStore === store else { return }
+                continuation.yield()
+            }
             continuation.onTermination = { _ in center.removeObserver(token) }
         }
     }

@@ -6,6 +6,9 @@ nonisolated protocol EventStore: Sendable {
     var access: SystemAccess { get }
     /// Prompts the user for calendar access if not yet determined.
     func requestAccess() async
+    /// Reopens the store after access is granted. One that was opened without access may go on
+    /// returning nothing.
+    func reconnect()
     /// Yields when calendar data or authorization may have changed.
     var changes: AsyncStream<Void> { get }
     /// Triggers a remote refresh for system calendar accounts; updates arrive via `changes`.

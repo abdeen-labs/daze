@@ -11,6 +11,8 @@ nonisolated final class FakeReminderStore: ReminderStore, @unchecked Sendable {
     /// Access level returned when permission is requested.
     var answer = SystemAccess.full
     private(set) var requests = 0
+    /// Like EventKit, returns nothing after access is granted until it is reconnected.
+    private var isStale = false
     var listList: [FakeReminderList]
     var defaultListID: String?
     private(set) var items: [FakeReminder] = []
@@ -42,10 +44,13 @@ nonisolated final class FakeReminderStore: ReminderStore, @unchecked Sendable {
     func requestAccess() async {
         requests += 1
         access = answer
+        isStale = true
         notice.yield()
     }
 
-    var lists: [any StoreReminderList] { listList }
+    func reconnect() { isStale = access != .full }
+
+    var lists: [any StoreReminderList] { isStale ? [] : listList }
     var defaultList: (any StoreReminderList)? { listList.first { $0.id == defaultListID } }
 
     func fetch(_ query: ReminderQuery, then receive: @escaping @Sendable (FetchedReminders?) -> Void) {

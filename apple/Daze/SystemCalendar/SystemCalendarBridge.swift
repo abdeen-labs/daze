@@ -13,6 +13,9 @@ nonisolated final class SystemCalendarBridge: SystemCalendarStore {
 
     func access() -> SystemAccess { store.access }
 
+    /// Call when access is granted while the app runs. See `reconnect()` of the store.
+    func reconnect() { turn.withLock { store.reconnect() } }
+
     func calendars() throws -> [SystemCalendar]? {
         try call {
             let calendars = shownCalendars

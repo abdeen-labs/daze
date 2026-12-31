@@ -15,6 +15,8 @@ nonisolated final class FakeEventStore: EventStore, @unchecked Sendable {
     /// Access level returned when permission is requested.
     var answer = SystemAccess.full
     private(set) var requests = 0
+    /// Like EventKit, returns nothing after access is granted until it is reconnected.
+    private var isStale = false
     private(set) var fetches = 0
     var accountList: [FakeAccount] = []
     var eventList: [FakeEvent] = []
@@ -37,11 +39,14 @@ nonisolated final class FakeEventStore: EventStore, @unchecked Sendable {
     func requestAccess() async {
         requests += 1
         access = answer
+        isStale = true
     }
+
+    func reconnect() { isStale = access != .full }
 
     func fetch() { fetches += 1 }
 
-    var accounts: [any StoreAccount] { accountList }
+    var accounts: [any StoreAccount] { isStale ? [] : accountList }
 
     func events(in calendars: [any StoreCalendar], from start: Date, to end: Date) -> [any StoreEvent] {
         let ids = calendars.map(\.id)

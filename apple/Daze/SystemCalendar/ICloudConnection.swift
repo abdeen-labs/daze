@@ -59,7 +59,8 @@ final class ICloudConnection {
 
     /// Rechecks authorization state after a change in System Settings.
     func recheck() async {
-        guard let bridge, state != .unavailable else { return }
+        // While the prompt is up, `connect()` handles the answer.
+        guard let bridge, state != .unavailable, !isAsking else { return }
         if await Self.state(of: bridge) != state { await changed() }
     }
 
@@ -76,9 +77,14 @@ final class ICloudConnection {
 
     private func changed() async {
         guard let bridge else { return }
+        if state != .connected, state != .noAccount { await Self.reconnect(bridge) }
         // Notify the engine so it reloads or clears system calendars.
         _ = try? await engine?.run { try $0.systemCalendarsChanged() }
         state = await Self.state(of: bridge)
+    }
+
+    @concurrent private static func reconnect(_ bridge: SystemCalendarBridge) async {
+        if bridge.access() == .full { bridge.reconnect() }
     }
 
     @concurrent private static func state(of bridge: SystemCalendarBridge) async -> State {

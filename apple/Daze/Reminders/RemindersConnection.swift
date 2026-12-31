@@ -57,15 +57,20 @@ final class RemindersConnection {
 
     /// Rechecks authorization state after a change in System Settings.
     func recheck() async {
-        guard let bridge, state != .unavailable else { return }
+        // While the prompt is up, `connect()` handles the answer.
+        guard let bridge, state != .unavailable, !isAsking else { return }
         if Self.state(of: bridge) != state { await changed() }
     }
 
     private func changed() async {
         guard let bridge else { return }
+        let isNew = state != .connected && bridge.access() == .full
         state = Self.state(of: bridge)
         // Notify the engine to reload reminders or clear them if access was revoked.
-        _ = try? await engine?.runReminders { $0.systemRemindersChanged() }
+        _ = try? await engine?.runReminders {
+            if isNew { bridge.reconnect() }
+            $0.systemRemindersChanged()
+        }
     }
 
     private static func state(of bridge: SystemReminderBridge) -> State {
