@@ -372,7 +372,7 @@
                 in: TimeGridGeometry(days: days, width: 0, hourHeight: hourHeight))
             TimeGridLayout(days: days, hourHeight: hourHeight) {
                 ForEach(days) { day in
-                    PhoneGridColumn(day: day)
+                    PhoneGridColumn(day: day, hasLines: days.count == 1)
                         .timeGridSlot(.column(day))
                 }
                 if days.contains(clock.today) {
@@ -541,10 +541,12 @@
         @Environment(AppModel.self) private var model
 
         let day: Day
+        let hasLines: Bool
 
         var body: some View {
             Rectangle()
                 .fill(day == model.clock.today ? .dazeToday : .dazeLane)
+                .overlay { if hasLines { HourLines() } }
                 .padding(.horizontal, Theme.Grid.gap / 2)
                 .contentShape(.rect)
                 .onTapGesture { model.selectedOccurrenceID = nil }

@@ -113,6 +113,33 @@ nonisolated struct LaneTops: Shape {
     }
 }
 
+/// Lines across the day view on every hour, and fainter ones on every half hour.
+struct HourLines: View {
+    var body: some View {
+        ZStack {
+            Lines(minute: 0).fill(.dazeFaint.opacity(0.4))
+            Lines(minute: 30).fill(.dazeFaint.opacity(0.16))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private nonisolated struct Lines: Shape {
+        /// Minutes past each hour.
+        let minute: Int
+
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            for line in stride(from: minute, to: 24 * 60, by: 60) where line > 0 {
+                // Whole points keep a thin line sharp.
+                let y = (CGFloat(line) / (24 * 60) * rect.height).rounded()
+                path.addRect(CGRect(x: rect.minX, y: rect.minY + y, width: rect.width, height: 1))
+            }
+            return path
+        }
+    }
+}
+
 /// Horizontal current-time indicator line across today's column.
 struct NowLine: View {
     @Environment(AppModel.self) private var model

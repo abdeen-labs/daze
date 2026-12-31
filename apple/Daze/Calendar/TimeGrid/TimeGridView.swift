@@ -342,7 +342,8 @@
                 of: model.occurrences, on: days, hourHeight: hourHeight, in: model.clock.context)
             TimeGridLayout(days: days, hourHeight: hourHeight, wideDay: wideDay) {
                 ForEach(days) { day in
-                    TimeGridColumn(day: day, isToday: day == model.clock.today)
+                    TimeGridColumn(
+                        day: day, isToday: day == model.clock.today, hasLines: days.count == 1)
                         .timeGridSlot(.column(day))
                 }
                 if days.contains(model.clock.today) {
@@ -402,10 +403,12 @@
 
         let day: Day
         let isToday: Bool
+        let hasLines: Bool
 
         var body: some View {
             Rectangle()
                 .fill(isToday ? .dazeToday : .dazeLane)
+                .overlay { if hasLines { HourLines() } }
                 .padding(.horizontal, Theme.Grid.gap / 2)
                 .contentShape(.rect)
                 .onTapGesture(coordinateSpace: .timeGrid) { location in
