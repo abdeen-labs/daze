@@ -26,6 +26,8 @@ nonisolated final class EventKitStore: EventStore, @unchecked Sendable {
         }
     }
 
+    func fetch() { store.refreshSourcesIfNecessary() }
+
     var accounts: [any StoreAccount] { store.sources }
 
     func events(in calendars: [any StoreCalendar], from start: Date, to end: Date) -> [any StoreEvent] {

@@ -156,7 +156,7 @@ An alert whose trigger time had already passed when Daze first computed it never
 ### Known limitations
 
 - The server cannot read new events, so a device must process them first. If the Mac is asleep, iOS controls when the iPhone wakes. Apple does not guarantee background push delivery and recommends no more than two or three per hour ([Apple's guide](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)).
-- iCloud sends no server change notifications, so iCloud updates depend on the Mac running or iOS background refresh.
+- iCloud sends no server change notifications, so iCloud updates depend on the Mac running or iOS background refresh. On iPhone, Daze asks for a refresh no sooner than 15 minutes after the last. iOS decides when it happens, usually later, and grants none if Background App Refresh is off or the app was force-quit. A refresh publishes the iCloud changes that iOS has already downloaded; later ones wait for the next.
 - An offline iPhone receives pending alerts once it reconnects (if the event has not ended).
 
 ## Menu bar

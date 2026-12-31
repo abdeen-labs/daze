@@ -117,6 +117,8 @@ final class AppModel {
     @ObservationIgnored private let defaults: UserDefaults
     /// Delayed single-click task awaiting potential double-click cancellation.
     @ObservationIgnored var pendingClick: Task<Void, Never>?
+    /// The start that is under way. Everyone who needs a running app waits for the same one.
+    @ObservationIgnored private var starting: Task<Void, Never>?
     @ObservationIgnored private var background: [Task<Void, Never>] = []
     /// Explicit day range override used by paged iOS views; see `show(_:around:)`.
     @ObservationIgnored private var pagedDays: Range<Day>?
@@ -167,10 +169,21 @@ final class AppModel {
 
     // MARK: Starting
 
-    /// Opens the engine, loads initial data, and starts background tasks. Safe to call again
-    /// after a failure; no-op once running.
+    /// Opens the engine, loads initial data, and starts background tasks. Returns once the app is
+    /// ready or has failed. Safe to call again after a failure; no-op once running.
     func start() async {
-        guard phase != .ready, background.isEmpty else { return }
+        // Before looking at the phase: iCloud is connected only after the app is ready to show.
+        if let starting { return await starting.value }
+        guard phase != .ready else { return }
+        let task = Task {
+            await open()
+            starting = nil
+        }
+        starting = task
+        await task.value
+    }
+
+    private func open() async {
         phase = .starting
         do {
             try await engine.run { [relay] in $0.setListener(listener: relay) }
@@ -181,7 +194,6 @@ final class AppModel {
         await google.start(engine: engine)
         await sync.start(engine: engine)
         pushes?.start()
-        guard background.isEmpty else { return }
 
         clock.onChange = { [weak self] zoneChanged in self?.dateSettingsChanged(zoneChanged) }
         clock.start()
@@ -216,7 +228,9 @@ final class AppModel {
     /// Refreshes clock, iCloud permissions, sync state, push settings, and due calendars
     /// when returning to the foreground.
     func becameActive() async {
-        guard phase == .ready else { return }
+        // Tries again if the database couldn't be opened, as in a background launch before the
+        // first unlock.
+        guard phase == .ready else { return await start() }
         clock.catchUp()
         await iCloud.recheck()
         await reminders.connection.recheck()
@@ -225,6 +239,32 @@ final class AppModel {
         async let updated: Void? = pushes?.update()
         await refreshDueCalendars()
         _ = await (synced, updated)
+    }
+
+    /// Picks up what changed in every calendar and publishes the alerts, for `BackgroundRefresh`.
+    /// Returns whether that succeeded, and only once the alerts have reached the server, because
+    /// iOS suspends the app soon after. Never asks for a permission or shows an error.
+    ///
+    /// If the task is canceled, no further step begins. The engine finishes the step it is on, now
+    /// or when the app next runs.
+    func refreshInBackground() async -> Bool {
+        await start()
+        guard phase == .ready, !Task.isCancelled else { return false }
+        clock.catchUp()
+        let zone = clock.context.calendar.timeZone.identifier
+        await iCloud.fetch()
+        do {
+            // All-day alerts follow the zone, which may have changed while the app was suspended.
+            try await engine.run { try $0.setDeviceZone(zone: zone) }
+            guard !Task.isCancelled else { return false }
+            try await engine.runAsync { try await $0.refreshEverything() }
+        } catch {
+            // The next run or the next time Daze is opened tries again.
+            return false
+        }
+        guard !Task.isCancelled else { return false }
+        await pushes?.update()
+        return true
     }
 
     // MARK: Calling the engine

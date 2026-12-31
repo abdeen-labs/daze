@@ -15,6 +15,7 @@ nonisolated final class FakeEventStore: EventStore, @unchecked Sendable {
     /// Access level returned when permission is requested.
     var answer = SystemAccess.full
     private(set) var requests = 0
+    private(set) var fetches = 0
     var accountList: [FakeAccount] = []
     var eventList: [FakeEvent] = []
     var calls: [Call] = []
@@ -37,6 +38,8 @@ nonisolated final class FakeEventStore: EventStore, @unchecked Sendable {
         requests += 1
         access = answer
     }
+
+    func fetch() { fetches += 1 }
 
     var accounts: [any StoreAccount] { accountList }
 

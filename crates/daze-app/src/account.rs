@@ -40,20 +40,13 @@ impl App {
         Ok(&self.core()?.client)
     }
 
-    /// Spawns `work` on the engine's runtime so it finishes even if the caller drops the future.
+    /// Runs `work` with the sync layer, see [`App::spawn`].
     async fn run<T, F>(&self, work: impl FnOnce(Arc<Core>) -> F) -> Result<T>
     where
         T: Send + 'static,
         F: Future<Output = Result<T>> + Send + 'static,
     {
-        let task = work(self.core()?.clone());
-        match self.engine.runtime()?.spawn(task).await {
-            Ok(result) => result,
-            Err(_) => {
-                let message = "background task interrupted".to_string();
-                Err(daze_core::Error::Other(message).into())
-            }
-        }
+        self.spawn(work(self.core()?.clone())).await
     }
 
     pub fn sync_status(&self) -> SyncStatus {

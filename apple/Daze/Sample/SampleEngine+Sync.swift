@@ -51,6 +51,10 @@
             }
         }
 
+        func refreshEverything() async throws {
+            if syncState().phase != .off { try await syncNow() }
+        }
+
         func draftRecoveryKey() throws -> RecoveryKey {
             guard syncState().phase != .off else { throw SyncError.NoServer }
             return SampleRecoveryKey(noHandle: .init())

@@ -8,6 +8,8 @@ nonisolated protocol EventStore: Sendable {
     func requestAccess() async
     /// Yields when calendar data or authorization may have changed.
     var changes: AsyncStream<Void> { get }
+    /// Starts fetching changes from the accounts' servers. `changes` reports what arrives.
+    func fetch()
 
     /// All accounts in the system calendar store, not only iCloud.
     var accounts: [any StoreAccount] { get }

@@ -692,6 +692,13 @@ impl DazeEngine {
         Ok(self.app.sync_now().await?)
     }
 
+    /// Reads iCloud again, refreshes every calendar that is due, and publishes the alerts that
+    /// this changed. For background app refresh: returns only once all of that has ended. Works
+    /// without a sync server or an account too, and then publishes nothing.
+    pub async fn refresh_everything(&self) -> Result<()> {
+        Ok(self.app.refresh_everything().await?)
+    }
+
     // ----- Joining -----
 
     /// Creates a new sync account with this device. `invite_code` is required if enforced

@@ -1,10 +1,12 @@
 //! iCloud events are read from the system, which syncs them when it likes.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use daze_core::engine::ChangeSet;
 use daze_core::model::*;
 use daze_core::platform::SystemCalendar;
+use daze_core::provider::LinkSubscription;
 use daze_core::recur::EditScope;
 use daze_sync::kinds::AppPreferences;
 use daze_sync::{ThisDevice, records};
@@ -486,4 +488,110 @@ async fn a_renamed_icloud_calendar_stays_in_the_rules() {
         let rule = device.engine.alert_settings().unwrap().rules.remove(0);
         assert_eq!(rule.calendars, Some(vec![work(device, "Job")]));
     }
+}
+
+fn feed_with(title: &str, start: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\n\
+         DTSTART;TZID=America/New_York:{start}\r\nDURATION:PT1H\r\nSUMMARY:{title}\r\n\
+         END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+/// The phone follows a feed with one event, and its alert is on the server.
+async fn follow_a_feed(phone: &Device) {
+    // For subscribing, and again before publishing.
+    for _ in 0..2 {
+        phone.fetcher.feed(&feed_with("Glaze", "20270106T090000"));
+    }
+    let request = LinkSubscription::new(FEED_URL, None, "#123456").unwrap();
+    phone.engine.subscribe(request).await.unwrap();
+    phone.sync().await;
+}
+
+/// iOS suspends the phone's app right after a background refresh, so whatever hasn't reached the
+/// server by then may stay there for hours.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_refresh_ends_once_the_new_alerts_are_on_the_server() {
+    let server = Server::start().await;
+    let mac = server.mac_with_account().await;
+    let (phone, system) = device(&server, ThisDevice::Iphone, "b");
+    phone.join(&mac).await;
+    follow_a_feed(&phone).await;
+    assert_eq!(server.schedule().await, [at("2027-01-06T13:50:00Z")]);
+
+    // Both sources changed while the app was suspended, and no one told it. The feed's refresh is
+    // slower than a round, and another one that is under way when the background refresh starts.
+    phone.wait_until("2027-01-01T14:00:00Z");
+    system.add(system_event(
+        "b-home",
+        "dentist",
+        "Dentist",
+        "2027-01-05T10:00",
+        "2027-01-05T11:00",
+    ));
+    *phone.fetcher.delay.lock().unwrap() = Duration::from_millis(500);
+    for _ in 0..3 {
+        phone.fetcher.feed(&feed_with("Glaze", "20270107T090000"));
+    }
+    let engine = phone.engine.clone();
+    let under_way = tokio::spawn(async move { engine.refresh_due_calendars().await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    phone.app.refresh_everything().await.unwrap();
+    assert_eq!(
+        server.schedule().await,
+        [at("2027-01-05T14:50:00Z"), at("2027-01-07T13:50:00Z")]
+    );
+    under_way.await.unwrap().unwrap();
+}
+
+/// A calendar source that can't be reached mustn't use up the time that iOS gives.
+#[tokio::test(flavor = "multi_thread")]
+async fn icloud_alerts_are_published_while_a_slow_feed_is_still_being_fetched() {
+    let server = Server::start().await;
+    let mac = server.mac_with_account().await;
+    let (phone, system) = device(&server, ThisDevice::Iphone, "b");
+    phone.join(&mac).await;
+    follow_a_feed(&phone).await;
+    phone.wait_until("2027-01-01T14:00:00Z");
+    system.add(system_event(
+        "b-home",
+        "dentist",
+        "Dentist",
+        "2027-01-05T10:00",
+        "2027-01-05T11:00",
+    ));
+    *phone.fetcher.delay.lock().unwrap() = Duration::from_secs(3600);
+    let refresh = phone.app.refresh_everything();
+    let given_up = tokio::time::timeout(Duration::from_secs(5), refresh).await;
+    assert!(given_up.is_err());
+    assert!(
+        server
+            .schedule()
+            .await
+            .contains(&at("2027-01-05T14:50:00Z"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_refresh_that_fails_publishes_the_next_time() {
+    let server = Server::start().await;
+    let mac = server.mac_with_account().await;
+    let (phone, system) = device(&server, ThisDevice::Iphone, "b");
+    // Without an account there is nothing to publish, and that isn't a failure.
+    phone.app.refresh_everything().await.unwrap();
+    phone.join(&mac).await;
+    system.add(system_event(
+        "b-home",
+        "dentist",
+        "Dentist",
+        "2027-01-05T10:00",
+        "2027-01-05T11:00",
+    ));
+    phone.go_offline(true);
+    phone.app.refresh_everything().await.unwrap_err();
+    assert!(server.schedule().await.is_empty());
+    phone.go_offline(false);
+    phone.app.refresh_everything().await.unwrap();
+    assert_eq!(server.schedule().await, [at("2027-01-05T14:50:00Z")]);
 }

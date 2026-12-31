@@ -128,8 +128,9 @@ nonisolated enum EngineBootstrap {
         let engine: DazeEngine
         do {
             engine = try DazeEngine.open(config: config, secrets: secrets)
-        } catch where host != nil {
-            // An address that can't be one mustn't keep the calendars from opening.
+        } catch DazeError.InvalidInput where host != nil {
+            // An address that can't be one mustn't keep the calendars from opening. Any other
+            // failure may pass, and opening without the server would turn sync off until then.
             config.syncServer = nil
             engine = try DazeEngine.open(config: config, secrets: secrets)
             logger.error("DAZE_SYNC_HOST isn't a host name, so sync is off")

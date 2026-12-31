@@ -3,8 +3,8 @@
     import UIKit
     import os
 
-    /// Registers for pushes and receives them. It owns the model, because a push can launch
-    /// Daze in the background, without a scene.
+    /// Registers for pushes and background refresh and receives them. It owns the model, because
+    /// either can launch Daze in the background, without a scene.
     final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
         private(set) lazy var model: AppModel = {
             let engine = EngineBootstrap.makeClient()
@@ -22,6 +22,10 @@
                 google: EngineBootstrap.makeGoogleAccounts(), sync: sync, pushes: pushes,
                 reminders: EngineBootstrap.makeRemindersConnection())
         }()
+        /// Nil in tests, previews, and sample data.
+        private(set) var refresh: BackgroundRefresh?
+        /// Keeps iOS from suspending the app before it has taken the request for a refresh.
+        private var hold = UIBackgroundTaskIdentifier.invalid
 
         func application(
             _ application: UIApplication,
@@ -30,10 +34,43 @@
             _ = model
             guard !EngineBootstrap.isAutomated else { return true }
             // Does not prompt the user; the APNs token can change across launches.
-            if Self.isRealRun { application.registerForRemoteNotifications() }
+            if Self.isRealRun {
+                application.registerForRemoteNotifications()
+                startRefreshing()
+            }
             Task { await model.start() }
             return true
         }
+
+        // MARK: Background refresh
+
+        private func startRefreshing() {
+            let refresh = BackgroundRefresh(scheduler: SystemRefreshScheduler()) {
+                [weak self] in await self?.model.refreshInBackground() ?? false
+            }
+            refresh.register()
+            self.refresh = refresh
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(enteredBackground),
+                name: UIApplication.didEnterBackgroundNotification, object: nil)
+        }
+
+        @objc private func enteredBackground() {
+            letGo()
+            hold = UIApplication.shared.beginBackgroundTask { [weak self] in self?.letGo() }
+            Task {
+                await refresh?.schedule()
+                letGo()
+            }
+        }
+
+        private func letGo() {
+            guard hold != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(hold)
+            hold = .invalid
+        }
+
+        // MARK: Pushes
 
         func application(
             _ application: UIApplication,

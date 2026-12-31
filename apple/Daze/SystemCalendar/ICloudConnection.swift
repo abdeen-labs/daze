@@ -63,6 +63,17 @@ final class ICloudConnection {
         if await Self.state(of: bridge) != state { await changed() }
     }
 
+    /// Asks the system to fetch what is new on iCloud's server. That arrives later, like any
+    /// other change.
+    func fetch() async {
+        guard let bridge else { return }
+        await Self.fetch(with: bridge)
+    }
+
+    @concurrent private static func fetch(with bridge: SystemCalendarBridge) async {
+        if bridge.access() == .full { bridge.store.fetch() }
+    }
+
     private func changed() async {
         guard let bridge else { return }
         // Notify the engine so it reloads or clears system calendars.

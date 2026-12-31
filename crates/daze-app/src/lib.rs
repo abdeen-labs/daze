@@ -138,6 +138,55 @@ impl App {
         }
     }
 
+    // ----- Refreshing -----
+
+    /// Reads iCloud again, refreshes every calendar that is due, and publishes the alerts that
+    /// this changed. Returns only once all of that has ended, because iOS suspends the app soon
+    /// after. Without a server or an account, the calendars are still refreshed.
+    ///
+    /// The work goes on if the caller stops waiting. Being suspended in the middle loses nothing:
+    /// calendars with unpublished alerts stay queued for the next round.
+    pub async fn refresh_everything(&self) -> Result<()> {
+        let (engine, core) = (self.engine.clone(), self.core.clone());
+        let work = async move {
+            // EventKit is asked synchronously.
+            let read = tokio::task::block_in_place(|| engine.system_calendars_changed());
+            // iCloud alerts don't wait for the network sources, which may take all the time
+            // that iOS gives.
+            let first = async {
+                match &core {
+                    Some(core) => core.run_round(false).await,
+                    None => Ok(()),
+                }
+            };
+            let (refreshed, first) = tokio::join!(engine.refresh_due_calendars(), first);
+            first?;
+            if let Some(core) = &core {
+                // The first round may have planned a calendar before its refresh ended.
+                core.run_round(true).await?;
+            }
+            read?;
+            refreshed?;
+            Ok(())
+        };
+        self.spawn(work).await
+    }
+
+    /// Runs `work` on the engine's runtime, so it finishes even if the caller drops the future.
+    async fn spawn<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = Result<T>> + Send + 'static,
+    ) -> Result<T> {
+        self.engine
+            .runtime()?
+            .spawn(work)
+            .await
+            .unwrap_or_else(|_| {
+                let message = "background task interrupted".to_string();
+                Err(daze_core::Error::Other(message).into())
+            })
+    }
+
     // ----- Alerts -----
 
     /// See [`Engine::pending_alerts`]. When in an account, filters out alerts delivered or

@@ -274,6 +274,27 @@ fn one_calendar_is_never_refreshed_twice_at_once() {
 }
 
 #[test]
+fn refreshing_what_is_due_ends_after_a_refresh_that_was_under_way() {
+    let bench = Bench::new();
+    bench.fetcher.feed(&two_events());
+    let calendar = bench.subscribe(None).unwrap();
+    bench.pass(HOUR);
+    *bench.fetcher.delay.lock().unwrap() = Duration::from_millis(300);
+    bench
+        .fetcher
+        .feed(&feed(&[event("a", "20270105T090000", "Moved")]));
+    std::thread::scope(|scope| {
+        scope.spawn(|| wait(bench.engine.refresh_calendar(&calendar.id)).unwrap());
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(wait(bench.engine.refresh_due_calendars()).unwrap(), 0);
+        assert_eq!(
+            bench.list("2027-01-04", "2027-01-08"),
+            ["2027-01-05T09:00 Moved"]
+        );
+    });
+}
+
+#[test]
 fn a_rename_during_a_refresh_is_kept_and_a_deleted_calendar_stays_deleted() {
     let bench = Bench::new();
     bench.fetcher.feed(&two_events());
