@@ -49,6 +49,8 @@ struct EventChip: View {
         .padding(.trailing, isBar ? Theme.Space.m : Theme.Space.xs)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { if isFilled { EventFaceBackground(face: face, shape: shape) } }
+        .animation(Theme.Motion.hover, value: isSelected)
+        .hoverShade(shape)
         .contentShape(shape)
     }
 

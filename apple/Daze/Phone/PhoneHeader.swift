@@ -37,16 +37,19 @@
 
         private func title(isShort: Bool) -> some View {
             let context = model.clock.context
+            let title = phone.position.title(today: model.clock.today, in: context)
             return Button {
                 picksDay = true
             } label: {
-                Text(phone.position.title(today: model.clock.today, in: context))
+                Text(title)
+                    .contentTransition(.opacity)
+                    .motion(Theme.Motion.slide, value: title)
                     .font(isShort ? Theme.Typeface.page : Theme.Typeface.phoneTitle)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .accessibilityAddTraits(.isHeader)
             .accessibilityHint("Choose a date")
             .floating(isPresented: $picksDay) {

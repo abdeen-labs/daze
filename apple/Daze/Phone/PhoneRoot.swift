@@ -49,6 +49,7 @@
                     // Flush debounced reminder completion updates before the app suspends.
                     if scenePhase == .background { Task { await model.reminders.flush() } }
                 }
+                .sensoryFeedback(.success, trigger: reminders.completions)
                 .onChange(of: model.clock.today) { phone.todayChanged(from: $0, to: $1) }
                 .onChange(of: model.clock.context) { phone.datesChanged() }
                 .onChange(of: model.occurrences) { phone.eventsReloaded() }
@@ -139,8 +140,11 @@
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
         @Environment(\.verticalSizeClass) private var height
+        /// Kept here so the day and week views share a scroll position.
+        @State private var grid = PhoneGridState()
 
         var body: some View {
+            let mode = phone.position.mode
             VStack(spacing: 0) {
                 PhoneHeader()
                 switch model.phase {
@@ -150,20 +154,42 @@
                             .buttonStyle(.dazePrimary)
                     }
                 case .starting, .ready:
-                    calendar
+                    ZStack {
+                        ForEach([mode]) { mode in
+                            calendar(for: mode)
+                                .transition(ZoomTransition(travel: phone.travel))
+                        }
+                    }
+                    .clipShape(BelowHeader())
                 }
+            }
+            // Includes the header, which changes height between views.
+            .motion(Theme.Motion.page, value: mode)
+            // Coming back from another view, the grid opens at the current time again.
+            .onChange(of: mode.showsGrid) { _, showsGrid in
+                if !showsGrid { grid = PhoneGridState() }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if height != .compact { PhoneDock() }
             }
         }
 
-        @ViewBuilder private var calendar: some View {
-            switch phone.position.mode {
+        @ViewBuilder private func calendar(for mode: PhoneViewMode) -> some View {
+            switch mode {
             case .month: PhoneMonthView()
-            case .days, .day: PhoneTimeGrid()
+            case .days, .day: PhoneTimeGrid(position: phone.position, state: grid)
             case .agenda: PhoneAgendaView()
             }
+        }
+    }
+
+    /// Clips a zooming view at the header, and lets it run under the dock and the safe areas.
+    private nonisolated struct BelowHeader: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path(
+                CGRect(
+                    x: rect.minX - 100, y: rect.minY, width: rect.width + 200,
+                    height: rect.height + 400))
         }
     }
 #endif

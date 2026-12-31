@@ -136,9 +136,7 @@ struct AllDayReminderPreview: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .weekSlot(
-                    .line(
-                        own ?? min(row.freeLane(in: column...column), lastLane),
-                        columns: column...column, flushLeading: false, flushTrailing: false))
+                    .line(own ?? min(row.freeLane(in: column...column), lastLane), on: shown.day))
                 .zIndex(1)
         }
     }

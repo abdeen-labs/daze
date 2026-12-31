@@ -7,12 +7,11 @@ import SwiftUI
         @Environment(AppModel.self) private var model
         @Environment(\.openWindow) private var openWindow
         @FocusState private var isFocused: Bool
-        @State private var contentHeight: CGFloat = 200
 
         let close: () -> Void
 
         var body: some View {
-            ScrollView {
+            FittingScroll {
                 VStack(alignment: .leading, spacing: 14) {
                     CalendarPills(open: open)
                     ICloudStatusView(connection: model.iCloud).buttonStyle(.dazeSecondary)
@@ -22,11 +21,8 @@ import SwiftUI
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { contentHeight = $0 }
             }
-            .scrollBounceBehavior(.basedOnSize)
             .frame(width: Theme.Agenda.width - 2 * Theme.Agenda.margin)
-            .frame(maxHeight: contentHeight)
             .background(.dazeCard)
             .focusable()
             .focusEffectDisabled()

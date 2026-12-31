@@ -85,18 +85,24 @@ private struct ReminderFields: View {
                         TimeButton(
                             label: "Time", minute: minute, context: form.context,
                             change: form.setMinute)
-                        Button("Remove time", icon: .close) { form.setMinute(nil) }
+                        Button("Remove time", icon: .close) {
+                            Theme.Motion.run { form.setMinute(nil) }
+                        }
                             .buttonStyle(.dazeIcon)
                             .labelStyle(.dazeIconOnly)
                             .help("Remove time")
                     } else {
-                        Button("Add time", icon: .clock) { form.setMinute(suggestedMinute) }
+                        Button("Add time", icon: .clock) {
+                            Theme.Motion.run { form.setMinute(suggestedMinute) }
+                        }
                             .buttonStyle(PillStyle())
                     }
-                    Button("No due date") { form.setDay(nil) }
+                    Button("No due date") { Theme.Motion.run { form.setDay(nil) } }
                         .buttonStyle(PillStyle())
                 } else {
-                    Button("Add due date", icon: .calendar) { form.setDay(model.clock.today) }
+                    Button("Add due date", icon: .calendar) {
+                        Theme.Motion.run { form.setDay(model.clock.today) }
+                    }
                         .buttonStyle(PillStyle())
                 }
             }
@@ -173,7 +179,6 @@ nonisolated struct ReminderListGroup: Identifiable {
 #if os(macOS)
     private struct ReminderEditorCard: View {
         @Environment(AppModel.self) private var model
-        @State private var contentHeight: CGFloat = 420
 
         @Bindable var form: ReminderForm
         let save: () -> Void
@@ -186,17 +191,12 @@ nonisolated struct ReminderListGroup: Identifiable {
                     .padding(.horizontal, Theme.Editor.padding)
                     .padding(.top, Theme.Editor.padding - 3)
                     .padding(.bottom, Theme.Space.l)
-                ScrollView {
+                FittingScroll {
                     ReminderFields(form: form)
                         .padding(.horizontal, Theme.Editor.padding)
                         .padding(.bottom, Theme.Space.s)
-                        .onGeometryChange(for: CGFloat.self, of: \.size.height) {
-                            contentHeight = $0
-                        }
                 }
-                .scrollBounceBehavior(.basedOnSize)
                 .disabled(form.isSaving)
-                .frame(maxHeight: contentHeight)
                 HStack(spacing: Theme.Space.s) {
                     Spacer(minLength: 0)
                     if form.isSaving {
@@ -221,7 +221,6 @@ nonisolated struct ReminderListGroup: Identifiable {
     /// Modal overlay presenting the reminder editor on macOS.
     struct ReminderEditorLayer: View {
         @Environment(AppModel.self) private var model
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             let form = model.reminders.form
@@ -240,8 +239,7 @@ nonisolated struct ReminderListGroup: Identifiable {
                             .id(ObjectIdentifier(form))
                     }
                     .accessibilityAddTraits(.isModal)
-                    .transition(
-                        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+                    .transition(.card(from: .center))
                 }
             }
             .animation(Theme.Motion.appear, value: form.map(ObjectIdentifier.init))

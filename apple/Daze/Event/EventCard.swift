@@ -14,6 +14,7 @@ struct EventDetailReader<Content: View>: View {
     @State private var failure: String?
 
     let occurrence: OccurrenceView
+    var animatesLoading = false
     /// Receives loaded details (nil while loading) and any error message.
     @ViewBuilder let content: (EventDetail?, EventMoreView?, _ failure: String?) -> Content
 
@@ -34,8 +35,12 @@ struct EventDetailReader<Content: View>: View {
                 )
             }
             guard !Task.isCancelled else { return }
-            (detail, more) = loaded
-            failure = nil
+            // In the agenda the details open in place, so they push the rows below. A card
+            // opens around details that are usually there at once.
+            withAnimation(animatesLoading && !Theme.Motion.isReduced ? Theme.Motion.slide : nil) {
+                (detail, more) = loaded
+                failure = nil
+            }
         } catch {
             guard !Task.isCancelled else { return }
             failure = UserNotice(error, during: .openEvent).message
@@ -49,9 +54,6 @@ struct EventCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    #if os(macOS)
-        @State private var contentHeight: CGFloat = 120
-    #endif
 
     let occurrence: OccurrenceView
 
@@ -60,14 +62,9 @@ struct EventCard: View {
         EventDetailReader(occurrence: occurrence) { detail, more, failure in
             VStack(alignment: .leading, spacing: 0) {
                 #if os(macOS)
-                    ScrollView {
+                    FittingScroll(maxHeight: Theme.Card.maxHeight) {
                         content(detail, more, failure, palette)
-                            .onGeometryChange(for: CGFloat.self, of: \.size.height) {
-                                contentHeight = $0
-                            }
                     }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: min(contentHeight, Theme.Card.maxHeight))
                 #else
                     // On iOS the enclosing sheet provides scrolling.
                     content(detail, more, failure, palette)

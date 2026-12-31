@@ -28,7 +28,9 @@
                     .padding(.horizontal, Theme.Space.s)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .background {
-                        if hidesSelection || isHovered { Pill().fill(.dazeInk.opacity(0.08)) }
+                        Pill().fill(.dazeInk.opacity(hidesSelection || isHovered ? 0.08 : 0))
+                            .animation(Theme.Motion.hover, value: isHovered)
+                            .animation(Theme.Motion.hover, value: hidesSelection)
                     }
                     .contentShape(.rect)
             }

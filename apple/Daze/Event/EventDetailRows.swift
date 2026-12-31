@@ -198,7 +198,9 @@ private struct GuestBox: View {
         VStack(alignment: .leading, spacing: 9) {
             ForEach(Array(shown.enumerated()), id: \.offset) { GuestLine(guest: $0.element) }
             if shown.count < sorted.count {
-                Button("Show all \(sorted.count) guests") { showsAll = true }
+                Button("Show all \(sorted.count) guests") {
+                    Theme.Motion.run { showsAll = true }
+                }
                     .buttonStyle(.plain)
                     .fontWeight(.bold)
             }

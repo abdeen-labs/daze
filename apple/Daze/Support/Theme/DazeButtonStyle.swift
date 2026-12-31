@@ -40,7 +40,6 @@ struct DazeButtonStyle: ButtonStyle {
     }
 
     private struct Face: View {
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.colorSchemeContrast) private var contrast
         @State private var isHovered = false
@@ -69,7 +68,8 @@ struct DazeButtonStyle: ButtonStyle {
                 .focusRing(Pill())
                 .contentShape(Pill())
                 .onHover { isHovered = $0 }
-                .animation(reduceMotion ? nil : Theme.Motion.hover, value: state)
+                .animation(Theme.Motion.hover, value: state)
+                .pressEffect(configuration.isPressed)
         }
 
         @ViewBuilder private var label: some View {
@@ -202,7 +202,9 @@ struct EventButtonStyle: ButtonStyle {
             .focusRing(Pill())
             .contentShape(Pill())
             .onHover { isHovered = $0 }
-            .animation(Theme.Motion.hover, value: isHovered)
+            .animation(Theme.Motion.hover, value: shade)
+            .animation(Theme.Motion.hover, value: isDark)
+            .pressEffect(configuration.isPressed)
         }
     }
 }

@@ -88,17 +88,14 @@ struct HourLabels: View {
 /// Clip mask giving each day column rounded top corners while its contents scroll.
 nonisolated struct LaneTops: Shape {
     let columns: DayColumns
-    let leading: CGFloat
-    var trailing: CGFloat = 0
+    var leading: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
         let radius = Theme.Radius.laneTop
         let margin = Theme.Grid.gap / 2
-        let width = rect.width - leading - trailing
+        let width = rect.width - leading
         var path = Path()
         path.addRect(CGRect(x: rect.minX, y: rect.minY, width: leading, height: rect.height))
-        path.addRect(
-            CGRect(x: rect.maxX - trailing, y: rect.minY, width: trailing, height: rect.height))
         path.addRect(rect.divided(atDistance: radius, from: .minYEdge).remainder)
         for column in 0..<columns.count {
             // Keep the trailing corner square on a peek column extending past the screen edge.
@@ -156,7 +153,9 @@ struct TimeDragPreview: View {
     var body: some View {
         if let drag = session.timeDrag {
             let time = model.clock.context.timeDescription(of: drag.span)
-            ForEach(drag.span.pieces(of: "drag", in: days), id: \.day) { piece in
+            // By order rather than day, so the preview moves from one day to the next.
+            let pieces = Array(drag.span.pieces(of: "drag", in: days).enumerated())
+            ForEach(pieces, id: \.offset) { _, piece in
                 let height = TimeGridGeometry(
                     days: days, width: 0, hourHeight: hourHeight
                 ).blockHeight(of: piece)
@@ -208,18 +207,20 @@ struct AllDayDragPreview: View {
                         treatment: occurrence.treatment, time: nil, isBar: true, isSelected: true,
                         continuesBefore: shown.continuesBefore,
                         continuesAfter: shown.continuesAfter)
-                        .modifier(Placed(lane: lane, segment: shown))
+                        .modifier(Placed(row: row, lane: lane, segment: shown))
                 }
             } else {
                 NewEventBlock(title: String(localized: "New event"))
                     .modifier(
                         Placed(
-                            lane: min(row.freeLane(in: shown.columns), lastLane), segment: shown))
+                            row: row, lane: min(row.freeLane(in: shown.columns), lastLane),
+                            segment: shown))
             }
         }
     }
 
     private struct Placed: ViewModifier {
+        let row: WeekLayout
         let lane: Int
         let segment: WeekLayout.Segment
 
@@ -227,10 +228,7 @@ struct AllDayDragPreview: View {
             content
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-                .weekSlot(
-                    .line(
-                        lane, columns: segment.columns, flushLeading: segment.continuesBefore,
-                        flushTrailing: segment.continuesAfter))
+                .weekSlot(row.slot(of: segment, lane: lane))
                 .zIndex(1)
         }
     }

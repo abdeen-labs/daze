@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Shared layout measurements, motion curves, and typography. Colors live in `ThemeColors.swift`,
-/// `CalendarTone`, and `EventPalette`.
+/// Shared layout measurements and typography. Motion lives in `Motion.swift`, and colors in
+/// `ThemeColors.swift`, `CalendarTone`, and `EventPalette`.
 nonisolated enum Theme {
     enum Space {
         static let xxs: CGFloat = 2
@@ -41,12 +41,6 @@ nonisolated enum Theme {
         /// Floating event and editor cards.
         static let card: CGFloat = 22
         static let window: CGFloat = 26
-    }
-
-    enum Motion {
-        static let hover = Animation.easeOut(duration: 0.12)
-        static let slide = Animation.snappy(duration: 0.24)
-        static let appear = Animation.snappy(duration: 0.2, extraBounce: 0.06)
     }
 
     enum Control {

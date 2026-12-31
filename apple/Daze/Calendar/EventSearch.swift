@@ -12,7 +12,6 @@ struct EventSearch: View {
     /// Nil before a search completes.
     @State private var found: [Hit]?
     @State private var pointedID: String?
-    @State private var listHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -67,10 +66,18 @@ struct EventSearch: View {
             }
             guard !Task.isCancelled else { return }
             let hits = events.map(Hit.event) + (reminders ?? []).map(Hit.reminder)
-            found = hits
-            pointedID = hits.first?.id
+            Theme.Motion.run {
+                found = hits
+                pointedID = hits.first?.id
+            }
         }
     }
+
+    #if os(macOS)
+        private static let listHeight: CGFloat = 380
+    #else
+        private static let listHeight = CGFloat.infinity
+    #endif
 
     private var field: some View {
         HStack(spacing: Theme.Space.m) {
@@ -97,7 +104,7 @@ struct EventSearch: View {
 
     private func results(_ found: [Hit]) -> some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            FittingScroll(maxHeight: Self.listHeight) {
                 VStack(spacing: 0) {
                     let firstReminder = found.first(where: \.isReminder)?.id
                     ForEach(found) { hit in
@@ -120,12 +127,7 @@ struct EventSearch: View {
                     }
                 }
                 .padding(6)
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { listHeight = $0 }
             }
-            #if os(macOS)
-                .frame(height: min(listHeight, 380))
-            #endif
-            .scrollBounceBehavior(.basedOnSize)
             .onChange(of: pointedID) { if let pointedID { proxy.scrollTo(pointedID) } }
         }
     }

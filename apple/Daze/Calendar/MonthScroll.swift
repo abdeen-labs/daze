@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// Layout and prefetch calculations for the continuous week-by-week month scroll view,
 /// keyed by the first day of the top visible row.
@@ -35,12 +35,22 @@ nonisolated enum MonthScroll {
 
     /// Returns the day range to keep loaded. Reuses `loaded` until within 3 weeks of either
     /// edge, then expands by 9 weeks on each side to prefetch ahead of scrolling.
-    static func daysToLoad(from top: Day, loaded: Range<Day>) -> Range<Day> {
-        let visible = visibleDays(from: top)
+    static func daysToLoad(around visible: Range<Day>, loaded: Range<Day>) -> Range<Day> {
         if loaded.lowerBound <= visible.lowerBound - 21, loaded.upperBound >= visible.upperBound + 21 {
             return loaded
         }
         return visible.lowerBound - 63..<visible.upperBound + 63
+    }
+}
+
+nonisolated extension MonthScroll {
+    /// Where a day is in the month view, or the whole week of `dayInWeek` when `day` is nil.
+    /// Zooming between the month and that day or week is anchored there.
+    static func center(of day: Day?, inWeekOf dayInWeek: Day, from top: Day) -> UnitPoint {
+        let offset = min(max(top.distance(to: day ?? dayInWeek), 0), days - 1)
+        return UnitPoint(
+            x: day == nil ? 0.5 : (Double(offset % 7) + 0.5) / 7,
+            y: (Double(offset / 7) + 0.5) / Double(rows))
     }
 }
 

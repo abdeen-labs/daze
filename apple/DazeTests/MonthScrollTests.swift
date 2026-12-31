@@ -1,4 +1,4 @@
-import CoreGraphics
+import SwiftUI
 import Testing
 
 @testable import Daze
@@ -27,6 +27,18 @@ struct MonthScrollTests {
             #expect(focus.firstOfMonth == MonthScroll.month(at: top))
         }
         #expect(MonthScroll.focus(at: start, today: today) == today)
+    }
+
+    @Test func aDayZoomsFromItsCellAndAWeekFromItsRow() {
+        let top = Day(year: 2027, month: 1, day: 3)
+        #expect(
+            MonthScroll.center(of: top + 17, inWeekOf: top + 17, from: top)
+                == UnitPoint(x: 0.5, y: 2.5 / 6))
+        #expect(MonthScroll.center(of: top, inWeekOf: top, from: top) == UnitPoint(x: 0.5 / 7, y: 0.5 / 6))
+        #expect(
+            MonthScroll.center(of: nil, inWeekOf: top, from: top) == UnitPoint(x: 0.5, y: 0.5 / 6))
+        // A day that is off screen zooms from the nearest edge.
+        #expect(MonthScroll.center(of: top + 300, inWeekOf: top + 300, from: top).y == 5.5 / 6)
     }
 
     @Test func scrollPositionsAndWeeksMatch() {

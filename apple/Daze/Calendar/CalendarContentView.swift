@@ -6,11 +6,19 @@
         @Environment(AppModel.self) private var model
 
         var body: some View {
-            switch model.viewMode {
-            case .month: MonthView()
-            // One view for both, so switching between them keeps the scroll position.
-            case .week, .day: TimeGridView()
+            let isMonth = model.viewMode == .month
+            ZStack {
+                if isMonth {
+                    MonthView(top: model.visibleDays.lowerBound, month: model.periodDays)
+                        .transition(ZoomTransition(travel: model.travel))
+                } else {
+                    // One view for both, so switching between them keeps the scroll position.
+                    TimeGridView(days: model.visibleDays, isWeek: model.viewMode == .week)
+                        .transition(ZoomTransition(travel: model.travel))
+                }
             }
+            .clipped()
+            .motion(Theme.Motion.page, value: isMonth)
         }
     }
 #endif

@@ -10,6 +10,18 @@ nonisolated enum PhoneViewMode: String, CaseIterable, Identifiable, Sendable {
 
     var id: Self { self }
 
+    var showsGrid: Bool { self == .day || self == .days }
+
+    /// Orders the views by how much time they show, for zooming between them.
+    var reach: Int {
+        switch self {
+        case .day: 0
+        case .days: 1
+        case .agenda: 2
+        case .month: 3
+        }
+    }
+
     func label(isWide: Bool) -> LocalizedStringResource {
         switch self {
         case .day: "Day"

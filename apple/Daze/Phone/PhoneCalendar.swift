@@ -1,5 +1,6 @@
 import DazeFFI
 import Foundation
+import SwiftUI
 
 /// iOS navigation state and presentation coordinator. Drives `AppModel`'s loaded day range and
 /// persists view mode and selected day across launches.
@@ -18,6 +19,8 @@ final class PhoneCalendar {
     private(set) var agendaDays: Range<Day>
     /// Incremented when views should scroll back to the anchor day or current time.
     private(set) var revealRequests = 0
+    /// How the view last changed, for the transition between views.
+    let travel = Travel()
     var sheet: Sheet?
     /// Currently presented event detail sheet; dismissed automatically by prompt-producing commands.
     var openEvent: OccurrenceView? { model.openCard }
@@ -45,9 +48,24 @@ final class PhoneCalendar {
 
     func setMode(_ mode: PhoneViewMode) {
         guard mode != position.mode else { return }
-        position.mode = mode
+        zoom(to: mode, around: position.day)
         arrange()
         moved()
+    }
+
+    private func zoom(to mode: PhoneViewMode, around day: Day) {
+        let old = position.mode
+        guard mode != old else { return }
+        position.mode = mode
+        guard mode == .month || old == .month else {
+            return travel.zoom(in: mode.reach < old.reach, at: .center)
+        }
+        let context = model.clock.context
+        let top = old == .month ? monthTop : MonthScroll.top(for: day, in: context)
+        var center = MonthScroll.center(of: day, inWeekOf: day, from: top)
+        // Small screens show the month in the upper half, with the day's events below.
+        if !position.isWide { center.y /= 2 }
+        travel.zoom(in: old == .month, at: center)
     }
 
     /// Navigates to `day` within the current view mode.
@@ -82,7 +100,7 @@ final class PhoneCalendar {
 
     /// Switches to single-day view for `day`.
     func openDay(_ day: Day) {
-        position.mode = .day
+        zoom(to: .day, around: day)
         go(to: day)
     }
 
@@ -149,11 +167,20 @@ final class PhoneCalendar {
     private func load() {
         let days =
             switch position.mode {
-            case .month: MonthScroll.daysToLoad(from: monthTop, loaded: model.loadedDays)
+            case .month: MonthScroll.daysToLoad(
+                around: MonthScroll.visibleDays(from: monthTop), loaded: model.loadedDays)
             case .agenda: agendaDays
-            case .day, .days: position.daysToLoad(in: model.clock.context)
+            case .day, .days: daysForGrid
             }
         model.show(days, around: position.day)
+    }
+
+    /// Keeps what the last view loaded when it's enough, so its events don't vanish as it leaves.
+    private var daysForGrid: Range<Day> {
+        let days = position.daysToLoad(in: model.clock.context)
+        let loaded = model.loadedDays
+        return loaded.lowerBound <= days.lowerBound && loaded.upperBound >= days.upperBound
+            ? loaded : days
     }
 
     private static func agendaDays(from day: Day) -> Range<Day> {

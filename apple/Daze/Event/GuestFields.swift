@@ -17,10 +17,10 @@ struct GuestFields: View {
                 TextField("Add guest", text: $form.newGuest, prompt: Text("Add a guest by email"))
                     .autocorrectionDisabled()
                     .emailEntry()
-                    .onSubmit { form.addGuest() }
+                    .onSubmit { addGuest() }
                     .fieldSurface("Add guest", isInvalid: form.problem(in: .guests) != nil)
                 if !form.newGuest.isEmpty {
-                    Button("Add") { form.addGuest() }.buttonStyle(.dazeSecondary)
+                    Button("Add") { addGuest() }.buttonStyle(.dazeSecondary)
                 }
             }
             if let problem = form.problem(in: .guests) { ProblemText(problem) }
@@ -31,6 +31,8 @@ struct GuestFields: View {
             }
         }
     }
+
+    private func addGuest() { Theme.Motion.run { _ = form.addGuest() } }
 }
 
 private struct GuestEditRow: View {
@@ -50,7 +52,9 @@ private struct GuestEditRow: View {
                         form.setGuest(guest.id, isOptional: !isOptional)
                     }
                 }
-                CommandButton("Remove", icon: .trash, role: .destructive) { form.removeGuest(guest.id) }
+                CommandButton("Remove", icon: .trash, role: .destructive) {
+                    Theme.Motion.run { form.removeGuest(guest.id) }
+                }
             }
         }
         .frame(minHeight: Theme.Control.fieldHeight)

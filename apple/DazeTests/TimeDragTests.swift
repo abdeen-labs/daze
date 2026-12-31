@@ -289,9 +289,11 @@ struct GridDragSessionTests {
         session.update(
             .create, nil, from: CGPoint(x: 550, y: 482), to: CGPoint(x: 560, y: 570), in: model)
         #expect(session.occurrence == nil)
-        session.end(in: model)
+        let opening = session.end(in: model)
+        // The preview stays until the editor shows its own.
+        #expect(session.drag != nil)
+        await opening?.value
         #expect(session.drag == nil)
-        #expect(await model.wait { $0.editorRequest != nil })
         guard case .timed(let start, _, let end, _) = try #require(model.editorRequest).draft.time
         else {
             Issue.record("expected a timed draft")
@@ -304,9 +306,8 @@ struct GridDragSessionTests {
     @Test func draggingAcrossTheAllDaySectionOpensTheEditorOnThoseDays() async throws {
         let (model, session) = await started()
         session.updateDays(nil, from: CGPoint(x: 550, y: 5), to: CGPoint(x: 350, y: 5), in: model)
-        #expect(session.end(in: model) == nil)
+        await session.end(in: model)?.value
         #expect(session.drag == nil)
-        #expect(await model.wait { $0.editorRequest != nil })
         guard case .allDay(let start, let end) = try #require(model.editorRequest).draft.time else {
             Issue.record("expected an all-day draft")
             return

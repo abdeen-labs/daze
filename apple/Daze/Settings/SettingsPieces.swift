@@ -97,6 +97,10 @@ struct SideRowStyle: ButtonStyle {
         let configuration: Configuration
         let style: SideRowStyle
 
+        private var shade: Double {
+            style.isSelected ? 0 : configuration.isPressed ? 0.09 : isHovered ? 0.045 : 0
+        }
+
         var body: some View {
             configuration.label
                 .labelStyle(SideLabelStyle())
@@ -106,12 +110,12 @@ struct SideRowStyle: ButtonStyle {
                 .padding(.horizontal, 12)
                 .frame(minHeight: Theme.Control.height)
                 .background {
-                    if style.isSelected {
-                        Pill().fill(style.isOnTint ? .dazeTodayHighlight : .dazeLane)
-                    } else if isHovered || configuration.isPressed {
-                        Pill().fill(.dazeInk.opacity(configuration.isPressed ? 0.09 : 0.045))
-                    }
+                    Pill().fill(style.isOnTint ? .dazeTodayHighlight : .dazeLane)
+                        .opacity(style.isSelected ? 1 : 0)
+                    Pill().fill(.dazeInk.opacity(shade))
                 }
+                .animation(Theme.Motion.hover, value: shade)
+                .animation(Theme.Motion.hover, value: style.isSelected)
                 .contentShape(Pill())
                 .onHover { isHovered = $0 }
         }

@@ -1,6 +1,37 @@
 import DazeFFI
 import SwiftUI
 
+extension View {
+    /// Animates a list of events and reminders as its rows open, close, come, and go. Goes on the
+    /// whole list, so the rows below an open one move with it. A list that loads more days as it
+    /// scrolls passes false for `animatesReloads`.
+    func animatesAgenda(animatesReloads: Bool = true) -> some View {
+        modifier(AgendaMotion(animatesReloads: animatesReloads))
+    }
+}
+
+private struct AgendaMotion: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    let animatesReloads: Bool
+
+    func body(content: Content) -> some View {
+        let reloading = animatesReloads ? Theme.Motion.slide : nil
+        content
+            .motion(Theme.Motion.slide, value: model.openDetail)
+            .motion(Theme.Motion.slide, value: model.reminders.openDetail)
+            .motion(reloading, value: model.reloads)
+            .motion(reloading, value: model.reminders.reloads)
+    }
+}
+
+extension AnyTransition {
+    /// For the details that open in place of a row.
+    static var opensInPlace: AnyTransition {
+        AnyTransition(GrowTransition(scale: 0.96, anchor: .top))
+    }
+}
+
 /// Vertical list of a day's events, with a current-time indicator line when showing today.
 struct AgendaDay: View {
     @Environment(AppModel.self) private var model
@@ -69,7 +100,6 @@ extension Theme.Agenda {
 /// Single agenda row that expands inline when opened.
 struct AgendaEventRow: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let row: Agenda.Row
     let anchor: DetailPresentation.Anchor
@@ -86,7 +116,7 @@ struct AgendaEventRow: View {
             if isOpen {
                 OpenAgendaEvent(row: row) { model.openDetail = nil }
                     .padding(.vertical, 3)
-                    .transition(.opacity)
+                    .transition(.opensInPlace)
             } else {
                 AgendaEventLine(
                     row: row, isSelected: isSelected, isPast: occurrence.isPast(nowMs: nowMs),
@@ -116,7 +146,6 @@ struct AgendaEventRow: View {
                     .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : Theme.Motion.slide, value: isOpen)
     }
 
     private func open() {
@@ -159,9 +188,9 @@ private struct AgendaEventLine: View {
         .padding(.vertical, 3)
         .frame(minHeight: Theme.Agenda.row)
         .background {
-            if isSelected || isHovered {
-                Pill().fill(.dazeInk.opacity(isSelected ? 0.09 : 0.05))
-            }
+            Pill().fill(.dazeInk.opacity(isSelected ? 0.09 : isHovered ? 0.05 : 0))
+                .animation(Theme.Motion.hover, value: isHovered)
+                .animation(Theme.Motion.hover, value: isSelected)
         }
         .contentShape(.rect)
         .onHover { isHovered = $0 }
@@ -180,7 +209,7 @@ private struct OpenAgendaEvent: View {
     var body: some View {
         let occurrence = row.occurrence
         let palette = EventPalette(hex: occurrence.color, colorScheme, contrast)
-        EventDetailReader(occurrence: occurrence) { detail, more, failure in
+        EventDetailReader(occurrence: occurrence, animatesLoading: true) { detail, more, failure in
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: Theme.Space.s) {
                     Text(occurrence.displayTitle)

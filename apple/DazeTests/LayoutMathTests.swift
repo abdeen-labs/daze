@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 import Testing
 
 @testable import Daze
@@ -56,6 +57,21 @@ struct FloatingPlacementTests {
     ])
     func aCardStaysInTheWindow(anchor: CGRect) {
         #expect(window.contains(card(by: anchor)))
+    }
+
+    @Test func overlaysGrowFromWhatOpenedThem() {
+        let button = CGRect(x: 800, y: 70, width: 100, height: 70)
+        #expect(
+            FloatingPlacement.beside(.leading).source(anchor: button, in: window.size)
+                == UnitPoint(x: 0.8, y: 0.15))
+        #expect(
+            FloatingPlacement.beside(.trailing).source(anchor: button, in: window.size)
+                == UnitPoint(x: 0.9, y: 0.15))
+        #expect(
+            FloatingPlacement.side.source(
+                anchor: button.offsetBy(dx: 0, dy: 2000), in: window.size)
+                == UnitPoint(x: 0.85, y: 1))
+        #expect(FloatingPlacement.center.source(anchor: button, in: window.size) == .center)
     }
 }
 

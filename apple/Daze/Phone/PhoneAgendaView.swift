@@ -54,6 +54,7 @@
                         .padding(.vertical, Theme.Space.xl)
                 }
                 .scrollTargetLayout()
+                .animatesAgenda(animatesReloads: false)
                 .padding(.horizontal, 10)
             }
             .gesture(SidewaysSwipe())

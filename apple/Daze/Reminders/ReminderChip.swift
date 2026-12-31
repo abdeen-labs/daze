@@ -13,14 +13,9 @@ struct ReminderCheck: View {
 
     var body: some View {
         let color = EventPalette(hex: hex, colorScheme, contrast).mark.color
-        ZStack {
-            if isOn {
-                Circle().fill(color)
-                Icon(.check, size: size * 0.74).foregroundStyle(.dazeCard)
-            } else {
-                Circle().strokeBorder(color, lineWidth: Theme.Reminder.checkLine * scale)
-            }
-        }
+        CheckFace(
+            isOn: isOn, line: color, lineWidth: Theme.Reminder.checkLine * scale, fill: color,
+            mark: .dazeCard, markSize: size * 0.74)
         .frame(width: size * scale, height: size * scale)
         .accessibilityHidden(true)
     }
@@ -51,15 +46,17 @@ struct ReminderChip: View {
         .padding(.trailing, Theme.Space.s)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .opacity(isDone ? Theme.Reminder.doneOpacity : 1)
+        .animation(Theme.Motion.slide, value: isDone)
         .background {
             if isRaised {
                 Pill().fill(.dazeCard).strokeBorder(.dazeLine, lineWidth: 1)
             }
-            if isSelected {
-                Pill().fill(.dazeInk.opacity(isRaised ? 0 : 0.07))
-                    .strokeBorder(.dazeAccent, lineWidth: Theme.Event.outline)
-            }
+            Pill().fill(.dazeInk.opacity(isRaised || !isSelected ? 0 : 0.07))
+                .strokeBorder(.dazeAccent, lineWidth: Theme.Event.outline)
+                .opacity(isSelected ? 1 : 0)
+                .animation(Theme.Motion.hover, value: isSelected)
         }
+        .hoverShade(Pill())
         .contentShape(Pill())
     }
 

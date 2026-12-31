@@ -32,7 +32,9 @@ struct EventEditorForm: View {
             form.isNew ? "Discard this event?" : "Discard your changes?",
             isPresented: $model.asksToDiscard
         ) {
-            CommandButton("Discard", role: .destructive) { model.editorRequest = nil }
+            CommandButton("Discard", role: .destructive) {
+                Theme.Motion.run(Theme.Motion.leave) { model.editorRequest = nil }
+            }
             CommandButton("Keep editing", role: .cancel) {}
         }
         .task {
@@ -64,7 +66,8 @@ struct EventEditorForm: View {
             model.editorRequest = nil
             return
         }
-        if let field = form.checkForSaving() {
+        let invalid = Theme.Motion.run { form.checkForSaving() }
+        if let field = invalid {
             announceProblem(in: field)
             return
         }
@@ -75,15 +78,17 @@ struct EventEditorForm: View {
         else { return }
         let (draft, extras) = (form.draft, form.extras)
         form.beginSaving()
+        let reloads = model.reloads
         do {
             _ = try await model.engine.run {
                 extras == EventExtras()
                     ? try $0.saveEvent(draft: draft, scope: scope)
                     : try $0.saveEventWithExtras(draft: draft, extras: extras, scope: scope)
             }
+            await model.reloaded(since: reloads)
             model.editorRequest = nil
         } catch {
-            form.saveFailed(error, scope: scope)
+            Theme.Motion.run { form.saveFailed(error, scope: scope) }
             [.form, .time, .repeats, .url, .alerts, .guests].forEach(announceProblem)
         }
     }
@@ -152,7 +157,6 @@ private struct TitleField: View {
     /// macOS window overlay presenting the event editor beside its anchor or centered when expanded.
     struct EditorLayer: View {
         @Environment(AppModel.self) private var model
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         let anchor: Anchor<CGRect>?
 
@@ -160,6 +164,8 @@ private struct TitleField: View {
             let form = model.editorForm
             let isLarge = model.editorIsLarge
             GeometryReader { proxy in
+                let source = anchor.map { proxy[$0] } ?? .zero
+                let placement: FloatingPlacement = isLarge || anchor == nil ? .center : .side
                 ZStack {
                     if let form {
                         // Clicking outside the editor cancels editing.
@@ -168,22 +174,19 @@ private struct TitleField: View {
                             .onTapGesture { model.cancelEditing() }
                             .accessibilityHidden(true)
                             .transition(.opacity)
-                        FloatingPlace(
-                            anchor: anchor.map { proxy[$0] } ?? .zero,
-                            placement: isLarge || anchor == nil ? .center : .side
-                        ) {
+                        FloatingPlace(anchor: source, placement: placement) {
                             EventEditorForm(form: form)
                                 .background(.dazeCard)
                                 .floatingCard(cornerRadius: Theme.Radius.window)
                                 .id(ObjectIdentifier(form))
                         }
                         .accessibilityAddTraits(.isModal)
-                        .transition(
-                            reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+                        .transition(.card(from: placement.source(anchor: source, in: proxy.size)))
                     }
                 }
                 .animation(Theme.Motion.appear, value: form.map(ObjectIdentifier.init))
-                .animation(reduceMotion ? nil : Theme.Motion.slide, value: isLarge)
+                .motion(Theme.Motion.slide, value: isLarge)
+                .motion(Theme.Motion.slide, value: form?.gridSpan(in: model.clock.context))
             }
             .onKeyPress(.escape) {
                 model.cancelEditing()
@@ -198,8 +201,6 @@ private struct TitleField: View {
 
     private struct EditorCard: View {
         @Environment(AppModel.self) private var model
-        @State private var contentHeight: CGFloat = 420
-
         let form: EventForm
         let others: [OccurrenceView]
         let save: () -> Void
@@ -216,8 +217,8 @@ private struct TitleField: View {
                 .padding(.horizontal, Theme.Editor.padding)
                 .padding(.top, Theme.Editor.padding - 3)
                 .padding(.bottom, Theme.Space.l)
-                EditorScroll(form: form, others: others, contentHeight: $contentHeight)
-                    .frame(maxHeight: contentHeight)
+                FittingScroll { EditorContent(form: form, others: others) }
+                    .disabled(form.isSaving)
                 EditorActions(form: form, save: save)
                     .padding(Theme.Editor.padding)
                     .padding(.top, -Theme.Space.s)
@@ -229,8 +230,6 @@ private struct TitleField: View {
     /// Expanded macOS editor layout with the form beside a live day schedule.
     private struct LargeEditor: View {
         @Environment(AppModel.self) private var model
-        @State private var contentHeight: CGFloat = 0
-
         let form: EventForm
         let others: [OccurrenceView]
         let save: () -> Void
@@ -243,9 +242,12 @@ private struct TitleField: View {
                         .padding(.horizontal, Theme.Editor.largePadding)
                         .padding(.top, Theme.Editor.largePadding - 4)
                         .padding(.bottom, Theme.Space.l)
-                    EditorScroll(
-                        form: form, others: others, padding: Theme.Editor.largePadding,
-                        contentHeight: $contentHeight)
+                    ScrollView {
+                        EditorContent(
+                            form: form, others: others, padding: Theme.Editor.largePadding)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .disabled(form.isSaving)
                     EditorActions(form: form, save: save)
                         .padding(.horizontal, Theme.Editor.largePadding)
                         .padding(.vertical, Theme.Editor.padding)
@@ -262,24 +264,18 @@ private struct TitleField: View {
         }
     }
 
-    private struct EditorScroll: View {
+    private struct EditorContent: View {
         let form: EventForm
         let others: [OccurrenceView]
         var padding = Theme.Editor.padding
-        @Binding var contentHeight: CGFloat
 
         var body: some View {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Editor.sectionSpacing) {
-                    if let problem = form.problem(in: .form) { ProblemText(problem) }
-                    EditorFields(form: form, others: others)
-                }
-                .padding(.horizontal, padding)
-                .padding(.bottom, Theme.Space.s)
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { contentHeight = $0 }
+            VStack(alignment: .leading, spacing: Theme.Editor.sectionSpacing) {
+                if let problem = form.problem(in: .form) { ProblemText(problem) }
+                EditorFields(form: form, others: others)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .disabled(form.isSaving)
+            .padding(.horizontal, padding)
+            .padding(.bottom, Theme.Space.s)
         }
     }
 
@@ -355,8 +351,8 @@ private struct TitleField: View {
                             Color.clear
                                 .contentShape(.rect)
                                 .onTapGesture { move(toMinute: $0.y / hourHeight * 60) }
-                                .timeGridSlot(.column(0))
-                            if isToday { NowLine(hourHeight: hourHeight).timeGridSlot(.column(0)) }
+                                .timeGridSlot(.column(days.lowerBound))
+                            if isToday { NowLine(hourHeight: hourHeight).timeGridSlot(.column(days.lowerBound)) }
                             blocks(days, hourHeight, context)
                         }
                     }

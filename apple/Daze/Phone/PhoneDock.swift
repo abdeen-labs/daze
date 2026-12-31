@@ -6,7 +6,6 @@
     struct PhoneDock: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Namespace private var namespace
 
         var isInHeader = false
@@ -83,7 +82,7 @@
             .padding(isInHeader ? Theme.Space.xs : Theme.Space.s)
             .frame(height: height)
             .background { DockBackground() }
-            .animation(reduceMotion ? nil : Theme.Motion.slide, value: phone.position.mode)
+            .motion(Theme.Motion.slide, value: phone.position.mode)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("View")
             .accessibilityAddTraits(.isTabBar)
@@ -131,7 +130,7 @@
                     Button("Today") { phone.goToToday() }
                         .buttonStyle(.dazeSmall)
                         .background { Pill().inset(by: -Theme.Phone.dockRing).fill(.dazeWindow) }
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12)))
+                        .transition(.grow)
                 }
             }
             .animation(Theme.Motion.slide, value: isAway)
@@ -148,7 +147,9 @@
 
     private struct DockButtonStyle: ButtonStyle {
         func makeBody(configuration: Configuration) -> some View {
-            configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+            configuration.label
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .pressEffect(configuration.isPressed)
         }
     }
 #endif

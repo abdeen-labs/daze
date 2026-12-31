@@ -135,7 +135,7 @@ private struct ChoiceRows<Value: Hashable>: View {
     }
 
     private func choose(_ value: Value) {
-        selection = value
+        Theme.Motion.run { selection = value }
         close()
     }
 }
@@ -218,19 +218,14 @@ struct MenuLine: View {
 /// Scroll container that sizes horizontally to its widest row and scrolls vertically when
 /// constrained.
 private struct MenuScroll<Rows: View>: View {
-    @State private var height: CGFloat = 0
-
     @ViewBuilder let rows: Rows
 
     var body: some View {
-        ScrollView {
+        FittingScroll {
             VStack(alignment: .leading, spacing: 0) { rows }
                 .frame(minWidth: 158)
                 .padding(6)
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: height > 0 ? height : nil)
         .fixedSize(horizontal: true, vertical: false)
         .background(.dazeCard)
     }

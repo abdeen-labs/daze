@@ -32,7 +32,6 @@ private struct WeekRows<Row: View>: View {
         var rowHeight: CGFloat
     }
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var column: WeekColumn
     @State private var scroll: ScrollPosition
     /// Current top week and row height tracked from scroll geometry.
@@ -100,7 +99,7 @@ private struct WeekRows<Row: View>: View {
         .onChange(of: destination) { if destination == nil { settle() } }
         .task(id: destination) {
             guard destination != nil else { return }
-            try? await Task.sleep(for: .milliseconds(450))
+            try? await Task.sleep(for: .milliseconds(600))
             if !Task.isCancelled { destination = nil }
         }
     }
@@ -121,14 +120,24 @@ private struct WeekRows<Row: View>: View {
         if place.week != top { onScroll(place.week) }
     }
 
-    /// Animates to nearby weeks (within 8 weeks) and jumps directly to distant ones.
-    private func go(to week: Day) {
-        let weeks = abs(place.week.distance(to: week)) / 7
-        guard weeks <= 8, !reduceMotion, column.hasRoom(around: week) else { return jump(to: week) }
+    /// Scrolls to nearby weeks (within 8 weeks). For distant ones, jumps close and scrolls the rest.
+    private func go(to week: Day, hasJumped: Bool = false) {
+        let weeks = place.week.distance(to: week) / 7
+        guard !Theme.Motion.isReduced else { return jump(to: week) }
+        guard abs(weeks) <= 8, column.hasRoom(around: week) else {
+            guard !hasJumped else { return jump(to: week) }
+            jump(to: week - 7 * MonthScroll.rows * weeks.signum())
+            Task {
+                // The scroll view has to take the first position before it moves to the second.
+                try? await Task.sleep(for: .milliseconds(20))
+                go(to: top, hasJumped: true)
+            }
+            return
+        }
         let (from, to) = (WeekColumn.rows(around: place.week), WeekColumn.rows(around: week))
         drawn = min(from.lowerBound, to.lowerBound)..<max(from.upperBound, to.upperBound)
         destination = week
-        withAnimation(Theme.Motion.slide) {
+        withAnimation(abs(weeks) > 1 ? Theme.Motion.page : Theme.Motion.slide) {
             scroll.scrollTo(y: column.offset(of: week, rowHeight: rowHeight))
         }
     }

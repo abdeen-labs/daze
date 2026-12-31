@@ -5,7 +5,6 @@ import SwiftUI
 /// Expands inline when opened unless an `opening` handler is provided.
 struct ReminderRow: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     let entry: ReminderEntry
@@ -31,7 +30,7 @@ struct ReminderRow: View {
                     .padding(.vertical, 3)
                     .accessibilityElement(children: .contain)
                     .accessibilityAction(.escape) { model.reminders.openDetail = nil }
-                    .transition(.opacity)
+                    .transition(.opensInPlace)
             } else {
                 TimelineView(.everyMinute) { timeline in
                     let look = ReminderLook(entry.reminder, in: model, at: timeline.date)
@@ -50,7 +49,6 @@ struct ReminderRow: View {
                 .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : Theme.Motion.slide, value: isOpen)
     }
 
     private func open() {
@@ -80,9 +78,9 @@ struct ReminderRow: View {
         .padding(.trailing, Theme.Agenda.margin)
         .frame(minHeight: Theme.Agenda.row)
         .background {
-            if isSelected || isHovered {
-                Pill().fill(.dazeInk.opacity(isSelected ? 0.09 : 0.05))
-            }
+            Pill().fill(.dazeInk.opacity(isSelected ? 0.09 : isHovered ? 0.05 : 0))
+                .animation(Theme.Motion.hover, value: isHovered)
+                .animation(Theme.Motion.hover, value: isSelected)
         }
         .contentShape(.rect)
         .onHover { isHovered = $0 }
@@ -122,12 +120,13 @@ struct AgendaReminders: View {
                 }
                 if !undated.isEmpty {
                     Button {
-                        reminders.showsUndated.toggle()
+                        Theme.Motion.run { reminders.showsUndated.toggle() }
                     } label: {
                         HStack(spacing: Theme.Space.xs) {
                             Text("No due date")
                             Text(undated.count, format: .number).foregroundStyle(.dazeFaint)
-                            Icon(reminders.showsUndated ? .up : .down, size: 14)
+                            Icon(.down, size: 14)
+                                .rotationEffect(.degrees(reminders.showsUndated ? 180 : 0))
                         }
                         .font(Theme.Typeface.strong)
                         .foregroundStyle(.dazeMuted)
@@ -142,6 +141,7 @@ struct AgendaReminders: View {
                         ForEach(undated.map { ReminderEntry($0, on: day) }) {
                             ReminderRow(entry: $0, anchor: anchor)
                         }
+                        .transition(.opacity)
                     }
                 }
             }

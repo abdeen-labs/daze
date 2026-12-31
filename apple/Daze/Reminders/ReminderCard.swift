@@ -4,22 +4,13 @@ import SwiftUI
 /// Popover or sheet card displaying a reminder's details.
 struct ReminderCard: View {
     @Environment(AppModel.self) private var model
-    #if os(macOS)
-        @State private var contentHeight: CGFloat = 120
-    #endif
 
     let reminder: ReminderView
 
     var body: some View {
         Group {
             #if os(macOS)
-                ScrollView {
-                    content.onGeometryChange(for: CGFloat.self, of: \.size.height) {
-                        contentHeight = $0
-                    }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: min(contentHeight, Theme.Card.maxHeight))
+                FittingScroll(maxHeight: Theme.Card.maxHeight) { content }
             #else
                 // On iOS the enclosing sheet provides scrolling.
                 content

@@ -11,6 +11,10 @@
         /// Hides event start times in narrow columns to keep titles readable.
         @State private var showsTimes = true
 
+        /// Passed in so the view stays on its month while it leaves for another view.
+        let top: Day
+        let month: Range<Day>
+
         var body: some View {
             let context = model.clock.context
             let entries = model.reminderEntries
@@ -23,11 +27,10 @@
                 entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let metrics = WeekRowMetrics(
                 header: header, line: line, spacing: Theme.Month.lineSpacing)
-            let month = model.periodDays
             VStack(spacing: 0) {
                 WeekdayHeader(context: context)
                 WeekScroller(
-                    top: model.visibleDays.lowerBound, requests: model.todayRequests,
+                    top: top, requests: model.todayRequests,
                     onScroll: model.scrollMonth
                 ) { start, height in
                     let week = WeekLayout(start: start, items: items)
@@ -83,7 +86,7 @@
 
     #if DEBUG
         #Preview("Month") {
-            MonthView()
+            CalendarContentView()
                 .sampleModel()
                 .frame(width: 900, height: 640)
         }

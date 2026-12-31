@@ -18,14 +18,15 @@ struct ChoicePills<Value: Hashable>: View {
             ForEach(choices, id: \.value) { choice in
                 let isSelected = choice.value == selection
                 Button {
-                    selection = choice.value
+                    // Animated because other rows often depend on the choice.
+                    Theme.Motion.run { selection = choice.value }
                 } label: {
                     HStack(spacing: 7) {
                         if let hex = choice.hex {
                             if isSelected {
-                                Icon(.check, size: 14)
+                                Icon(.check, size: 14).transition(.grow)
                             } else {
-                                CalendarDot(hex: hex)
+                                CalendarDot(hex: hex).transition(.grow)
                             }
                         }
                         Text(choice.title)
@@ -61,6 +62,7 @@ struct PillStyle: ButtonStyle {
 
         var body: some View {
             let palette = style.hex.map { EventPalette(hex: $0, colorScheme, contrast) }
+            let shade = configuration.isPressed ? 0.12 : isHovered && isEnabled ? 0.06 : 0
             configuration.label
                 .font(Theme.Typeface.strong)
                 .labelStyle(PillLabelStyle())
@@ -77,14 +79,15 @@ struct PillStyle: ButtonStyle {
                         Pill().fill(.dazeLane)
                         if contrast == .increased { Pill().strokeBorder(.dazeMuted, lineWidth: 1.5) }
                     }
-                    let shade = configuration.isPressed ? 0.12 : isHovered && isEnabled ? 0.06 : 0
                     Pill().fill(.dazeInk.opacity(shade))
                 }
                 .opacity(isEnabled ? 1 : 0.42)
                 .focusRing(Pill())
                 .contentShape(Pill())
                 .onHover { isHovered = $0 }
-                .animation(Theme.Motion.hover, value: isHovered)
+                .animation(Theme.Motion.hover, value: shade)
+                .animation(Theme.Motion.hover, value: style.isSelected)
+                .pressEffect(configuration.isPressed)
         }
 
         private func ink(_ palette: EventPalette?) -> AnyShapeStyle {

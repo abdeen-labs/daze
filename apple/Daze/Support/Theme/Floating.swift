@@ -46,6 +46,20 @@ nonisolated enum FloatingPlacement: Equatable, Sendable {
             x: inside(x, bounds.minX + margin, bounds.maxX - margin - size.width),
             y: inside(y, bounds.minY + margin, bounds.maxY - margin - size.height))
     }
+
+    /// Where an overlay grows from, as a share of `size`: the view that opened it, or its own
+    /// center.
+    func source(anchor: CGRect, in size: CGSize) -> UnitPoint {
+        guard size.width > 0, size.height > 0 else { return .center }
+        let x: CGFloat
+        switch self {
+        case .center: return .center
+        case .side: x = anchor.midX
+        case .beside(let edge): x = edge == .leading ? anchor.minX : anchor.maxX
+        }
+        return UnitPoint(
+            x: min(max(x / size.width, 0), 1), y: min(max(anchor.midY / size.height, 0), 1))
+    }
 }
 
 private nonisolated struct FloatingItem: Identifiable {
@@ -157,8 +171,6 @@ private struct FloatingModifier<Card: View>: ViewModifier {
 }
 
 private struct FloatingLayer: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     let items: [FloatingItem]
 
     var body: some View {
@@ -176,14 +188,14 @@ private struct FloatingLayer: View {
                                 .accessibilityHidden(true)
                                 .transition(.opacity)
                         }
-                        FloatingPlace(anchor: proxy[item.anchor], placement: item.placement) {
+                        let anchor = proxy[item.anchor]
+                        FloatingPlace(anchor: anchor, placement: item.placement) {
                             item.content
                         }
                         .accessibilityAddTraits(item.placement == .side ? [] : .isModal)
                         .accessibilityAction(.escape, item.dismiss)
                         .transition(
-                            reduceMotion
-                                ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+                            .card(from: item.placement.source(anchor: anchor, in: proxy.size)))
                     }
                 }
             }

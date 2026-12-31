@@ -50,11 +50,12 @@ extension AppModel {
 
     /// Opens the editor for a new event at a given time. When `end` is nil, uses the default
     /// event duration from app settings.
-    func createEvent(from start: Date, to end: Date?, allDay: Bool) {
+    @discardableResult
+    func createEvent(from start: Date, to end: Date?, allDay: Bool) -> Task<Void, Never> {
         closePopovers()
         selectedOccurrenceID = nil
         let (startMs, endMs) = (start.ms, end?.ms)
-        Task {
+        return Task {
             let draft = await perform(.createEvent) { engine in
                 let end =
                     try endMs ?? startMs + Int64(engine.appSettings().defaultEventMinutes) * 60_000
@@ -101,6 +102,16 @@ extension AppModel {
         selectedOccurrenceID = nil
         selectedDay = day
         if count > 1 { createEvent(on: day, allDay: true) }
+    }
+
+    /// Handles a click on a day's number or header; double-click opens the day view.
+    func clickNumber(of day: Day, count: Int) {
+        if count > 1 { openDay(day) } else { click(day: day, count: 1) }
+    }
+
+    func openDay(_ day: Day) {
+        click(day: day, count: 1)
+        setViewMode(.day)
     }
 
     /// Handles a click on empty space in the time grid; double-click creates an event starting at
@@ -173,7 +184,11 @@ extension AppModel {
     /// Closes the editor, prompting to discard if there are unsaved changes.
     func cancelEditing() {
         guard let form = editorForm, !form.isSaving else { return }
-        if form.isChanged { asksToDiscard = true } else { editorRequest = nil }
+        if form.isChanged {
+            asksToDiscard = true
+        } else {
+            Theme.Motion.run(Theme.Motion.leave) { editorRequest = nil }
+        }
     }
 
     // MARK: Changing

@@ -2,14 +2,13 @@ import SwiftUI
 
 /// Pill-shaped switch style: accent-filled when on, outlined when off.
 struct DazeSwitchStyle: ToggleStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     /// When true, renders the label leading and the switch trailing.
     var showsLabel = true
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
-            configuration.isOn.toggle()
+            // Animated because other rows often depend on the choice.
+            Theme.Motion.run { configuration.isOn.toggle() }
         } label: {
             HStack(spacing: Theme.Space.l) {
                 if showsLabel {
@@ -22,7 +21,7 @@ struct DazeSwitchStyle: ToggleStyle {
         }
         .buttonStyle(.plain)
         .focusRing(Pill())
-        .animation(reduceMotion ? nil : Theme.Motion.slide, value: configuration.isOn)
+        .motion(Theme.Motion.slide, value: configuration.isOn)
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) { configuration.label }
         }
@@ -54,6 +53,36 @@ private struct SwitchFace: View {
     }
 }
 
+/// Circle that fills from its center when checked.
+struct CheckFace<Line: ShapeStyle, Fill: ShapeStyle, Mark: ShapeStyle>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isOn: Bool
+    let line: Line
+    let lineWidth: CGFloat
+    let fill: Fill
+    let mark: Mark
+    let markSize: CGFloat
+
+    var body: some View {
+        let rest: CGFloat = reduceMotion ? 1 : 0.4
+        ZStack {
+            Circle().strokeBorder(line, lineWidth: lineWidth).opacity(isOn ? 0 : 1)
+            Circle().fill(fill).scaleEffect(isOn ? 1 : rest).opacity(isOn ? 1 : 0)
+            Icon(.check, size: markSize).foregroundStyle(mark)
+                .scaleEffect(isOn ? 1 : rest).opacity(isOn ? 1 : 0)
+        }
+        .animation(Theme.Motion.appear, value: isOn)
+    }
+}
+
+/// Plain button style that only responds to being pressed.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.pressEffect(configuration.isPressed)
+    }
+}
+
 /// Circular checkbox style placed before its label.
 struct DazeCheckStyle: ToggleStyle {
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 20
@@ -63,18 +92,14 @@ struct DazeCheckStyle: ToggleStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
-            configuration.isOn.toggle()
+            // Animated because other rows often depend on the choice.
+            Theme.Motion.run { configuration.isOn.toggle() }
         } label: {
             HStack(spacing: 9) {
-                ZStack {
-                    if configuration.isOn {
-                        Circle().fill(.dazeAccent)
-                        Icon(.check, size: 12).foregroundStyle(.dazeOnAccent)
-                    } else {
-                        Circle().strokeBorder(.dazeMuted, lineWidth: Theme.Switch.line)
-                    }
-                }
-                .frame(width: size, height: size)
+                CheckFace(
+                    isOn: configuration.isOn, line: .dazeMuted, lineWidth: Theme.Switch.line,
+                    fill: .dazeAccent, mark: .dazeOnAccent, markSize: 12)
+                    .frame(width: size, height: size)
                 if showsLabel { configuration.label }
             }
             .contentShape(.rect)
@@ -106,7 +131,8 @@ struct CalendarPillStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         let palette = EventPalette(hex: hex, colorScheme, contrast)
         Button {
-            configuration.isOn.toggle()
+            // Animated because other rows often depend on the choice.
+            Theme.Motion.run { configuration.isOn.toggle() }
         } label: {
             configuration.label
                 .font(Theme.Typeface.strong)
@@ -117,15 +143,14 @@ struct CalendarPillStyle: ToggleStyle {
                 .padding(.horizontal, 13)
                 .frame(minHeight: Theme.Control.pill)
                 .background {
-                    if configuration.isOn {
-                        Pill().fill(palette.fill.color)
-                    } else {
-                        Pill().strokeBorder(palette.mark.color, lineWidth: Theme.Event.outline)
-                    }
+                    Pill().strokeBorder(palette.mark.color, lineWidth: Theme.Event.outline)
+                        .opacity(configuration.isOn ? 0 : 1)
+                    Pill().fill(palette.fill.color).opacity(configuration.isOn ? 1 : 0)
                 }
                 .contentShape(Pill())
+                .animation(Theme.Motion.hover, value: configuration.isOn)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .focusRing(Pill())
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) { configuration.label }

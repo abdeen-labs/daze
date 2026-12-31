@@ -13,21 +13,24 @@ nonisolated struct WeekRowMetrics: Equatable, Sendable {
     }
 }
 
-/// Custom layout placing day cells and event lanes by column/line slot so resizing repositions
-/// chips without rebuilding views.
+/// Custom layout placing day cells and event lanes by day and line so resizing repositions chips
+/// without rebuilding views. Days outside the row are placed beyond its edges, which is where they
+/// go while a week narrows to one of its days.
 nonisolated struct WeekRowLayout: Layout {
     enum Slot: Equatable, Sendable {
         /// Full-height day column slot.
-        case day(Int)
-        /// Event lane spanning `columns`; `flushLeading`/`flushTrailing` extend to column edges
+        case day(Day)
+        /// Event lane spanning `days`; `flushLeading`/`flushTrailing` extend to column edges
         /// for cross-week continuations.
-        case line(Int, columns: ClosedRange<Int>, flushLeading: Bool, flushTrailing: Bool)
+        case line(Int, days: ClosedRange<Day>, flushLeading: Bool, flushTrailing: Bool)
     }
 
     struct SlotKey: LayoutValueKey {
-        static let defaultValue = Slot.day(0)
+        static let defaultValue = Slot.day(Day(number: 0))
     }
 
+    /// The first day of the row.
+    let start: Day
     let metrics: WeekRowMetrics
     var columns = DayColumns(count: 7)
     /// Horizontal inset applied to non-continuing lane edges.
@@ -40,17 +43,19 @@ nonisolated struct WeekRowLayout: Layout {
     func placeSubviews(
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
     ) {
-        func edge(_ column: Int) -> CGFloat { columns.edge(column, in: bounds.width) }
+        func edge(_ day: Day) -> CGFloat {
+            columns.edge(start.distance(to: day), in: bounds.width)
+        }
         for subview in subviews {
             var frame: CGRect
             switch subview[SlotKey.self] {
-            case .day(let column):
+            case .day(let day):
                 frame = CGRect(
-                    x: edge(column), y: 0, width: edge(column + 1) - edge(column),
+                    x: edge(day), y: 0, width: edge(day + 1) - edge(day),
                     height: bounds.height)
-            case .line(let line, let columns, let flushLeading, let flushTrailing):
-                let left = edge(columns.lowerBound) + (flushLeading ? 0 : lineInset)
-                let right = edge(columns.upperBound + 1) - (flushTrailing ? 0 : lineInset)
+            case .line(let line, let days, let flushLeading, let flushTrailing):
+                let left = edge(days.lowerBound) + (flushLeading ? 0 : lineInset)
+                let right = edge(days.upperBound + 1) - (flushTrailing ? 0 : lineInset)
                 frame = CGRect(
                     x: left, y: metrics.header + CGFloat(line) * (metrics.line + metrics.spacing),
                     width: max(0, right - left), height: metrics.line)
@@ -67,9 +72,18 @@ extension View {
     }
 }
 
-nonisolated extension WeekLayout.Segment {
-    var slot: WeekRowLayout.Slot {
+nonisolated extension WeekLayout {
+    func slot(of segment: Segment, lane: Int? = nil) -> WeekRowLayout.Slot {
         .line(
-            lane, columns: columns, flushLeading: continuesBefore, flushTrailing: continuesAfter)
+            lane ?? segment.lane,
+            days: start + segment.columns.lowerBound...start + segment.columns.upperBound,
+            flushLeading: segment.continuesBefore, flushTrailing: segment.continuesAfter)
+    }
+}
+
+nonisolated extension WeekRowLayout.Slot {
+    /// A line within one day.
+    static func line(_ line: Int, on day: Day) -> Self {
+        .line(line, days: day...day, flushLeading: false, flushTrailing: false)
     }
 }

@@ -8,12 +8,14 @@
         @Environment(PhoneCalendar.self) private var phone
         @ScaledMetric(relativeTo: .caption) private var scaledHour = Theme.Grid.hourHeight
 
+        /// Passed in so the view keeps its days while it leaves for another view.
+        let position: PhonePosition
+        let state: PhoneGridState
+
         /// Clamps scaled hour height to match the grid's Dynamic Type ceiling.
         private var hourHeight: CGFloat { min(scaledHour, Theme.Grid.hourHeight * 1.4) }
-        @State private var state = PhoneGridState()
 
         var body: some View {
-            let position = phone.position
             let count = position.columnCount ?? 1
             DayPager(position: position, context: model.clock.context) { first in
                 let days = first..<first + count
@@ -26,6 +28,8 @@
             // Reset pager when switching column count (e.g., 1-day vs 3-day vs 7-day).
             .id(count)
             .environment(state)
+            // Handled here because the page to reveal may not exist yet.
+            .onChange(of: phone.revealRequests) { state.reveal() }
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .task(id: model.settingsRevision) {
                 let settings = try? await model.engine.run { try $0.appSettings() }
@@ -50,6 +54,13 @@
         var offset: CGFloat?
         var newEventMinutes = 60
         var showsAllAllDay = false
+        /// Incremented when pages should scroll back to their opening time.
+        private(set) var reveals = 0
+
+        func reveal() {
+            offset = nil
+            reveals += 1
+        }
     }
 
     private struct PhoneGridPage: View {
@@ -136,6 +147,11 @@
                         .ignoresSafeArea()
                 }
             }
+            .motion(
+                model.isShowingEdit || session.isActive ? nil : Theme.Motion.slide,
+                value: model.reloads)
+            .motion(
+                session.isActive ? nil : Theme.Motion.slide, value: model.reminders.reloads)
             .environment(session)
             .onAppear {
                 session.geometry = TimeGridGeometry(
@@ -145,11 +161,9 @@
             }
             .onChange(of: hourHeight) { session.geometry.hourHeight = hourHeight }
             .onChange(of: state.offset) { if !isCurrent { position.scrollTo(y: state.offset ?? openingOffset) } }
-            .onChange(of: phone.revealRequests) {
-                if isCurrent {
-                    state.offset = nil
-                    withAnimation { position.scrollTo(y: openingOffset) }
-                }
+            .onChange(of: state.reveals) {
+                guard isCurrent else { return position.scrollTo(y: openingOffset) }
+                Theme.Motion.run(Theme.Motion.page) { position.scrollTo(y: openingOffset) }
             }
             .onChange(of: model.occurrences) { session.reloaded() }
             .onChange(of: model.reminderEntries) { session.reloaded() }
@@ -179,10 +193,13 @@
         let peekDay: Day?
 
         var body: some View {
-            WeekRowLayout(metrics: WeekRowMetrics(header: 0, line: height), columns: columns) {
+            WeekRowLayout(
+                start: days.lowerBound, metrics: WeekRowMetrics(header: 0, line: height),
+                columns: columns
+            ) {
                 ForEach(days) { day in
                     let isAlone = peekDay != nil && day != peekDay
-                    let slot = WeekRowLayout.Slot.day(days.lowerBound.distance(to: day))
+                    let slot = WeekRowLayout.Slot.day(day)
                     if isAlone {
                         name(of: day).accessibilityAddTraits(.isHeader).weekSlot(slot)
                     } else {
@@ -277,7 +294,7 @@
             // layout does not shift under the gesture.
             let isMoving = session.reminderDrag.map { $0.startedInAllDay || $0.shown.minute == nil }
             let room = lines + (session.dayDrag == nil && isMoving != true ? 0 : 1)
-            WeekRowLayout(metrics: metrics, columns: columns) {
+            WeekRowLayout(start: row.start, metrics: metrics, columns: columns) {
                 ForEach(fitted.segments) { segment in
                     if let occurrence = occurrences[segment.id] {
                         let isPeek = row.start + segment.columns.lowerBound == peekDay
@@ -289,23 +306,20 @@
                                 occurrence.id == session.occurrence?.id
                                     ? Theme.Event.draggedOpacity : 1)
                             .touchDragsDays(of: occurrence, isEnabled: occurrence.canEdit)
-                            .weekSlot(segment.startingHere.slot)
+                            .weekSlot(row.slot(of: segment.startingHere))
                     } else if let entry = reminders[segment.id] {
                         CalendarReminder(entry: entry, isPeek: entry.day == peekDay)
                             .touchDragsReminder(entry, isEnabled: entry.day != peekDay)
-                            .weekSlot(segment.slot)
+                            .weekSlot(row.slot(of: segment))
                     }
                 }
                 ForEach(row.days) { day in
                     let column = row.start.distance(to: day)
                     if fitted.hiddenCounts[column] > 0 {
                         PhoneMoreButton(count: fitted.hiddenCounts[column]) {
-                            withAnimation { state.showsAllAllDay = true }
+                            Theme.Motion.run { state.showsAllAllDay = true }
                         }
-                        .weekSlot(
-                            .line(
-                                lines - 1, columns: column...column, flushLeading: false,
-                                flushTrailing: false))
+                        .weekSlot(.line(lines - 1, on: day))
                     }
                 }
                 AllDayDragPreview(row: row, lastLane: lines)
@@ -316,7 +330,7 @@
             .background {
                 Color.clear.contentShape(.rect).touchDragsDays(of: nil)
             }
-            .animation(Theme.Motion.slide, value: room)
+            .motion(Theme.Motion.slide, value: room)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("All-day events")
         }
@@ -368,11 +382,11 @@
             ) {
                 ForEach(days) { day in
                     PhoneGridColumn(day: day, isPeek: day == peekDay)
-                        .timeGridSlot(.column(days.lowerBound.distance(to: day)))
+                        .timeGridSlot(.column(day))
                 }
                 if days.contains(clock.today), clock.today != peekDay {
                     NowLine(hourHeight: hourHeight)
-                        .timeGridSlot(.column(days.lowerBound.distance(to: clock.today)))
+                        .timeGridSlot(.column(clock.today))
                 }
                 ForEach(blocks) { block in
                     let isPeek = block.placed.piece.day == peekDay
@@ -385,6 +399,7 @@
                         guard session.drag == nil else { return }
                         if isPeek { phone.openDay(block.placed.piece.day) } else { phone.open(block.occurrence) }
                     }
+                    .transition(.grow)
                     .timeGridSlot(.block(block.placed))
                     .accessibilitySortPriority(priority(block.placed.piece))
                 }

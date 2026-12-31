@@ -43,6 +43,8 @@ struct EventBlock: View {
             alignment: lines >= 2 ? .topLeading : .leading
         )
         .background { EventFaceBackground(face: face, shape: shape) }
+        .animation(Theme.Motion.hover, value: isSelected)
+        .hoverShade(shape)
         .clipShape(shape)
         .contentShape(.rect)
     }

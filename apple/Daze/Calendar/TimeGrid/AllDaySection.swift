@@ -29,29 +29,28 @@
             let fitted = row.fitted(lines: lines)
             let metrics = WeekRowMetrics(
                 header: Theme.Space.xxs, line: line, spacing: Theme.Grid.barSpacing)
-            WeekRowLayout(metrics: metrics, columns: columns) {
-                ForEach(0..<row.dayCount, id: \.self) { column in
-                    AllDayCell(day: row.start + column)
-                        .weekSlot(.day(column))
+            WeekRowLayout(start: row.start, metrics: metrics, columns: columns) {
+                ForEach(row.days) { day in
+                    AllDayCell(day: day)
+                        .weekSlot(.day(day))
                 }
                 ForEach(fitted.segments) { segment in
                     if let occurrence = occurrences[segment.id] {
                         AllDayChip(row: row.start, segment: segment, occurrence: occurrence)
-                            .weekSlot(segment.slot)
+                            .transition(.grow)
+                            .weekSlot(row.slot(of: segment))
                     } else if let entry = reminders[segment.id] {
                         CalendarReminder(entry: entry, anchor: .chip(week: row.start))
                             .dragsReminder(entry, isInGrid: false)
-                            .weekSlot(segment.slot)
+                            .transition(.grow)
+                            .weekSlot(row.slot(of: segment))
                     }
                 }
                 ForEach(row.days) { day in
                     let column = row.start.distance(to: day)
                     if fitted.hiddenCounts[column] > 0 {
                         moreButton(day: day, count: fitted.hiddenCounts[column], fitted: fitted)
-                            .weekSlot(
-                                .line(
-                                    lines - 1, columns: column...column, flushLeading: false,
-                                    flushTrailing: false))
+                            .weekSlot(.line(lines - 1, on: day))
                     }
                 }
                 AllDayDragPreview(row: row)
@@ -96,8 +95,7 @@
                 .contentShape(.rect)
                 .onTapGesture { model.click(day: day, count: currentClickCount) }
                 .contextMenu {
-                    Button("New all-day event") { model.createEvent(on: day, allDay: true) }
-                    NewReminderItem(day: day)
+                    DayMenuItems(day: day)
                 }
                 .accessibilityHidden(true)
         }

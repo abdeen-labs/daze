@@ -16,7 +16,9 @@
 
         var body: some View {
             let context = model.clock.context
-            WeekRowLayout(metrics: metrics, lineInset: Theme.Month.gap / 2 + 4) {
+            WeekRowLayout(
+                start: week.start, metrics: metrics, lineInset: Theme.Month.gap / 2 + 4
+            ) {
                 ForEach(0..<7) { column in
                     let day = week.start + column
                     MonthDayCell(
@@ -25,23 +27,21 @@
                         eventCount: week.occurrenceIDs(on: day).count { occurrences[$0] != nil },
                         reminderCount: week.occurrenceIDs(on: day).count { reminders[$0] != nil },
                         headerHeight: metrics.header)
-                        .weekSlot(.day(column))
+                        .weekSlot(.day(day))
                         .accessibilitySortPriority(priority(column: column, line: -1))
                 }
                 ForEach(fitted.segments) { segment in
                     if let occurrence = occurrences[segment.id] {
                         chip(occurrence, segment, context)
-                            .weekSlot(
-                                .line(
-                                    segment.lane, columns: segment.columns,
-                                    flushLeading: segment.continuesBefore,
-                                    flushTrailing: segment.continuesAfter))
+                            .transition(.grow)
+                            .weekSlot(week.slot(of: segment))
                             .accessibilitySortPriority(
                                 priority(column: segment.columns.lowerBound, line: segment.lane))
                     } else if let entry = reminders[segment.id] {
                         CalendarReminder(entry: entry, anchor: .chip(week: week.start))
                             .opacity(isOutside(segment) ? Theme.Month.outsideOpacity : 1)
-                            .weekSlot(segment.slot)
+                            .transition(.grow)
+                            .weekSlot(week.slot(of: segment))
                             .accessibilitySortPriority(
                                 priority(column: segment.columns.lowerBound, line: segment.lane))
                     }
@@ -55,7 +55,9 @@
                 }
             }
             .clipped()
-            .animation(Theme.Motion.slide, value: month)
+            .motion(Theme.Motion.slide, value: month)
+            .motion(model.isShowingEdit ? nil : Theme.Motion.slide, value: model.reloads)
+            .motion(Theme.Motion.slide, value: model.reminders.reloads)
             .accessibilityElement(children: .contain)
             .onChange(of: model.openDetail) {
                 model.openInListIfHidden(in: week, showing: fitted)
@@ -103,14 +105,30 @@
                 day: day, count: count, hidesSelection: hidesSelection,
                 occurrences: ids.compactMap { occurrences[$0] },
                 reminders: ids.compactMap { reminders[$0] })
-                .weekSlot(
-                    .line(line, columns: column...column, flushLeading: false, flushTrailing: false))
+                .weekSlot(.line(line, on: day))
                 .accessibilitySortPriority(priority(column: column, line: line))
         }
 
         /// VoiceOver sort priority: column-major (left to right), then top to bottom within each day.
         private func priority(column: Int, line: Int) -> Double {
             Double(1000 * (7 - column) - line)
+        }
+    }
+
+    /// Context menu for a day.
+    struct DayMenuItems: View {
+        @Environment(AppModel.self) private var model
+
+        let day: Day
+
+        var body: some View {
+            if model.viewMode != .day {
+                Button("Open day") { model.openDay(day) }
+                Divider()
+            }
+            Button("New event") { model.createEvent(on: day) }
+            Button("New all-day event") { model.createEvent(on: day, allDay: true) }
+            NewReminderItem(day: day)
         }
     }
 
@@ -132,7 +150,9 @@
                 .fill(isToday ? .dazeToday : .dazeLane)
                 .opacity(isInMonth || isToday ? 1 : 0.5)
                 .overlay {
-                    if isSelected { shape.strokeBorder(.dazeAccent, lineWidth: 2) }
+                    shape.strokeBorder(.dazeAccent, lineWidth: 2)
+                        .opacity(isSelected ? 1 : 0)
+                        .animation(Theme.Motion.hover, value: isSelected)
                 }
                 .padding(Theme.Month.gap / 2)
                 .anchorPreference(key: EditorAnchorKey.self, value: .bounds) {
@@ -140,34 +160,34 @@
                 }
                 .contentShape(.rect)
                 .onTapGesture { model.click(day: day, count: currentClickCount) }
-                .contextMenu {
-                    Button("New event") { model.createEvent(on: day) }
-                    Button("New all-day event") { model.createEvent(on: day, allDay: true) }
-                    NewReminderItem(day: day)
-                }
+                .contextMenu { DayMenuItems(day: day) }
                 // Expose only the day-number header to VoiceOver; making the full cell accessible
                 // would occlude overlaid event chips during screen exploration.
                 .accessibilityHidden(true)
-                .overlay(alignment: .top) {
-                    number
-                        .allowsHitTesting(false)
-                }
+                .overlay(alignment: .topLeading) { number }
         }
 
+        /// The day number. Double-clicking it opens the day, while double-clicking the rest of the
+        /// cell creates an event.
         private var number: some View {
             Text(label)
                 .font(Theme.Typeface.monthDay)
                 .foregroundStyle(isToday ? .dazeAccent : isInMonth ? .dazeInk : .dazeFaint)
                 .lineLimit(1)
-                .padding(.leading, 13)
+                .padding(.horizontal, 7)
+                .frame(maxHeight: .infinity)
+                .hoverPill()
+                .onTapGesture { model.clickNumber(of: day, count: currentClickCount) }
+                .contextMenu { DayMenuItems(day: day) }
+                .padding(.leading, 6)
                 .padding(.top, 5)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: headerHeight)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(accessibilityLabel)
                 .accessibilityValue(count)
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { model.click(day: day, count: 1) }
+                .accessibilityAction(named: "Open day") { model.openDay(day) }
                 .accessibilityAction(named: "New event") { model.createEvent(on: day) }
         }
 

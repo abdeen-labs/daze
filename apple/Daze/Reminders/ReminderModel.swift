@@ -1,5 +1,6 @@
 import DazeFFI
 import Foundation
+import SwiftUI
 
 /// Observable reminder state and mutations backed by the Rust engine.
 ///
@@ -40,6 +41,11 @@ final class ReminderModel {
     private(set) var lists: [ReminderListView] = []
     /// Incremented whenever reminders, their lists, or their settings may have changed.
     private(set) var revision = 0
+    /// Incremented whenever the loaded reminders changed. Views animate reminders when it changes.
+    private(set) var reloads = 0
+
+    /// Incremented each time the user checks a reminder off.
+    private(set) var completions = 0
 
     /// Currently keyboard-selected reminder entry.
     var selectedID: ReminderEntry.ID?
@@ -95,6 +101,7 @@ final class ReminderModel {
             guard load == loads else { return }
             hasFailed = false
             let before = Set(everything.map(\.id))
+            if due != loaded.due || overview != loaded.overview { reloads += 1 }
             if due != loaded.due { due = loaded.due }
             if overview != loaded.overview { overview = loaded.overview }
             if lists != loaded.lists { lists = loaded.lists }
@@ -207,6 +214,7 @@ final class ReminderModel {
             Task { await save(instance) }
             return
         }
+        completions += 1
         ticks[instance] = Tick(
             isCompleted: true,
             delay: Task { [patience] in
@@ -285,14 +293,15 @@ final class ReminderModel {
             self.form = nil
             return
         }
-        guard form.checkForSaving() == nil else { return }
+        let invalid = Theme.Motion.run { form.checkForSaving() }
+        guard invalid == nil else { return }
         let (draft, original) = (form.draft, form.isNew ? nil : form.original)
         form.beginSaving()
         do {
             _ = try await engine.runReminders { try $0.saveReminder(draft: draft, original: original) }
             if self.form === form { self.form = nil }
         } catch {
-            form.saveFailed(error)
+            Theme.Motion.run { form.saveFailed(error) }
         }
     }
 

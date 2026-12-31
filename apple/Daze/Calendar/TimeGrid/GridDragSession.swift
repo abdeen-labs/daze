@@ -44,6 +44,9 @@ final class GridDragSession {
     @ObservationIgnored private var origin: GridPoint?
     @ObservationIgnored private(set) var gestureCount = 0
 
+    /// Whether an event or reminder is being dragged, or its preview is still on screen.
+    var isActive: Bool { occurrence != nil || reminder != nil }
+
     var timeDrag: TimeDrag? {
         if case .time(let drag) = drag { drag } else { nil }
     }
@@ -108,7 +111,7 @@ final class GridDragSession {
             geometry.point(at: CGPoint(x: location.x, y: location.y - allDayHeight + scrolled)))
     }
 
-    /// The pointer let go. Returns the save, for tests to wait on.
+    /// The pointer let go. Returns the save, or the opening of the editor, for tests to wait on.
     @discardableResult
     func end(in model: AppModel) -> Task<Void, Never>? {
         origin = nil
@@ -116,18 +119,17 @@ final class GridDragSession {
         switch drag {
         case .time(let time) where occurrence == nil:
             let instants = model.clock.context.instants(of: time.span)
-            clear()
-            model.createEvent(from: instants.lowerBound, to: instants.upperBound, allDay: false)
-            return nil
+            return open(
+                model.createEvent(
+                    from: instants.lowerBound, to: instants.upperBound, allDay: false))
         case .time(let time):
             return save(time.change, in: model)
         case .day(let day) where occurrence == nil:
             let context = model.clock.context
-            clear()
-            model.createEvent(
-                from: context.start(of: day.days.lowerBound),
-                to: context.start(of: day.days.upperBound + 1), allDay: true)
-            return nil
+            return open(
+                model.createEvent(
+                    from: context.start(of: day.days.lowerBound),
+                    to: context.start(of: day.days.upperBound + 1), allDay: true))
         case .day(let day):
             return save(day.change, in: model)
         case .reminder(let drag):
@@ -140,7 +142,7 @@ final class GridDragSession {
     func gestureStopped(_ gesture: Int) {
         guard gesture == gestureCount, origin != nil else { return }
         origin = nil
-        if stage == .dragging { clear() }
+        if stage == .dragging { abandon() }
     }
 
     // MARK: From the view
@@ -150,7 +152,7 @@ final class GridDragSession {
     @discardableResult
     func cancel() -> Bool {
         guard stage == .dragging else { return false }
-        clear()
+        abandon()
         return true
     }
 
@@ -187,7 +189,21 @@ final class GridDragSession {
 
     private func show(_ next: Drag) {
         // The pointer moves many times within one quarter hour.
-        if next != drag { drag = next }
+        guard next != drag else { return }
+        if drag == nil {
+            drag = next
+        } else {
+            Theme.Motion.run(Theme.Motion.snap) { drag = next }
+        }
+    }
+
+    /// Keeps the new event's preview until the editor shows its own.
+    private func open(_ editor: Task<Void, Never>) -> Task<Void, Never> {
+        stage = .saving
+        return Task {
+            await editor.value
+            clear()
+        }
     }
 
     private func save(_ change: (start: Int, end: Int)?, in model: AppModel) -> Task<Void, Never>? {
@@ -201,7 +217,7 @@ final class GridDragSession {
                 // The reload may already have come and gone.
                 model.occurrences.contains(occurrence)
             else {
-                clear()
+                abandon()
                 return
             }
             stage = .saved
@@ -221,13 +237,18 @@ final class GridDragSession {
             guard await model.reminders.reschedule(reminder, to: due),
                 model.reminders.isLoaded(reminder)
             else {
-                clear()
+                abandon()
                 return
             }
             stage = .saved
             try? await Task.sleep(for: .seconds(1))
             reloaded()
         }
+    }
+
+    /// Fades the preview out over the event, which hasn't moved.
+    private func abandon() {
+        Theme.Motion.run(Theme.Motion.leave) { clear() }
     }
 
     private func clear() {

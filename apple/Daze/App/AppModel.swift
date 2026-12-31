@@ -46,6 +46,9 @@ final class AppModel {
     private(set) var alertsRevision = 0
     /// Incremented whenever `appSettings` may have changed.
     private(set) var settingsRevision = 0
+    /// Incremented whenever `occurrences` is loaded again. Calendar views animate events when
+    /// it changes.
+    private(set) var reloads = 0
 
     // MARK: View state
 
@@ -56,13 +59,15 @@ final class AppModel {
     private(set) var periodDays: Range<Day>
     /// Days currently displayed (including adjacent swipe pages on iPhone).
     private(set) var visibleDays: Range<Day>
-    /// Day range loaded in `occurrences` (prefetches extra weeks around the macOS month view for
-    /// smooth scrolling).
+    /// Day range loaded in `occurrences`. On macOS it reaches weeks past `visibleDays`, so that
+    /// scrolling, turning the page, and changing the view always have events to show.
     private(set) var loadedDays: Range<Day>
 
     /// Incremented each time the user navigates to today so the calendar scrolls to now
     /// even when today is already visible.
     private(set) var todayRequests = 0
+    /// How the calendar last moved, for the transitions between pages and views.
+    let travel = Travel()
 
     /// Active day for keyboard navigation and new-event defaults.
     var selectedDay: Day?
@@ -143,7 +148,7 @@ final class AppModel {
         periodDays = mode.period(containing: clock.today, in: clock.context)
         let days = mode.visibleDays(containing: clock.today, in: clock.context)
         visibleDays = days
-        loadedDays = Self.daysToLoad(for: days, in: mode, loaded: days)
+        loadedDays = MonthScroll.daysToLoad(around: days, loaded: days)
         self.sync.onAlertsDismissed = { [alerts = self.alerts] in
             alerts.withdraw($0)
             pushes?.withdraw($0)
@@ -283,6 +288,7 @@ final class AppModel {
         // Ignore stale results if the range changed while loading.
         guard let loaded, days == loadedDays, today == clock.today else { return }
         occurrences = loaded.0
+        reloads += 1
         todaysOccurrences =
             loaded.1 ?? loaded.0.filter { $0.days(in: context).contains(today) }
         if let id = selectedOccurrenceID, occurrence(id: id) == nil { selectedOccurrenceID = nil }
@@ -326,9 +332,18 @@ final class AppModel {
             focusedDay = clock.today
         }
         closePopovers()
+        let (oldMode, oldDays) = (viewMode, visibleDays)
         viewMode = mode
         defaults.set(mode.rawValue, forKey: Self.viewModeKey)
-        updateVisibleDays()
+        updateVisibleDays(turnsPage: false)
+        if mode == .month || oldMode == .month {
+            let monthDays = mode == .month ? visibleDays : oldDays
+            travel.zoom(
+                in: oldMode == .month,
+                at: MonthScroll.center(
+                    of: mode == .week || oldMode == .week ? nil : focusedDay,
+                    inWeekOf: focusedDay, from: monthDays.lowerBound))
+        }
     }
 
     /// Moves the period so it contains `day`, and selects the day.
@@ -386,31 +401,42 @@ final class AppModel {
         reminders.closeCards()
     }
 
-    private func updateVisibleDays() {
+    private func updateVisibleDays(turnsPage: Bool = true) {
         periodDays = viewMode.period(containing: focusedDay, in: clock.context)
-        let days = viewMode.visibleDays(containing: focusedDay, in: clock.context)
-        visibleDays = pagedDays ?? days
+        let days = pagedDays ?? viewMode.visibleDays(containing: focusedDay, in: clock.context)
+        if turnsPage, viewMode != .month, days.lowerBound != visibleDays.lowerBound {
+            travel.turnPage(forward: days.lowerBound > visibleDays.lowerBound)
+        }
+        visibleDays = days
         loadVisibleDays()
     }
 
     private func loadVisibleDays() {
-        let days =
-            pagedDays ?? Self.daysToLoad(for: visibleDays, in: viewMode, loaded: loadedDays)
+        let days = pagedDays ?? MonthScroll.daysToLoad(around: visibleDays, loaded: loadedDays)
         guard days != loadedDays else { return }
         loadedDays = days
         Task { await reloadOccurrences() }
         reloadReminders()
     }
 
-    private static func daysToLoad(
-        for days: Range<Day>, in mode: ViewMode, loaded: Range<Day>
-    ) -> Range<Day> {
-        mode == .month ? MonthScroll.daysToLoad(from: days.lowerBound, loaded: loaded) : days
-    }
-
     private static let viewModeKey = "ViewMode"
     private static let largeEditorKey = "LargeEditor"
     private static let hiddenAgendaKey = "AgendaHidden"
+
+    // MARK: Showing changes
+
+    /// Whether the calendar shows the open editor's changes. Events don't animate then, because
+    /// the saved event replaces its preview in place.
+    var isShowingEdit: Bool { editorForm != nil }
+
+    /// Waits for the reload that follows a saved change, so the saved event is there when its
+    /// preview goes away. Gives up quickly, because a change outside the loaded days or one that
+    /// changes nothing may bring no reload.
+    func reloaded(since count: Int) async {
+        for _ in 0..<30 where reloads == count {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
 
     // MARK: Lookups
 

@@ -97,7 +97,8 @@
                 }
                 .frame(height: tile)
                 .padding(.horizontal, Self.margin)
-                .animation(Theme.Motion.slide, value: month)
+                .motion(Theme.Motion.slide, value: month)
+                .motion(Theme.Motion.slide, value: model.reloads)
             }
             // Cap Dynamic Type at the scroller level so 7-column cell measurements stay consistent.
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -138,17 +139,15 @@
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background {
                     let shape = RoundedRectangle(cornerRadius: Theme.Radius.lane)
-                    if isSelected {
-                        shape.fill(.dazeAccent)
-                    } else {
-                        shape.fill(isToday ? .dazeToday : .dazeLane)
-                            .opacity(isInMonth || isToday ? 1 : 0.5)
-                        if isToday { shape.strokeBorder(.dazeAccent, lineWidth: 2) }
-                    }
+                    shape.fill(isToday ? .dazeToday : .dazeLane)
+                        .opacity(isInMonth || isToday ? 1 : 0.5)
+                    if isToday { shape.strokeBorder(.dazeAccent, lineWidth: 2) }
+                    shape.fill(.dazeAccent).opacity(isSelected ? 1 : 0)
                 }
                 .contentShape(.rect)
+                .animation(Theme.Motion.hover, value: isSelected)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .accessibilityShowsLargeContentViewer { Text(number) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(PhoneDayWording.name(of: day, isToday: isToday, in: context))
@@ -210,32 +209,38 @@
                 Agenda(of: model.occurrences, on: day..<day + 1, in: context).sections.first?.rows
                 ?? []
             let reminders = AgendaReminders.dated(on: day, in: model)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Theme.Space.s) {
-                    Text(context.shortName(of: day))
-                        .font(Theme.Typeface.heading(18, relativeTo: .title3))
-                        .accessibilityAddTraits(.isHeader)
-                        .padding(.leading, Theme.Space.xs)
-                        .padding(.bottom, Theme.Space.xs)
-                    if rows.isEmpty && reminders.isEmpty {
-                        Text("No events")
-                            .foregroundStyle(.dazeMuted)
+            ZStack {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: Theme.Space.s) {
+                        Text(context.shortName(of: day))
+                            .font(Theme.Typeface.heading(18, relativeTo: .title3))
+                            .accessibilityAddTraits(.isHeader)
                             .padding(.leading, Theme.Space.xs)
-                    }
-                    ForEach(rows) { PhoneEventBar(row: $0) }
-                    ForEach(reminders) { entry in
-                        ReminderRow(entry: entry, anchor: .list(day: day)) {
-                            phone.open(entry.reminder)
+                            .padding(.bottom, Theme.Space.xs)
+                        if rows.isEmpty && reminders.isEmpty {
+                            Text("No events")
+                                .foregroundStyle(.dazeMuted)
+                                .padding(.leading, Theme.Space.xs)
+                        }
+                        ForEach(rows) { PhoneEventBar(row: $0) }
+                        ForEach(reminders) { entry in
+                            ReminderRow(entry: entry, anchor: .list(day: day)) {
+                                phone.open(entry.reminder)
+                            }
                         }
                     }
+                    .padding(.horizontal, Theme.Space.xl)
+                    .padding(.top, Theme.Space.l)
+                    .padding(.bottom, Theme.Space.l)
+                    .motion(Theme.Motion.slide, value: model.reloads)
+                    .motion(Theme.Motion.slide, value: model.reminders.reloads)
                 }
-                .padding(.horizontal, Theme.Space.xl)
-                .padding(.top, Theme.Space.l)
-                .padding(.bottom, Theme.Space.l)
+                .gesture(SidewaysSwipe())
+                // Reset scroll position when switching selected day.
+                .id(day)
+                .transition(.opacity)
             }
-            .gesture(SidewaysSwipe())
-            // Reset scroll position when switching selected day.
-            .id(day)
+            .animation(Theme.Motion.leave, value: day)
         }
     }
 
@@ -275,6 +280,7 @@
     }
 
     private struct WideWeekRow: View {
+        @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
 
         let week: WeekLayout
@@ -286,39 +292,39 @@
 
         var body: some View {
             let fitted = week.fitted(lines: lines)
-            WeekRowLayout(metrics: metrics, lineInset: Theme.Phone.monthGap / 2 + 3) {
+            WeekRowLayout(
+                start: week.start, metrics: metrics, lineInset: Theme.Phone.monthGap / 2 + 3
+            ) {
                 ForEach(week.days) { day in
                     WideDayTile(
                         day: day, isInMonth: month.contains(day),
                         eventCount: week.occurrenceIDs(on: day).count { occurrences[$0] != nil },
                         reminderCount: week.occurrenceIDs(on: day).count { reminders[$0] != nil },
                         headerHeight: metrics.header)
-                        .weekSlot(.day(week.start.distance(to: day)))
+                        .weekSlot(.day(day))
                 }
                 ForEach(fitted.segments) { segment in
                     if let occurrence = occurrences[segment.id] {
                         PhoneEventChip(occurrence: occurrence, segment: segment)
                             .opacity(isOutside(segment) ? Theme.Month.outsideOpacity : 1)
-                            .weekSlot(segment.slot)
+                            .weekSlot(week.slot(of: segment))
                     } else if let entry = reminders[segment.id] {
                         CalendarReminder(entry: entry)
                             .opacity(isOutside(segment) ? Theme.Month.outsideOpacity : 1)
-                            .weekSlot(segment.slot)
+                            .weekSlot(week.slot(of: segment))
                     }
                 }
                 ForEach(week.days) { day in
                     let column = week.start.distance(to: day)
                     if fitted.hiddenCounts[column] > 0 {
                         PhoneMoreButton(count: fitted.hiddenCounts[column]) { phone.openDay(day) }
-                            .weekSlot(
-                                .line(
-                                    lines - 1, columns: column...column, flushLeading: false,
-                                    flushTrailing: false))
+                            .weekSlot(.line(lines - 1, on: day))
                     }
                 }
             }
             .clipped()
-            .animation(Theme.Motion.slide, value: month)
+            .motion(Theme.Motion.slide, value: month)
+                .motion(Theme.Motion.slide, value: model.reloads)
             .accessibilityElement(children: .contain)
         }
 
@@ -345,7 +351,9 @@
                 .fill(isToday ? .dazeToday : .dazeLane)
                 .opacity(isInMonth || isToday ? 1 : 0.5)
                 .overlay {
-                    if day == phone.position.day { shape.strokeBorder(.dazeAccent, lineWidth: 2) }
+                    shape.strokeBorder(.dazeAccent, lineWidth: 2)
+                        .opacity(day == phone.position.day ? 1 : 0)
+                        .animation(Theme.Motion.hover, value: phone.position.day)
                 }
                 .padding(Theme.Phone.monthGap / 2)
                 .overlay(alignment: .topLeading) {

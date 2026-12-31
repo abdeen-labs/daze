@@ -6,7 +6,6 @@
         static let id = "main"
 
         @Environment(AppModel.self) private var model
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             @Bindable var model = model
@@ -21,7 +20,7 @@
                 }
                 .frame(minWidth: 620, maxWidth: .infinity, minHeight: 500, maxHeight: .infinity)
             }
-            .animation(reduceMotion ? nil : Theme.Motion.slide, value: model.showsAgenda)
+            .motion(Theme.Motion.slide, value: model.showsAgenda)
             .background(.dazeWindow)
             .overlayPreferenceValue(EditorAnchorKey.self) { EditorLayer(anchor: $0) }
             .overlay { ReminderEditorLayer() }

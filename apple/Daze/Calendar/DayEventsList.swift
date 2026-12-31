@@ -6,7 +6,6 @@
     /// agenda.
     struct DayEventsList: View {
         @Environment(AppModel.self) private var model
-        @State private var contentHeight: CGFloat = 100
 
         let day: Day
         let occurrences: [OccurrenceView]
@@ -19,7 +18,7 @@
                     .font(Theme.Typeface.section)
                     .padding(.horizontal, Theme.Space.l)
                     .accessibilityAddTraits(.isHeader)
-                ScrollView {
+                FittingScroll(maxHeight: 420) {
                     VStack(spacing: 0) {
                         ForEach(
                             Agenda(of: occurrences, on: day..<day + 1, in: context).sections
@@ -29,10 +28,8 @@
                         }
                         ForEach(reminders) { ReminderRow(entry: $0, anchor: .list(day: day)) }
                     }
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { contentHeight = $0 }
+                    .animatesAgenda()
                 }
-                .frame(height: min(contentHeight, 420))
-                .scrollBounceBehavior(.basedOnSize)
             }
             .padding(.horizontal, Theme.Space.s)
             .padding(.vertical, 14)

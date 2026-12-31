@@ -375,7 +375,9 @@
                 }
                 HStack(spacing: Theme.Space.m) {
                     if calls.count > Self.few {
-                        Button(showsAll ? "Show less" : "Show all") { showsAll.toggle() }
+                        Button(showsAll ? "Show less" : "Show all") {
+                            Theme.Motion.run { showsAll.toggle() }
+                        }
                     }
                     Button("Clear") { Task { await model.clearActivity() } }
                 }

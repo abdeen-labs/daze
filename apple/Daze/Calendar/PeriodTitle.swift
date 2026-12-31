@@ -11,6 +11,7 @@
         /// toolbar buttons do not shift while scrolling.
         var months: [Day] = []
         let context: DateContext
+        @State private var isHovered = false
 
         var body: some View {
             ViewThatFits(in: .horizontal) {
@@ -19,6 +20,7 @@
             }
             .font(Theme.Typeface.windowTitle)
             .lineLimit(1)
+            .onHover { isHovered = $0 }
         }
 
         private func row(_ title: String, _ month: Date.FormatStyle.Symbol.Month) -> some View {
@@ -28,13 +30,16 @@
                 }
                 .hidden()
                 row(Text(Self.styled(title, days: days, in: context)))
+                    .contentTransition(.opacity)
+                    .motion(Theme.Motion.slide, value: title)
             }
         }
 
         private func row(_ title: Text) -> some View {
             HStack(spacing: 9) {
                 title
-                Icon(.down).foregroundStyle(.dazeMuted)
+                Icon(.down).foregroundStyle(isHovered ? .dazeInk : .dazeMuted)
+                    .animation(Theme.Motion.hover, value: isHovered)
             }
         }
 

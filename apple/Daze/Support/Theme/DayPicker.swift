@@ -14,6 +14,7 @@ struct DayPicker: View {
     /// Focused day for keyboard navigation; also determines the displayed month.
     @State private var cursor: Day?
     @State private var showsCursor = false
+    @State private var travel = Travel()
 
     private var shown: Day { cursor ?? selection ?? band?.lowerBound ?? today }
 
@@ -32,8 +33,8 @@ struct DayPicker: View {
             }
             .buttonStyle(DazeButtonStyle(kind: .quiet, size: .small, isIcon: true))
             .padding(.leading, Theme.Space.m)
-            Grid(horizontalSpacing: 0, verticalSpacing: 1) {
-                GridRow {
+            VStack(spacing: 1) {
+                HStack(spacing: 0) {
                     ForEach(0..<7) { column in
                         let weekday = (grid.weekStarts[0] + column).weekday
                         Text(context.calendar.veryShortStandaloneWeekdaySymbols[weekday - 1])
@@ -43,14 +44,20 @@ struct DayPicker: View {
                     }
                 }
                 .accessibilityHidden(true)
-                // Always render six rows so the picker height stays constant across months.
-                ForEach(0..<6) { row in
-                    GridRow {
-                        ForEach(0..<7) { column in
-                            dayButton(grid.weekStarts[0] + (row * 7 + column), column, grid)
+                Pages(travel: travel) {
+                    // Always render six rows so the picker height stays constant across months.
+                    VStack(spacing: 1) {
+                        ForEach(0..<6) { row in
+                            HStack(spacing: 0) {
+                                ForEach(0..<7) { column in
+                                    dayButton(
+                                        grid.weekStarts[0] + (row * 7 + column), column, grid)
+                                }
+                            }
                         }
                     }
                 }
+                .motion(Theme.Motion.page, value: travel.page)
             }
         }
         .padding(14)
@@ -68,7 +75,7 @@ struct DayPicker: View {
                 case .upArrow: -7
                 default: 7
                 }
-            cursor = shown + step
+            show(shown + step)
             showsCursor = true
             return .handled
         }
@@ -86,7 +93,12 @@ struct DayPicker: View {
         private static let cell: CGFloat = 42
     #endif
 
-    private func move(months: Int) { cursor = shown.firstOfMonth.adding(months: months) }
+    private func move(months: Int) { show(shown.firstOfMonth.adding(months: months)) }
+
+    private func show(_ day: Day) {
+        if day.firstOfMonth != shown.firstOfMonth { travel.turnPage(forward: day > shown) }
+        cursor = day
+    }
 
     private func dayButton(_ day: Day, _ column: Int, _ grid: MonthGrid) -> some View {
         let isChosen = day == selection

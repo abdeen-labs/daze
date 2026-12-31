@@ -536,10 +536,10 @@
                     .padding(.vertical, 4)
                     .frame(minHeight: 30)
                     .background {
-                        if isHovered || configuration.isPressed {
-                            RoundedRectangle(cornerRadius: Theme.Radius.menuRow)
-                                .fill(.dazeHighlight)
-                        }
+                        RoundedRectangle(cornerRadius: Theme.Radius.menuRow)
+                            .fill(.dazeHighlight)
+                            .opacity(isHovered || configuration.isPressed ? 1 : 0)
+                            .animation(Theme.Motion.hover, value: isHovered)
                     }
                     .contentShape(.rect)
                     .padding(.horizontal, 6)

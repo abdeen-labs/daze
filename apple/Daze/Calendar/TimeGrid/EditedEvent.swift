@@ -15,7 +15,9 @@ struct EditedEventBlocks: View {
         if let span = form.gridSpan(in: context) {
             let geometry = TimeGridGeometry(days: days, width: 0, hourHeight: hourHeight)
             let time = context.timeDescription(of: span)
-            ForEach(span.pieces(of: "edited", in: days), id: \.day) { piece in
+            // By order rather than day, so the preview moves from one day to the next.
+            let pieces = Array(span.pieces(of: "edited", in: days).enumerated())
+            ForEach(pieces, id: \.offset) { _, piece in
                 EventBlock(
                     title: form.displayTitle, hex: form.hex, treatment: .normal, time: time,
                     location: form.location, isSelected: true,
@@ -24,6 +26,7 @@ struct EditedEventBlocks: View {
                     #if os(macOS)
                         .anchorPreference(key: EditorAnchorKey.self, value: .bounds) { $0 }
                     #endif
+                    .motion(Theme.Motion.slide, value: span)
                     .timeGridSlot(.block(.init(alone: piece)))
             }
         }
@@ -53,6 +56,7 @@ struct EditedEventBlocks: View {
         let hex: String
         let segment: WeekLayout.Segment
         let lane: Int
+        let slot: WeekRowLayout.Slot
 
         /// Returns nil if the form does not produce a bar in `row`. Preserves the original lane of
         /// `own` when editing an existing bar.
@@ -68,6 +72,7 @@ struct EditedEventBlocks: View {
             self.segment = segment
             let before = row.segments.first { $0.id == own }?.lane
             lane = min(before ?? row.freeLane(in: segment.columns), lastLane)
+            slot = row.slot(of: segment, lane: lane)
         }
 
         var body: some View {
@@ -78,10 +83,8 @@ struct EditedEventBlocks: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .anchorPreference(key: EditorAnchorKey.self, value: .bounds) { $0 }
-                .weekSlot(
-                    .line(
-                        lane, columns: segment.columns, flushLeading: segment.continuesBefore,
-                        flushTrailing: segment.continuesAfter))
+                .motion(Theme.Motion.slide, value: slot)
+                .weekSlot(slot)
                 .zIndex(1)
         }
     }

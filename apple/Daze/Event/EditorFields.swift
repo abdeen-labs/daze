@@ -294,7 +294,7 @@ private struct ExtraFields: View {
                 WrappingLine(spacing: Theme.Control.pillSpacing) {
                     ForEach(chips.filter { showsAll || !hidden.contains($0) }, id: \.self, content: chip)
                     if !hidden.isEmpty, !showsAll {
-                        Button("More", icon: .more) { showsAll = true }
+                        Button("More", icon: .more) { Theme.Motion.run { showsAll = true } }
                             .buttonStyle(PillStyle())
                             .accessibilityLabel("More fields")
                     }
@@ -322,10 +322,12 @@ private struct ExtraFields: View {
         let isOn = isOn(field)
         let isSwitch = field == .meeting || field == .availability
         return Button {
-            switch field {
-            case .meeting: form.hasMeeting.toggle()
-            case .availability: form.availability = isOn ? .busy : .free
-            default: opened.insert(field)
+            Theme.Motion.run {
+                switch field {
+                case .meeting: form.hasMeeting.toggle()
+                case .availability: form.availability = isOn ? .busy : .free
+                default: _ = opened.insert(field)
+                }
             }
         } label: {
             Label {

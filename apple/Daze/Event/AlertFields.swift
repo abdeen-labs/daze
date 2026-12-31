@@ -83,9 +83,9 @@ struct AlertFields: View {
                 AlertRowFields(
                     spec: row.spec, isAllDay: form.isAllDay, context: form.context,
                     change: { form.setAlert(id: row.id, to: $0) },
-                    remove: { form.removeAlert(id: row.id) })
+                    remove: { Theme.Motion.run { form.removeAlert(id: row.id) } })
             }
-            Button("Add alert", icon: .plus) { form.addAlert() }
+            Button("Add alert", icon: .plus) { Theme.Motion.run { form.addAlert() } }
                 .buttonStyle(DazeButtonStyle(kind: .quiet, size: .small))
                 .padding(.leading, -7)
         }

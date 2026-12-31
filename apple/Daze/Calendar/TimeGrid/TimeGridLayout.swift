@@ -2,17 +2,18 @@ import SwiftUI
 
 /// Places the day columns and event blocks of the time grid. Like `WeekRowLayout`, it works
 /// from each child's own numbers, so resizing the window moves blocks without rebuilding
-/// any views.
+/// any views. Days outside `days` are placed beyond the edges, which is where they go while a
+/// week narrows to one of its days.
 nonisolated struct TimeGridLayout: Layout {
     enum Slot: Equatable, Sendable {
-        /// The full height of one day, counted from 0.
-        case column(Int)
+        /// The full height of one day.
+        case column(Day)
         case block(OverlapLayout.Placed)
         case reminder(ReminderStacks.Placed)
     }
 
     struct SlotKey: LayoutValueKey {
-        static let defaultValue = Slot.column(0)
+        static let defaultValue = Slot.column(Day(number: 0))
     }
 
     let days: Range<Day>
@@ -33,7 +34,8 @@ nonisolated struct TimeGridLayout: Layout {
         for subview in subviews {
             let frame: CGRect
             switch subview[SlotKey.self] {
-            case .column(let index):
+            case .column(let day):
+                let index = days.lowerBound.distance(to: day)
                 let left = geometry.edge(index)
                 frame = CGRect(
                     x: left, y: 0, width: geometry.edge(index + 1) - left, height: bounds.height)

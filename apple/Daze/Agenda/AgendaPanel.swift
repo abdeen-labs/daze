@@ -23,20 +23,25 @@
                             AgendaDay(section: section)
                             AgendaReminders(day: today)
                         }
+                        .animatesAgenda()
                         .padding(.bottom, Theme.Space.l)
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     // Scroll to reminders opened from search, which may be below the fold.
                     .onChange(of: model.reminders.openDetail) { _, detail in
-                        if let detail, detail.anchor == .agenda { proxy.scrollTo(detail.entryID) }
+                        if let detail, detail.anchor == .agenda {
+                            Theme.Motion.run(Theme.Motion.page) { proxy.scrollTo(detail.entryID) }
+                        }
                     }
                 }
                 if let attention = model.sync.state.attention.first {
                     SyncAttentionRow(attention: attention)
                         .padding(.vertical, Theme.Space.s)
+                        .transition(.opacity)
                 }
                 AgendaFooter()
             }
+            .motion(Theme.Motion.slide, value: model.sync.state.attention.isEmpty)
             .padding(.horizontal, Theme.Agenda.margin)
             .frame(width: Theme.Agenda.width)
             .frame(maxHeight: .infinity, alignment: .top)
@@ -118,7 +123,11 @@
                     }
                     .foregroundStyle(.dazeInk)
                     .padding(.trailing, 3)
-                    .background { if showsCalendars { Pill().fill(.dazeInk.opacity(0.09)).padding(.horizontal, -11).padding(.vertical, -9) } }
+                    .background {
+                        Pill().fill(.dazeInk.opacity(showsCalendars ? 0.09 : 0))
+                            .padding(.horizontal, -11).padding(.vertical, -9)
+                            .animation(Theme.Motion.hover, value: showsCalendars)
+                    }
                 }
                 .buttonStyle(.dazeQuiet)
                 .floating(isPresented: $showsCalendars) {
@@ -142,8 +151,10 @@
                     CalendarDot(hex: calendar.color, size: 12)
                         .padding(1)
                         .background(.dazeToday, in: .circle)
+                        .transition(.grow)
                 }
             }
+            .motion(Theme.Motion.slide, value: model.calendars.filter(\.visible).map(\.id))
         }
 
         private var needsAttention: Bool {

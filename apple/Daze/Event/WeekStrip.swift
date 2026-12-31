@@ -41,8 +41,9 @@
                     }
                 }
                 .contentShape(.rect)
+                .animation(Theme.Motion.hover, value: isSelected)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .accessibilityLabel(PhoneDayWording.name(of: tileDay, isToday: tileDay == today, in: context))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
         }

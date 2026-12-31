@@ -40,6 +40,8 @@
         @State private var scroll: ScrollPosition
         /// Index of the currently centered page.
         @State private var index: Int
+        /// True while a distant page stands in for the next one; see `turn(to:)`.
+        @State private var isOutOfOrder = false
 
         private let position: PhonePosition
         private let context: DateContext
@@ -85,26 +87,36 @@
                 // Ignore the initial idle phase reported before any user scroll.
                 guard phase == .idle, last != .idle else { return }
                 phone.turned(to: pages[index])
-                if index < 10 || index > pages.count - 10 { renew() }
+                if isOutOfOrder || index < 10 || index > pages.count - 10 { renew() }
             }
             .onChange(of: current) {
-                guard current != pages[index] else { return }
-                if let target = pages.firstIndex(of: current) {
-                    index = target
-                    scroll.scrollTo(x: CGFloat(target) * width)
-                } else {
-                    renew()
-                }
+                if current != pages[index] { turn(to: current) }
             }
         }
 
         private var current: Day { position.page(in: context).lowerBound }
 
         private var near: [(index: Int, day: Day)] {
-            (index - 1...index + 1).filter(pages.indices.contains).map { ($0, pages[$0]) }
+            (index - 1...index + 1).filter(pages.indices.contains)
+                // A page standing in for the next one may also be the one after it.
+                .filter { $0 == index || pages[$0] != pages[index] }
+                .map { ($0, pages[$0]) }
+        }
+
+        /// Slides one page over to `day`. A distant page first takes the place of the next one,
+        /// and the pages go back in order when the scrolling stops.
+        private func turn(to day: Day) {
+            let next = day > pages[index] ? index + 1 : index - 1
+            guard !Theme.Motion.isReduced, pages.indices.contains(next) else { return renew() }
+            if pages[next] != day {
+                pages[next] = day
+                isOutOfOrder = true
+            }
+            withAnimation(Theme.Motion.page) { scroll.scrollTo(x: CGFloat(next) * width) }
         }
 
         private func renew() {
+            isOutOfOrder = false
             pages = phone.position.pages(around: Self.reach, in: context)
             index = Self.reach
             scroll.scrollTo(x: CGFloat(Self.reach) * width)

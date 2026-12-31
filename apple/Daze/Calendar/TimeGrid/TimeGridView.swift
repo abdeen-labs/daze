@@ -18,35 +18,46 @@
         /// Width reserved for a persistent classic scroll bar, if shown.
         @State private var scrollBarWidth: CGFloat = 0
 
+        /// Passed in so the view keeps its days while it leaves for the month.
+        private let days: Range<Day>
+        private let isWeek: Bool
+
         /// Previews and tests pass their own session to show a drag without a pointer.
-        init(session: @autoclosure @escaping () -> GridDragSession = GridDragSession()) {
+        init(
+            days: Range<Day>, isWeek: Bool,
+            session: @autoclosure @escaping () -> GridDragSession = GridDragSession()
+        ) {
+            self.days = days
+            self.isWeek = isWeek
             _session = State(initialValue: session())
         }
 
         var body: some View {
             let context = model.clock.context
-            let days = model.visibleDays
             let occurrences = Dictionary(
                 model.occurrences.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let bars = model.occurrences.map { LayoutItem($0, in: context) }.filter(\.isBar)
             let reminders = model.reminderEntries.filter { $0.minute == nil }
             let today = model.clock.today
             // Widen today's column only in multi-day week view.
-            let wideDay = model.viewMode == .week ? today : nil
+            let wideDay = isWeek ? today : nil
             let columns = TimeGridGeometry(
                 days: days, width: 0, hourHeight: hourHeight, wideDay: wideDay
             ).columns
             VStack(spacing: 0) {
-                Group {
-                    DayHeaders(days: days, columns: columns)
-                    AllDaySection(
-                        row: WeekLayout(
-                            start: days.lowerBound,
-                            dayCount: days.lowerBound.distance(to: days.upperBound),
-                            items: bars + reminders.map { LayoutItem($0, in: context) }),
-                        columns: columns, occurrences: occurrences,
-                        reminders: Dictionary(
-                            reminders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
+                Pages(travel: model.travel) {
+                    VStack(spacing: 0) {
+                        DayHeaders(days: days, columns: columns, isWeek: isWeek)
+                        AllDaySection(
+                            row: WeekLayout(
+                                start: days.lowerBound,
+                                dayCount: days.lowerBound.distance(to: days.upperBound),
+                                items: bars + reminders.map { LayoutItem($0, in: context) }),
+                            columns: columns, occurrences: occurrences,
+                            reminders: Dictionary(
+                                reminders.map { ($0.id, $0) },
+                                uniquingKeysWith: { first, _ in first }))
+                    }
                 }
                 .padding(.leading, labelWidth)
                 .padding(.trailing, scrollBarWidth)
@@ -54,10 +65,12 @@
                     HStack(alignment: .top, spacing: 0) {
                         HourLabels(hourHeight: hourHeight, showsNow: days.contains(today))
                             .frame(width: labelWidth)
-                        TimeGridDays(days: days, hourHeight: hourHeight, wideDay: wideDay)
-                            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
-                                updateGeometry(width: width)
-                            }
+                        Pages(travel: model.travel) {
+                            TimeGridDays(days: days, hourHeight: hourHeight, wideDay: wideDay)
+                        }
+                        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
+                            updateGeometry(width: width)
+                        }
                     }
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         (proxy.bounds(of: .named("timeGridView"))?.width ?? proxy.size.width)
@@ -77,16 +90,33 @@
                     hourHeight = $0
                     session.geometry.hourHeight = $0
                 }
-                // Mask top corners of day columns during vertical scrolling.
+                // Mask top corners of day columns during vertical scrolling. The corners turn with
+                // the page they belong to.
                 .mask {
-                    LaneTops(columns: columns, leading: labelWidth, trailing: scrollBarWidth)
-                        .flipsForRightToLeftLayoutDirection(true)
+                    HStack(spacing: 0) {
+                        Rectangle().frame(width: labelWidth)
+                        Pages(travel: model.travel) {
+                            LaneTops(columns: columns).flipsForRightToLeftLayoutDirection(true)
+                        }
+                        Rectangle().frame(width: scrollBarWidth)
+                    }
+                    // A leaving page moves with the mask when the all-day section changes height.
+                    .geometryGroup()
                 }
             }
+            .motion(Theme.Motion.page, value: model.travel.page)
+            .motion(Theme.Motion.page, value: isWeek)
+            .motion(
+                model.isShowingEdit || session.isActive ? nil : Theme.Motion.slide,
+                value: model.reloads)
+            .motion(
+                session.isActive ? nil : Theme.Motion.slide, value: model.reminders.reloads)
             .coordinateSpace(.named("timeGridView"))
             .environment(session)
             .onAppear(perform: scrollToOpeningTime)
-            .onChange(of: model.todayRequests, scrollToOpeningTime)
+            .onChange(of: model.todayRequests) {
+                Theme.Motion.run(Theme.Motion.page) { scrollToOpeningTime() }
+            }
             .onChange(of: model.occurrences) { session.reloaded() }
             .onChange(of: model.reminderEntries) { session.reloaded() }
             .onChange(of: days, initial: true) {
@@ -157,7 +187,7 @@
             if let y = TimeGridGeometry.offset(
                 showing: frame.minY..<frame.maxY, in: visible.range)
             {
-                position.scrollTo(y: y)
+                Theme.Motion.run(Theme.Motion.page) { position.scrollTo(y: y) }
             }
         }
     }
@@ -175,16 +205,17 @@
 
         let days: Range<Day>
         let columns: DayColumns
+        let isWeek: Bool
 
         var body: some View {
             WeekRowLayout(
-                metrics: WeekRowMetrics(header: 0, line: height), columns: columns
+                start: days.lowerBound, metrics: WeekRowMetrics(header: 0, line: height), columns: columns
             ) {
                 ForEach(days) { day in
                     DayHeader(
                         day: day, isToday: day == model.clock.today,
-                        isSelected: day == model.selectedDay && model.viewMode == .week)
-                        .weekSlot(.day(days.lowerBound.distance(to: day)))
+                        isSelected: day == model.selectedDay && isWeek)
+                        .weekSlot(.day(day))
                 }
             }
             .frame(height: height)
@@ -194,6 +225,7 @@
 
     private struct DayHeader: View {
         @Environment(AppModel.self) private var model
+        @State private var isHovered = false
 
         let day: Day
         let isToday: Bool
@@ -227,25 +259,23 @@
             .lineLimit(1)
             .frame(maxHeight: .infinity)
             .background {
-                if isSelected { Pill().fill(.dazeLane).padding(.vertical, 5) }
+                Pill().fill(.dazeLane).padding(.vertical, 5)
+                    .opacity(isSelected ? 1 : isHovered ? 0.6 : 0)
+                    .animation(Theme.Motion.hover, value: isSelected)
+                    .animation(Theme.Motion.hover, value: isHovered)
             }
             .padding(.leading, Theme.Grid.gap / 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .clipped()
             .contentShape(.rect)
-            .onTapGesture {
-                model.click(day: day, count: 1)
-                if currentClickCount > 1 { model.setViewMode(.day) }
-            }
-            .contextMenu {
-                Button("New event") { model.createEvent(on: day) }
-                Button("New all-day event") { model.createEvent(on: day, allDay: true) }
-                    NewReminderItem(day: day)
-            }
+            .onHover { isHovered = $0 && model.viewMode == .week }
+            .onTapGesture { model.clickNumber(of: day, count: currentClickCount) }
+            .contextMenu { DayMenuItems(day: day) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
             .accessibilityAddTraits(isSelected ? [.isHeader, .isButton, .isSelected] : [.isHeader, .isButton])
             .accessibilityAction { model.click(day: day, count: 1) }
+            .accessibilityAction(named: "Open day") { model.openDay(day) }
             .accessibilityAction(named: "New event") { model.createEvent(on: day) }
         }
 
@@ -277,11 +307,11 @@
             TimeGridLayout(days: days, hourHeight: hourHeight, wideDay: wideDay) {
                 ForEach(days) { day in
                     TimeGridColumn(day: day, isToday: day == model.clock.today)
-                        .timeGridSlot(.column(days.lowerBound.distance(to: day)))
+                        .timeGridSlot(.column(day))
                 }
                 if days.contains(model.clock.today) {
                     NowLine(hourHeight: hourHeight)
-                        .timeGridSlot(.column(days.lowerBound.distance(to: model.clock.today)))
+                        .timeGridSlot(.column(model.clock.today))
                 }
                 TimeGridBlocks(blocks: blocks, days: days, hourHeight: hourHeight)
                 ReminderGridChips(
@@ -317,6 +347,7 @@
                     isDragged: id == session.occurrence?.id || id == model.editedOccurrenceID,
                     isDetailOpen: model.openDetail
                         == DetailPresentation(occurrenceID: id, anchor: .block(day: piece.day)))
+                    .transition(.grow)
                     .timeGridSlot(.block(block.placed))
                     .accessibilitySortPriority(priority(piece))
             }
@@ -345,11 +376,7 @@
                     model.click(session.geometry.point(at: location), count: currentClickCount)
                 }
                 .dragsTime(.create)
-                .contextMenu {
-                    Button("New event") { model.createEvent(on: day) }
-                    Button("New all-day event") { model.createEvent(on: day, allDay: true) }
-                    NewReminderItem(day: day)
-                }
+                .contextMenu { DayMenuItems(day: day) }
                 // Day accessibility is handled by `DayHeader`.
                 .accessibilityHidden(true)
         }
@@ -404,7 +431,7 @@
 
     #if DEBUG
         #Preview("Week") {
-            TimeGridView()
+            CalendarContentView()
                 .sampleModel()
                 .padding()
                 .frame(width: 900, height: 640)

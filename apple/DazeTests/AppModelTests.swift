@@ -93,6 +93,38 @@ struct AppModelTests {
                 == .allDay(start: day.localDate, end: (day + 1).localDate))
     }
 
+    @Test func doubleClickingADayNumberOpensTheDay() async {
+        let model = await AppModel.started()
+        let day = Day(year: 2027, month: 1, day: 20)
+        model.clickNumber(of: day, count: 1)
+        #expect(model.selectedDay == day)
+        #expect(model.viewMode == .month)
+        model.clickNumber(of: day, count: 2)
+        #expect(model.viewMode == .day)
+        #expect(model.visibleDays == day..<day + 1)
+        // Unlike the rest of the cell, the number never creates an event.
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(model.editorRequest == nil)
+    }
+
+    @Test func turningThePageHasItsEventsAtOnce() async {
+        let model = await AppModel.started()
+        model.setViewMode(.week)
+        let (page, week) = (model.travel.page, model.visibleDays.lowerBound)
+        model.movePeriod(by: 1)
+        #expect(model.travel.page > page)
+        #expect(model.loadedDays.contains(model.visibleDays.upperBound))
+        #expect(model.occurrences.contains {
+            $0.days(in: model.clock.context).overlaps(model.visibleDays)
+        })
+        model.movePeriod(by: -1)
+        #expect(model.travel.page == page)
+        #expect(model.visibleDays.lowerBound == week)
+        // Changing the view stays on the page.
+        model.setViewMode(.day)
+        #expect(model.travel.page == page)
+    }
+
     @Test func aDoubleClickEditsInsteadOfOpeningDetails() async throws {
         let model = await AppModel.started()
         let event = try #require(model.occurrences.first { $0.title == "Dentist" })
