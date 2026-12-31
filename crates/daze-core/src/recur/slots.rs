@@ -2,7 +2,6 @@
 //! occurrences, before overrides are applied. See [`super::frame`] for what a slot is.
 
 use std::collections::BTreeSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -65,19 +64,11 @@ fn visit(
         dry: false,
         found,
     };
-    // The rrule crate's own notes say a hostile rule may make it panic.
-    catch_unwind(AssertUnwindSafe(|| {
-        if rule.freq.is_sub_daily() {
-            walk.real_time()
-        } else {
-            walk.calendar_days()
-        }
-    }))
-    .unwrap_or_else(|_| {
-        Err(Error::InvalidRecurrence(
-            "the rule couldn't be expanded".to_string(),
-        ))
-    })?;
+    if rule.freq.is_sub_daily() {
+        walk.real_time()?;
+    } else {
+        walk.calendar_days()?;
+    }
     Ok(!walk.dry)
 }
 
@@ -150,60 +141,48 @@ impl Walk<'_> {
         } else {
             lo_day.max(start)
         };
-        let mut days = Days::new(&rule, start, from)?;
+        let mut days = Days::new(&rule, start, from);
 
-        if rule.by_set_pos.is_empty() {
-            while self.left > 0 {
-                let day = match days.next(hi_day, self.budget)? {
-                    Next::Date(day) => day,
-                    end => {
-                        self.dry = end == Next::Dry;
-                        break;
+        while self.left > 0 {
+            let period = match days.next(hi_day, self.budget)? {
+                Next::Period(period) => period,
+                Next::PastEnd => return Ok(()),
+                Next::Dry => {
+                    self.dry = true;
+                    return Ok(());
+                }
+            };
+            if !rule.by_set_pos.is_empty() {
+                self.budget.spend(rule.by_set_pos.len())?;
+                for index in positions(&rule.by_set_pos, period.len() * times.len()) {
+                    let (day, time) = (period[index / times.len()], times[index % times.len()]);
+                    if day > hi_day || !self.on_the_clock(day, time)? {
+                        return Ok(());
                     }
-                };
-                if day > start && day < lo_day {
+                }
+                continue;
+            }
+            for day in period {
+                if *day > hi_day {
+                    return Ok(());
+                }
+                if *day < start {
+                    continue;
+                }
+                if *day > start && *day < lo_day {
+                    // Before the range, so all that matters is how many there are.
                     if rule.count.is_some() {
                         self.left = self.left.saturating_sub(times.len() as u32);
                     }
                     continue;
                 }
-                if day < start {
-                    continue;
-                }
                 for time in &times {
-                    if !self.on_the_clock(day, *time)? {
+                    if !self.on_the_clock(*day, *time)? {
                         return Ok(());
                     }
                 }
             }
-            return Ok(());
         }
-
-        // A set needs its whole period, which can run on for up to a year past the range.
-        let last = hi_day.saturating_add(366.days());
-        let mut next = days.next(last, self.budget)?;
-        while let Next::Date(first) = next {
-            if first > hi_day {
-                return Ok(());
-            }
-            let period = days.period(first);
-            let mut set = vec![first];
-            loop {
-                next = days.next(last, self.budget)?;
-                match next {
-                    Next::Date(day) if days.period(day) == period => set.push(day),
-                    _ => break,
-                }
-            }
-            self.budget.spend(rule.by_set_pos.len())?;
-            for index in positions(&rule.by_set_pos, set.len() * times.len()) {
-                let (day, time) = (set[index / times.len()], times[index % times.len()]);
-                if !self.on_the_clock(day, time)? {
-                    return Ok(());
-                }
-            }
-        }
-        self.dry = next == Next::Dry;
         Ok(())
     }
 

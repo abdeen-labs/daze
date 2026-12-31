@@ -15,6 +15,9 @@
 //!   decides what a skipped or repeated time means. Rules finer than daily count real time.
 //! - An override wins over an exclusion of the same occurrence, because some feeds write
 //!   both for an occurrence that was moved.
+//!
+//! The parts, from the bottom up: `rule` parses a rule, `days` finds the dates it falls on,
+//! `slots` turns those into occurrences of a series, and `budget` limits the work.
 
 mod budget;
 mod days;

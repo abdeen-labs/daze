@@ -54,7 +54,7 @@ fn every_choice_in_the_editor_round_trips() {
     });
     for start in &starts {
         for choice in &choices {
-            for interval in [1, 2, 13] {
+            for interval in [1, 2, 13, 100_000] {
                 for end in [
                     RepeatEnd::Never,
                     RepeatEnd::Count(7),
@@ -184,10 +184,6 @@ fn impossible_choices_are_refused() {
     for rule in [
         RepeatRule {
             interval: 0,
-            ..plain(Frequency::Daily)
-        },
-        RepeatRule {
-            interval: 100_000,
             ..plain(Frequency::Daily)
         },
         RepeatRule {

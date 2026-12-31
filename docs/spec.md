@@ -31,7 +31,7 @@ Core and server share a Cargo workspace and the same request/response types. Swi
 | SQLite | `rusqlite`, bundled |
 | HTTP | `reqwest` with `rustls` |
 | Time zones | `jiff` |
-| Recurrence | `rrule`, validated against Google's own expansion |
+| Recurrence | None: `daze-core/src/recur`, checked against RFC 5545 and Google's own expansion |
 | Encryption | `chacha20poly1305`, `hkdf`, `hpke`, `ed25519-dalek` |
 | Server | `axum`, `sqlx`, Postgres |
 | Assistants (MCP) | `rmcp` |

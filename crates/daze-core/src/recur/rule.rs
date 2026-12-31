@@ -1,9 +1,4 @@
 //! One `RRULE` or `EXRULE`, parsed into fields.
-//!
-//! The engine parses rules itself instead of handing the text to the `rrule` crate, because
-//! that crate reads an `UNTIL` without `Z` in the computer's own zone and keeps `COUNT` and
-//! mixed `BYDAY` lists to itself, and all three need different handling here. The crate is
-//! used for what it does well: finding the dates a rule falls on (see [`super::days`]).
 
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
@@ -347,8 +342,13 @@ impl Rule {
             || self.by_second.len() > 1
     }
 
+    /// Whether `BYMONTH` allows the month `date` is in.
+    pub fn matches_month(&self, date: Date) -> bool {
+        self.by_month.is_empty() || self.by_month.contains(&(date.month() as u8))
+    }
+
     /// Whether `date` has a position (such as "last Friday") that `BYDAY` asks for.
-    pub fn matches_weekday(&self, date: Date) -> bool {
+    fn matches_weekday(&self, date: Date) -> bool {
         if self.by_day.is_empty() {
             return true;
         }
@@ -369,7 +369,7 @@ impl Rule {
 
     /// Whether `date` is in a week that `BYWEEKNO` asks for. A week belongs to the year that
     /// has at least four of its days, so its fourth day decides.
-    pub fn matches_week(&self, date: Date) -> bool {
+    fn matches_week(&self, date: Date) -> bool {
         if self.by_week_no.is_empty() {
             return true;
         }
@@ -383,18 +383,30 @@ impl Rule {
             .any(|week| [from_start, from_end].contains(&i16::from(*week)))
     }
 
+    /// Whether `BYMONTHDAY` allows `date`, counting from either end of its month.
+    fn matches_month_day(&self, date: Date) -> bool {
+        self.by_month_day.is_empty()
+            || self.by_month_day.contains(&date.day())
+            || self
+                .by_month_day
+                .contains(&(date.day() - date.days_in_month() - 1))
+    }
+
+    /// Whether `BYYEARDAY` allows `date`, counting from either end of its year.
+    fn matches_year_day(&self, date: Date) -> bool {
+        self.by_year_day.is_empty()
+            || self.by_year_day.contains(&date.day_of_year())
+            || self
+                .by_year_day
+                .contains(&(date.day_of_year() - date.days_in_year() - 1))
+    }
+
     /// Whether the rule's date parts allow `date`, leaving out `BYSETPOS` and the phase of
     /// `INTERVAL`, which depend on more than the date.
     pub fn matches_date(&self, date: Date) -> bool {
-        let (month_day, month_len) = (date.day(), date.days_in_month());
-        let (year_day, year_len) = (date.day_of_year(), date.days_in_year());
-        (self.by_month.is_empty() || self.by_month.contains(&(date.month() as u8)))
-            && (self.by_month_day.is_empty()
-                || self.by_month_day.contains(&month_day)
-                || self.by_month_day.contains(&(month_day - month_len - 1)))
-            && (self.by_year_day.is_empty()
-                || self.by_year_day.contains(&year_day)
-                || self.by_year_day.contains(&(year_day - year_len - 1)))
+        self.matches_month(date)
+            && self.matches_month_day(date)
+            && self.matches_year_day(date)
             && self.matches_weekday(date)
             && self.matches_week(date)
     }

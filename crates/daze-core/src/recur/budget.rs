@@ -30,9 +30,4 @@ impl Budget {
         }
         Ok(())
     }
-
-    #[cfg(test)]
-    pub fn spent(&self) -> u32 {
-        self.0.get()
-    }
 }

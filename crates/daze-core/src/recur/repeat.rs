@@ -146,8 +146,8 @@ pub fn repeat_rule_to_rrule(
     let invalid = |why: &str| Err(Error::InvalidRecurrence(why.to_string()));
     let frame = Frame::new(start, device_zone)?;
     let day = frame.start.date();
-    if rule.interval == 0 || rule.interval > u32::from(u16::MAX) {
-        return invalid("the interval must be between 1 and 65535");
+    if rule.interval == 0 {
+        return invalid("the interval must be at least 1");
     }
     let mut text = match rule.frequency {
         Frequency::Daily => "FREQ=DAILY",
