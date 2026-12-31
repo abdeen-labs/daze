@@ -432,8 +432,11 @@ private struct TitleField: View {
                         .buttonStyle(DazeButtonStyle(kind: .secondary, isIcon: true))
                     Spacer()
                     if form.isSaving { ProgressView().accessibilityLabel("Saving") }
-                    Button(form.isNew ? "Add event" : "Save", action: save)
-                        .buttonStyle(.dazePrimary)
+                    Button(form.isNew ? "Add event" : "Save") {
+                        endTyping()
+                        save()
+                    }
+                    .buttonStyle(.dazePrimary)
                 }
                 .disabled(form.isSaving)
                 .padding(.horizontal, Theme.Phone.margin)

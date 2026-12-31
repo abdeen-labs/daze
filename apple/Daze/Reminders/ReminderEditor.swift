@@ -283,9 +283,12 @@ nonisolated struct ReminderListGroup: Identifiable {
                         .buttonStyle(DazeButtonStyle(kind: .secondary, isIcon: true))
                     Spacer()
                     if form.isSaving { ProgressView().accessibilityLabel("Saving") }
-                    Button(form.isNew ? "Add reminder" : "Save", action: save)
-                        .buttonStyle(.dazePrimary)
-                        .disabled(!form.canSave)
+                    Button(form.isNew ? "Add reminder" : "Save") {
+                        endTyping()
+                        save()
+                    }
+                    .buttonStyle(.dazePrimary)
+                    .disabled(!form.canSave)
                 }
                 .disabled(form.isSaving)
                 .padding(.horizontal, Theme.Phone.margin)

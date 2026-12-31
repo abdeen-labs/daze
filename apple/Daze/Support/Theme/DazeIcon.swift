@@ -61,6 +61,7 @@ nonisolated enum DazeIcon: String, CaseIterable, Sendable {
     case waiting = "circle-dashed"
     case robot
     case copy
+    case backspace
 
     var image: Image { Image("Icons/\(rawValue)") }
 

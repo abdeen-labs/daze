@@ -251,6 +251,15 @@ extension View {
     }
 }
 
+#if os(iOS)
+    /// Closes the keyboard, so that a field keeps what was typed into it. Tapping a button
+    /// doesn't do this by itself.
+    func endTyping() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+#endif
+
 /// Form row pairing a label with a styled `TextField`.
 struct LabeledTextField: View {
     private let label: LocalizedStringKey

@@ -225,6 +225,8 @@ private struct RibbonBlock: View {
 
 /// Editable start and end time inputs with an optional duration readout.
 struct TimeRangeFields: View {
+    @State private var ends = TimePadSession()
+
     let form: EventForm
 
     var body: some View {
@@ -232,12 +234,12 @@ struct TimeRangeFields: View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
             TimeField(
                 label: "Starts", minute: form.start.minuteOfDay, context: form.context,
-                isInvalid: isInvalid
+                isInvalid: isInvalid, next: ends
             ) { form.setStart(WallTime(day: form.start.day, minuteOfDay: $0)) }
             Text(verbatim: "–").accessibilityHidden(true)
             TimeField(
                 label: "Ends", minute: form.end.minuteOfDay, context: form.context,
-                isInvalid: isInvalid
+                isInvalid: isInvalid, session: ends
             ) { form.setEndMinute($0) }
             Spacer(minLength: Theme.Space.s)
             if !form.hasTwoZones, form.end > form.start {
