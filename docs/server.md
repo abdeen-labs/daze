@@ -41,7 +41,7 @@ Prefixing `xcodebuild … test` with `TEST_RUNNER_DAZE_LOCAL_SYNC_HOST=localhost
 
 ## Configuring the server host
 
-The build setting `DAZE_SYNC_HOST` specifies the server hostname without `https://`. Set it in `apple/Config/Local.xcconfig` (git-ignored). When unset, sync is disabled.
+The build setting `DAZE_SYNC_HOST` specifies the server hostname without `https://`. Set it in `apple/Config/Local.xcconfig` (git-ignored). When unset, sync is disabled. The Mac build also adds this hostname to the Internet Access Policy that Little Snitch reads.
 
 `create-invite` prints a new invite code once. Only its hash is stored, so a lost code cannot be recovered; generate a new one instead.
 

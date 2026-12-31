@@ -49,6 +49,7 @@
         { "path": "Info.plist" },
         { "path": "DazeNotifications.xcconfig" },
         { "path": "PhoneInfo.plist" },
+        { "path": "InternetAccessPolicy.plist" },
         { "path": "../DazeFFI/Helpers/daze-mcp", "target-membership": [ { "build-phase": "Daze/copy/Embed Assistant Helper", "code-sign-on-copy": true } ] },
       ],
     },
@@ -80,6 +81,18 @@
           "name": "Embed Assistant Helper",
           "bundle-base-path": "contents-directory",
           "relative-path": "Helpers",
+        }, {
+          "kind": "script",
+          "name": "Add Internet Access Policy",
+          "input-paths": [
+            "$(SRCROOT)/Config/InternetAccessPolicy.plist",
+            "$(SRCROOT)/../scripts/internet-access-policy.sh",
+          ],
+          "output-paths": [
+            "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/InternetAccessPolicy.plist",
+          ],
+          "shell": "/bin/sh",
+          "script": "\"$SRCROOT/../scripts/internet-access-policy.sh\"\n",
         },
       ],
       "package-product-members": [
