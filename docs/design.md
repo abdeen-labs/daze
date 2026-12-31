@@ -60,6 +60,8 @@ The header's title and controls share one center line with the window's own butt
 
 On a trackpad, horizontal swipes in day or week view move to the next or previous day or week. Pinching outward zooms from month to week to day at the hovered day; pinching inward zooms back out.
 
+Text in a group starts at one edge: a day's number, its all-day bars, their reminders, and "4 more" in week view, and event and reminder titles in month view. Selecting an event in the calendar never moves its title.
+
 In narrow windows, day names, the header title, and the view switcher collapse to compact forms.
 
 ## iPhone

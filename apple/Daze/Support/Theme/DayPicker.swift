@@ -53,9 +53,10 @@ struct DayPicker: View {
                             HStack(spacing: 0) {
                                 ForEach(0..<7) { column in
                                     dayButton(
-                                        grid.weekStarts[0] + (row * 7 + column), column, grid)
+                                        grid.weekStarts[0] + (row * 7 + column), grid)
                                 }
                             }
+                            .background { highlight(from: grid.weekStarts[0] + row * 7) }
                         }
                     }
                 }
@@ -103,9 +104,23 @@ struct DayPicker: View {
         cursor = day
     }
 
-    private func dayButton(_ day: Day, _ column: Int, _ grid: MonthGrid) -> some View {
+    /// The highlighted days of one week, as a single shape because separate ones show their seams.
+    @ViewBuilder private func highlight(from start: Day) -> some View {
+        if let days = band?.clamped(to: start..<start + 7), !days.isEmpty {
+            GeometryReader { area in
+                let column = area.size.width / 7
+                // Around the first and last day rather than to the edges of their columns.
+                let inset = max(0, (column - Self.cell) / 2)
+                RoundedRectangle(cornerRadius: Theme.Radius.field)
+                    .fill(.dazeHighlight)
+                    .frame(width: CGFloat(days.count) * column - 2 * inset)
+                    .offset(x: CGFloat(start.distance(to: days.lowerBound)) * column + inset)
+            }
+        }
+    }
+
+    private func dayButton(_ day: Day, _ grid: MonthGrid) -> some View {
         let isChosen = day == selection
-        let isInBand = band?.contains(day) == true
         return Button {
             pick(day)
         } label: {
@@ -125,16 +140,6 @@ struct DayPicker: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .background {
-                    if isInBand {
-                        let starts = column == 0 || day == band?.lowerBound
-                        let ends = column == 6 || day + 1 == band?.upperBound
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: starts ? 12 : 0, bottomLeadingRadius: starts ? 12 : 0,
-                            bottomTrailingRadius: ends ? 12 : 0, topTrailingRadius: ends ? 12 : 0
-                        ).fill(.dazeHighlight)
-                    }
-                }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

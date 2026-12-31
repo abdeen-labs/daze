@@ -219,9 +219,11 @@ private struct OpenAgendaEvent: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
-                    EventActionsMenu(occurrence: occurrence, palette: palette)
-                        .padding(.top, -7)
-                        .padding(.trailing, -8)
+                    if occurrence.canEdit {
+                        BesideTitle(font: Theme.Typeface.openTitle) {
+                            EventActionsMenu(occurrence: occurrence, palette: palette)
+                        }
+                    }
                 }
                 Text(time(detail)).padding(.top, 3)
                 if let place = place(detail) {
@@ -240,7 +242,9 @@ private struct OpenAgendaEvent: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(palette.text.color)
-        .padding(14)
+        // The same margin as the rows around it, so that the text keeps to one edge.
+        .padding(.horizontal, Theme.Agenda.margin)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.fill.color, in: .rect(cornerRadius: 20))
         .contentShape(.rect(cornerRadius: 20))

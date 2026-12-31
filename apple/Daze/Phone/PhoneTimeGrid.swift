@@ -120,7 +120,8 @@
                                 .flipsForRightToLeftLayoutDirection(true)
                         }
                     }
-                    .ignoresSafeArea()
+                    // Only up and down: sideways, the cutouts would no longer sit over the columns.
+                    .ignoresSafeArea(edges: .vertical)
                 }
             }
             .swipesPages(of: phone.travel, margin: labelWidth + peek) {
@@ -248,7 +249,7 @@
             .font(Theme.Typeface.text(12, .semibold, relativeTo: .callout))
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .padding(.leading, 13)
+            .padding(.leading, Theme.Grid.gap / 2 + Theme.Event.barInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(PhoneDayWording.name(of: day, isToday: isToday, in: context))
@@ -302,7 +303,7 @@
                             .touchDragsDays(of: occurrence, isEnabled: occurrence.canEdit)
                             .weekSlot(row.slot(of: segment.startingHere))
                     } else if let entry = reminders[segment.id] {
-                        CalendarReminder(entry: entry)
+                        CalendarReminder(entry: entry, place: .allDay)
                             .touchDragsReminder(entry)
                             .weekSlot(row.slot(of: segment))
                     }
@@ -310,7 +311,9 @@
                 ForEach(row.days) { day in
                     let column = row.start.distance(to: day)
                     if fitted.hiddenCounts[column] > 0 {
-                        PhoneMoreButton(count: fitted.hiddenCounts[column]) {
+                        PhoneMoreButton(
+                            count: fitted.hiddenCounts[column], inset: Theme.Event.barInset
+                        ) {
                             Theme.Motion.run { state.showsAllAllDay = true }
                         }
                         .weekSlot(.line(lines - 1, on: day))

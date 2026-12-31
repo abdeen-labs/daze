@@ -87,6 +87,9 @@ nonisolated enum Theme {
             static let textLine: CGFloat = 18
             static let inset = CGSize(width: 11, height: 7)
         #endif
+        /// Space before the title of an all-day bar. Everything else in the all-day section starts
+        /// there too.
+        static let barInset: CGFloat = 11
         /// Below this width, clip titles without an ellipsis to preserve readable characters.
         static let legibleWidth: CGFloat = 44
         /// Opacity of the source event while dragging.
@@ -188,7 +191,7 @@ nonisolated enum Theme {
     }
 
     enum Editor {
-        static let width: CGFloat = 416
+        static let width: CGFloat = 432
         static let largeSize = CGSize(width: 860, height: 660)
         static let scheduleWidth: CGFloat = 300
         static let padding: CGFloat = 22

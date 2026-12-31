@@ -19,7 +19,8 @@ struct ReminderRow: View {
         Group {
             if isOpen {
                 ReminderDetails(reminder: entry.reminder, font: Theme.Typeface.openTitle)
-                    .padding(14)
+                    .padding(.horizontal, Theme.Agenda.margin)
+                    .padding(.vertical, 14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.dazeCard, in: .rect(cornerRadius: 20))
                     .overlay {

@@ -25,12 +25,16 @@ struct EventChip: View {
         let face = EventFace(palette, treatment: treatment, isPast: isPast, isSelected: isSelected)
         let isFilled = isBar || isSelected
         HStack(spacing: Theme.Space.s) {
-            if !isFilled {
+            if !isBar {
+                // A selected chip keeps its dot, so that the title stays where it is.
                 CalendarDot(hex: hex, size: 8, isHollow: treatment == .tentative)
-                    .opacity(isPast || treatment == .declined ? 0.45 : 1)
+                    .opacity(isSelected ? 0 : isPast || treatment == .declined ? 0.45 : 1)
+                    .overlay {
+                        Circle().fill(face.inkStyle).padding(1).opacity(isSelected ? 1 : 0)
+                    }
             }
             Text(title)
-                .fontWeight(isFilled ? .bold : .semibold)
+                .fontWeight(isBar ? .bold : .semibold)
                 .strikethrough(treatment == .declined)
                 .truncationMode(.tail)
                 .giftForBirthday(isBirthday)
@@ -47,7 +51,7 @@ struct EventChip: View {
         .font(Theme.Typeface.event)
         .lineLimit(1)
         .foregroundStyle(isFilled ? face.inkStyle : plainInk)
-        .padding(.leading, isBar ? 11 : isSelected ? Theme.Space.s : Theme.Space.xs)
+        .padding(.leading, isBar ? Theme.Event.barInset : Theme.Space.xs)
         .padding(.trailing, isBar ? Theme.Space.m : Theme.Space.xs)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { if isFilled { EventFaceBackground(face: face, shape: shape) } }

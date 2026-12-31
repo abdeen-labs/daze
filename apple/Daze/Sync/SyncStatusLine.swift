@@ -44,15 +44,21 @@ nonisolated enum SyncProgress: Equatable, Sendable {
 }
 
 struct SyncStatusLine: View {
+    /// Shared with the notices below the line, so that all their text starts at one edge.
+    static let iconColumn: CGFloat = 20
+
     let progress: SyncProgress
 
     var body: some View {
-        HStack(spacing: Theme.Space.s) {
-            if progress == .syncing {
-                ProgressView().controlSize(.mini).accessibilityHidden(true)
-            } else {
-                Icon(progress.icon, size: 16)
+        HStack(spacing: Theme.Space.m) {
+            Group {
+                if progress == .syncing {
+                    ProgressView().controlSize(.mini).accessibilityHidden(true)
+                } else {
+                    Icon(progress.icon, size: 16)
+                }
             }
+            .frame(minWidth: Self.iconColumn)
             progress.wording.fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(.dazeMuted)

@@ -43,7 +43,7 @@
                             .transition(.grow)
                             .weekSlot(row.slot(of: segment))
                     } else if let entry = reminders[segment.id] {
-                        CalendarReminder(entry: entry, anchor: .chip(week: row.start))
+                        CalendarReminder(entry: entry, anchor: .chip(week: row.start), place: .allDay)
                             .dragsReminder(entry, isInGrid: false)
                             .transition(.grow)
                             .weekSlot(row.slot(of: segment))
@@ -88,7 +88,7 @@
             return MoreEventsButton(
                 day: day, count: count, hidesSelection: hidesSelection,
                 occurrences: ids.compactMap { occurrences[$0] },
-                reminders: ids.compactMap { reminders[$0] })
+                reminders: ids.compactMap { reminders[$0] }, inset: Theme.Event.barInset)
         }
     }
 

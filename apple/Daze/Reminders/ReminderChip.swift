@@ -21,6 +21,23 @@ struct ReminderCheck: View {
     }
 }
 
+/// Where a reminder's chip is. Decides the space around its checkbox, so that the chip lines up
+/// with the events around it.
+enum ReminderPlace {
+    case grid, allDay, month
+
+    /// In month view the checkbox is centered where events have their dot.
+    var beforeCheck: CGFloat {
+        switch self {
+        case .grid: Theme.Space.s
+        case .allDay: Theme.Event.barInset
+        case .month: 1
+        }
+    }
+
+    var afterCheck: CGFloat { self == .month ? Theme.Space.xs : Theme.Space.s }
+}
+
 /// Single-line reminder chip with checkbox, title, and optional time/date note.
 /// Intentionally uncolored so it remains visually distinct from calendar events.
 struct ReminderChip: View {
@@ -32,6 +49,7 @@ struct ReminderChip: View {
     /// Adds a card fill and border so the chip reads clearly over the time grid and events.
     var isRaised = false
     var isSelected = false
+    var place = ReminderPlace.grid
     var toggle: (() -> Void)?
 
     var body: some View {
@@ -85,8 +103,8 @@ struct ReminderChip: View {
     /// Expands the tap target to the full leading padding around the checkbox.
     private var check: some View {
         ReminderCheck(hex: entry.reminder.color, isOn: isDone)
-            .padding(.leading, isRaised ? Theme.Space.s : Theme.Space.xs)
-            .padding(.trailing, Theme.Space.s)
+            .padding(.leading, place.beforeCheck)
+            .padding(.trailing, place.afterCheck)
             .frame(maxHeight: .infinity)
             .contentShape(.rect)
             .onTapGesture { toggle?() }
@@ -215,6 +233,7 @@ struct NewReminderItem: View {
         let entry: ReminderEntry
         let anchor: DetailPresentation.Anchor
         var isRaised = false
+        var place = ReminderPlace.grid
 
         var body: some View {
             let reminder = entry.reminder
@@ -224,7 +243,7 @@ struct NewReminderItem: View {
                 ReminderChip(
                     entry: entry, isDone: look.isDone, isOverdue: look.isOverdue,
                     note: entry.note(in: model.clock.context), isRaised: isRaised,
-                    isSelected: isSelected
+                    isSelected: isSelected, place: place
                 ) {
                     model.reminders.toggle(reminder)
                 }
@@ -259,6 +278,7 @@ struct NewReminderItem: View {
 
         let entry: ReminderEntry
         var isRaised = false
+        var place = ReminderPlace.grid
 
         var body: some View {
             let reminder = entry.reminder
@@ -266,7 +286,8 @@ struct NewReminderItem: View {
                 let look = ReminderLook(reminder, in: model, at: timeline.date)
                 ReminderChip(
                     entry: entry, isDone: look.isDone, isOverdue: look.isOverdue,
-                    note: entry.note(in: model.clock.context), isRaised: isRaised
+                    note: entry.note(in: model.clock.context), isRaised: isRaised,
+                    place: place
                 ) {
                     guard session?.drag == nil else { return }
                     model.reminders.toggle(reminder)

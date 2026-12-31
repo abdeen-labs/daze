@@ -100,15 +100,15 @@ private struct ReminderFields: View {
                         Button("Add time", icon: .clock) {
                             Theme.Motion.run { form.setMinute(suggestedMinute) }
                         }
-                            .buttonStyle(PillStyle())
+                            .buttonStyle(PillStyle(height: Theme.Control.height))
                     }
                     Button("No due date") { Theme.Motion.run { form.setDay(nil) } }
-                        .buttonStyle(PillStyle())
+                        .buttonStyle(PillStyle(height: Theme.Control.height))
                 } else {
                     Button("Add due date", icon: .calendar) {
                         Theme.Motion.run { form.setDay(model.clock.today) }
                     }
-                        .buttonStyle(PillStyle())
+                        .buttonStyle(PillStyle(height: Theme.Control.height))
                 }
             }
             if let problem = form.problem(in: .due) { ProblemText(problem) }

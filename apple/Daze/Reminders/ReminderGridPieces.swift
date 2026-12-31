@@ -129,7 +129,7 @@ struct AllDayReminderPreview: View {
             let own = row.segments.first { $0.id == entry.id && $0.columns.contains(column) }?.lane
             ReminderChip(
                 entry: ReminderEntry(entry.reminder, on: shown.day), isDone: false,
-                isOverdue: false, note: nil, isRaised: true, isSelected: true)
+                isOverdue: false, note: nil, isRaised: true, isSelected: true, place: .allDay)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .weekSlot(

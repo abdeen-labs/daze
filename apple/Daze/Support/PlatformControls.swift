@@ -176,6 +176,25 @@ struct WordsBetweenControls<Leading: View, Words: View, Trailing: View>: View {
     }
 }
 
+/// Centers a control on the first line of the title beside it. The control is taller than that line,
+/// so on its own it would push whatever comes below away from the title.
+struct BesideTitle<Control: View>: View {
+    @ScaledMetric(relativeTo: .body) private var icon: CGFloat = 18
+
+    let font: Font
+    /// Defaults to an icon's width, so that an icon button's icon ends where the content does.
+    var width: CGFloat?
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        Text(verbatim: " ")
+            .font(font)
+            .hidden()
+            .frame(width: width ?? icon)
+            .overlay { control.fixedSize() }
+    }
+}
+
 /// Content paired with action buttons: horizontal on macOS, stacked vertically on iOS.
 struct TextWithActions<Content: View, Actions: View>: View {
     @ViewBuilder let content: Content

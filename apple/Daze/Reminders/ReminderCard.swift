@@ -37,6 +37,8 @@ struct ReminderDetails: View {
     @State private var detail: ReminderDetail?
     @State private var failure: String?
 
+    private static let check = Theme.Reminder.listCheck + 3
+
     let reminder: ReminderView
     let font: Font
 
@@ -69,19 +71,19 @@ struct ReminderDetails: View {
         TimelineView(.everyMinute) { timeline in
             let look = ReminderLook(reminder, in: model, at: timeline.date)
             HStack(alignment: .top, spacing: 11) {
-                Button {
-                    model.reminders.toggle(reminder)
-                } label: {
-                    ReminderCheck(
-                        hex: reminder.color, isOn: look.isDone, size: Theme.Reminder.listCheck + 3)
-                        .contentShape(.circle.inset(by: -10))
+                BesideTitle(font: font, width: Self.check) {
+                    Button {
+                        model.reminders.toggle(reminder)
+                    } label: {
+                        ReminderCheck(hex: reminder.color, isOn: look.isDone, size: Self.check)
+                            .contentShape(.circle.inset(by: -10))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!reminder.canEdit)
+                    .accessibilityLabel("Completed")
+                    .accessibilityValue(look.isDone ? Text("On") : Text("Off"))
+                    .accessibilityAddTraits(.isToggle)
                 }
-                .buttonStyle(.plain)
-                .disabled(!reminder.canEdit)
-                .padding(.top, 6)
-                .accessibilityLabel("Completed")
-                .accessibilityValue(look.isDone ? Text("On") : Text("Off"))
-                .accessibilityAddTraits(.isToggle)
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     Text(reminder.displayTitle)
                         .font(font)
@@ -94,16 +96,16 @@ struct ReminderDetails: View {
                 }
                 Spacer(minLength: 0)
                 if reminder.canEdit {
-                    ActionMenu(style: DazeButtonStyle(kind: .quiet, isIcon: true)) {
-                        Label("Reminder options", icon: .more)
-                    } rows: {
-                        CommandButton("Edit", icon: .pencil) { model.edit(reminder) }
-                        CommandButton("Delete", icon: .trash, role: .destructive) {
-                            model.delete(reminder)
+                    BesideTitle(font: font) {
+                        ActionMenu(style: DazeButtonStyle(kind: .quiet, isIcon: true)) {
+                            Label("Reminder options", icon: .more)
+                        } rows: {
+                            CommandButton("Edit", icon: .pencil) { model.edit(reminder) }
+                            CommandButton("Delete", icon: .trash, role: .destructive) {
+                                model.delete(reminder)
+                            }
                         }
                     }
-                    .padding(.top, -4)
-                    .padding(.trailing, -8)
                 }
             }
         }
@@ -128,30 +130,30 @@ struct ReminderDetails: View {
         let context = model.clock.context
         return VStack(alignment: .leading, spacing: 11) {
             if let start = reminder.due?.day, let repeats = detail.repeat.wording(from: start, in: context) {
-                DetailRow("Repeats", icon: .repeat) { Text(repeats) }
+                DetailRow("Repeats", icon: .repeat, iconWidth: Self.check) { Text(repeats) }
             }
             if reminder.priority != .none {
-                DetailRow("Priority", icon: .tag) { Text(reminder.priority.sentence) }
+                DetailRow("Priority", icon: .tag, iconWidth: Self.check) { Text(reminder.priority.sentence) }
             }
             if let url = WebLink.url(detail.url) {
-                DetailRow("Link", icon: .link) {
+                DetailRow("Link", icon: .link, iconWidth: Self.check) {
                     Link(WebLink.displayName(url), destination: url)
                         .underline()
                         .help(url.absoluteString)
                 }
             }
             if let list = model.reminders.list(id: reminder.listId) {
-                DetailRow("List", icon: .list) { Text(list.title) }
+                DetailRow("List", icon: .list, iconWidth: Self.check) { Text(list.title) }
             }
             if let completed = detail.completedMs {
-                DetailRow("Completed", icon: .done) {
+                DetailRow("Completed", icon: .done, iconWidth: Self.check) {
                     Text(context.format(
                         context.day(atMs: completed),
                         context.style.weekday(.abbreviated).month(.abbreviated).day()))
                 }
             }
             if let notes = detail.notes, !notes.isEmpty {
-                DetailRow("Notes", icon: .notes) {
+                DetailRow("Notes", icon: .notes, iconWidth: Self.check) {
                     Text(WebLink.linked(notes)).textSelection(.enabled)
                 }
             }

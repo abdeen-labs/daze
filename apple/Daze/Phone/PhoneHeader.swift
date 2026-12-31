@@ -30,7 +30,7 @@
                 if !isShort, [.day, .agenda].contains(phone.position.mode) { PhoneStatus() }
             }
             .padding(.leading, 22)
-            .padding(.trailing, 14)
+            .padding(.trailing, Theme.Space.xl)
             .padding(.top, Theme.Space.s)
             .padding(.bottom, isShort ? Theme.Space.s : Theme.Space.l)
         }

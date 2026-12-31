@@ -71,6 +71,9 @@ struct EventCard: View {
                 #endif
                 EventActions(occurrence: occurrence, detail: detail, more: more, palette: palette)
                     .padding(.horizontal, Theme.Card.padding)
+                    #if os(macOS)
+                        .padding(.bottom, Theme.Card.padding)
+                    #endif
             }
         }
         .foregroundStyle(palette.text.color)
@@ -128,9 +131,11 @@ private struct CardHeader: View {
                         .accessibilityAddTraits(.isHeader)
                 }
                 Spacer(minLength: 0)
-                EventActionsMenu(occurrence: occurrence, palette: palette)
-                    .padding(.top, -4)
-                    .padding(.trailing, -8)
+                if occurrence.canEdit {
+                    BesideTitle(font: Theme.Typeface.cardTitle) {
+                        EventActionsMenu(occurrence: occurrence, palette: palette)
+                    }
+                }
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(time.oneLine).font(Theme.Typeface.text(14, .medium)).monospacedDigit()
@@ -155,13 +160,8 @@ struct EventActions: View {
     let palette: EventPalette
 
     var body: some View {
-        // Omit bottom spacing when neither action is present.
-        if call != nil || reply != nil {
-            buttons
-                #if os(macOS)
-                    .padding(.bottom, Theme.Card.padding)
-                #endif
-        }
+        // Without either action there is no view at all, so spacing added around it disappears too.
+        if call != nil || reply != nil { buttons }
     }
 
     private var buttons: some View {

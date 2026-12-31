@@ -55,11 +55,13 @@
         }
 
         private static func lines(of code: String) -> String {
+            // As many as fit beside the QR code. A longer line would wrap once more by itself.
+            let length = 24
             var rest = code[...]
             var lines: [Substring] = []
             while !rest.isEmpty {
-                lines.append(rest.prefix(28))
-                rest = rest.dropFirst(28)
+                lines.append(rest.prefix(length))
+                rest = rest.dropFirst(length)
             }
             return lines.joined(separator: "\n")
         }

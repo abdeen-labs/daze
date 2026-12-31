@@ -67,7 +67,8 @@ struct MirroringEditorSheet: View {
                         confirm: model.isNew ? "Add rule" : "Save", isWorking: model.isSaving,
                         canConfirm: model.problem == nil, cancel: { dismiss() }, action: save)
                 }
-                .padding(Theme.Space.xxl)
+                .padding(.horizontal, DazeFormStyle.margin)
+                .padding(.vertical, Theme.Space.xxl)
             }
             .frame(width: 600, height: 660)
         }

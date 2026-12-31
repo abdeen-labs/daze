@@ -46,6 +46,7 @@ struct ChoicePills<Value: Hashable>: View {
 struct PillStyle: ButtonStyle {
     var isSelected = false
     var hex: String?
+    var height = Theme.Control.pill
 
     func makeBody(configuration: Configuration) -> some View {
         Face(configuration: configuration, style: self)
@@ -70,7 +71,7 @@ struct PillStyle: ButtonStyle {
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4)
-                .frame(minHeight: Theme.Control.pill)
+                .frame(minHeight: style.height)
                 .background {
                     if style.isSelected {
                         Pill().fill(

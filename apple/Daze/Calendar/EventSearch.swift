@@ -35,7 +35,8 @@ struct EventSearch: View {
                 if found.isEmpty {
                     Text(model.reminders.isConnected ? "No events or reminders found" : "No events found")
                         .foregroundStyle(.dazeMuted)
-                        .padding(Theme.Space.xl)
+                        .padding(.horizontal, listInset + rowInset)
+                        .padding(.vertical, Theme.Space.xl)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     results(found)
@@ -81,7 +82,7 @@ struct EventSearch: View {
 
     private var field: some View {
         HStack(spacing: Theme.Space.m) {
-            Icon(.search).foregroundStyle(.dazeMuted)
+            Icon(.search, size: searchIcon).foregroundStyle(.dazeMuted)
             TextField(
                 "Search events", text: $query, prompt: Text("Title, location, guest, or notes"))
                 .textFieldStyle(.plain)
@@ -113,7 +114,7 @@ struct EventSearch: View {
                                 .font(Theme.Typeface.note)
                                 .foregroundStyle(.dazeMuted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, rowInset)
                                 .padding(.top, Theme.Space.m)
                                 .padding(.bottom, Theme.Space.xs)
                                 .accessibilityAddTraits(.isHeader)
@@ -126,7 +127,8 @@ struct EventSearch: View {
                             .id(hit.id)
                     }
                 }
-                .padding(6)
+                .padding(.horizontal, listInset)
+                .padding(.vertical, 6)
             }
             .onChange(of: pointedID) { if let pointedID { proxy.scrollTo(pointedID) } }
         }
@@ -181,6 +183,20 @@ struct EventSearch: View {
     }
 }
 
+/// Width of the magnifying glass. The results center their dots in the same width, so that their
+/// titles start where the search text does.
+private let searchIcon: CGFloat = 18
+
+/// Space around the results and inside each row. Together they put a row's dot below the magnifying
+/// glass, which sits further in on iPhone because the search field is a pill there.
+#if os(macOS)
+    private let listInset: CGFloat = 6
+    private let rowInset: CGFloat = 10
+#else
+    private let listInset = Theme.Space.l
+    private let rowInset = Theme.Space.xl
+#endif
+
 private enum Hit: Identifiable {
     case event(OccurrenceView)
     case reminder(ReminderView)
@@ -206,8 +222,9 @@ private struct ReminderSearchRow: View {
         let due =
             reminder.dueWording(today: model.clock.today, in: model.clock.context)
             ?? String(localized: "No due date")
-        HStack(spacing: 11) {
+        HStack(spacing: Theme.Space.m) {
             ReminderCheck(hex: reminder.color, isOn: isDone, size: 14)
+                .frame(width: searchIcon)
             VStack(alignment: .leading, spacing: 1) {
                 Text(reminder.displayTitle)
                     .fontWeight(.semibold)
@@ -220,7 +237,7 @@ private struct ReminderSearchRow: View {
             .lineLimit(1)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, rowInset)
         .padding(.vertical, 7)
         .background {
             if isPointed {
@@ -243,10 +260,11 @@ private struct SearchRow: View {
         let context = model.clock.context
         let day = occurrence.days(in: context).lowerBound
         let isPast = occurrence.isPast(nowMs: model.clock.now().ms)
-        HStack(spacing: 11) {
+        HStack(spacing: Theme.Space.m) {
             CalendarDot(
                 hex: occurrence.color, size: Theme.Event.dot,
                 isHollow: occurrence.treatment == .tentative)
+                .frame(width: searchIcon)
             VStack(alignment: .leading, spacing: 1) {
                 Text(occurrence.displayTitle)
                     .fontWeight(.semibold)
@@ -260,7 +278,7 @@ private struct SearchRow: View {
             .lineLimit(1)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, rowInset)
         .padding(.vertical, 7)
         .background {
             if isPointed {

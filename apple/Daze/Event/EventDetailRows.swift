@@ -165,17 +165,23 @@ struct DetailPlaceholder: View {
 struct DetailRow<Content: View>: View {
     let label: LocalizedStringKey
     let icon: DazeIcon
+    let iconWidth: CGFloat?
     let content: Content
 
-    init(_ label: LocalizedStringKey, icon: DazeIcon, @ViewBuilder content: () -> Content) {
+    /// `iconWidth` widens the icon's column to match what the title above the rows starts with.
+    init(
+        _ label: LocalizedStringKey, icon: DazeIcon, iconWidth: CGFloat? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
         self.label = label
         self.icon = icon
+        self.iconWidth = iconWidth
         self.content = content()
     }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 11) {
-            Icon(icon).help(label).accessibilityHidden(true)
+            Icon(icon).frame(minWidth: iconWidth).help(label).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) { content }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

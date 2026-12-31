@@ -30,14 +30,12 @@ struct EventBlock: View {
         let palette = EventPalette(hex: hex, colorScheme, contrast)
         let face = EventFace(palette, treatment: treatment, isPast: isPast, isSelected: isSelected)
         let lines = Self.lines(height: height)
-        Group {
+        SideInsets(leading: Theme.Event.inset.width, trailing: Theme.Space.xs) {
             if lines >= 2 { tall(lines: lines) } else { short }
         }
         .font(Theme.Typeface.event)
         .foregroundStyle(face.inkStyle)
         .padding(.vertical, lines >= 2 ? Theme.Event.inset.height : 0)
-        .padding(.leading, Theme.Event.inset.width)
-        .padding(.trailing, Theme.Space.xs)
         .frame(
             maxWidth: .infinity, maxHeight: .infinity,
             alignment: lines >= 2 ? .topLeading : .leading
@@ -150,5 +148,35 @@ extension View {
                     .frame(width: 14)
             }
         }
+    }
+}
+
+/// Space beside an event's text. A very narrow event gets less of it, which leaves room for more of
+/// the title.
+private struct SideInsets: Layout {
+    let leading: CGFloat
+    let trailing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let text = subviews.first else { return .zero }
+        guard let width = proposal.width, width.isFinite else {
+            let size = text.sizeThatFits(proposal)
+            return CGSize(width: size.width + leading + trailing, height: size.height)
+        }
+        return CGSize(width: width, height: text.sizeThatFits(inner(width, proposal.height)).height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        subviews.first?.place(
+            at: CGPoint(x: bounds.minX + inset(bounds.width), y: bounds.minY),
+            proposal: inner(bounds.width, bounds.height))
+    }
+
+    private func inset(_ width: CGFloat) -> CGFloat { min(leading, width / 4) }
+
+    private func inner(_ width: CGFloat, _ height: CGFloat?) -> ProposedViewSize {
+        ProposedViewSize(width: max(0, width - inset(width) - trailing), height: height)
     }
 }

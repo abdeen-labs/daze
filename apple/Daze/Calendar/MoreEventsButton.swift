@@ -13,6 +13,8 @@
         let hidesSelection: Bool
         let occurrences: [OccurrenceView]
         var reminders: [ReminderEntry] = []
+        /// Space before the text, which lines up with what the day shows above it.
+        var inset = Theme.Space.s
 
         var body: some View {
             Button {
@@ -25,7 +27,7 @@
                     .fontWeight(.semibold)
                     .foregroundStyle(.dazeMuted)
                     .lineLimit(1)
-                    .padding(.horizontal, Theme.Space.s)
+                    .padding(.horizontal, inset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .background {
                         Pill().fill(.dazeInk.opacity(hidesSelection || isHovered ? 0.08 : 0))

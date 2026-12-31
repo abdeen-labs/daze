@@ -10,7 +10,9 @@ struct CalendarColorPicker: View {
             #if os(macOS)
                 HStack(spacing: 4) { choices }
             #else
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))]) { choices }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), alignment: .leading)]) { choices }
+                    // A swatch is smaller than the space it is tapped in.
+                    .padding(.leading, -7)
             #endif
         }
         .accessibilityElement(children: .contain)
@@ -67,17 +69,26 @@ private struct CustomColorWell: View {
     @Environment(\.self) private var environment
     @State private var picked: Color?
 
+    #if os(macOS)
+        private static let size: CGFloat = 28
+        private static let target: CGFloat = 28
+    #else
+        private static let size: CGFloat = 30
+        private static let target: CGFloat = 44
+    #endif
+
     let hex: String
     let onChange: (String) -> Void
 
     var body: some View {
         Icon(.palette, size: 16)
             .foregroundStyle(.dazeInk)
-            .frame(width: 28, height: 28)
+            .frame(width: Self.size, height: Self.size)
             .background(.dazeLane, in: .circle)
             .accessibilityHidden(true)
             // Invisible system ColorPicker overlay that triggers the native color panel on tap.
             .overlay { well.opacity(0.02).clipShape(.circle) }
+            .frame(width: Self.target, height: Self.target)
     }
 
     private var well: some View {

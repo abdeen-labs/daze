@@ -79,6 +79,8 @@
 
     struct PhoneMoreButton: View {
         let count: Int
+        /// Space before the text, which lines up with what the day shows above it.
+        let inset: CGFloat
         let action: () -> Void
 
         var body: some View {
@@ -88,7 +90,7 @@
                     .foregroundStyle(.dazeMuted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .padding(.leading, Theme.Space.m)
+                    .padding(.leading, inset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }

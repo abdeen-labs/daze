@@ -215,12 +215,12 @@
                         Text(context.shortName(of: day))
                             .font(Theme.Typeface.heading(18, relativeTo: .title3))
                             .accessibilityAddTraits(.isHeader)
-                            .padding(.leading, Theme.Space.xs)
+                            .padding(.leading, Theme.Space.s)
                             .padding(.bottom, Theme.Space.xs)
                         if rows.isEmpty && reminders.isEmpty {
                             Text("No events")
                                 .foregroundStyle(.dazeMuted)
-                                .padding(.leading, Theme.Space.xs)
+                                .padding(.leading, Theme.Space.s)
                         }
                         ForEach(rows) { PhoneEventBar(row: $0) }
                         ForEach(reminders) { entry in
@@ -309,7 +309,7 @@
                             .opacity(isOutside(segment) ? Theme.Month.outsideOpacity : 1)
                             .weekSlot(week.slot(of: segment))
                     } else if let entry = reminders[segment.id] {
-                        CalendarReminder(entry: entry)
+                        CalendarReminder(entry: entry, place: .month)
                             .opacity(isOutside(segment) ? Theme.Month.outsideOpacity : 1)
                             .weekSlot(week.slot(of: segment))
                     }
@@ -317,8 +317,11 @@
                 ForEach(week.days) { day in
                     let column = week.start.distance(to: day)
                     if fitted.hiddenCounts[column] > 0 {
-                        PhoneMoreButton(count: fitted.hiddenCounts[column]) { phone.openDay(day) }
-                            .weekSlot(.line(lines - 1, on: day))
+                        PhoneMoreButton(count: fitted.hiddenCounts[column], inset: Theme.Space.s) {
+                            phone.openDay(day)
+                        }
+                        .opacity(month.contains(day) ? 1 : Theme.Month.outsideOpacity)
+                        .weekSlot(.line(lines - 1, on: day))
                     }
                 }
             }

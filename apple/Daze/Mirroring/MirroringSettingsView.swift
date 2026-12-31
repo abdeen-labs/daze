@@ -60,7 +60,8 @@ private struct RulesSection: View {
                 VStack(spacing: 0) {
                     ForEach(rules, id: \.id) { rule in
                         MirroringRow(
-                            rule: rule, isLast: rule.id == rules.last?.id, model: model,
+                            rule: rule, isFirst: rule.id == rules.first?.id,
+                            isLast: rule.id == rules.last?.id, model: model,
                             edit: { edit(rule) },
                             delete: { pendingDeletion = rule })
                     }
@@ -68,7 +69,7 @@ private struct RulesSection: View {
             }
             // The card belongs to one row, because a section repeats its modifiers on every row.
             Button("Add rule", icon: .plus) { edit(nil) }
-                .buttonStyle(.dazeSecondary)
+                .buttonStyle(.dazeSmall)
                 .disabled(calendars.count < 2 || model.destinations.isEmpty)
                 .question(
                     { Text("Delete “\(MirroringWording.title(of: $0))”?") },
@@ -90,6 +91,7 @@ private struct RulesSection: View {
 
 private struct MirroringRow: View {
     let rule: MirroringRuleView
+    let isFirst: Bool
     let isLast: Bool
     let model: MirroringSettingsModel
     let edit: () -> Void
@@ -125,7 +127,8 @@ private struct MirroringRow: View {
                 .buttonStyle(.dazeIcon)
                 .help("Delete")
         }
-        .padding(.vertical, 9)
+        .padding(.top, isFirst ? 0 : 9)
+        .padding(.bottom, isLast ? 0 : 9)
         .overlay(alignment: .bottom) {
             if !isLast { Rectangle().fill(.dazeLine).frame(height: 1).accessibilityHidden(true) }
         }

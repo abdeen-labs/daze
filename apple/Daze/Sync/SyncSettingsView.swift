@@ -251,7 +251,7 @@ private struct AttentionSections: View {
                             .padding(
                                 .leading,
                                 typeSize.isAccessibilitySize
-                                    ? 0 : AttentionText.iconColumn + Theme.Space.m)
+                                    ? 0 : SyncStatusLine.iconColumn + Theme.Space.m)
                     }
                 }
             }
@@ -274,8 +274,6 @@ private struct AttentionSections: View {
 }
 
 private struct AttentionText: View {
-    static let iconColumn: CGFloat = 20
-
     @Environment(\.dynamicTypeSize) private var typeSize
 
     let notice: SyncAttentionNotice
@@ -286,7 +284,7 @@ private struct AttentionText: View {
             if !typeSize.isAccessibilitySize {
                 Icon(.alert)
                     .foregroundStyle(.dazeAccent)
-                    .frame(width: AttentionText.iconColumn)
+                    .frame(width: SyncStatusLine.iconColumn)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {

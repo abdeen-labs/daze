@@ -40,7 +40,7 @@
                             .accessibilitySortPriority(
                                 priority(column: segment.columns.lowerBound, line: segment.lane))
                     } else if let entry = reminders[segment.id] {
-                        CalendarReminder(entry: entry, anchor: .chip(week: week.start))
+                        CalendarReminder(entry: entry, anchor: .chip(week: week.start), place: .month)
                             .opacity(isOutside(segment) ? Theme.Month.outsideOpacity : 1)
                             .transition(.grow)
                             .weekSlot(week.slot(of: segment))

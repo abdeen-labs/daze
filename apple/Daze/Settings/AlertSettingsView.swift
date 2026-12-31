@@ -79,7 +79,7 @@ private struct RulesSection: View {
                 }
             }
             Button("Add rule", icon: .plus) { edit(nil) }
-                .buttonStyle(.dazeSecondary)
+                .buttonStyle(.dazeSmall)
         } header: {
             Text("Rules")
         } footer: {
@@ -141,7 +141,8 @@ private struct RuleRow: View {
             }
             .help("More actions")
         }
-        .padding(.vertical, 9)
+        .padding(.top, isFirst ? 0 : 9)
+        .padding(.bottom, isLast ? 0 : 9)
         .overlay(alignment: .bottom) {
             if !isLast { Rectangle().fill(.dazeLine).frame(height: 1).accessibilityHidden(true) }
         }

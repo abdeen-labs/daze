@@ -58,7 +58,7 @@
         ) -> some View {
             NavigationLink(value: destination) {
                 LinkLine {
-                    Icon(icon, size: 21).frame(width: 30)
+                    Icon(icon, size: 21)
                     Text(title).font(Theme.Typeface.text(14, .semibold))
                     if count > 0 { CountPill(count: count) }
                 }
@@ -111,7 +111,7 @@
 
         func body(content: Content) -> some View {
             VStack(spacing: 0) {
-                PhoneTitle(title: title, back: { dismiss() }).padding(.bottom, Theme.Space.m)
+                PhoneTitle(title: title, back: { dismiss() }).padding(.bottom, Theme.Space.l)
                 content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
             .phonePage()
