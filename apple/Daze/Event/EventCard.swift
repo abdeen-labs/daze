@@ -112,12 +112,21 @@ private struct CardHeader: View {
             occurrence, time: detail?.time, today: model.clock.today, in: model.clock.context)
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             HStack(alignment: .top, spacing: Theme.Space.s) {
-                Text(occurrence.displayTitle)
-                    .font(Theme.Typeface.cardTitle)
-                    .strikethrough(occurrence.treatment == .declined)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: Theme.Space.m) {
+                    if occurrence.isBirthday {
+                        Icon(.gift, size: 30)
+                            .frame(width: 56, height: 56)
+                            .background(palette.raised.color, in: .circle)
+                            .accessibilityElement()
+                            .accessibilityLabel("Birthday")
+                    }
+                    Text(occurrence.displayTitle)
+                        .font(Theme.Typeface.cardTitle)
+                        .strikethrough(occurrence.treatment == .declined)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 Spacer(minLength: 0)
                 EventActionsMenu(occurrence: occurrence, palette: palette)
                     .padding(.top, -4)

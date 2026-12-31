@@ -125,7 +125,11 @@
         }
 
         private mutating func addMonth(_ first: Day) {
-            allDay("family", "Mia’s birthday", first + 7) { $0.color = "#E67C73" }
+            allDay("family", "Mia’s birthday", first + 7) {
+                $0.color = "#E67C73"
+                $0.type = .birthday
+                $0.isFree = true
+            }
             allDay("work", "Conference", first + 11, days: 3) { $0.location = "Portland" }
             allDay("home", "Kitchen painting", first + 16, days: 2) { $0.status = .tentative }
             allDay("home", "Library books due", first + 20) { $0.isFree = true }

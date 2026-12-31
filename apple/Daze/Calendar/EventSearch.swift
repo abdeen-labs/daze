@@ -251,6 +251,7 @@ private struct SearchRow: View {
                 Text(occurrence.displayTitle)
                     .fontWeight(.semibold)
                     .strikethrough(occurrence.treatment == .declined)
+                    .giftForBirthday(occurrence.isBirthday)
                     .foregroundStyle(isPast ? .dazeMuted : .dazeInk)
                 Text(when(day, in: context))
                     .font(Theme.Typeface.note)

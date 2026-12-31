@@ -87,6 +87,7 @@
                 time: showsTime ? context.compactTime(ms: occurrence.startMs) : nil,
                 isBar: segment.isBar, isSelected: isSelected,
                 isPast: occurrence.isPast(nowMs: model.clock.now().ms),
+                isBirthday: occurrence.isBirthday,
                 continuesBefore: segment.continuesBefore, continuesAfter: segment.continuesAfter)
                 .opacity(isOutside(segment) ? Theme.Month.outsideOpacity : 1)
                 .eventInteraction(

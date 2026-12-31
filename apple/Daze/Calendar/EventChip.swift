@@ -15,6 +15,7 @@ struct EventChip: View {
     let isBar: Bool
     let isSelected: Bool
     var isPast = false
+    var isBirthday = false
     /// Keeps the leading or trailing edge square when the bar continues across week boundaries.
     var continuesBefore = false
     var continuesAfter = false
@@ -32,6 +33,7 @@ struct EventChip: View {
                 .fontWeight(isFilled ? .bold : .semibold)
                 .strikethrough(treatment == .declined)
                 .truncationMode(.tail)
+                .giftForBirthday(isBirthday)
             // Keep start time next to the title on multi-day bars so it isn't mistaken for an end time.
             if !isBar { Spacer(minLength: 0) }
             if let time {

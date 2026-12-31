@@ -28,7 +28,7 @@ struct AgendaTests {
             id: id, eventId: id, seriesId: nil, key: "", calendarId: "c", title: id, location: nil,
             color: "#1A73E8", startMs: start, endMs: end, allDay: allDay, isRecurring: false,
             isOverride: false, status: .confirmed, isFree: false, rsvp: nil, hasGuests: false,
-            hasConference: false, hasNotes: false, canEdit: true)
+            hasConference: false, hasNotes: false, isBirthday: false, canEdit: true)
     }
 
     private func sections(

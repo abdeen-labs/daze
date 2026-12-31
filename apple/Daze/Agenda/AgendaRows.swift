@@ -176,6 +176,7 @@ private struct AgendaEventLine: View {
             Text(occurrence.displayTitle)
                 .fontWeight(.semibold)
                 .strikethrough(isDeclined)
+                .giftForBirthday(occurrence.isBirthday)
                 .foregroundStyle(isPast || isDeclined ? .dazeMuted : .dazeInk)
                 #if os(macOS)
                     .lineLimit(1)
@@ -222,7 +223,7 @@ private struct OpenAgendaEvent: View {
                         .padding(.top, -7)
                         .padding(.trailing, -8)
                 }
-                Text(time(detail))
+                Text(time(detail)).padding(.top, 3)
                 if let place = place(detail) {
                     Text(place).padding(.top, 3)
                 }
@@ -234,6 +235,8 @@ private struct OpenAgendaEvent: View {
                     occurrence: occurrence, detail: detail, more: more, palette: palette)
                     .padding(.top, Theme.Space.l)
             }
+            // Beside every line, so that they all start where the title does.
+            .giftForBirthday(occurrence.isBirthday, size: 18)
             .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(palette.text.color)
@@ -256,7 +259,10 @@ private struct OpenAgendaEvent: View {
     private func time(_ detail: EventDetail?) -> String {
         let context = model.clock.context
         let time = row.time.wording(in: context)
-        guard let detail, let repeats = detail.repeats(on: row.day, in: context) else { return time }
+        // Every birthday repeats yearly.
+        guard !row.occurrence.isBirthday, let detail,
+            let repeats = detail.repeats(on: row.day, in: context)
+        else { return time }
         // Lowercase first character to embed mid-sentence.
         let locale = context.calendar.locale
         let words = repeats.prefix(1).lowercased(with: locale) + repeats.dropFirst()

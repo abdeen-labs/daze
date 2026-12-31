@@ -54,13 +54,17 @@ struct EditedEventBlocks: View {
     struct EditedBar: View {
         let title: String
         let hex: String
+        let isBirthday: Bool
         let segment: WeekLayout.Segment
         let lane: Int
         let slot: WeekRowLayout.Slot
 
         /// Returns nil if the form does not produce a bar in `row`. Preserves the original lane of
         /// `own` when editing an existing bar.
-        init?(_ form: EventForm, in row: WeekLayout, own: String?, lastLane: Int, context: DateContext) {
+        init?(
+            _ form: EventForm, in row: WeekLayout, own: OccurrenceView?, lastLane: Int,
+            context: DateContext
+        ) {
             guard let days = form.barDays(in: context),
                 let segment = WeekLayout(
                     start: row.start, dayCount: row.dayCount,
@@ -69,8 +73,9 @@ struct EditedEventBlocks: View {
             else { return nil }
             title = form.displayTitle
             hex = form.hex
+            isBirthday = own?.isBirthday == true
             self.segment = segment
-            let before = row.segments.first { $0.id == own }?.lane
+            let before = row.segments.first { $0.id == own?.id }?.lane
             lane = min(before ?? row.freeLane(in: segment.columns), lastLane)
             slot = row.slot(of: segment, lane: lane)
         }
@@ -78,7 +83,7 @@ struct EditedEventBlocks: View {
         var body: some View {
             EventChip(
                 title: title, hex: hex, treatment: .normal, time: nil, isBar: true,
-                isSelected: true, continuesBefore: segment.continuesBefore,
+                isSelected: true, isBirthday: isBirthday, continuesBefore: segment.continuesBefore,
                 continuesAfter: segment.continuesAfter)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)

@@ -20,8 +20,8 @@
         var body: some View {
             let edited = model.editorForm.flatMap {
                 EditedBar(
-                    $0, in: row, own: model.editedOccurrenceID, lastLane: Self.mostLines - 1,
-                    context: model.clock.context)
+                    $0, in: row, own: model.editedOccurrenceID.flatMap { occurrences[$0] },
+                    lastLane: Self.mostLines - 1, context: model.clock.context)
             }
             // Reserve a lane when dragging a timed reminder up into the all-day section.
             let dropped = session.reminderDrag?.shown.minute == nil && session.reminder != nil ? 1 : 0
@@ -128,6 +128,7 @@
                 time: showsTime ? model.clock.context.compactTime(ms: occurrence.startMs) : nil,
                 isBar: true, isSelected: isSelected && !isDragged,
                 isPast: occurrence.isPast(nowMs: model.clock.now().ms),
+                isBirthday: occurrence.isBirthday,
                 continuesBefore: segment.continuesBefore,
                 continuesAfter: segment.continuesAfter)
                 .opacity(isDragged ? Theme.Event.draggedOpacity : 1)

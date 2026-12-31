@@ -29,6 +29,7 @@
                     Text(occurrence.displayTitle)
                         .font(Theme.Typeface.text(13, .bold))
                         .strikethrough(occurrence.treatment == .declined)
+                        .giftForBirthday(occurrence.isBirthday)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(row.time.wording(in: model.clock.context))
                         .font(Theme.Typeface.text(11, .medium, relativeTo: .subheadline))
@@ -66,6 +67,7 @@
                 title: occurrence.displayTitle, hex: occurrence.color,
                 treatment: occurrence.treatment, time: nil, isBar: segment.isBar,
                 isSelected: false, isPast: occurrence.isPast(nowMs: model.clock.now().ms),
+                isBirthday: occurrence.isBirthday,
                 continuesBefore: segment.continuesBefore, continuesAfter: segment.continuesAfter)
                 .onTapGesture {
                     // Ignore tap if a drag gesture is active.

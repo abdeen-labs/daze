@@ -341,7 +341,7 @@ private struct TitleField: View {
                             chip(form.displayTitle, form.hex, .normal)
                         }
                         ForEach(bars.prefix(3), id: \.id) {
-                            chip($0.displayTitle, $0.color, $0.treatment)
+                            chip($0.displayTitle, $0.color, $0.treatment, isBirthday: $0.isBirthday)
                         }
                     }
                     .padding(.horizontal, Theme.Space.l)
@@ -371,10 +371,12 @@ private struct TitleField: View {
             }
         }
 
-        private func chip(_ title: String, _ hex: String, _ treatment: EventTreatment) -> some View {
+        private func chip(
+            _ title: String, _ hex: String, _ treatment: EventTreatment, isBirthday: Bool = false
+        ) -> some View {
             EventChip(
                 title: title, hex: hex, treatment: treatment, time: nil, isBar: true,
-                isSelected: false)
+                isSelected: false, isBirthday: isBirthday)
                 .frame(height: Theme.Grid.bar)
         }
 

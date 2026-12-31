@@ -73,8 +73,11 @@ nonisolated enum Theme {
         static let outline: CGFloat = 2
         #if os(macOS)
             static let dot: CGFloat = 10
+            /// The gift in front of a birthday's title.
+            static let gift: CGFloat = 14
         #else
             static let dot: CGFloat = 12
+            static let gift: CGFloat = 15
         #endif
         /// Single-line height for `Typeface.event`.
         #if os(macOS)

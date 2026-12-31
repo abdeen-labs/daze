@@ -432,6 +432,19 @@ fn read_type(resource: &Value) -> EventType {
     }
 }
 
+/// Whether an event of the birthday type stands for something else: Google also uses that type
+/// for the anniversaries and other dates of a contact.
+pub fn marks_another_date(event: &Event) -> bool {
+    let raw = event.raw.as_deref();
+    let resource = raw.and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    resource.is_some_and(|resource| {
+        matches!(
+            resource["birthdayProperties"]["type"].as_str(),
+            Some("anniversary" | "custom" | "other")
+        )
+    })
+}
+
 fn write_type(kind: EventType) -> &'static str {
     match kind {
         EventType::Default => "default",

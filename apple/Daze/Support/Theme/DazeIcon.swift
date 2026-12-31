@@ -62,6 +62,7 @@ nonisolated enum DazeIcon: String, CaseIterable, Sendable {
     case robot
     case copy
     case backspace
+    case gift
 
     var image: Image { Image("Icons/\(rawValue)") }
 
@@ -90,6 +91,16 @@ struct Icon: View {
             .alignmentGuide(.firstTextBaseline) { $0.height * 0.78 }
             .alignmentGuide(.lastTextBaseline) { $0.height * 0.78 }
             .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Puts a gift in front of a birthday's title. Leaves other events as they are.
+    func giftForBirthday(_ isBirthday: Bool, size: CGFloat = Theme.Event.gift) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: size * 0.35) {
+            if isBirthday { Icon(.gift, size: size) }
+            self
+        }
     }
 }
 

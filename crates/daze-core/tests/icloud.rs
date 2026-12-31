@@ -1590,7 +1590,7 @@ fn birthdays_are_shown_without_an_icloud_account_and_cannot_be_changed() {
     assert_eq!(calendar.source, SourceKind::Birthdays);
     let shown = bench.find("2027-01-20T00:00");
     assert_eq!(shown.title, "Kate Bell’s 49th Birthday");
-    assert!(shown.all_day.is_some() && !shown.can_edit);
+    assert!(shown.is_birthday && shown.all_day.is_some() && !shown.can_edit);
     let detail = bench
         .engine
         .event_detail(&shown.event_id, &shown.key)

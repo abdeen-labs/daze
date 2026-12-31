@@ -125,6 +125,9 @@ pub struct OccurrenceItem {
     pub has_guests: bool,
     pub has_conference: bool,
     pub has_notes: bool,
+    /// Someone's birthday, from Contacts or Google. False for the anniversaries and other
+    /// dates that Google gives the same type.
+    pub is_birthday: bool,
     pub can_edit: bool,
 }
 

@@ -149,6 +149,8 @@ pub struct OccurrenceView {
     pub has_guests: bool,
     pub has_conference: bool,
     pub has_notes: bool,
+    /// True for a birthday from Contacts or Google, but not for an anniversary.
+    pub is_birthday: bool,
     pub can_edit: bool,
 }
 

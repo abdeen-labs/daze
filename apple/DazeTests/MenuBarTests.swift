@@ -26,7 +26,7 @@
             id: title, eventId: title, seriesId: nil, key: title, calendarId: "work", title: title,
             location: nil, color: "#1A73E8", startMs: start, endMs: start + minutes * minute,
             allDay: allDay, isRecurring: false, isOverride: false, status: status, isFree: isFree,
-            rsvp: rsvp, hasGuests: false, hasConference: hasCall, hasNotes: false, canEdit: true)
+            rsvp: rsvp, hasGuests: false, hasConference: hasCall, hasNotes: false, isBirthday: false, canEdit: true)
     }
 
     struct MenuBarNextEventTests {

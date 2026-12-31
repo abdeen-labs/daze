@@ -237,6 +237,7 @@
                 isOverride: event.seriesID != nil, status: event.status, isFree: event.isFree,
                 rsvp: event.rsvp, hasGuests: !event.attendees.isEmpty,
                 hasConference: event.conference != nil, hasNotes: event.notes != nil,
+                isBirthday: event.type == .birthday,
                 canEdit: calendar.capabilities.editEvents && event.mirroredFrom == nil)
         }
 

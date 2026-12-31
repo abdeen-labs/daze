@@ -153,7 +153,7 @@ nonisolated extension ConferenceView {
             title: title, location: nil, color: "#1A73E8", startMs: start * minute,
             endMs: end * minute, allDay: nil, isRecurring: false, isOverride: false,
             status: .confirmed, isFree: false, rsvp: rsvp, hasGuests: false,
-            hasConference: hasCall, hasNotes: false, canEdit: true)
+            hasConference: hasCall, hasNotes: false, isBirthday: false, canEdit: true)
     }
 
     @Test func joinCallPicksTheCallAboutToStartOrUnderWay() {

@@ -81,7 +81,7 @@ struct EventWordingTests {
             location: nil, color: "#1A73E8", startMs: start.ms,
             endMs: start.ms + Int64(minutes) * 60_000, allDay: allDay, isRecurring: false,
             isOverride: false, status: .confirmed, isFree: false, rsvp: nil, hasGuests: false,
-            hasConference: false, hasNotes: false, canEdit: true)
+            hasConference: false, hasNotes: false, isBirthday: false, canEdit: true)
         return EventTimeWording(occurrence, time: time, today: today, in: context)
     }
 

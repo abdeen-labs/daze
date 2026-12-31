@@ -126,6 +126,35 @@ fn focus_time_time_away_and_working_locations_are_read_with_their_settings() {
 }
 
 #[test]
+fn only_birthdays_are_shown_as_birthdays_although_anniversaries_share_their_type() {
+    let signed = signed_in();
+    let put = |id: &str, day: &str, next: &str, fields: Value| {
+        let date = json!({ "start": { "date": day }, "end": { "date": next } });
+        let resource = with(event(id, id, "2027-01-05T09:00"), date);
+        signed.fake.put(ME, with(resource, fields));
+    };
+    let kind =
+        |kind: &str| json!({ "eventType": "birthday", "birthdayProperties": { "type": kind } });
+    put("Mia", "2027-01-05", "2027-01-06", kind("birthday"));
+    put("My own", "2027-01-06", "2027-01-07", kind("self"));
+    put(
+        "Unsaid",
+        "2027-01-07",
+        "2027-01-08",
+        json!({ "eventType": "birthday" }),
+    );
+    put("Wedding", "2027-01-08", "2027-01-09", kind("anniversary"));
+    put("Adoption", "2027-01-09", "2027-01-10", kind("custom"));
+    put("Holiday", "2027-01-10", "2027-01-11", json!({}));
+    signed.sync();
+
+    let mut shown = signed.january();
+    shown.retain(|item| item.is_birthday);
+    let titles: Vec<_> = shown.iter().map(|item| item.title.as_str()).collect();
+    assert_eq!(titles, ["Mia", "My own", "Unsaid"]);
+}
+
+#[test]
 fn all_day_events_keep_their_dates_and_their_alerts_become_times_of_day() {
     let signed = signed_in();
     let resource = json!({

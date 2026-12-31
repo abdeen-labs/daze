@@ -1,7 +1,8 @@
 import DazeFFI
 import SwiftUI
 
-/// Detail metadata rows shown below the card header, omitting empty fields.
+/// Detail metadata rows shown below the card header, omitting empty fields. A birthday also omits
+/// what is true of every birthday: its kind, that it repeats yearly, and that it is free time.
 struct DetailRows: View {
     let detail: EventDetail
     let more: EventMoreView?
@@ -12,13 +13,14 @@ struct DetailRows: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            if detail.eventType != .default {
+            // A birthday has its gift, and Google gives anniversaries the birthday type too.
+            if detail.eventType != .default, detail.eventType != .birthday {
                 DetailRow("Kind", icon: .tag) {
                     Text(detail.eventType.label)
                     ForEach(kindSettings, id: \.self) { Text($0).opacity(0.8) }
                 }
             }
-            if let repeats = detail.repeats(on: startDay, in: context) {
+            if !occurrence.isBirthday, let repeats = detail.repeats(on: startDay, in: context) {
                 DetailRow("Repeats", icon: .repeat) { Text(repeats) }
             }
             if let location = detail.location, !location.isEmpty {
@@ -54,7 +56,7 @@ struct DetailRows: View {
             if let source = detail.mirroredFrom {
                 DetailRow("Mirrored", icon: .copy) { Text("Mirrored from \(source)") }
             }
-            if !status.isEmpty {
+            if !status.isEmpty, !occurrence.isBirthday {
                 DetailRow("Status", icon: .info) {
                     Text(status.formatted(.list(type: .and, width: .narrow)))
                 }
@@ -154,7 +156,7 @@ struct DetailPlaceholder: View {
 
     private var pendingLines: Int {
         // Reserve at least one line for alerts, plus lines for known metadata flags.
-        1 + (occurrence.isRecurring ? 1 : 0) + (occurrence.hasConference ? 2 : 0)
+        1 + (occurrence.isRecurring && !occurrence.isBirthday ? 1 : 0) + (occurrence.hasConference ? 2 : 0)
             + (occurrence.hasGuests ? 4 : 0) + (occurrence.hasNotes ? 1 : 0)
     }
 }

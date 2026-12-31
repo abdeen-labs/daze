@@ -239,7 +239,7 @@
                 } label: {
                     MenuBarEventRow(
                         title: occurrence.displayTitle, time: time, color: occurrence.color,
-                        treatment: occurrence.treatment)
+                        treatment: occurrence.treatment, isBirthday: occurrence.isBirthday)
                 }
                 .buttonStyle(MenuBarRowStyle())
                 .accessibilityLabel(
@@ -349,6 +349,7 @@
         let time: String
         let color: String
         let treatment: EventTreatment
+        let isBirthday: Bool
 
         var body: some View {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -356,6 +357,7 @@
                 Text(title)
                     .font(Theme.Typeface.strong)
                     .strikethrough(treatment == .declined)
+                    .giftForBirthday(isBirthday)
                     .foregroundStyle(treatment == .declined ? .dazeMuted : .dazeInk)
                     .lineLimit(1)
                 Spacer(minLength: 8)

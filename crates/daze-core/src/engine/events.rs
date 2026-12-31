@@ -14,6 +14,7 @@ use super::{
 };
 use crate::calls::detect_conference;
 use crate::error::{DraftField, Error, Result};
+use crate::google::event::marks_another_date;
 use crate::model::{
     Attachment, Attendee, Availability, Calendar, CalendarId, Conference, Event, EventAlerts,
     EventId, EventTime, EventType, Occurrence, OccurrenceKey, Person, Recurrence, RepeatEnd,
@@ -566,6 +567,7 @@ pub(super) fn item(
         has_guests: event.has_guests(),
         has_conference: conference_url(event).is_some(),
         has_notes: event.notes.as_ref().is_some_and(|notes| !notes.is_empty()),
+        is_birthday: event.event_type == EventType::Birthday && !marks_another_date(event),
         can_edit: calendar.capabilities.edit_events && !is_copy,
     }
 }

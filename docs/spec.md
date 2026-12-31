@@ -75,6 +75,7 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 - Read-only; birthdays are edited in Contacts. Calendar-level hiding and default alerts work as with other calendars, but per-event alerts are not supported.
 - Each device generates birthday events locally with distinct EventKit identifiers. Daze matches them across devices by title minus the age suffix so alerts fire once; devices configured in different languages generate localized titles and may each alert.
 - Appears alongside Google Calendar's birthday calendar if both are visible, duplicating shared entries.
+- Birthdays from Contacts and from Google look the same: a gift in front of the title, which is shown as the source wrote it, and a card without the kind, repeat rule, and free time that every birthday has. Google gives anniversaries and other dates the same event type; they are shown as ordinary events.
 
 **Reminders**
 

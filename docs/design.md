@@ -6,6 +6,7 @@
 - **Color hierarchy:** The window background is white with soft gray day columns, leaving event colors as the highest-saturation elements. The accent color is reserved for today, the current-time indicator, selection, and primary buttons.
 - **Surfaces and elevation:** Controls and cards use flat, rounded geometry with no card borders, no grid lines, and no group boxes. Only floating overlays cast a shadow.
 - **Event state styling:** Each visual treatment maps to one state: filled for confirmed, outlined for awaiting reply, pale for free time, struck through for declined, and faded for past events.
+- **Birthdays:** A birthday keeps its calendar's color and gets a gift in front of its title. Its card opens with a large gift in a circle.
 - **Reminders:** Reminders are never drawn as events. Each renders a circular checkbox in its list color and a title, with no background fill. Completed reminders are struck through and dimmed; overdue reminders display their original due date in the danger color.
 
 ## Color

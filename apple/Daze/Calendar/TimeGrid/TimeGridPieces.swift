@@ -203,7 +203,7 @@ struct AllDayDragPreview: View {
                     EventChip(
                         title: occurrence.displayTitle, hex: occurrence.color,
                         treatment: occurrence.treatment, time: nil, isBar: true, isSelected: true,
-                        continuesBefore: shown.continuesBefore,
+                        isBirthday: occurrence.isBirthday, continuesBefore: shown.continuesBefore,
                         continuesAfter: shown.continuesAfter)
                         .modifier(Placed(row: row, lane: lane, segment: shown))
                 }

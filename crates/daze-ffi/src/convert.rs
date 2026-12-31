@@ -302,6 +302,7 @@ impl From<core::OccurrenceItem> for OccurrenceView {
             has_guests: item.has_guests,
             has_conference: item.has_conference,
             has_notes: item.has_notes,
+            is_birthday: item.is_birthday,
             can_edit: item.can_edit,
         }
     }

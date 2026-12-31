@@ -128,7 +128,7 @@ impl Engine {
     /// it, from a new event, an edit or a changed rule. Delivered and dismissed alerts are left
     /// out.
     ///
-    /// Hiding a calendar only hides it: its alerts still come.
+    /// Hiding a calendar only hides it: its alerts still come. Muting it stops them.
     pub fn pending_alerts(
         &self,
         from: Timestamp,

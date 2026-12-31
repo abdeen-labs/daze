@@ -21,7 +21,7 @@ struct EventDisplayTests {
             id: "x", eventId: "x", seriesId: nil, key: "k", calendarId: "c", title: "", location: nil,
             color: "#1A73E8", startMs: start, endMs: end, allDay: allDay, isRecurring: false,
             isOverride: false, status: status, isFree: isFree, rsvp: rsvp, hasGuests: false,
-            hasConference: false, hasNotes: false, canEdit: true)
+            hasConference: false, hasNotes: false, isBirthday: false, canEdit: true)
     }
 
     @Test func anEventEndingAtMidnightStaysOnItsDay() {
