@@ -3,21 +3,22 @@ import UserNotifications
 
 /// Notification action categories shared across platforms.
 nonisolated extension AlertCategory {
-    /// The first two actions appear inline; the rest appear in the overflow menu.
+    /// The Mac lists every action in one Options menu, so the snoozes stay together from shortest to
+    /// longest, with Dismiss after them.
     static var all: Set<UNNotificationCategory> {
         func action(
             _ response: AlertResponse, _ title: String, options: UNNotificationActionOptions = []
         ) -> UNNotificationAction {
             UNNotificationAction(identifier: response.actionID, title: title, options: options)
         }
-        let standard = [
+        let snoozes = [
             action(
                 .snooze(minutes: AlertResponse.defaultSnoozeMinutes),
                 String(localized: "Snooze 5 minutes")),
-            action(.dismiss, String(localized: "Dismiss")),
             action(.snooze(minutes: 15), String(localized: "Snooze 15 minutes")),
             action(.snooze(minutes: 60), String(localized: "Snooze 1 hour")),
         ]
+        let dismiss = action(.dismiss, String(localized: "Dismiss"))
         let untilStart = action(.snoozeUntilStart, String(localized: "Snooze until start"))
         // iOS requires the app to be foregrounded to open an external call URL.
         #if os(iOS)
@@ -26,8 +27,10 @@ nonisolated extension AlertCategory {
             let join = action(.join, String(localized: "Join"))
         #endif
         let categories = [
-            (upcoming, standard + [untilStart]), (started, standard), (pushed, standard),
-            (upcomingCall, [join] + standard + [untilStart]), (startedCall, [join] + standard),
+            (upcoming, snoozes + [untilStart, dismiss]), (started, snoozes + [dismiss]),
+            (pushed, snoozes + [dismiss]),
+            (upcomingCall, [join] + snoozes + [untilStart, dismiss]),
+            (startedCall, [join] + snoozes + [dismiss]),
         ]
         // Closing a notification counts as dismissing the alert.
         return Set(

@@ -246,6 +246,21 @@ nonisolated extension PushedAlertView {
         #expect(filled(.test(time: allDay)).categoryIdentifier == AlertCategory.started)
     }
 
+    @Test func theSnoozesAreTogetherFromShortestToLongestWithDismissLast() {
+        let snoozes: [AlertResponse] = [.snooze(minutes: 5), .snooze(minutes: 15), .snooze(minutes: 60)]
+        let expected: [String: [AlertResponse]] = [
+            AlertCategory.upcoming: snoozes + [.snoozeUntilStart, .dismiss],
+            AlertCategory.started: snoozes + [.dismiss],
+            AlertCategory.pushed: snoozes + [.dismiss],
+            AlertCategory.upcomingCall: [.join] + snoozes + [.snoozeUntilStart, .dismiss],
+            AlertCategory.startedCall: [.join] + snoozes + [.dismiss],
+        ]
+        let offered = AlertCategory.all.map { category in
+            (category.identifier, category.actions.compactMap { AlertResponse(actionID: $0.identifier) })
+        }
+        #expect(Dictionary(uniqueKeysWithValues: offered) == expected)
+    }
+
     @Test func onlyAnAlertWithACallOffersToJoin() throws {
         let soon = PushedAlertTime.timed(startMs: now.ms + minute, endMs: now.ms + hour)
         let past = PushedAlertTime.timed(startMs: now.ms - minute, endMs: now.ms + hour)

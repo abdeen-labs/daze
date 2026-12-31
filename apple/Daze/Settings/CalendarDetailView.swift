@@ -115,7 +115,7 @@ private struct CalendarIdentitySection: View {
                     set: { alerts in Task { await model.setMuted(!alerts) } })
             ) {
                 LabelWithNote(
-                    "Alerts", note: "Silences all alerts for this calendar.")
+                    "Alerts", note: "When off, all alerts for this calendar are silenced.")
             }
         }
     }
