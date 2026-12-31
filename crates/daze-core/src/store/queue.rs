@@ -5,7 +5,9 @@ use rusqlite::{Connection, Row, params};
 use serde_json::Value;
 
 use super::events::{self, missing_calendar};
-use super::{MirrorNote, Store, from_json, from_micros, mirroring, skip_damaged, to_json};
+use super::{
+    EventMove, MirrorNote, Store, from_json, from_micros, mirroring, moves, skip_damaged, to_json,
+};
 use crate::error::Result;
 use crate::model::{Calendar, CalendarId, Changes, Event, EventId};
 
@@ -82,6 +84,8 @@ pub struct Batch {
     pub settings: Vec<(CalendarId, String, Option<Value>)>,
     /// Mirroring outcomes recorded alongside this batch.
     pub mirrored: Vec<MirrorNote>,
+    /// Events in `changes` that replace one in another calendar.
+    pub moves: Vec<EventMove>,
 }
 
 fn read_edit(row: &Row) -> Result<QueuedEdit> {
@@ -200,6 +204,9 @@ impl Store {
             }
             for note in &batch.mirrored {
                 mirroring::note(tx, note)?;
+            }
+            for event in &batch.moves {
+                moves::add(tx, event)?;
             }
             for calendar in &batch.remove_calendars {
                 tx.execute("DELETE FROM calendars WHERE id = ?1", [calendar.as_str()])?;

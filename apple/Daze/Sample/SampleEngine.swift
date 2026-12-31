@@ -25,6 +25,7 @@
             var reminders = SampleReminders()
             var assistants = SampleAssistants()
             var mirroring = SampleMirroring()
+            var merges: [MergeView] = []
             var context: DateContext
             /// Fixed clock time used by tests and previews, if set.
             var now: Date?

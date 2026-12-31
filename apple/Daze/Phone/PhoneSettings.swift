@@ -291,6 +291,7 @@
                                     .foregroundStyle(.dazeDanger)
                                     .accessibilityLabel("Couldn’t be refreshed")
                             }
+                            StoppedMergeIcon(calendar: calendar, size: 18)
                         }
                         .frame(minHeight: Theme.Control.fieldHeight)
                     }
@@ -318,30 +319,17 @@
     private struct PhoneCalendarPage: View {
         @Environment(AppModel.self) private var model
         @Environment(\.dismiss) private var dismiss
-        @State private var asksToDelete = false
+        @State private var pendingDelete: CalendarView?
 
         let calendar: CalendarView
         let commands: SettingsCommands
 
         var body: some View {
-            let removal = model.google.rights(to: calendar).removal
-            CalendarDetailView(calendar: calendar, commands: commands) { asksToDelete = true }
+            CalendarDetailView(calendar: calendar, commands: commands) { pendingDelete = calendar }
                 // Key by calendar ID so per-calendar editing state resets cleanly.
                 .id(calendar.id)
                 .settingsTitle("Calendar")
-                .question(
-                    { Text(DeleteWording.title(for: $0, removal: removal)) },
-                    presenting: Binding {
-                        asksToDelete ? calendar : nil
-                    } set: {
-                        asksToDelete = $0 != nil
-                    }
-                ) { _ in
-                    CommandButton(DeleteWording.button(removal: removal), role: .destructive, action: delete)
-                    CommandButton("Cancel", role: .cancel) {}
-                } message: {
-                    Text(DeleteWording.message(for: $0, removal: removal))
-                }
+                .removesCalendar($pendingDelete, commands: commands) { _ in delete() }
         }
 
         private func delete() {

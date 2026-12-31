@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
-use super::{CalendarProvider, Located, SaveRequest, WriteContext, stored};
+use super::{CalendarProvider, Everything, Located, SaveRequest, WriteContext, stored};
 use crate::error::Result;
-use crate::model::{Calendar, EventId, SourceKind};
+use crate::model::{Calendar, Changes, EventId, SourceKind};
+use crate::moving::Arrival;
 use crate::recur::EditScope;
-use crate::store::Store;
+use crate::store::{Batch, EventMove, Store, WholeEvent};
 
 /// Calendars that exist only in the device database.
 pub struct LocalProvider {
@@ -44,6 +45,40 @@ impl CalendarProvider for LocalProvider {
     ) -> Result<()> {
         let changes = stored::plan_delete(target, scope, context)?;
         self.store.apply_changes(&changes, &calendar.id)
+    }
+
+    fn everything(
+        &self,
+        calendar: &Calendar,
+        _fully: bool,
+        context: &WriteContext<'_>,
+    ) -> Result<Everything> {
+        stored::everything(&self.store, &calendar.id, context.device_zone)
+    }
+
+    fn adopt(
+        &self,
+        calendar: &Calendar,
+        arrival: &Arrival,
+        _context: &WriteContext<'_>,
+    ) -> Result<EventId> {
+        let WholeEvent { event, overrides } = &arrival.whole;
+        let rows = std::iter::once(event).chain(overrides).cloned();
+        let changes = Changes {
+            upsert: rows.collect(),
+            delete: Vec::new(),
+        };
+        self.store.commit(&Batch {
+            changes: vec![(calendar.id.clone(), changes)],
+            renamed: arrival.renamed.clone(),
+            moves: vec![EventMove {
+                from: arrival.from.clone(),
+                calendar: calendar.id.clone(),
+                uid: event.uid.clone(),
+            }],
+            ..Batch::default()
+        })?;
+        Ok(event.id.clone())
     }
 
     fn remove_calendar(&self, calendar: &Calendar) -> Result<()> {

@@ -1,5 +1,6 @@
 //! Google Calendar provider.
 //!
+//! - [`arrivals`]: Events that come from another source or account.
 //! - [`http`]: HTTP client and error mapping.
 //! - [`auth`]: OAuth sign-in and access token management.
 //! - [`event`]: Bidirectional conversion between Google event JSON and [`crate::model::Event`].
@@ -23,6 +24,7 @@
 //! - **Move**: on error, checks whether the event already exists in the destination calendar.
 //! - **Google Meet**: uses a persisted `requestId`, which Google deduplicates.
 
+mod arrivals;
 pub mod auth;
 pub mod calendars;
 pub mod channels;
@@ -46,8 +48,11 @@ use crate::error::{Error, Result};
 use crate::model::{
     AccessRole, Account, AccountId, Calendar, Capabilities, EventId, RsvpStatus, SourceKind,
 };
+use crate::moving::Arrival;
 use crate::platform::SecretStore;
-use crate::provider::{BoxFuture, CalendarProvider, Located, Refreshed, SaveRequest, WriteContext};
+use crate::provider::{
+    BoxFuture, CalendarProvider, Everything, Located, Refreshed, SaveRequest, WriteContext, stored,
+};
 use crate::recur::EditScope;
 use crate::store::Store;
 
@@ -55,6 +60,7 @@ use auth::Auth;
 use event::Palette;
 use http::{ApiError, ApiResult, Body, Endpoints, Http};
 
+pub(crate) use arrivals::Delivery;
 pub use queue::{Conflict, ConflictField, Problem, ProblemKind};
 
 /// Polling interval for calendar events (chosen for battery life, well below Google's 600 req/min quota).
@@ -318,6 +324,24 @@ impl CalendarProvider for GoogleProvider {
         context: &WriteContext<'_>,
     ) -> Result<()> {
         queue::delete(self, calendar, target, scope, context)
+    }
+
+    fn everything(
+        &self,
+        calendar: &Calendar,
+        _fully: bool,
+        context: &WriteContext<'_>,
+    ) -> Result<Everything> {
+        stored::everything(&self.store, &calendar.id, context.device_zone)
+    }
+
+    fn adopt(
+        &self,
+        calendar: &Calendar,
+        arrival: &Arrival,
+        context: &WriteContext<'_>,
+    ) -> Result<EventId> {
+        arrivals::adopt(self, calendar, arrival, context)
     }
 
     fn remove_calendar(&self, calendar: &Calendar) -> Result<()> {

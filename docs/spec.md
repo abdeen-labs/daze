@@ -90,6 +90,24 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 
 Offline edits queue in an outbox and are replayed in order once the device reconnects.
 
+## Moving events and merging calendars
+
+An event can move to any calendar that accepts events. Within iCloud, or within one Google account, the event itself moves. Between services or accounts, Daze creates it again and then deletes the original.
+
+- The original is deleted only once the new event is safe, which for Google means that Google has accepted it. Until then the original is hidden. If the new event is discarded, the original shows again.
+- A series moves with its edited and deleted occurrences, as a whole or from one occurrence on. A single occurrence can't change calendars.
+- Guests of an event the user organizes are invited again if the new calendar supports guests. An event someone else organizes becomes a private copy without guests.
+- The editor says what will change before saving. A meeting link goes into the URL or notes when the new calendar has no video calls, and attachment links go into the notes.
+- iCloud accepts a series only if one rule describes it, because EventKit can't add extra dates. Occurrences that iCloud changed on their own are read up to 12 years ahead.
+
+Merging a calendar moves all its events to another one and then deletes it. It is offered for calendars the user may delete for good, as an alternative to deleting them with their events.
+
+- A merge continues in the background, survives quitting, and waits for a connection if it needs one.
+- The calendar is deleted only after a look at all of it finds nothing left to move. For Google this look follows a sync.
+- Events with other people don't move between services or accounts, because each would send a cancellation or decline an invitation. If any stay behind, or an event is refused, the calendar is kept and Daze says why.
+- Mirroring from the calendar into the one it merges into ends, and its copies are deleted.
+- Moved events without alerts of their own follow the new calendar's default alerts.
+
 ## Mirroring
 
 A mirroring rule performs one-way replication of events from a source calendar to a destination calendar so busy time from one calendar appears on another.

@@ -427,6 +427,26 @@ fn adding_a_guest_keeps_the_others_and_what_daze_does_not_show() {
     assert!(client.call("update_event", stranger).is_err());
 }
 
+/// Such a move cancels the event for its guests.
+#[test]
+fn moving_an_event_away_from_its_guests_needs_a_yes_first() {
+    let google = Google::new(meeting());
+    let work = google.daze.calendar_named("Work");
+    let mut client = google.daze.client(Access::Edit);
+    let id = client.id_on("2027-01-05", "Planning");
+    let moved = json!({"id": id, "calendar_id": work.as_str()});
+    let refusal = client.call("update_event", moved).unwrap_err();
+    assert!(refusal.contains("notify_guests"), "{refusal}");
+    assert!(google.writes().is_empty());
+
+    let moved = json!({"id": id, "calendar_id": work.as_str(), "notify_guests": true});
+    let moved = client.ok("update_event", moved);
+    assert_eq!(moved["event"]["calendar"], "Work");
+    let sent = google.write();
+    assert_eq!(sent.query["sendUpdates"], "all");
+    assert_eq!(client.list("2027-01-05", "2027-01-05").len(), 1);
+}
+
 /// Series edits and cross-calendar moves issue multiple requests; none should notify guests.
 #[test]
 fn every_request_of_a_wider_change_leaves_guests_alone() {

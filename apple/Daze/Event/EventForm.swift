@@ -188,14 +188,22 @@ final class EventForm: RepeatEditing {
 
     // MARK: Calendar
 
-    /// The calendars the event can be in. An existing event can only move between calendars
-    /// of the same kind, which is the engine's rule.
+    /// The calendars the event can be in.
     var availableCalendars: [CalendarView] {
-        let source = calendars.first { $0.id == original.calendarId }?.source
-        return calendars.filter {
-            $0.id == original.calendarId
-                || $0.capabilities.editEvents && (isNew || $0.source == source)
-        }
+        calendars.filter { $0.id == original.calendarId || $0.capabilities.editEvents }
+    }
+
+    /// The event and the calendar it is to move to, or nil if it stays where it is.
+    var pendingMove: PendingMove? {
+        guard let id = original.eventId, let key = original.key, calendarID != original.calendarId
+        else { return nil }
+        return PendingMove(eventID: id, key: key, destinationID: calendarID)
+    }
+
+    nonisolated struct PendingMove: Hashable, Sendable {
+        let eventID: String
+        let key: String
+        let destinationID: String
     }
 
     /// Nil until the calendars are known; then nothing is hidden and the engine decides.
@@ -550,6 +558,9 @@ final class EventForm: RepeatEditing {
             if draftField == .attachments {
                 field = .attachments
                 message = AttachmentEdits.tooMany
+            } else if draftField == .calendar {
+                message = String(
+                    localized: "“\(calendar?.name ?? "")” can’t hold this event. It may not support how the event repeats.")
             } else if scope == .thisEvent, original.alerts != nil, draft.alerts == nil {
                 field = .alerts
                 message = String(

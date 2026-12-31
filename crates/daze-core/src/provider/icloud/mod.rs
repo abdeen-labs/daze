@@ -57,13 +57,15 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use super::{
-    CalendarProvider, EventAccess, LiveEvents, Located, PlacedOccurrence, SaveRequest, WriteContext,
+    CalendarProvider, EventAccess, Everything, LiveEvents, Located, PlacedOccurrence, SaveRequest,
+    WriteContext,
 };
 use crate::error::{Error, Result};
 use crate::model::{
     Calendar, CalendarId, Capabilities, Event, EventAlerts, EventId, OccurrenceKey, SourceKind,
     Window,
 };
+use crate::moving::Arrival;
 use crate::platform::{
     SystemAccess, SystemAttendee, SystemCalendar, SystemCalendarError, SystemCalendarStore,
     SystemEvent,
@@ -72,6 +74,7 @@ use crate::recur::EditScope;
 use crate::store::{LiveAlerts, Store};
 
 mod identity;
+mod moves;
 mod read;
 mod whole;
 mod write;
@@ -651,6 +654,17 @@ impl ICloudProvider {
         only: Option<&CalendarId>,
         zone: &TimeZone,
     ) -> Result<Vec<Found>> {
+        self.fetch_counting(window, only, zone)
+            .map(|(found, _)| found)
+    }
+
+    /// Like [`ICloudProvider::fetch`], with how many occurrences had to be left out.
+    fn fetch_counting(
+        &self,
+        window: Window,
+        only: Option<&CalendarId>,
+        zone: &TimeZone,
+    ) -> Result<(Vec<Found>, u32)> {
         let (system, calendars) = {
             let state = self.state();
             let calendars: HashMap<String, CalendarId> = state
@@ -662,7 +676,7 @@ impl ICloudProvider {
             (state.system.clone(), calendars)
         };
         let Some(system) = system.filter(|_| !calendars.is_empty()) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         };
         let ids: Vec<String> = calendars.keys().cloned().collect();
         let events = read_all(system.as_ref(), &ids, window)?;
@@ -683,6 +697,7 @@ impl ICloudProvider {
             alerts: &alerts,
         };
         let mut found = Vec::with_capacity(events.len());
+        let mut left_out = 0;
         for event in &events {
             let at = &event.reference;
             let Some(calendar) = calendars.get(&at.calendar_id) else {
@@ -698,10 +713,13 @@ impl ICloudProvider {
                 (is_shared && (is_known || !event.is_detached)).then(|| at.local_id.clone());
             match reader.read(event, calendar, local_id) {
                 Ok(event) => found.push(event),
-                Err(_) => log::warn!("an iCloud event was left out: its times can't be used"),
+                Err(_) => {
+                    left_out += 1;
+                    log::warn!("an iCloud event was left out: its times can't be used");
+                }
             }
         }
-        Ok(found)
+        Ok((found, left_out))
     }
 
     /// Moves what Daze keeps under a local identifier to the real one, once an event has it.
@@ -1119,6 +1137,32 @@ impl CalendarProvider for ICloudProvider {
             }
             self.forget_if_gone(uid)
         })();
+        self.forget();
+        result
+    }
+
+    fn complete(&self, located: &Located, context: &WriteContext<'_>) -> Result<Located> {
+        self.complete_series(located, context)
+    }
+
+    fn everything(
+        &self,
+        calendar: &Calendar,
+        fully: bool,
+        context: &WriteContext<'_>,
+    ) -> Result<Everything> {
+        // An unknown calendar would look empty.
+        self.system_id(&calendar.id)?;
+        self.all_events(calendar, fully, context)
+    }
+
+    fn adopt(
+        &self,
+        calendar: &Calendar,
+        arrival: &Arrival,
+        context: &WriteContext<'_>,
+    ) -> Result<EventId> {
+        let result = self.take_in(calendar, arrival, context);
         self.forget();
         result
     }

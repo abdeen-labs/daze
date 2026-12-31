@@ -414,33 +414,7 @@ impl Engine {
     /// is true. Only this device performs the cleanup; Google writes that cannot be sent
     /// immediately are queued.
     pub fn delete_mirroring_rule(&self, id: &MirroringRuleId, keep_copies: bool) -> Result<()> {
-        let core = &self.core;
-        let _running = lock(&core.mirroring.running);
-        {
-            let _editing = lock(&core.editing);
-            let rules = core.store.mirroring_rules()?;
-            let rule = rules.into_iter().find(|rule| rule.id == *id);
-            let rule = rule.ok_or_else(|| Error::NotFound("mirroring rule".to_string()))?;
-            let destination = rule.destination.id.and_then(|id| core.calendar(&id).ok());
-            if let Some(calendar) = destination {
-                if Self::can_hold_copies(&calendar) {
-                    let existing = core.existing_copies(&calendar, id)?;
-                    core.write_copies(&calendar, id, ending(existing, keep_copies))?;
-                }
-                let ended = EndedRule {
-                    rule: id.clone(),
-                    destination: calendar.id,
-                    keeps: keep_copies,
-                };
-                core.store.end_mirroring_rule(&ended, (core.clock)())?;
-            }
-            core.store.delete_mirroring_rule(id)?;
-        }
-        lock(&core.mirroring.status).remove(id);
-        core.announce(ChangeSet {
-            settings: true,
-            ..ChangeSet::EVENTS
-        });
+        self.core.delete_mirroring_rule(id, keep_copies)?;
         self.send_soon();
         Ok(())
     }
@@ -497,6 +471,41 @@ struct Ends {
 }
 
 impl Core {
+    /// See [`Engine::delete_mirroring_rule`]. The caller sends the edits.
+    pub(super) fn delete_mirroring_rule(
+        &self,
+        id: &MirroringRuleId,
+        keep_copies: bool,
+    ) -> Result<()> {
+        let _running = lock(&self.mirroring.running);
+        {
+            let _editing = lock(&self.editing);
+            let rules = self.store.mirroring_rules()?;
+            let rule = rules.into_iter().find(|rule| rule.id == *id);
+            let rule = rule.ok_or_else(|| Error::NotFound("mirroring rule".to_string()))?;
+            let destination = rule.destination.id.and_then(|id| self.calendar(&id).ok());
+            if let Some(calendar) = destination {
+                if Engine::can_hold_copies(&calendar) {
+                    let existing = self.existing_copies(&calendar, id)?;
+                    self.write_copies(&calendar, id, ending(existing, keep_copies))?;
+                }
+                let ended = EndedRule {
+                    rule: id.clone(),
+                    destination: calendar.id,
+                    keeps: keep_copies,
+                };
+                self.store.end_mirroring_rule(&ended, (self.clock)())?;
+            }
+            self.store.delete_mirroring_rule(id)?;
+        }
+        lock(&self.mirroring.status).remove(id);
+        self.announce(ChangeSet {
+            settings: true,
+            ..ChangeSet::EVENTS
+        });
+        Ok(())
+    }
+
     fn rules_changed(&self) {
         // Which copies are hidden depends on the active rules.
         self.announce(ChangeSet {

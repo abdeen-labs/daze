@@ -317,7 +317,7 @@ impl SavePlan {
     }
 }
 
-fn edit(found: &Found, span: SystemSpan, changes: Vec<SystemChange>) -> SystemEdit {
+pub(super) fn edit(found: &Found, span: SystemSpan, changes: Vec<SystemChange>) -> SystemEdit {
     SystemEdit {
         target: Some(found.reference.clone()),
         span,
@@ -325,7 +325,7 @@ fn edit(found: &Found, span: SystemSpan, changes: Vec<SystemChange>) -> SystemEd
     }
 }
 
-fn content_changes(before: &Event, after: &Event) -> Vec<SystemChange> {
+pub(super) fn content_changes(before: &Event, after: &Event) -> Vec<SystemChange> {
     let mut changes = Vec::new();
     if before.title != after.title {
         changes.push(SystemChange::Title(after.title.clone()));
@@ -347,7 +347,7 @@ fn content_changes(before: &Event, after: &Event) -> Vec<SystemChange> {
     changes
 }
 
-fn time_change(time: &EventTime, device_zone: &TimeZone) -> Result<SystemChange> {
+pub(super) fn time_change(time: &EventTime, device_zone: &TimeZone) -> Result<SystemChange> {
     let start = time.start_instant(device_zone)?;
     let end = time.end_instant(device_zone)?;
     let second = SignedDuration::from_secs(1);

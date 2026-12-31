@@ -38,6 +38,8 @@ final class AppModel {
 
     /// Every calendar, in sidebar order.
     private(set) var calendars: [CalendarView] = []
+    /// Calendars that are being merged into others.
+    private(set) var merges: [MergeView] = []
     /// Occurrences in `loadedDays`, sorted by start time.
     private(set) var occurrences: [OccurrenceView] = []
     /// Today's occurrences for the agenda panel, independent of `loadedDays`.
@@ -284,8 +286,10 @@ final class AppModel {
 
     private func reload(_ changes: ChangeSet) async {
         if changes.calendars {
-            if let loaded = await perform(.loadEvents, { try $0.calendars() }) {
-                calendars = loaded
+            if let loaded = await perform(
+                .loadEvents, { (try $0.calendars(), try $0.merges()) })
+            {
+                (calendars, merges) = loaded
             }
         }
         // Calendar color and visibility changes affect rendered occurrences.

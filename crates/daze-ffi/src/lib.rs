@@ -9,6 +9,7 @@ mod error;
 mod google;
 mod logging;
 mod mirroring;
+mod moving;
 mod reminders;
 mod sync;
 mod system_calendar;

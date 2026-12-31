@@ -1,4 +1,4 @@
-//! Reconstructs complete iCloud events for mirroring from EventKit occurrences.
+//! Reconstructs complete iCloud events for mirroring and moving from EventKit occurrences.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -67,7 +67,12 @@ impl ICloudProvider {
         Ok(whole)
     }
 
-    fn whole(&self, group: &[&Found], window: Window, zone: &TimeZone) -> Result<Option<Source>> {
+    pub(super) fn whole(
+        &self,
+        group: &[&Found],
+        window: Window,
+        zone: &TimeZone,
+    ) -> Result<Option<Source>> {
         let one = group[0];
         if !one.repeats() {
             return Ok(Some(Source {

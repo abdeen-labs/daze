@@ -11,7 +11,7 @@ nonisolated struct UserNotice: Equatable, Sendable {
 nonisolated enum EngineActivity: Sendable {
     case openDatabase, loadEvents, openEvent, createEvent, saveEvent, deleteEvent
     case changeCalendar, deleteCalendar, refreshCalendar, subscribe, changeAlerts, changeSettings
-    case loadSettings
+    case loadSettings, mergeCalendar
     case showAlerts, answerAlert, joinCall
     case signIn, signOut, addGoogleCalendar, loadSharing, changeSharing, settleProblem, reply
     case createAccount, recoverAccount, joinAccount, addPhone, addMac, loadDevices, confirmDevices
@@ -33,6 +33,7 @@ nonisolated enum EngineActivity: Sendable {
         case .changeCalendar: String(localized: "Couldn’t update calendar")
         case .deleteCalendar: String(localized: "Couldn’t delete calendar")
         case .refreshCalendar: String(localized: "Couldn’t refresh calendar")
+        case .mergeCalendar: String(localized: "Couldn’t merge calendar")
         case .subscribe: String(localized: "Couldn’t add subscription")
         case .changeAlerts: String(localized: "Couldn’t update alert settings")
         case .changeSettings: String(localized: "Couldn’t save settings")

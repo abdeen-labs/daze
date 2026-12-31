@@ -43,16 +43,8 @@
                         offersICloud: model.iCloud.state == .connected),
                     onFinish: { id in select(id ?? lastSelection) })
             }
-            .question(
-                { Text(DeleteWording.title(for: $0, removal: removal(of: $0))) },
-                presenting: $pendingDelete
-            ) { calendar in
-                CommandButton(DeleteWording.button(removal: removal(of: calendar)), role: .destructive) {
-                    Task { await list?.delete(calendar) }
-                }
-                CommandButton("Cancel", role: .cancel) {}
-            } message: { calendar in
-                Text(DeleteWording.message(for: calendar, removal: removal(of: calendar)))
+            .removesCalendar($pendingDelete, commands: commands) { calendar in
+                Task { await list?.delete(calendar) }
             }
         }
 
@@ -80,10 +72,6 @@
                 .padding(.vertical, Theme.Space.l)
             }
             .frame(width: SideList<String, EmptyView>.width)
-        }
-
-        private func removal(of calendar: CalendarView) -> CalendarRights.Removal? {
-            model.google.rights(to: calendar).removal
         }
 
         /// The calendar the destination names, or else the last one shown, or the first.
@@ -170,6 +158,7 @@
                             .accessibilityHidden(false)
                             .accessibilityLabel("Couldn’t be refreshed")
                     }
+                    StoppedMergeIcon(calendar: calendar, size: 15)
                 }
             }
             .buttonStyle(SideRowStyle(isSelected: isSelected))

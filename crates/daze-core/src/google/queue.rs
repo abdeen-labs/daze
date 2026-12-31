@@ -481,7 +481,7 @@ impl<'a> Writer<'a> {
         })
     }
 
-    fn write(&mut self, mut changes: Changes) -> Result<()> {
+    pub fn write(&mut self, mut changes: Changes) -> Result<()> {
         // A new series has to be complete before the old one is cut short: if Google refuses
         // it, nothing is lost. Occurrences come after the series they belong to.
         let is_known = |id: &EventId| self.before.iter().any(|row| row.id == *id);
@@ -698,13 +698,12 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    fn id(&self, id: &EventId) -> EventId {
+    pub fn id(&self, id: &EventId) -> EventId {
         self.ids.get(id).unwrap_or(id).clone()
     }
 
     /// Moves an event and everything about it to another calendar.
     fn relocate(&mut self, id: &EventId, to: &CalendarId) -> Result<EventId> {
-        let target = self.queue.calendar(to)?.clone();
         let from = self.calendar.id.clone();
         let mut rows: Vec<Event> = Vec::new();
         let written = self
@@ -746,25 +745,6 @@ impl<'a> Writer<'a> {
         }
         for row in &rows {
             self.queue.delete(&from, row.id.clone());
-        }
-        if target.account_id != self.calendar.account_id {
-            // Google can't move between accounts, so it becomes a new event there.
-            self.delete_event(&event, &google_id);
-            let mut copies: Vec<Event> = rows;
-            for row in &mut copies {
-                row.calendar_id = to.clone();
-                row.remote_id = None;
-                row.etag = None;
-            }
-            self.calendar = target;
-            self.before.clear();
-            self.key = None;
-            self.series.clear();
-            self.write(Changes {
-                upsert: copies,
-                delete: Vec::new(),
-            })?;
-            return Ok(self.id(id));
         }
         for row in &rows {
             let moved = rehomed(row, to);

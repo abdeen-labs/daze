@@ -201,7 +201,7 @@ private struct WithheldPermissionsSection: View {
         @State private var model: CalendarDetailModel
         @State private var isRenaming = false
         @State private var isColoring = false
-        @State private var asksToRemove = false
+        @State private var pendingDelete: CalendarView?
 
         let calendar: CalendarView
         let commands: SettingsCommands
@@ -237,7 +237,7 @@ private struct WithheldPermissionsSection: View {
                     if let removal = rights.removal {
                         MenuLine()
                         CommandButton(removal == .delete ? "Delete" : "Unsubscribe", role: .destructive) {
-                            asksToRemove = true
+                            pendingDelete = shown
                         }
                     }
                 }
@@ -269,24 +269,13 @@ private struct WithheldPermissionsSection: View {
             ) {
                 Task { await model.commitName() }
             }
-            .question(
-                { (_: CalendarView) in
-                    Text(DeleteWording.title(for: shown, removal: rights.removal))
-                },
-                presenting: Binding(
-                    get: { asksToRemove ? shown : nil }, set: { asksToRemove = $0 != nil })
-            ) { _ in
-                CommandButton(DeleteWording.button(removal: rights.removal), role: .destructive) {
-                    let id = calendar.id
-                    Task {
-                        await commands.perform(.deleteCalendar) {
-                            try $0.deleteCalendar(calendarId: id)
-                        }
+            .removesCalendar($pendingDelete, commands: commands) { calendar in
+                let id = calendar.id
+                Task {
+                    await commands.perform(.deleteCalendar) {
+                        try $0.deleteCalendar(calendarId: id)
                     }
                 }
-                CommandButton("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text(DeleteWording.message(for: shown, removal: rights.removal))
             }
         }
     }

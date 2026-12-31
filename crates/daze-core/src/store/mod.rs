@@ -41,6 +41,7 @@ mod known_alerts;
 mod live_alerts;
 mod migrations;
 mod mirroring;
+mod moves;
 mod queue;
 mod settings;
 mod shared;
@@ -50,6 +51,9 @@ pub use events::{EventText, EventsInRange, StoredSeries, TextFilter};
 pub use known_alerts::{KnownAlerts, KnownSpan};
 pub use live_alerts::LiveAlerts;
 pub use mirroring::{EndedRule, MirrorNote};
+pub use moves::{
+    CalendarMerge, Departure, EventMove, MergeState, PendingMove, StuckEvents, WholeEvent,
+};
 pub use queue::{Batch, EditState, NewEdit, OutboxId, QueuedEdit};
 pub use settings::{
     DEFAULT_CALENDAR, DEFAULT_CALENDAR_HERE, DEFAULT_EVENT_MINUTES, SHOW_MIRRORED_COPIES,

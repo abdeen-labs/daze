@@ -158,6 +158,9 @@ struct WrappingEnds<Leading: View, Trailing: View>: View {
 // MARK: - Calendar
 
 private struct CalendarChoice: View {
+    @Environment(AppModel.self) private var model
+    @State private var effects: [MoveEffectView] = []
+
     @Bindable var form: EventForm
 
     var body: some View {
@@ -188,6 +191,19 @@ private struct CalendarChoice: View {
                     }
                 }
             }
+            if let note = MoveWording.note(for: effects) { FormNote(Text(note)) }
+        }
+        .task(id: form.pendingMove) {
+            guard let move = form.pendingMove else {
+                effects = []
+                return
+            }
+            // Saving reports what goes wrong, so a note that can't be made is only left out.
+            let loaded = try? await model.engine.run {
+                try $0.moveEffects(
+                    eventId: move.eventID, key: move.key, destinationId: move.destinationID)
+            }
+            if !Task.isCancelled { effects = loaded ?? [] }
         }
     }
 }

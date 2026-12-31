@@ -160,7 +160,10 @@ impl Engine {
     pub async fn refresh_account(&self, account: &AccountId) -> Result<()> {
         let (core, account) = (self.core.clone(), account.clone());
         self.run(async move { core.sync_account(&account, true).await })
-            .await
+            .await?;
+        // What was sent may be what a move was waiting for.
+        self.send_soon();
+        Ok(())
     }
 
     pub async fn create_google_calendar(
@@ -323,6 +326,7 @@ impl Engine {
         {
             let _editing = lock(&self.core.editing);
             decision(&self.core)?;
+            self.core.finish_moves()?;
         }
         self.core.announce(ChangeSet::ALL);
         self.send_soon();
@@ -393,7 +397,11 @@ impl Engine {
             return;
         };
         let core = self.core.clone();
-        runtime.spawn(async move { core.send_edits().await });
+        runtime.spawn(async move {
+            // First, because another task may be busy with a merge for a while.
+            core.send_edits().await;
+            core.carry_on().await;
+        });
     }
 }
 

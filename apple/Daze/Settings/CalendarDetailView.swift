@@ -6,6 +6,7 @@ struct CalendarDetailView: View {
     @Environment(AppModel.self) private var app
     @State private var model: CalendarDetailModel
     @State private var appDefaults: AlertDefaultsView?
+    @State private var merging: CalendarView?
 
     let calendar: CalendarView
     let commands: SettingsCommands
@@ -21,7 +22,31 @@ struct CalendarDetailView: View {
     var body: some View {
         let shown = model.calendar.value
         let rights = app.google.rights(to: shown)
+        let merge = app.merge(of: calendar)
+        ScrollViewReader { proxy in
+            form(shown, rights: rights, merge: merge)
+                // Its section is at the top, and the button that starts a merge at the bottom.
+                .onChange(of: merge?.sourceId) { _, id in
+                    if id != nil {
+                        Theme.Motion.run(Theme.Motion.page) {
+                            proxy.scrollTo(MergeSection.place, anchor: .center)
+                        }
+                    }
+                }
+        }
+        .mergesCalendar($merging, commands: commands)
+        .onChange(of: calendar) { model.receive(calendar) }
+        .task(id: app.alertsRevision) {
+            appDefaults = await commands.perform(.loadSettings) {
+                try $0.alertSettings().appDefaults
+            }
+        }
+    }
+
+    private func form(_ shown: CalendarView, rights: CalendarRights, merge: MergeView?) -> some View
+    {
         Form {
+            if let merge { MergeSection(merge: merge, commands: commands) }
             CalendarIdentitySection(model: model, rights: rights)
             if shown.source == .google { GoogleCalendarSection(calendar: shown) }
             if let link = shown.link {
@@ -33,8 +58,12 @@ struct CalendarDetailView: View {
                 }
             }
             CalendarAlertsSection(model: model, appDefaults: appDefaults)
-            if let removal = rights.removal {
+            if let removal = rights.removal, merge == nil {
                 Section {
+                    if app.canMerge(calendar) {
+                        Button("Merge into another calendar") { merging = calendar }
+                            .buttonStyle(.dazeSecondary)
+                    }
                     Button(
                         removal == .unsubscribe ? "Unsubscribe" : "Delete calendar",
                         role: .destructive, action: delete
@@ -44,12 +73,6 @@ struct CalendarDetailView: View {
             }
         }
         .formStyle(.daze)
-        .onChange(of: calendar) { model.receive(calendar) }
-        .task(id: app.alertsRevision) {
-            appDefaults = await commands.perform(.loadSettings) {
-                try $0.alertSettings().appDefaults
-            }
-        }
     }
 }
 

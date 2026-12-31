@@ -6,14 +6,14 @@ use std::collections::HashMap;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Located, SaveRequest, SaveTarget, WriteContext};
+use super::{Everything, Located, SaveRequest, SaveTarget, WriteContext};
 use crate::error::{DraftField, Error, Result};
 use crate::model::{
-    CalendarId, Changes, Event, EventId, EventTime, Occurrence, OccurrenceKey, OverrideOf,
-    Recurrence, Window, Zone,
+    AllDaySpan, CalendarId, Changes, Event, EventId, EventTime, Occurrence, OccurrenceKey,
+    OverrideOf, Recurrence, Window, Zone,
 };
 use crate::recur::{self, EditScope};
-use crate::store::{Store, TextFilter};
+use crate::store::{Store, TextFilter, WholeEvent};
 
 /// Calls `found` for every non-canceled occurrence overlapping `window`, along with the
 /// event supplying its content and its parent series (if repeating). Events that fail
@@ -128,6 +128,65 @@ pub fn locate(
     }))
 }
 
+/// See [`CalendarProvider::everything`](super::CalendarProvider::everything).
+pub fn everything(
+    store: &Store,
+    calendar: &CalendarId,
+    device_zone: &TimeZone,
+) -> Result<Everything> {
+    let (whole, mut unreadable) = store.whole_events(calendar)?;
+    let mut events = Vec::with_capacity(whole.len());
+    for whole in whole {
+        // What is left of an event that was deleted shows nothing.
+        if whole.event.is_cancelled() {
+            continue;
+        }
+        match locate_whole(whole, device_zone) {
+            Ok(located) => events.push(located),
+            Err(_) => unreadable += 1,
+        }
+    }
+    Ok(Everything { events, unreadable })
+}
+
+/// The event at its start. A series is taken to have an occurrence there, which is enough to
+/// change or delete all of it.
+pub fn locate_whole(whole: WholeEvent, device_zone: &TimeZone) -> Result<Located> {
+    let WholeEvent {
+        mut event,
+        overrides,
+    } = whole;
+    if event.is_override() {
+        event.recurrence = None;
+    }
+    let time = event.time.clone();
+    let start = time.start_instant(device_zone)?;
+    let end = time.end_instant(device_zone)?;
+    let all_day = match &time {
+        EventTime::AllDay { start, end } => Some(AllDaySpan {
+            start: *start,
+            end: *end,
+        }),
+        EventTime::Timed { .. } => None,
+    };
+    let is_series = event.is_series();
+    Ok(Located {
+        occurrence: Occurrence {
+            event_id: event.id.clone(),
+            series_id: is_series.then(|| event.id.clone()),
+            key: start_key(&time, device_zone)?,
+            start,
+            end: end.max(start),
+            all_day,
+            is_override: false,
+        },
+        time,
+        series: is_series.then(|| event.clone()),
+        event,
+        overrides,
+    })
+}
+
 /// The occurrence a series has under a key, given the time it shows.
 fn occurrence_at(
     series: &Event,
@@ -210,7 +269,7 @@ pub fn plan_delete(
     }
 }
 
-pub(super) fn occurrence_cant_move() -> Error {
+pub(crate) fn occurrence_cant_move() -> Error {
     Error::InvalidDraft {
         field: DraftField::Calendar,
         message: "cannot move a single occurrence to another calendar without its series"

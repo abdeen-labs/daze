@@ -8,6 +8,7 @@ mod fake;
 mod calendars;
 mod conflicts;
 mod mirroring;
+mod moving;
 mod outbox;
 mod reading;
 mod signing_in;

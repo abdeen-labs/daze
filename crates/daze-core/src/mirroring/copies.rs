@@ -224,7 +224,7 @@ pub fn anchor(event: &mut Event, name: &str) -> Result<()> {
         }
     }
     let zone = start_zone.resolve(&TimeZone::UTC)?;
-    let start = *start;
+    let clock = start.time();
     let Some(recurrence) = &mut event.recurrence else {
         return Ok(());
     };
@@ -241,15 +241,34 @@ pub fn anchor(event: &mut Event, name: &str) -> Result<()> {
             .iter_mut()
             .chain(&mut recurrence.excluded_dates)
         {
-            let civil = match key {
-                OccurrenceKey::Floating(civil) => *civil,
-                OccurrenceKey::Date(date) => date.to_datetime(start.time()),
-                OccurrenceKey::Instant(_) => continue,
-            };
-            *key = OccurrenceKey::Instant(to_instant(civil, &zone)?);
+            *key = anchored_key(key, clock, &zone)?;
         }
     }
     Ok(())
+}
+
+/// Names an occurrence of a series that [`anchor`] gave the time `anchored`.
+pub(crate) fn anchor_key(key: &OccurrenceKey, anchored: &EventTime) -> Result<OccurrenceKey> {
+    let EventTime::Timed {
+        start, start_zone, ..
+    } = anchored
+    else {
+        return Ok(key.clone());
+    };
+    anchored_key(key, start.time(), &start_zone.resolve(&TimeZone::UTC)?)
+}
+
+fn anchored_key(
+    key: &OccurrenceKey,
+    clock: jiff::civil::Time,
+    zone: &TimeZone,
+) -> Result<OccurrenceKey> {
+    let civil = match key {
+        OccurrenceKey::Floating(civil) => *civil,
+        OccurrenceKey::Date(date) => date.to_datetime(clock),
+        OccurrenceKey::Instant(_) => return Ok(key.clone()),
+    };
+    Ok(OccurrenceKey::Instant(to_instant(civil, zone)?))
 }
 
 /// Converts floating or date-only UNTIL values to UTC as required by RFC 5545 §3.3.10 for zoned

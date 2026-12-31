@@ -336,3 +336,18 @@ CREATE TABLE mirroring_confirmed (
     rule TEXT PRIMARY KEY NOT NULL,
     calendar_id TEXT NOT NULL REFERENCES calendars (id) ON DELETE CASCADE
 ) STRICT;
+
+-- Events that were created again in another calendar. The original stays, hidden, until the new
+-- one is known to be safe. Of this device only, like calendar_merges, so neither is synced.
+CREATE TABLE event_moves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id TEXT NOT NULL REFERENCES calendars (id) ON DELETE CASCADE,
+    json TEXT NOT NULL
+) STRICT;
+
+-- Calendars whose events are on their way to another one, to be deleted once empty.
+CREATE TABLE calendar_merges (
+    source_id TEXT PRIMARY KEY NOT NULL REFERENCES calendars (id) ON DELETE CASCADE,
+    destination_id TEXT NOT NULL REFERENCES calendars (id) ON DELETE CASCADE,
+    json TEXT NOT NULL
+) STRICT, WITHOUT ROWID;

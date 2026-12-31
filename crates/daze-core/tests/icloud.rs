@@ -1198,7 +1198,7 @@ fn each_way_of_deleting_removes_what_it_says() {
 }
 
 #[test]
-fn an_event_moves_between_icloud_calendars_but_not_to_another_source() {
+fn an_event_moves_between_icloud_calendars_with_its_snoozed_alert() {
     let (bench, system) = icloud_bench();
     system.add(system_event(
         "home",
@@ -1208,14 +1208,7 @@ fn an_event_moves_between_icloud_calendars_but_not_to_another_source() {
         "2027-01-05T13:00",
     ));
     let work = calendar_named(&bench, "Work").id;
-    let local = calendar_named(&bench, "Personal").id;
     let shown = bench.find("2027-01-05T12:00");
-    let refused = edit(&bench, &shown, EditScope::AllEvents, |draft| {
-        draft.calendar_id = local
-    });
-    assert_eq!(refused_field(refused), DraftField::Calendar);
-    assert!(system.take_edits().is_empty());
-
     bench
         .engine
         .snooze_alert(

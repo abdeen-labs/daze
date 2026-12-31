@@ -47,12 +47,14 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::model::{
     Calendar, CalendarId, Capabilities, Event, EventId, EventTime, Occurrence, OccurrenceKey,
     SourceKind, Window,
 };
+use crate::moving::Arrival;
 use crate::recur::EditScope;
+use crate::store::WholeEvent;
 
 mod icloud;
 mod link;
@@ -105,6 +107,43 @@ pub trait CalendarProvider: Send + Sync {
         scope: EditScope,
         context: &WriteContext<'_>,
     ) -> Result<()>;
+
+    /// Finds what `located` leaves out of its series: excluded dates and occurrences changed on
+    /// their own.
+    fn complete(&self, located: &Located, context: &WriteContext<'_>) -> Result<Located> {
+        let _ = context;
+        Ok(located.clone())
+    }
+
+    /// One occurrence of every event in the calendar, enough to move or delete the whole event.
+    /// A live source may look only at the years around now unless `fully` is set.
+    fn everything(
+        &self,
+        calendar: &Calendar,
+        fully: bool,
+        context: &WriteContext<'_>,
+    ) -> Result<Everything> {
+        let _ = (fully, context);
+        Err(Error::ReadOnly(format!(
+            "calendar {} can't give its events away",
+            calendar.id
+        )))
+    }
+
+    /// Creates an event that comes from another source or account, all or nothing, and stores an
+    /// [`EventMove`](crate::store::EventMove) for what it replaces. The caller deletes that.
+    fn adopt(
+        &self,
+        calendar: &Calendar,
+        arrival: &Arrival,
+        context: &WriteContext<'_>,
+    ) -> Result<EventId> {
+        let _ = (arrival, context);
+        Err(Error::ReadOnly(format!(
+            "calendar {} doesn't accept new events",
+            calendar.id
+        )))
+    }
 
     /// Renames or recolors the calendar where it lives. The engine updates its row.
     fn update_calendar(
@@ -188,6 +227,29 @@ pub struct Located {
     pub series: Option<Event>,
     /// Every stored override of the series. Empty for a live source.
     pub overrides: Vec<Event>,
+}
+
+impl Located {
+    /// The event as a whole, as far as this knows it.
+    pub fn whole(&self) -> WholeEvent {
+        WholeEvent {
+            event: self.root().clone(),
+            overrides: self.overrides.clone(),
+        }
+    }
+
+    /// The series, or the event itself if it doesn't repeat.
+    pub fn root(&self) -> &Event {
+        self.series.as_ref().unwrap_or(&self.event)
+    }
+}
+
+/// The events of a calendar.
+#[derive(Debug, Default)]
+pub struct Everything {
+    pub events: Vec<Located>,
+    /// How many more there are that can't be read.
+    pub unreadable: u32,
 }
 
 /// What a write needs to know besides the edit.

@@ -19,6 +19,7 @@ use crate::model::{
     EventId, EventTime, EventType, Occurrence, OccurrenceKey, Person, Recurrence, RepeatEnd,
     RepeatRule, RsvpStatus, TypeDetails, Visibility, Window, Zone, to_civil,
 };
+use crate::moving::{has_own_meeting, is_recreated};
 use crate::provider::{EventAccess, Located, SaveRequest, SaveTarget, WriteContext, stored};
 use crate::recur::{self, EditScope};
 use crate::store::TextFilter;
@@ -268,8 +269,7 @@ impl Engine {
             now: (core.clock)(),
             notify_guests,
         };
-        core.provider(calendar.source)?
-            .delete(&calendar, &located, scope, &context)?;
+        core.remove_event(&calendar, &located, scope, &context)?;
         core.announce(ChangeSet::EVENTS);
         self.send_soon();
         Ok(())
@@ -301,6 +301,7 @@ impl Core {
         visit: &mut Visit<'_>,
     ) -> Result<Vec<CalendarId>> {
         let zone = self.device().zone;
+        let departing = self.departing()?;
         let by_id: HashMap<&CalendarId, &Calendar> = calendars
             .iter()
             .map(|calendar| (&calendar.id, calendar))
@@ -308,6 +309,7 @@ impl Core {
         let mut found = |occurrence: &Occurrence, event: &Event, series: Option<&Event>| {
             if let Some(calendar) = by_id.get(&event.calendar_id)
                 && !event.is_cancelled()
+                && !departing.includes(occurrence)
             {
                 visit(calendar, occurrence, event, series);
             }
@@ -399,12 +401,6 @@ impl Core {
         self.check_not_copy(located)?;
         let destination = self.draft_calendar(draft)?;
         self.check_editable(&destination)?;
-        if destination.source != calendar.source {
-            return Err(refused(
-                DraftField::Calendar,
-                "events can only be moved between calendars of the same source",
-            ));
-        }
 
         let before = draft_of(located);
         let time = keep_seconds(&draft.time, &located.time);
@@ -494,6 +490,12 @@ impl Core {
                 Some(one_rule(rule_text(rule, &anchor, first, &context)?))
             }
         };
+        if is_recreated(&calendar, &destination) {
+            let ends = (&calendar, &destination);
+            return self
+                .recreate(ends, located, scope, &event, &context)
+                .map(Some);
+        }
         self.provider(calendar.source)?
             .save(&SaveRequest {
                 calendar: &calendar,
@@ -771,7 +773,8 @@ fn fill(
     }
     // For calendars without native conferencing, detect links from text fields so video-link
     // alert rules still match.
-    if !calendar.capabilities.conference {
+    // A meeting of its own goes along to a calendar without them, as a link in the text.
+    if !calendar.capabilities.conference && !has_own_meeting(event) {
         event.conference = detect_conference(
             event.location.as_deref(),
             event.notes.as_deref(),

@@ -37,6 +37,7 @@ mod google;
 mod icloud;
 mod known;
 mod mirroring;
+mod moving;
 mod notify;
 mod reminders;
 mod search;
@@ -53,6 +54,7 @@ pub use google::{
 pub use mirroring::{
     MirroringCandidate, MirroringDraft, MirroringRuleItem, MirroringStatus, MirroringWait,
 };
+pub use moving::MergeItem;
 use notify::Notifier;
 pub use reminders::ReminderSettings;
 pub(crate) use search::Query;
@@ -119,6 +121,8 @@ struct Core {
     /// Serializes read-modify-write event edits so concurrent edits to the same series cannot
     /// overwrite each other.
     editing: Arc<Mutex<()>>,
+    /// Held while moves and merges are carried on with, which one task at a time does.
+    carrying_on: tokio::sync::Mutex<()>,
     refreshing: Mutex<HashMap<CalendarId, Arc<tokio::sync::Mutex<()>>>>,
     id_key: Mutex<Option<Vec<u8>>>,
     last_prune: Mutex<Option<Timestamp>>,
@@ -209,6 +213,7 @@ impl Engine {
             noted: Mutex::default(),
             mirroring: mirroring::Mirroring::default(),
             editing,
+            carrying_on: tokio::sync::Mutex::default(),
             refreshing: Mutex::default(),
             id_key: Mutex::default(),
             last_prune: Mutex::default(),
@@ -279,15 +284,7 @@ impl Engine {
             Some(id) => {
                 let calendar = self.core.calendar(id)?;
                 self.core.check_editable(&calendar)?;
-                if calendar.source == SourceKind::ICloud {
-                    let here = calendar.remote_id.ok_or_else(|| {
-                        Error::InvalidData("calendar has no remote identifier".to_string())
-                    })?;
-                    store.set_setting(DEFAULT_CALENDAR_HERE, &here)?;
-                } else {
-                    store.set_setting(DEFAULT_CALENDAR, id)?;
-                    store.delete_setting(DEFAULT_CALENDAR_HERE)?;
-                }
+                self.core.choose_default(&calendar)?;
             }
             None => {
                 store.delete_setting(DEFAULT_CALENDAR)?;
@@ -487,6 +484,7 @@ impl Engine {
             while let Some(result) = refreshes.join_next().await {
                 refreshed += u32::from(result.unwrap_or(false));
             }
+            core.carry_on().await;
             // Await completion because iOS may suspend the app shortly after background refresh.
             if let Err(error) = core.mirror().await {
                 log::warn!("mirroring failed: {}", kind(&error));
@@ -645,12 +643,34 @@ impl Core {
         Ok(first.map(|calendar| (calendar, false)))
     }
 
+    /// See [`Engine::set_default_calendar`].
+    fn choose_default(&self, calendar: &Calendar) -> Result<()> {
+        if calendar.source == SourceKind::ICloud {
+            let here = calendar.remote_id.as_ref().ok_or_else(|| {
+                Error::InvalidData("calendar has no remote identifier".to_string())
+            })?;
+            return self.store.set_setting(DEFAULT_CALENDAR_HERE, here);
+        }
+        self.store.set_setting(DEFAULT_CALENDAR, &calendar.id)?;
+        self.store.delete_setting(DEFAULT_CALENDAR_HERE)?;
+        Ok(())
+    }
+
     fn default_event_minutes(&self) -> Result<u32> {
         Ok(self.store.setting(DEFAULT_EVENT_MINUTES)?.unwrap_or(60))
     }
 
-    /// Finds an occurrence in whichever source has it.
+    /// Finds an occurrence in whichever source has it. The original of an event that was moved
+    /// to another calendar counts as gone.
     fn locate(&self, event_id: &EventId, key: Option<&OccurrenceKey>) -> Result<Located> {
+        let located = self.locate_any(event_id, key)?;
+        if self.is_departing(&located)? {
+            return Err(Error::NotFound(format!("event {event_id}")));
+        }
+        Ok(located)
+    }
+
+    fn locate_any(&self, event_id: &EventId, key: Option<&OccurrenceKey>) -> Result<Located> {
         let zone = self.device().zone;
         if let Some(located) = stored::locate(&self.store, event_id, key, &zone)? {
             return Ok(located);

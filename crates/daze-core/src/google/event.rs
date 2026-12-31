@@ -921,6 +921,30 @@ pub mod write {
     }
 }
 
+/// What an event says that still holds once it is another account's: neither its guests nor
+/// anything that only Google may write. `None` if it can't be read.
+pub fn portable(raw: &str, with_meeting: bool) -> Option<String> {
+    let mut resource: Value = serde_json::from_str(raw).ok()?;
+    let fields = resource.as_object_mut()?;
+    fields.retain(|name, _| {
+        !matches!(
+            name.as_str(),
+            "attendees" | "attendeesOmitted" | "locked" | "privateCopy"
+        )
+    });
+    if fields
+        .get("eventType")
+        .is_some_and(|kind| kind == "fromGmail")
+    {
+        fields.remove("eventType");
+    }
+    if !with_meeting {
+        fields.remove("conferenceData");
+        fields.remove("hangoutLink");
+    }
+    Some(resource.to_string())
+}
+
 pub fn attachments_of(resource: &Value) -> impl Iterator<Item = &Value> {
     resource["attachments"].as_array().into_iter().flatten()
 }

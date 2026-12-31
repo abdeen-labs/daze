@@ -2,8 +2,10 @@
 
 use daze_core::engine::{EventDetail, EventDraft, EventExtras, Guest, Repeat};
 use daze_core::model::{
-    AlertSpec, Availability, EventTime, Frequency, MonthlyMode, RepeatEnd, RepeatRule, Zone,
+    AlertSpec, Availability, CalendarId, EventTime, Frequency, MonthlyMode, RepeatEnd, RepeatRule,
+    Zone,
 };
+use daze_core::moving::MoveEffect;
 use daze_core::recur::EditScope;
 use jiff::ToSpan;
 use jiff::civil::DateTime;
@@ -390,7 +392,8 @@ struct UpdateEvent {
     /// IANA time zone for start and end; also updates the event's stored time zone. When omitted,
     /// start and end use the user's device time zone and the event keeps its existing time zone.
     time_zone: Option<String>,
-    /// Move the event to this calendar ID.
+    /// Move the event to this calendar ID. Between accounts or services, the event is created
+    /// again and the original deleted, so its ID changes.
     calendar_id: Option<String>,
     /// New location. Pass an empty string to clear.
     location: Option<String>,
@@ -455,6 +458,7 @@ fn update(reach: &Reach<'_>, input: UpdateEvent) -> Outcome<EventAnswer> {
     }
     if let Some(id) = &input.calendar_id {
         draft.calendar_id = reach.calendar(id)?.id.clone();
+        check_move(reach, &detail, &draft.calendar_id, notify_guests)?;
     }
     draft.location = input.location.map_or(draft.location, Some);
     draft.notes = input.notes.map_or(draft.notes, Some);
@@ -636,6 +640,34 @@ fn check_guests(
         );
     }
     Ok(())
+}
+
+/// Blocks unconfirmed moves that cancel, decline or repeat an invitation.
+fn check_move(
+    reach: &Reach<'_>,
+    detail: &EventDetail,
+    destination: &CalendarId,
+    notify_guests: bool,
+) -> Outcome<()> {
+    let effects = reach
+        .engine
+        .move_effects(&detail.event.id, &detail.key, destination)?;
+    let consequence = effects.iter().find_map(|effect| match effect {
+        MoveEffect::InvitesAgain => Some("cancels the event for its guests and invites them again"),
+        MoveEffect::CancelsForGuests => Some("cancels the event for its guests"),
+        MoveEffect::LeavesInvitation => {
+            Some("declines the organizer's invitation and keeps a private copy")
+        }
+        _ => None,
+    });
+    match consequence {
+        Some(consequence) if !notify_guests => Err(format!(
+            "Moving this event to that calendar {consequence}. Confirm with the user and retry \
+             with notify_guests set to true."
+        )
+        .into()),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
