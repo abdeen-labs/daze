@@ -218,6 +218,7 @@ private struct TitleField: View {
                 .padding(.top, Theme.Editor.padding - 3)
                 .padding(.bottom, Theme.Space.l)
                 FittingScroll { EditorContent(form: form, others: others) }
+                    .reveals(form.reveal)
                     .disabled(form.isSaving)
                 EditorActions(form: form, save: save)
                     .padding(Theme.Editor.padding)
@@ -247,6 +248,7 @@ private struct TitleField: View {
                             form: form, others: others, padding: Theme.Editor.largePadding)
                     }
                     .scrollBounceBehavior(.basedOnSize)
+                    .reveals(form.reveal)
                     .disabled(form.isSaving)
                     EditorActions(form: form, save: save)
                         .padding(.horizontal, Theme.Editor.largePadding)
@@ -271,7 +273,9 @@ private struct TitleField: View {
 
         var body: some View {
             VStack(alignment: .leading, spacing: Theme.Editor.sectionSpacing) {
-                if let problem = form.problem(in: .form) { ProblemText(problem) }
+                if let problem = form.problem(in: .form) {
+                    ProblemText(problem).showsProblem(of: EventForm.Field.form)
+                }
                 EditorFields(form: form, others: others)
             }
             .padding(.horizontal, padding)
@@ -436,7 +440,9 @@ private struct TitleField: View {
                 .padding(.vertical, Theme.Space.l)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        if let problem = form.problem(in: .form) { ProblemText(problem) }
+                        if let problem = form.problem(in: .form) {
+                            ProblemText(problem).showsProblem(of: EventForm.Field.form)
+                        }
                         TitleField(form: form, font: Theme.Typeface.phoneTitle)
                         EditorFields(form: form, others: others)
                     }
@@ -446,6 +452,7 @@ private struct TitleField: View {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .reveals(form.reveal)
                 .disabled(form.isSaving)
             }
             .background(.dazeWindow)

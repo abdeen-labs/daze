@@ -15,16 +15,19 @@ struct AttachmentFields: View {
                     Theme.Motion.run { form.attachments.remove(item.id) }
                 }
             }
-            TextField(
-                "Link to a file", text: $form.attachments.newLink,
-                prompt: Text("Paste a link to a file")
-            )
-            .webAddressEntry()
-            .focused($isLinkFocused)
-            .onSubmit(add)
-            .fieldSurface("Link to a file", isInvalid: problem != nil)
-            .focusedWhenOpened(isNew)
-            if let problem { ProblemText(problem) }
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                TextField(
+                    "Link to a file", text: $form.attachments.newLink,
+                    prompt: Text("Paste a link to a file")
+                )
+                .webAddressEntry()
+                .focused($isLinkFocused)
+                .onSubmit(add)
+                .fieldSurface("Link to a file", isInvalid: problem != nil)
+                .focusedWhenOpened(isNew)
+                if let problem { ProblemText(problem) }
+            }
+            .showsProblem(of: EventForm.Field.attachments)
             if form.attachments.hasTyped {
                 HStack(spacing: Theme.Space.s) {
                     TextField(

@@ -8,7 +8,7 @@ import Foundation
 @Observable
 final class EventForm: RepeatEditing {
     /// Where a problem is shown.
-    enum Field: Hashable, Sendable {
+    nonisolated enum Field: Hashable, Sendable {
         case time, repeats, url, alerts, guests, attachments
         /// At the top of the form.
         case form
@@ -113,6 +113,7 @@ final class EventForm: RepeatEditing {
 
     /// Set after a save attempt so deferred validation errors (such as URL) appear.
     private(set) var showsProblems = false
+    private(set) var reveal = ProblemReveal<Field>()
     private(set) var isSaving = false
     private var failure: (field: Field, message: String, draft: EventDraft, extras: EventExtras)?
 
@@ -527,8 +528,10 @@ final class EventForm: RepeatEditing {
         // An address that was typed but not added is meant as a guest.
         if showsGuests, !newGuest.isEmpty { addGuest() }
         if showsAttachments, attachments.hasTyped { attachments.add() }
-        return [Field.time, .repeats, .guests, .url, .attachments]
+        let invalid = [Field.time, .repeats, .guests, .url, .attachments]
             .first { localProblem(in: $0) != nil }
+        if let invalid { reveal.show(invalid) }
+        return invalid
     }
 
     func beginSaving() {
@@ -566,5 +569,6 @@ final class EventForm: RepeatEditing {
             }
         }
         failure = (field, message, draft, extras)
+        reveal.show(field)
     }
 }

@@ -43,9 +43,13 @@ private struct ReminderFields: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Editor.sectionSpacing) {
-            if let problem = form.problem(in: .form) { ProblemText(problem) }
-            due
-            if form.due != nil { RepeatFields(form: form) }
+            if let problem = form.problem(in: .form) {
+                ProblemText(problem).showsProblem(of: ReminderForm.Field.form)
+            }
+            due.showsProblem(of: ReminderForm.Field.due)
+            if form.due != nil {
+                RepeatFields(form: form).showsProblem(of: ReminderForm.Field.repeats)
+            }
             list
             EditorSection("Priority") {
                 ChoicePills(
@@ -70,6 +74,7 @@ private struct ReminderFields: View {
                         FormNote("The Reminders app doesn’t show links added in other apps.")
                     }
                 }
+                .showsProblem(of: ReminderForm.Field.link)
             }
         }
     }
@@ -196,6 +201,7 @@ nonisolated struct ReminderListGroup: Identifiable {
                         .padding(.horizontal, Theme.Editor.padding)
                         .padding(.bottom, Theme.Space.s)
                 }
+                .reveals(form.reveal)
                 .disabled(form.isSaving)
                 HStack(spacing: Theme.Space.s) {
                     Spacer(minLength: 0)
@@ -297,6 +303,7 @@ nonisolated struct ReminderListGroup: Identifiable {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .reveals(form.reveal)
                 .disabled(form.isSaving)
             }
             .background(.dazeWindow)

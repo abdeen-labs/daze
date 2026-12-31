@@ -13,17 +13,20 @@ struct GuestFields: View {
             ForEach(form.guests) { guest in
                 GuestEditRow(form: form, guest: guest)
             }
-            HStack(spacing: Theme.Space.s) {
-                TextField("Add guest", text: $form.newGuest, prompt: Text("Add a guest by email"))
-                    .autocorrectionDisabled()
-                    .emailEntry()
-                    .onSubmit { addGuest() }
-                    .fieldSurface("Add guest", isInvalid: form.problem(in: .guests) != nil)
-                if !form.newGuest.isEmpty {
-                    Button("Add") { addGuest() }.buttonStyle(.dazeSecondary)
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                HStack(spacing: Theme.Space.s) {
+                    TextField("Add guest", text: $form.newGuest, prompt: Text("Add a guest by email"))
+                        .autocorrectionDisabled()
+                        .emailEntry()
+                        .onSubmit { addGuest() }
+                        .fieldSurface("Add guest", isInvalid: form.problem(in: .guests) != nil)
+                    if !form.newGuest.isEmpty {
+                        Button("Add") { addGuest() }.buttonStyle(.dazeSecondary)
+                    }
                 }
+                if let problem = form.problem(in: .guests) { ProblemText(problem) }
             }
-            if let problem = form.problem(in: .guests) { ProblemText(problem) }
+            .showsProblem(of: EventForm.Field.guests)
             if form.asksAboutEmails {
                 Toggle("Email guests", isOn: $form.notifiesGuests)
                     .toggleStyle(.dazeCheck)

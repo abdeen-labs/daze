@@ -12,10 +12,10 @@ struct EditorFields: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Editor.sectionSpacing) {
-            WhenFields(form: form, others: others)
+            WhenFields(form: form, others: others).showsProblem(of: EventForm.Field.time)
             CalendarChoice(form: form)
-            RepeatFields(form: form)
-            AlertFields(form: form)
+            RepeatFields(form: form).showsProblem(of: EventForm.Field.repeats)
+            AlertFields(form: form).showsProblem(of: EventForm.Field.alerts)
             ExtraFields(form: form, opened: $opened)
         }
         .onChange(of: form.showsProblems) {
@@ -360,6 +360,7 @@ private struct ExtraFields: View {
                     .focusedWhenOpened(isNew)
                 if let problem = form.problem(in: .url) { ProblemText(problem) }
             }
+            .showsProblem(of: EventForm.Field.url)
         case .attachments: AttachmentFields(form: form, isNew: isNew)
         case .zone: zones
         case .kind: KindFields(form: form)

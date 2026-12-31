@@ -6,7 +6,7 @@ import Foundation
 /// Unchanged fields are preserved verbatim in `draft` so the engine only writes modified fields.
 @Observable
 final class ReminderForm: RepeatEditing, Identifiable {
-    enum Field: Hashable, Sendable {
+    nonisolated enum Field: Hashable, Sendable {
         case due, repeats, link
         /// Form-level error banner not tied to a specific field.
         case form
@@ -32,6 +32,7 @@ final class ReminderForm: RepeatEditing, Identifiable {
 
     private(set) var isSaving = false
     private var showsProblems = false
+    private(set) var reveal = ProblemReveal<Field>()
     private var failure: (field: Field, message: String, draft: ReminderDraft)?
 
     init(draft: ReminderDraft, lists: [ReminderListView], context: DateContext, today: Day) {
@@ -140,7 +141,9 @@ final class ReminderForm: RepeatEditing, Identifiable {
     /// Validates the form before saving; returns the first invalid field, if any.
     func checkForSaving() -> Field? {
         showsProblems = true
-        return [Field.repeats, .link].first { localProblem(in: $0) != nil }
+        let invalid = [Field.repeats, .link].first { localProblem(in: $0) != nil }
+        if let invalid { reveal.show(invalid) }
+        return invalid
     }
 
     func beginSaving() {
@@ -161,5 +164,6 @@ final class ReminderForm: RepeatEditing, Identifiable {
             }
         }
         failure = (field, UserNotice(error, during: .saveReminder).message, draft)
+        reveal.show(field)
     }
 }
