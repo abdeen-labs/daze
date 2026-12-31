@@ -9,26 +9,25 @@ import SwiftUI
         @Entry var floatingLevel = 0
     }
 
-    /// Registers a hit-test region that routes horizontal trackpad swipes to `swipe` (or blocks
-    /// them when nil). Because SwiftUI lacks a scroll-wheel gesture, `ScrollSwipes` monitors
-    /// `NSEvent` directly and resolves registered areas.
+    /// Marks a region whose horizontal scrolling goes to `swipe` (or nowhere when nil).
+    /// SwiftUI has no scroll gesture, so the region registers with its window's
+    /// `SwipeResponder`, which receives the events.
     struct ScrollArea: NSViewRepresentable {
         let swipe: SwipeHandler?
 
         final class AreaView: NSView {
             var swipe: SwipeHandler?
             var level = 0
+            private var responder: SwipeResponder?
 
             /// Transparent to pointer hit-testing so clicks pass through to underlying views.
             override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-            override func viewDidMoveToWindow() {
-                super.viewDidMoveToWindow()
-                if window == nil {
-                    ScrollSwipes.shared.remove(self)
-                } else {
-                    ScrollSwipes.shared.add(self)
-                }
+            override func viewWillMove(toWindow newWindow: NSWindow?) {
+                super.viewWillMove(toWindow: newWindow)
+                responder?.remove(self)
+                responder = newWindow.map(SwipeResponder.of)
+                responder?.add(self)
             }
         }
 
@@ -40,93 +39,118 @@ import SwiftUI
         }
     }
 
-    /// Intercepts macOS scroll-wheel events via a local monitor before `NSScrollView` claims
-    /// the gesture on initial touch.
-    final class ScrollSwipes {
-        static let shared = ScrollSwipes()
+    /// Receives the horizontal scrolling that no view in its window uses, and passes it to the
+    /// `ScrollArea` under the pointer.
+    ///
+    /// It sits in the responder chain right after the window. A scroll view offers a gesture
+    /// that starts sideways to the chain when a responder asks for it, so vertical scrolling
+    /// never comes here and needs no special handling. Mouse wheels need
+    /// `passesSidewaysWheel()` inside the scroll view.
+    final class SwipeResponder: NSResponder {
+        /// How often a swipe in progress checks that its window is still there, in seconds.
+        private static let checkInterval: TimeInterval = 1
 
+        private weak var window: NSWindow?
         private let areas = NSHashTable<ScrollArea.AreaView>.weakObjects()
-        private var monitor: Any?
-        private var swipe = ScrollSwipe()
-        /// Target area where the active gesture began, or nil if outside any enabled swipe area.
-        private weak var area: ScrollArea.AreaView?
-        private var held: [NSEvent] = []
-        /// Timestamp of the most recent re-posted event so the monitor ignores replayed events.
-        private var releasedUntil = -TimeInterval.infinity
+        private var wheel = WheelSteps()
+        /// True once the direction of the current gesture is known.
+        private var isDecided = true
 
-        func add(_ area: ScrollArea.AreaView) {
-            areas.add(area)
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-                MainActor.assumeIsolated { ScrollSwipes.shared.take(event) } ? nil : event
+        /// Returns the responder of `window`, inserting one if it has none.
+        static func of(_ window: NSWindow) -> SwipeResponder {
+            var next = window.nextResponder
+            while let responder = next {
+                if let found = responder as? SwipeResponder { return found }
+                next = responder.nextResponder
+            }
+            let new = SwipeResponder()
+            new.window = window
+            new.nextResponder = window.nextResponder
+            window.nextResponder = new
+            return new
+        }
+
+        func add(_ area: ScrollArea.AreaView) { areas.add(area) }
+
+        /// Leaves the responder chain along with the last area, because the chain doesn't keep
+        /// its responders alive.
+        func remove(_ area: ScrollArea.AreaView) {
+            areas.remove(area)
+            guard areas.allObjects.isEmpty else { return }
+            var previous: NSResponder? = window
+            while let responder = previous, responder.nextResponder !== self {
+                previous = responder.nextResponder
+            }
+            previous?.nextResponder = nextResponder
+        }
+
+        override func wantsForwardedScrollEvents(for axis: NSEvent.GestureAxis) -> Bool {
+            axis == .horizontal || super.wantsForwardedScrollEvents(for: axis)
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            let (x, y) = (event.scrollingDeltaX, event.scrollingDeltaY)
+            if event.phase.contains(.began) { isDecided = false }
+            let isWheel = event.phase.isEmpty && event.momentumPhase.isEmpty
+            guard isWheel || !isDecided, x != 0 || y != 0 else { return }
+            isDecided = true
+            guard abs(x) > abs(y), let swipe = swipe(at: event) else {
+                return super.scrollWheel(with: event)
+            }
+            if !isWheel {
+                follow(swipe, from: event)
+            } else if let step = wheel.step(x, at: event.timestamp) {
+                swipe.stepped(step)
             }
         }
 
-        func remove(_ area: ScrollArea.AreaView) { areas.remove(area) }
-
-        /// Processes a scroll-wheel event, returning true if consumed (suppressing delivery to views).
-        func take(_ event: NSEvent) -> Bool {
-            guard event.timestamp > releasedUntil else { return false }
-            let movement = ScrollSwipe.Event(event)
-            if [.touched, .wheel].contains(movement.phase), held.isEmpty { area = area(at: event) }
-            // The target area may be removed from the window mid-gesture.
-            guard let handler = area?.swipe else { return release(with: event) }
-            switch swipe.take(movement) {
-            case .hold: held.append(event)
-            case .scroll: return release(with: event)
-            case .ignore: break
-            case .move(let distance):
-                held = []
-                handler.moved(distance)
-            case .end(let speed): handler.ended(speed)
-            case .step(let step): handler.stepped(step)
+        /// Follows the fingers from `first` until they lift, as scroll views do: by taking the
+        /// rest of the gesture's events from the window. The run loop keeps running meanwhile,
+        /// so the views redraw.
+        private func follow(_ swipe: SwipeHandler, from first: NSEvent) {
+            var speed = ScrollSpeed()
+            func move(_ event: NSEvent) {
+                speed.move(by: event.scrollingDeltaX, at: event.timestamp)
+                swipe.moved(event.scrollingDeltaX)
             }
-            return true
-        }
-
-        /// Releases buffered events followed by `event` back to the front of the AppKit event
-        /// queue so `NSScrollView` can read the full gesture sequence from the start.
-        private func release(with event: NSEvent) -> Bool {
-            guard !held.isEmpty else { return false }
-            releasedUntil = event.timestamp
-            for event in (held + [event]).reversed() { NSApp.postEvent(event, atStart: true) }
-            held = []
-            return true
-        }
-
-        private func area(at event: NSEvent) -> ScrollArea.AreaView? {
-            let top = areas.allObjects
-                .filter { area in
-                    area.window != nil && area.window === event.window
-                        && area.bounds.contains(area.convert(event.locationInWindow, from: nil))
+            move(first)
+            guard let window = first.window else { return swipe.ended(0) }
+            window.trackEvents(
+                matching: .scrollWheel, timeout: Self.checkInterval, mode: .eventTracking
+            ) { event, stop in
+                guard let event else {
+                    // A window that closed mid-swipe gets no more events.
+                    if !window.isVisible {
+                        swipe.ended(0)
+                        stop.pointee = true
+                    }
+                    return
                 }
+                if event.phase.contains(.changed) { return move(event) }
+                swipe.ended(event.phase.contains(.ended) ? speed.lifted(at: event.timestamp) : 0)
+                stop.pointee = true
+            }
+        }
+
+        /// Returns the enabled handler of the frontmost area under the pointer.
+        private func swipe(at event: NSEvent) -> SwipeHandler? {
+            let top = areas.allObjects
+                .filter { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) }
                 // Prefer higher floating overlay levels; at the same level, active swipe handlers
                 // beat blockers.
                 .max { ($0.level, $0.swipe == nil ? 0 : 1) < ($1.level, $1.swipe == nil ? 0 : 1) }
-            return top?.swipe?.isEnabled() == true ? top : nil
+            guard let swipe = top?.swipe, swipe.isEnabled() else { return nil }
+            return swipe
         }
     }
 
-    extension ScrollSwipe.Event {
-        fileprivate init(_ event: NSEvent) {
-            let phase: Phase =
-                if event.momentumPhase != [] {
-                    .momentum
-                } else if !event.phase.isDisjoint(with: [.mayBegin, .began]) {
-                    .touched
-                } else if event.phase.contains(.cancelled) {
-                    .canceled
-                } else if event.phase.contains(.ended) {
-                    .lifted
-                } else if event.phase == [] {
-                    .wheel
-                } else {
-                    .moved
-                }
-            self.init(
-                phase: phase,
-                movement: CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY),
-                time: event.timestamp)
+    extension View {
+        /// Lets sideways mouse wheels over this view reach `swipesPages` from inside a vertical
+        /// scroll view, which otherwise drops them. A horizontal scroll view with nothing to
+        /// scroll passes them on.
+        func passesSidewaysWheel() -> some View {
+            ScrollView(.horizontal) { containerRelativeFrame(.horizontal) }
+                .scrollIndicators(.never)
         }
     }
 #endif

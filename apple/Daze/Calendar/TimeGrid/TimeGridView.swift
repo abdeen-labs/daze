@@ -69,6 +69,7 @@
                                 days: days(onPage: offset), hourHeight: hourHeight,
                                 wideDay: wideDay)
                         }
+                        .passesSidewaysWheel()
                         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
                             updateGeometry(width: width)
                         }
