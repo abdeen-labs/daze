@@ -133,7 +133,7 @@ Daze extracts join links from an event's location, URL, or notes, identifies the
 
 ## Device database
 
-Each device maintains one SQLite file. Tokens and keys stay in the Keychain, never in SQLite.
+Each device maintains one SQLite file. Tokens and keys stay in the Keychain, never in SQLite. On the Mac, release builds use the data protection keychain, where items can't be restored to another Mac and only apps signed by the same team for Daze's access groups can read them. Debug builds use the login keychain instead, so the two never share items.
 
 An edit in Daze must never overwrite or clear a Google field that Daze does not display.
 

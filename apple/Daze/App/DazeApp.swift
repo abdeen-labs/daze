@@ -10,13 +10,17 @@ struct DazeApp: App {
         @UIApplicationDelegateAdaptor private var delegate: PhoneAppDelegate
     #endif
 
+    init() {
+        EngineBootstrap.quitUnlessLaunchedForUse()
+    }
+
     var body: some Scene {
         #if os(macOS)
             Window("Daze", id: MainWindow.id) {
                 MainWindow()
                     .environment(model)
             }
-            .defaultLaunchBehavior(AppDelegate.isHostingTests ? .suppressed : .automatic)
+            .defaultLaunchBehavior(EngineBootstrap.isHostingTests ? .suppressed : .automatic)
             .windowStyle(.hiddenTitleBar)
             .defaultSize(width: 1360, height: 880)
             .commands { CalendarCommands(model: model) }

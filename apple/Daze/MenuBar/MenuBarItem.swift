@@ -23,7 +23,7 @@
 
         /// Suppresses the menu bar item when running inside the unit test host.
         private var isInserted: Binding<Bool> {
-            guard !AppDelegate.isHostingTests else { return .constant(false) }
+            guard !EngineBootstrap.isHostingTests else { return .constant(false) }
             return Bindable(model.menuBar).options.isShown
         }
     }

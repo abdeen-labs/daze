@@ -2,5 +2,5 @@
 #include "BundleID.xcconfig"
 #include? "Local.xcconfig"
 
-// After the include, because Local.xcconfig may name the Mac's entitlements.
+// After the include, so that Local.xcconfig can't change it.
 CODE_SIGN_ENTITLEMENTS = Config/DazeNotifications.entitlements

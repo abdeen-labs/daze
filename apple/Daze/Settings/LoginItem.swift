@@ -46,8 +46,8 @@
     }
 
     #if DEBUG
-        /// Stands in for the system while Daze runs on sample data or hosts tests, so neither
-        /// can change what opens at login.
+        /// Stands in for the system in isolated launches (`EngineBootstrap.isIsolated`), so none
+        /// changes what opens at login.
         actor InertLoginItemService: LoginItemService {
             private var current = LoginItemStatus.off
 
@@ -113,10 +113,7 @@
     enum LoginItem {
         static func service() -> any LoginItemService {
             #if DEBUG
-                if EngineBootstrap.isHostingTests || UserDefaults.standard.bool(forKey: "DazeSampleData")
-                {
-                    return InertLoginItemService()
-                }
+                if EngineBootstrap.isIsolated { return InertLoginItemService() }
             #endif
             return SystemLoginItemService()
         }

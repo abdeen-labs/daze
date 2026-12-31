@@ -32,22 +32,18 @@ nonisolated enum EngineBootstrap {
         return .standard
     }
 
-    /// EventKit calendar bridge. Nil in tests and sample data so they never access user calendars.
+    /// EventKit calendar bridge. Nil in isolated launches so they never access user calendars.
     static let systemCalendars: SystemCalendarBridge? = {
         #if DEBUG
-            if isAutomated || UserDefaults.standard.bool(forKey: "DazeSampleData") {
-                return nil
-            }
+            if isIsolated { return nil }
         #endif
         return SystemCalendarBridge(store: EventKitStore())
     }()
 
-    /// EventKit reminder bridge. Nil in tests and sample data so they never access user reminders.
+    /// EventKit reminder bridge. Nil in isolated launches so they never access user reminders.
     static let systemReminders: SystemReminderBridge? = {
         #if DEBUG
-            if isAutomated || UserDefaults.standard.bool(forKey: "DazeSampleData") {
-                return nil
-            }
+            if isIsolated { return nil }
         #endif
         return SystemReminderBridge(store: EventKitReminderStore())
     }()
@@ -94,8 +90,24 @@ nonisolated enum EngineBootstrap {
         /// Local sync server from `-DazeLocalSyncHost localhost:8080`, using an isolated
         /// database and Keychain service.
         private static var localSyncHost: String? {
-            UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[
-                "DazeLocalSyncHost"] as? String
+            guard
+                let host = UserDefaults.standard.volatileDomain(
+                    forName: UserDefaults.argumentDomain)["DazeLocalSyncHost"] as? String
+            else { return nil }
+            precondition(isOnThisComputer(host), "DazeLocalSyncHost must be on this computer")
+            return host
+        }
+
+        /// Whether `host`, which may include a port, names this computer.
+        static func isOnThisComputer(_ host: String) -> Bool {
+            ["localhost", "127.0.0.1", "[::1]"].contains(host.replacing(/:\d+$/, with: ""))
+        }
+
+        /// True when this launch must not touch anything of the user's: tests, previews, sample
+        /// data, and the local sync server.
+        static var isIsolated: Bool {
+            isAutomated || UserDefaults.standard.bool(forKey: "DazeSampleData")
+                || localSyncHost != nil
         }
     #endif
 
@@ -104,7 +116,8 @@ nonisolated enum EngineBootstrap {
             if let localSyncHost {
                 return try openEngine(
                     folder: "Daze Local Server", host: localSyncHost,
-                    secrets: KeychainSecretStore(service: "dev.abdeen.calendar.local-server"))
+                    secrets: KeychainSecretStore(
+                        service: KeychainSecretStore.appService + ".local-server"))
             }
         #endif
         return try openEngine(folder: "Daze", host: syncHost, secrets: KeychainSecretStore())
@@ -159,18 +172,35 @@ nonisolated enum EngineBootstrap {
     private static let logger = Logger(subsystem: "dev.abdeen.calendar", category: "engine")
 
     /// True when running under unit tests or previews, where the app should not auto-start.
-    static var isAutomated: Bool {
-        #if DEBUG
-            isHostingTests
-                || ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
-        #else
-            false
+    static var isAutomated: Bool { isAutomated(ProcessInfo.processInfo.environment) }
+
+    private static func isAutomated(_ environment: [String: String]) -> Bool {
+        isHostingTests(environment) || environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+    }
+
+    static var isHostingTests: Bool { isHostingTests(ProcessInfo.processInfo.environment) }
+
+    private static func isHostingTests(_ environment: [String: String]) -> Bool {
+        environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    // MARK: Release builds
+
+    /// Quits a release build that was launched for tests, previews, sample data, or the local sync
+    /// server. Only a debug build can isolate those launches, and a release build would open the
+    /// user's real data instead. Call it before anything else runs.
+    static func quitUnlessLaunchedForUse() {
+        #if !DEBUG
+            let process = ProcessInfo.processInfo
+            if needsDebugBuild(arguments: process.arguments, environment: process.environment) {
+                logger.fault("Tests, previews, and sample data need a debug build")
+                exit(EXIT_FAILURE)
+            }
         #endif
     }
 
-    #if DEBUG
-        static var isHostingTests: Bool {
-            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        }
-    #endif
+    static func needsDebugBuild(arguments: [String], environment: [String: String]) -> Bool {
+        isAutomated(environment) || arguments.contains("-DazeSampleData")
+            || arguments.contains("-DazeLocalSyncHost")
+    }
 }

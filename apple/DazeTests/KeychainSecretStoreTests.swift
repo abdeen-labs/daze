@@ -45,12 +45,11 @@ struct KeychainSecretStoreTests {
     }
 #endif
 
-/// What the store asks of the Keychain when a build has the entitlements. Nothing here touches
-/// a keychain.
+/// What the store asks of the Keychain. Nothing here touches a keychain.
 struct KeychainItemTests {
     private let store = KeychainSecretStore(
         service: "dev.abdeen.calendar.tests",
-        access: .init(usesDataProtection: true, sharedGroup: "TEAM.shared"))
+        keychain: .dataProtection(sharedGroup: "TEAM.shared"))
 
     @Test(arguments: ["sync-account", "sync-alert-keys", "sync-setup", "sync-removal"])
     func syncSecretsStayOnThisDeviceAndOpenAfterTheFirstUnlock(key: String) {
@@ -69,13 +68,15 @@ struct KeychainItemTests {
         }
     }
 
-    /// Naming a group that the build isn't entitled to would make every call fail.
-    @Test func aBuildWithoutTheEntitlementNamesNoGroup() {
-        let store = KeychainSecretStore(
-            service: "dev.abdeen.calendar.tests",
-            access: .init(usesDataProtection: false, sharedGroup: "TEAM.shared"))
-        #expect(store.newItem("sync-alert-keys", value: Data())[kSecAttrAccessGroup] == nil)
-    }
+    #if os(macOS)
+        /// Debug builds on the Mac have no entitlement, and naming a group would make every call
+        /// fail.
+        @Test func aDebugBuildOnTheMacKeepsToTheLoginKeychain() {
+            let item = KeychainSecretStore().newItem("sync-alert-keys", value: Data())
+            #expect(item[kSecUseDataProtectionKeychain] as? Bool == false)
+            #expect(item[kSecAttrAccessGroup] == nil)
+        }
+    #endif
 
     @Test(arguments: [errSecInteractionNotAllowed, errSecNotAvailable, errSecUserCanceled])
     func aLockedKeychainIsUnavailable(status: OSStatus) {

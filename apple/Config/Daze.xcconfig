@@ -17,14 +17,6 @@ DAZE_GOOGLE_CLIENT_ID =
 // DAZE_SYNC_HOST = alerts.example.com
 DAZE_SYNC_HOST =
 
-// What the build may do beyond the sandbox. On iPhone that is receiving pushes, and sharing the
-// key that opens alerts with the notification extension through a Keychain group. A Mac build only
-// runs with the Keychain entitlement if a provisioning profile allows it, so it is off there until
-// you have one. Then turn it on in Local.xcconfig, and Daze keeps its secrets in the data
-// protection keychain, where they can't be restored to another Mac:
-// CODE_SIGN_ENTITLEMENTS[sdk=macosx*] = Config/Daze.entitlements
-CODE_SIGN_ENTITLEMENTS[sdk=iphone*] = Config/DazePhone.entitlements
-
 // Which of Apple's push services gives this build its token. The app tells the server.
 DAZE_PUSH_ENVIRONMENT = development
 DAZE_PUSH_ENVIRONMENT[config=Release] = production
@@ -33,3 +25,17 @@ DAZE_PUSH_ENVIRONMENT[config=Release] = production
 // DEVELOPMENT_TEAM = ABCDE12345
 
 #include? "Local.xcconfig"
+
+// The settings below come after the include, so that Local.xcconfig can't change them.
+
+// What the build may do beyond the sandbox. On iPhone that is receiving pushes, and sharing the
+// key that opens alerts with the notification extension through a Keychain group. On the Mac it is
+// using the data protection keychain, which only a release build does. That takes a provisioning
+// profile for the Mac, and without one a release build fails to sign. A debug build keeps its
+// secrets in the login keychain, so it runs without a profile and can't read a release build's.
+CODE_SIGN_ENTITLEMENTS[sdk=iphone*] = Config/DazePhone.entitlements
+CODE_SIGN_ENTITLEMENTS[config=Release][sdk=macosx*] = Config/Daze.entitlements
+
+// Xcode lets debuggers into every Mac app it builds, and takes that out only when it exports an
+// archive. A release build holds real data, so none of its Mac builds let them in.
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS[config=Release][sdk=macosx*] = NO

@@ -35,7 +35,7 @@ To point a debug macOS build at the local server, pass `-DazeLocalSyncHost`:
 open -g -n apple/build/Build/Products/Debug/Daze.app --args -DazeLocalSyncHost localhost:8080
 ```
 
-This launch mode uses an isolated database and Keychain namespace, so it starts empty and does not affect real calendars. Plain HTTP is only allowed for localhost.
+This launch mode uses an isolated database and Keychain namespace and leaves out iCloud calendars and reminders, so it starts empty and does not affect real calendars. It accepts only a server on this computer, and only debug builds have it: a release build quits instead.
 
 Prefixing `xcodebuild … test` with `TEST_RUNNER_DAZE_LOCAL_SYNC_HOST=localhost:8080` runs the app's live-server integration tests (which are skipped otherwise). This requires `INVITES_REQUIRED=off`.
 
@@ -44,6 +44,10 @@ Prefixing `xcodebuild … test` with `TEST_RUNNER_DAZE_LOCAL_SYNC_HOST=localhost
 The build setting `DAZE_SYNC_HOST` specifies the server hostname without `https://`. Set it in `apple/Config/Local.xcconfig` (git-ignored). When unset, sync is disabled. The Mac build also adds this hostname to the Internet Access Policy that Little Snitch reads.
 
 `create-invite` prints a new invite code once. Only its hash is stored, so a lost code cannot be recovered; generate a new one instead.
+
+## Signing the Mac app
+
+Release builds of the Mac app need a Mac provisioning profile for `dev.abdeen.calendar`, because they keep their keys in the data protection keychain. Without one, signing fails. Xcode creates the profile with automatic signing. Debug builds need none and use the login keychain.
 
 ## Signing the iPhone app for push notifications
 

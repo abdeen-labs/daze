@@ -30,18 +30,10 @@
             return model
         }()
 
-        static var isHostingTests: Bool {
-            #if DEBUG
-                EngineBootstrap.isHostingTests
-            #else
-                false
-            #endif
-        }
-
         func applicationWillFinishLaunching(_ notification: Notification) {
             Self.current = self
             // Keep unit tests from opening a window or taking the focus.
-            if Self.isHostingTests { NSApp.setActivationPolicy(.prohibited) }
+            if EngineBootstrap.isHostingTests { NSApp.setActivationPolicy(.prohibited) }
             model.appearance.applyTheme()
         }
 

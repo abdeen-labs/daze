@@ -10,58 +10,49 @@ import Security
 /// iOS notification service extension (`AlertKeySecrets`), exposing only alert decryption keys.
 /// All other items stay in the app's primary access group.
 ///
-/// **macOS:** Uses the data protection keychain when signed with the entitlements in
-/// `Config/Daze.entitlements` and a matching provisioning profile. Unsigned/ad-hoc builds fall back
-/// to the login keychain:
-/// - The login keychain ignores accessibility class and access groups, unlocks at login, and
-///   migrates with the user's files.
-/// - Items are bound to the creating build's code signature, so macOS may prompt when another
-///   signature reads them.
-///
-/// The data protection and login keychains do not share items.
+/// **macOS:** Release builds always use the data protection keychain, which the entitlements in
+/// `Config/Daze.entitlements` open to them. macOS lets no other app read those items unless it is
+/// signed by the same team for the same access group. Debug builds have no provisioning profile, so
+/// they use the login keychain, which ignores accessibility and access groups and asks the user
+/// before another app reads an item. The two keychains share no items.
 nonisolated final class KeychainSecretStore: SecretStore {
-    /// Keychain configuration available to this build.
-    struct Access: Equatable, Sendable {
-        var usesDataProtection: Bool
-        /// Shared access group (with team prefix) readable by the notification service extension.
-        var sharedGroup: String?
-
-        static let ofThisBuild: Access = {
-            let group = Bundle.main.object(forInfoDictionaryKey: "DazeKeychainGroup") as? String
-            #if os(macOS)
-                guard let group, entitledGroups.contains(group) else {
-                    return Access(usesDataProtection: false)
-                }
-            #endif
-            return Access(usesDataProtection: true, sharedGroup: group)
-        }()
-
-        #if os(macOS)
-            private static var entitledGroups: [String] {
-                guard let task = SecTaskCreateFromSelf(nil) else { return [] }
-                let value = SecTaskCopyValueForEntitlement(
-                    task, "keychain-access-groups" as CFString, nil)
-                return value as? [String] ?? []
-            }
+    enum Keychain: Equatable, Sendable {
+        /// `sharedGroup` is the access group, with its team prefix, that the notification service
+        /// extension can read.
+        case dataProtection(sharedGroup: String)
+        #if DEBUG && os(macOS)
+            case login
         #endif
+
+        static var ofThisBuild: Keychain {
+            #if DEBUG && os(macOS)
+                .login
+            #else
+                .dataProtection(sharedGroup: buildValue("DazeKeychainGroup"))
+            #endif
+        }
     }
 
     /// Keychain service identifier shared by the app and its notification service extension
     /// (configured per build in `Config/BundleID.xcconfig`).
-    static let appService =
-        Bundle.main.object(forInfoDictionaryKey: "DazeAppID") as? String ?? "dev.abdeen.calendar"
+    static let appService = buildValue("DazeAppID")
     /// Keys stored in the shared Keychain access group.
     static let sharedKeys: Set<String> = ["sync-alert-keys"]
 
     private let service: String
-    private let access: Access
+    private let keychain: Keychain
 
-    init(
-        service: String = appService,
-        access: Access = .ofThisBuild
-    ) {
+    init(service: String = appService, keychain: Keychain = .ofThisBuild) {
         self.service = service
-        self.access = access
+        self.keychain = keychain
+    }
+
+    /// Reads a value the build puts in Info.plist. Stops without it, because guessing could reach
+    /// the items of another build.
+    private static func buildValue(_ key: String) -> String {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String, !value.isEmpty
+        else { fatalError("\(key) is missing from Info.plist") }
+        return value
     }
 
     func get(key: String) throws -> Data? {
@@ -101,10 +92,15 @@ nonisolated final class KeychainSecretStore: SecretStore {
             kSecAttrService: service,
             kSecAttrAccount: key,
             kSecAttrSynchronizable: false,
-            kSecUseDataProtectionKeychain: access.usesDataProtection,
         ]
-        if access.usesDataProtection, let group = access.sharedGroup, Self.sharedKeys.contains(key) {
-            item[kSecAttrAccessGroup] = group
+        switch keychain {
+        case .dataProtection(let sharedGroup):
+            item[kSecUseDataProtectionKeychain] = true
+            if Self.sharedKeys.contains(key) { item[kSecAttrAccessGroup] = sharedGroup }
+        #if DEBUG && os(macOS)
+            case .login:
+                item[kSecUseDataProtectionKeychain] = false
+        #endif
         }
         return item
     }
@@ -113,7 +109,7 @@ nonisolated final class KeychainSecretStore: SecretStore {
     func newItem(_ key: String, value: Data) -> [CFString: Any] {
         var item = item(key)
         item[kSecValueData] = value
-        if access.usesDataProtection {
+        if case .dataProtection = keychain {
             item[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         }
         return item
