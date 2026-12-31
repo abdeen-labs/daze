@@ -149,10 +149,9 @@ async fn session(server: &Server) -> Vec<Needle> {
         .ok();
     account.remove(&mac, &recovered).await;
     account.remove(&mac, &second).await;
-    let pin = account.roster.head();
     let old_key = account.key.clone();
     let rotating = account
-        .prepare_rotation(server, &mac, &[&second], &pin)
+        .prepare_rotation(server, &mac, &[&second], false)
         .await;
     account.commit_rotation(&mac, rotating).await;
     account

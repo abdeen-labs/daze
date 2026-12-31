@@ -62,10 +62,7 @@
 
         func replaceRecoveryKey(newKey: RecoveryKey) async throws {
             try ask(.replaceRecoveryKey) { sync in
-                if let failure = sync.keyFailure {
-                    sync.keyFailure = nil
-                    throw failure
-                }
+                sync.state.attention.removeAll { $0 == .recoveryKeyUsed }
             }
         }
 
@@ -91,9 +88,8 @@
             try ask(.recover(key: recoveryKey, name: name)) { $0.join(as: name, by: .recoveryKey) }
         }
 
-        func leaveSyncAccount() async throws { try ask(.leave) { $0.getOut() } }
+        func signOutOfSyncAccount() async throws { try ask(.signOut) { $0.getOut() } }
         func deleteSyncAccount() async throws { try ask(.delete) { $0.getOut() } }
-        func forgetSyncAccount() async throws { try ask(.forget) { $0.getOut() } }
 
         // MARK: Pairing
 
@@ -121,8 +117,8 @@
             let isIn = try check {
                 (invite as? SampleInvite)?.isUsed = true
             } joined: { sync in
-                let me = sync.list.devices.first(where: \.isThisDevice)
-                sync.list.devices.append(
+                let me = sync.devices.first(where: \.isThisDevice)
+                sync.devices.append(
                     .sample(
                         id: "new-phone", name: "",
                         by: .device(id: me?.id ?? "", name: me?.name), addedMs: Date.now.ms,
@@ -175,8 +171,8 @@
 
         func approveMac(scanned: ScannedMac) async throws -> String {
             try ask(.approveMac) { sync in
-                let me = sync.list.devices.first(where: \.isThisDevice)
-                sync.list.devices.append(
+                let me = sync.devices.first(where: \.isThisDevice)
+                sync.devices.append(
                     .sample(
                         id: "new-mac", name: "",
                         by: .device(id: me?.id ?? "", name: me?.name), addedMs: Date.now.ms))
@@ -186,79 +182,44 @@
 
         // MARK: Devices
 
-        func devices() async throws -> DeviceList {
+        func devices() async throws -> [DeviceView] {
             let sync = read { $0.sync }
             guard sync.state.phase == .member || sync.state.phase == .settingUp else {
                 throw SyncError.NoAccount
             }
-            guard !sync.state.isOut else { throw SyncError.OutOfAccount }
-            return SampleDeviceList(sync.list)
+            guard !sync.state.isOut else { throw SyncError.SignedOut }
+            return sync.devices
         }
 
-        func markDevicesReviewed(list: DeviceList) async throws {
-            let ids = list.view().devices.map(\.id)
-            try ask(.reviewed(ids)) { sync in
-                for index in sync.list.devices.indices
-                where ids.contains(sync.list.devices[index].id) {
-                    sync.list.devices[index].isNew = false
+        func acknowledgeDevices(deviceIds: [String]) async throws {
+            try ask(.acknowledge(deviceIds)) { sync in
+                for index in sync.devices.indices
+                where deviceIds.contains(sync.devices[index].id) {
+                    sync.devices[index].isNew = false
                 }
-                sync.list.leftOut = []
-                sync.state.attention.removeAll {
-                    switch $0 {
-                    case .newDevices, .devicesLeftOut: true
-                    default: false
-                    }
-                }
+                sync.updateNewDevices()
             }
         }
 
         func renameThisDevice(name: String) async throws {
             try ask(.rename(name)) { sync in
-                for index in sync.list.devices.indices where sync.list.devices[index].isThisDevice {
-                    sync.list.devices[index].name = name
+                for index in sync.devices.indices where sync.devices[index].isThisDevice {
+                    sync.devices[index].name = name
                 }
             }
         }
 
-        func removeUnlistedDevice(deviceId: String) async throws {
-            try ask(.removeUnlisted(deviceId)) { sync in
-                sync.list.unlisted.removeAll { $0.id == deviceId }
-                if sync.list.unlisted.isEmpty {
-                    sync.state.attention.removeAll { $0 == .unlistedDevices }
+        func removalNeedsRecoveryKey(deviceId: String) async throws -> Bool {
+            read { $0.sync.needsNewKey.whenAsked }
+        }
+
+        func removeDevice(deviceId: String, newRecoveryKey: RecoveryKey?) async throws {
+            try ask(.remove(deviceId, withNewKey: newRecoveryKey != nil)) { sync in
+                guard newRecoveryKey != nil || !sync.needsNewKey.toRemove else {
+                    throw SyncError.NewRecoveryKeyNeeded
                 }
-            }
-        }
-
-        func planRemoval(deviceIds: [String]) async throws -> Removal {
-            try ask(.planRemoval(deviceIds)) { SampleRemoval($0.plan(removing: deviceIds)) }
-        }
-
-        func removeDevices(
-            removal: Removal, confirmedIds: [String], newRecoveryKey: RecoveryKey?
-        ) async throws -> RemovalOutcomeView {
-            let leaving = removal.view().leaving.map(\.id)
-            return try ask(.remove(keeping: confirmedIds, withNewKey: newRecoveryKey != nil)) {
-                sync in
-                let outcome = sync.outcomes.isEmpty ? .done : sync.outcomes.removeFirst()
-                guard outcome == .done else { return outcome }
-                sync.list.devices.removeAll { leaving.contains($0.id) }
-                sync.list.isAlarming = false
-                sync.list.unlisted = []
-                sync.state.attention.removeAll {
-                    switch $0 {
-                    case .deviceListAlarm, .unlistedDevices, .recoveryKeyExposed, .removalNeeded,
-                        .removalUnfinished:
-                        true
-                    default: false
-                    }
-                }
-                return outcome
-            }
-        }
-
-        func abandonRemoval() async throws {
-            try ask(.abandonRemoval) { sync in
-                sync.state.attention.removeAll { $0 == .removalUnfinished }
+                sync.devices.removeAll { $0.id == deviceId }
+                sync.updateNewDevices()
             }
         }
 

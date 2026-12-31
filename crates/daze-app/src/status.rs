@@ -26,39 +26,18 @@ pub enum Trouble {
     Failed,
 }
 
-/// Actionable sync warnings and alerts, ordered from highest to lowest severity.
+/// What the user can do something about, ordered from highest to lowest severity.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Attention {
-    /// The server's device list does not descend from this device's trusted list,
-    /// indicating possible tampering. Offer a repair via `plan_removal` (empty list
-    /// or suspected device). Persists across valid rosters until reviewed or repaired.
-    DeviceListAlarm,
-    /// The server lists a device not signed into the trusted device list.
-    UnlistedDevices,
-    /// An unlisted device used the recovery key. Offer a key-rotation-only removal
-    /// to rotate both the account key and recovery key.
-    RecoveryKeyExposed,
-    /// The signed device list no longer includes this device. Offer to forget the
-    /// account locally and pair again.
-    RemovedFromAccount,
-    /// The server reports this device as removed without a signed roster confirming it.
-    /// Retain local state until the user decides.
-    ServerSaysRemoved,
-    /// The server does not recognize this device (account deleted or different server).
-    NotRecognized,
-    /// Account key was rotated by an unknown device while offline. Forget the account
-    /// locally and pair again; local data is preserved.
-    PairAgain,
-    /// A device left the account while still holding the account key. Offer to remove
-    /// devices with `has_left` (or run a key-rotation-only removal if none are listed).
-    RemovalNeeded,
-    /// An in-progress removal no longer matches what the user confirmed. Re-plan or
-    /// abandon it from the device list.
-    RemovalUnfinished,
-    /// Names of devices that lost access during a roster repair; any belonging to the
-    /// user must be paired again.
-    DevicesLeftOut(Vec<String>),
-    /// Names of devices added since the user last reviewed the device list.
+    /// This device can't sync with the account anymore: it was removed, the account was
+    /// deleted, it missed too much, or the server's device list can't be verified. The way out
+    /// is [`crate::App::sign_out`], and then joining again. Goes away by itself if a good device
+    /// list arrives.
+    SignedOut,
+    /// Someone who isn't in the device list used the recovery key. The way out is
+    /// [`crate::App::replace_recovery_key`].
+    RecoveryKeyUsed,
+    /// Names of the devices that another device let in and the user hasn't acknowledged here.
     NewDevices(Vec<String>),
     /// Another device wrote data requiring a newer version of Daze.
     UpdateNeeded,

@@ -40,6 +40,7 @@ All controls live in `apple/Daze/Support/Theme`:
 - **Entering a time:** On macOS, `TimeField` is a text field. On iPhone it opens Daze's number pad (`TimePad`) in place of the system keyboard: digits, delete, quarter hours, and AM/PM on a 12-hour clock. Next moves from the start time to the end time.
 - **Choices:** `ChoicePills` presents a small set of options inline, and `SegmentedChoice` switches views.
 - **Merging a calendar:** Offered on the calendar's settings page and in the dialog for deleting it. A card asks for the other calendar. The settings page then shows the progress, or why some events stayed.
+- **The account:** A warning on the Sync page is a title, a sentence or two, and at most one button. Removing a device, signing out, and deleting the account each take one question. A new recovery key gets a sheet of its own.
 - **Switches and checkboxes** (`DazeToggles`), **fields** (`fieldSurface(_:)`), and **forms** (`.formStyle(.daze)`).
 
 `Theme.Control` defines control dimensions, using larger touch targets on iPhone.

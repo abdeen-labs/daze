@@ -22,10 +22,9 @@ pub const ROTATION_IDLE_SECONDS: i64 = 10 * 60;
 ///    This step is server bookkeeping only; other devices rely on the signed removal entry in
 ///    the roster committed in step 2.
 /// 2. Any remaining device runs a rotation to re-encrypt all data the removed device could
-///    decrypt (see `daze_crypto::rotation`). This requires user confirmation of the remaining
-///    device list before step 1. The removal plan may remove additional devices added by an
-///    untrusted device (each must also be deleted) and may require replacing the recovery key
-///    at commit time.
+///    decrypt (see `daze_crypto::rotation`). After a device signed itself
+///    out, that happens without asking the user. A removed device that knows the recovery key
+///    makes it necessary to replace that at commit time.
 ///
 /// While a rotation is active, account writes are frozen: reads and alert deliveries continue,
 /// while writes to records, alert sets, channels, recovery, and pairing return
@@ -123,9 +122,8 @@ impl StageAlertsRequest {
 ///
 /// 1. verifies that `keys` matches the account's active device set exactly, returning
 ///    `device_set_mismatch` if a device was added via recovery or removed concurrently. On
-///    mismatch, verify the current roster, re-plan, and re-confirm with the user if the
-///    remaining device list changed. Any device listed by the server but absent from the
-///    roster must be deleted and never given a key;
+///    mismatch, verify the current roster and start over. A device listed by the server but
+///    absent from the roster is never given a key;
 /// 2. verifies that the roster version is `current + 1` (`stale_version`) and that staged
 ///    record and alert counts match `record_count` and `alert_count` (`invalid_request` if
 ///    part of the upload is missing);

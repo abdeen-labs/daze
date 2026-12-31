@@ -233,13 +233,6 @@ show(
     grant(b"\x02", b"", rotated + roster.pin(), generation + 1, mac_device, phone, rng),
 )
 
-# The Mac repairs the roster of an account with only the phone besides, and removes the phone.
-repaired = Roster()
-repaired.push(mac_device, 1, mac_device.public + login_public + sealing_public + psk)
-repaired.push(mac_device, 2, phone.public)
-repaired.push(mac_device, 7, b"".join(recovery_parts(Rng(9).take(20))[1:]) + phone.id)
-show("repaired roster pin", repaired.pin())
-
 # The Mac invites the phone.
 rng = Rng(7)
 session, secret = rng.take(16), rng.take(32)

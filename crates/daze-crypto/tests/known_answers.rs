@@ -147,7 +147,7 @@ fn the_recovery_key_and_backup_copy_never_change() {
 /// The Mac removes the tablet.
 fn rotation() -> Rotation {
     let roster = add(&roster(), &mac(), &tablet());
-    let remaining = confirm_removal(&roster, tablet().id(), &roster.head());
+    let remaining = without(&roster, &tablet());
     Rotation::start(&account_key(), remaining, &mut TestRng::new(5)).unwrap()
 }
 
@@ -162,25 +162,6 @@ fn the_signed_roster_never_changes() {
     assert_eq!(
         hex(&rotation.remaining().head().to_bytes()),
         "0000000000000003c1a486d4e354d4829ee89922eaba5aaba1851def3be3ca106a372c18266c4525"
-    );
-}
-
-#[test]
-fn a_repair_of_the_roster_never_changes() {
-    let known = roster();
-    let plan = known
-        .plan_repair(mac().id(), &[phone().id()], &known.head())
-        .unwrap();
-    let Confirmed::NeedsRecoveryKey(repair) = plan.confirm(&[mac().id()], &mac(), NOW).unwrap()
-    else {
-        panic!("a repair needs a new recovery key");
-    };
-    let recovery = RecoveryKey::generate(&mut TestRng::new(9));
-    let repaired = repair.with_recovery_key(&recovery, &mac(), NOW).unwrap();
-    let rotation = Rotation::start(&account_key(), repaired, &mut TestRng::new(5)).unwrap();
-    assert_eq!(
-        hex(&rotation.remaining().head().to_bytes()),
-        "00000000000000022ebd00af040ee2f1ec69c386dd6487711df35d1a6f171a2c9b4ccf952f6b74d8"
     );
 }
 

@@ -234,11 +234,25 @@ The iPhone always scans the QR code:
 
 Pairing codes expire after five minutes and are single-use.
 
-### Recovery and removal
+### Device list
+
+- Every change to the device list is signed by a device in it and chained to the previous one by hash. Each device remembers the last state it verified, so the server can neither add a device nor roll the list back or alter it.
+- A device that joins treats every device already in the list as known, and so does the device that lets it in. The other devices point it out as new until the user acknowledges it there.
+- A device that can no longer sync with the account says so in one way, whether it was removed, the account was deleted, it missed too much, or the server's device list doesn't verify. It syncs nothing in that state. The way out is to sign out and join again, and it ends by itself if a good device list arrives.
+
+### Recovery key
 
 - Setup displays the recovery key once with a copy button and does not require a verification quiz.
 - Losing all devices and the recovery key permanently loses synced rules, settings, and local calendars. Google and iCloud events are unaffected.
-- Removing a device rotates the account key and re-encrypts all stored records.
+- A new recovery key makes the previous one useless.
+- If someone logs in with the recovery key but doesn't appear in the device list within five minutes, Daze warns that it was used. Replacing the recovery key then also changes the account key and locks that device out.
+
+### Removing a device and signing out
+
+- Removing a device locks it out at the server, changes the account key, and re-encrypts all stored records. If this is interrupted after the lockout, it finishes with the next sync.
+- Removal requires a new recovery key only if the removed device joined with the present one or set it, or if someone outside the list has used it. Daze doesn't trace which devices a stolen, unlocked device may have added; they appear as new on the other devices, and the user can remove them.
+- A device that signs out disappears from the list. The other devices change the account key by themselves, without asking or telling anyone, unless there is a warning about the recovery key to settle first.
+- Signing out needs a connection while the device is still in the account. Local calendars, rules, and settings stay on the device.
 
 ### Server visibility
 

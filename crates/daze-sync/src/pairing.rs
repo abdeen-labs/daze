@@ -7,8 +7,8 @@
 //!
 //! Poll roughly once per second while displaying a QR code, and hide the code as soon as
 //! [`Joining::code`] or [`Invite::code`] returns `None`. Retry on [temporary](Error::is_temporary)
-//! errors; any other error ends the session and requires generating a new code. Surface
-//! [security alarms](Error::is_alarm) so the user can check the displaying device's list.
+//! errors; any other error ends the session and requires generating a new code. After
+//! [`Error::PairingCodeUsed`], point the user to the device list on the displaying device.
 //!
 //! Pairing sessions are ephemeral (5-minute TTL) and do not persist across app restarts.
 
@@ -206,9 +206,6 @@ impl SyncClient {
             key,
             device: DeviceKeys::from_bytes(&joining.device.expose_bytes()[..])?,
             sync_pin: trusted.head(),
-            // Trust the approver for roster integrity, but require explicit local review for device membership.
-            reviewed_pin: trusted.head(),
-            never_reviewed: true,
         };
         self.join(&identity, &trusted, roster.version, &joining.name)?;
         Ok(JoinProgress::Joined)
@@ -408,7 +405,7 @@ impl SyncClient {
                     let roster = approving.roster.clone();
                     // Skip advancing local roster if a newer version arrived before this retry completed.
                     if version > session.roster_version {
-                        self.trust(session, roster, version, true)?;
+                        self.trust(session, roster, version)?;
                     }
                     *sent = None;
                     return Ok(new);

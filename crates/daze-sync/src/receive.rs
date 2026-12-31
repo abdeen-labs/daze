@@ -44,7 +44,7 @@ pub(crate) fn open(keys: &AlertKeys, alert: &AlertPush, now: i64) -> Result<Rece
     let key = keys
         .find(generation, alert.send_at, now)
         .filter(|key| key.account_id() == account_in(alert.account_id))
-        .ok_or(Error::PairAgain)?;
+        .ok_or(Error::Crypto(daze_crypto::Error::CannotOpen))?;
     let payload = key.open(
         calendar_in(alert.calendar_id),
         alert_in(alert.alert_id),

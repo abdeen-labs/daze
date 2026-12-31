@@ -101,10 +101,6 @@ pub(crate) fn ends_round(error: &Error) -> bool {
             | Error::SecretsUnavailable
             | Error::SecretsFailed
             | Error::NotSetUp
-            | Error::NotRecognized
-            | Error::DeviceRemoved
-            | Error::RemovedFromRoster
-            | Error::PairAgain
-            | Error::RosterNotTrusted
+            | Error::SignedOut
     )
 }

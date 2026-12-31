@@ -111,25 +111,9 @@ pub fn ids(devices: &[RosterDevice]) -> Vec<DeviceId> {
     devices.iter().map(|device| device.keys.id()).collect()
 }
 
-/// The outcome of a removal that keeps the recovery key.
-pub fn ready(confirmed: Confirmed) -> ConfirmedRoster {
-    match confirmed {
-        Confirmed::Ready(roster) => roster,
-        Confirmed::NeedsRecoveryKey(_) => panic!("needs a new recovery key"),
-    }
-}
-
-/// Has the Mac remove `device`, with the user confirming what is left.
-pub fn confirm_removal(
-    roster: &VerifiedRoster,
-    device: DeviceId,
-    reviewed: &RosterPin,
-) -> ConfirmedRoster {
-    let plan = roster
-        .plan_removal(mac().id(), &[device], reviewed)
-        .unwrap();
-    let shown = ids(plan.remaining());
-    ready(plan.confirm(&shown, &mac(), NOW).unwrap())
+/// Has the Mac remove `device`.
+pub fn without(roster: &VerifiedRoster, device: &DeviceKeys) -> VerifiedRoster {
+    roster.without(&mac(), &[device.id()], NOW).unwrap()
 }
 
 pub fn alert_payload() -> AlertPayload {

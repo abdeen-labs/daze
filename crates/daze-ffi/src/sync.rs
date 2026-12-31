@@ -45,7 +45,6 @@ same_cases! {
     app::Phase => SyncPhase { Off, NoAccount, SettingUp, Member }
     app::Trouble => SyncTrouble { Offline, ServerBusy, SecretsUnavailable, Failed }
     s::PushEnvironment => PushEnvironmentView { Development, Production }
-    s::RemovalOutcome => RemovalOutcomeView { Done, ConfirmAgain }
 }
 
 // ----- State -------------------------------------------------------------------------------
@@ -73,41 +72,19 @@ pub enum SyncTrouble {
     Failed,
 }
 
-/// Actionable sync warnings and alerts. A key-rotation-only removal is `plan_removal`
-/// with an empty device list.
+/// What the user can do something about.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum SyncAttention {
-    /// The server's device list does not descend from this device's trusted list,
-    /// indicating possible tampering. Offer a repair via `plan_removal` (empty list
-    /// or suspected device).
-    DeviceListAlarm,
-    /// The server lists a device not signed into the trusted device list. Show the device list.
-    UnlistedDevices,
-    /// An unlisted device used the recovery key. Offer a key-rotation-only removal,
-    /// which requires generating a new recovery key.
-    RecoveryKeyExposed,
-    /// Another device removed this device from the signed list. Offer to forget the
-    /// account locally and pair again.
-    RemovedFromAccount,
-    /// The server claims this device was removed, without a signed roster confirming it.
-    /// Surface this distinction and retain local state until the user decides.
-    ServerSaysRemoved,
-    /// The server does not recognize this device (likely because the account was deleted
-    /// elsewhere). Offer to forget the account locally.
-    NotRecognized,
-    /// Too many key rotations occurred while offline to verify continuity. Offer to forget
-    /// the account locally and pair again; local data is preserved.
-    PairAgain,
-    /// A device left the account while still holding the account key. Offer to remove it
-    /// (or run a key-rotation-only removal if no device has `has_left`).
-    RemovalNeeded,
-    /// An in-progress removal no longer matches what the user confirmed. Re-plan and
-    /// confirm, or cancel via `abandon_removal`.
-    RemovalUnfinished,
-    /// Devices that lost access during a roster repair. Any belonging to the user must
-    /// be paired again.
-    DevicesLeftOut { names: Vec<String> },
-    /// Devices added since the user last reviewed the device list.
+    /// This device can't sync with the account anymore: it was removed, the account was
+    /// deleted, it missed too much, or the server's device list can't be verified. Don't
+    /// distinguish the causes. Offer `sign_out_of_sync_account`, after which the device can
+    /// join again. Goes away by itself if a good device list arrives.
+    SignedOut,
+    /// Someone who isn't in the device list used the recovery key. Offer
+    /// `replace_recovery_key`.
+    RecoveryKeyUsed,
+    /// Devices that another device let in and the user hasn't acknowledged here. Show the
+    /// device list, and call `acknowledge_devices` for those the user saw.
     NewDevices { names: Vec<String> },
     /// Another device wrote data requiring a newer version of Daze.
     UpdateNeeded,
@@ -120,16 +97,8 @@ impl From<app::Attention> for SyncAttention {
     fn from(attention: app::Attention) -> Self {
         use app::Attention as A;
         match attention {
-            A::DeviceListAlarm => Self::DeviceListAlarm,
-            A::UnlistedDevices => Self::UnlistedDevices,
-            A::RecoveryKeyExposed => Self::RecoveryKeyExposed,
-            A::RemovedFromAccount => Self::RemovedFromAccount,
-            A::ServerSaysRemoved => Self::ServerSaysRemoved,
-            A::NotRecognized => Self::NotRecognized,
-            A::PairAgain => Self::PairAgain,
-            A::RemovalNeeded => Self::RemovalNeeded,
-            A::RemovalUnfinished => Self::RemovalUnfinished,
-            A::DevicesLeftOut(names) => Self::DevicesLeftOut { names },
+            A::SignedOut => Self::SignedOut,
+            A::RecoveryKeyUsed => Self::RecoveryKeyUsed,
             A::NewDevices(names) => Self::NewDevices { names },
             A::UpdateNeeded => Self::UpdateNeeded,
             A::TooManyCalendars => Self::TooManyCalendars,
@@ -285,68 +254,34 @@ pub struct DeviceView {
     pub added_by: AddedByView,
     pub added_ms: i64,
     pub is_this_device: bool,
-    /// True until confirmed on this device via `mark_devices_reviewed` or a removal.
-    /// Newly paired or recovered devices initially mark all other devices as new.
+    /// Another device let it in, and the user hasn't acknowledged it on this device.
     pub is_new: bool,
-    /// `None` when offline or when the server does not list the device.
+    /// `None` when offline.
     pub kind: Option<DeviceKind>,
-    /// True if the device signed out while still holding the account key. Offer removal.
-    pub has_left: bool,
 }
 
-/// Device listed by the server without approval in the signed device list. All fields
-/// are unverified server claims.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct UnlistedDeviceView {
-    pub id: String,
-    pub kind: DeviceKind,
-    pub added_ms: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct DeviceListView {
-    pub devices: Vec<DeviceView>,
-    /// True if the server's device list failed verification; `devices` reflects the last
-    /// trusted list. Warn the user and offer a repair via `plan_removal`.
-    pub is_alarming: bool,
-    /// Unlisted devices reported by the server. Warn the user, offer `remove_unlisted_device`,
-    /// and follow up with a key-rotation-only removal. A device actively completing recovery
-    /// appears here briefly.
-    pub unlisted: Vec<UnlistedDeviceView>,
-    /// Names of devices dropped during a roster repair; any belonging to the user must be
-    /// paired again.
-    pub left_out: Vec<String>,
-    /// Recovery key replacements since the last review on this device, oldest first.
-    /// Ask the user to verify each change before calling `mark_devices_reviewed`; remove
-    /// the acting device if unrecognized. While `is_alarming`, reflects the last trusted
-    /// list and may omit later changes.
-    pub key_changes: Vec<RecoveryKeyChangeView>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct RecoveryKeyChangeView {
-    /// Acting device, or `None` if unknown.
-    pub by: Option<ListedDeviceView>,
-    /// Whether the acting device is still a member (false if removed afterward).
-    pub by_is_member: bool,
-    /// Timestamp according to the acting device's clock.
-    pub at_ms: i64,
-}
-
-/// Snapshot of the device list. Pass back to `mark_devices_reviewed` once reviewed so
-/// confirmation covers only what the user actually saw.
-#[derive(uniffi::Object)]
-pub struct DeviceList(s::DeviceList);
-
-fn added_by(by: s::AddedBy, name: impl Fn(s::DeviceId) -> Option<String>) -> AddedByView {
-    match by {
-        s::AddedBy::Itself => AddedByView::Itself,
-        s::AddedBy::Device(id) => AddedByView::Device {
-            id: id.to_string(),
-            name: name(id),
+fn views(devices: &[s::DeviceInfo]) -> Vec<DeviceView> {
+    let name = |id| {
+        let one = devices.iter().find(|device| device.id == id);
+        one.map(|device| device.name.clone())
+    };
+    let view = |device: &s::DeviceInfo| DeviceView {
+        id: device.id.to_string(),
+        name: device.name.clone(),
+        added_by: match device.added_by {
+            s::AddedBy::Itself => AddedByView::Itself,
+            s::AddedBy::Device(id) => AddedByView::Device {
+                id: id.to_string(),
+                name: name(id),
+            },
+            s::AddedBy::RecoveryKey => AddedByView::RecoveryKey,
         },
-        s::AddedBy::RecoveryKey => AddedByView::RecoveryKey,
-    }
+        added_ms: millis(device.added_at),
+        is_this_device: device.is_this_device,
+        is_new: device.is_new,
+        kind: device.is_iphone.map(kind_of),
+    };
+    devices.iter().map(view).collect()
 }
 
 fn kind_of(is_iphone: bool) -> DeviceKind {
@@ -355,179 +290,6 @@ fn kind_of(is_iphone: bool) -> DeviceKind {
     } else {
         DeviceKind::Mac
     }
-}
-
-impl From<&s::UnlistedDevice> for UnlistedDeviceView {
-    fn from(device: &s::UnlistedDevice) -> Self {
-        Self {
-            id: device.id.to_string(),
-            kind: kind_of(device.is_iphone),
-            added_ms: millis(device.added_at),
-        }
-    }
-}
-
-#[uniffi::export]
-impl DeviceList {
-    pub fn view(&self) -> DeviceListView {
-        let list = &self.0;
-        let name = |id| {
-            let one = list.devices.iter().find(|device| device.id == id);
-            one.map(|device| device.name.clone())
-        };
-        let device = |device: &s::DeviceInfo| DeviceView {
-            id: device.id.to_string(),
-            name: device.name.clone(),
-            added_by: added_by(device.added_by, name),
-            added_ms: millis(device.added_at),
-            is_this_device: device.is_this_device,
-            is_new: device.is_new,
-            kind: device.is_iphone.map(kind_of),
-            has_left: device.has_left,
-        };
-        DeviceListView {
-            devices: list.devices.iter().map(device).collect(),
-            is_alarming: list.is_alarming,
-            unlisted: list.unlisted.iter().map(Into::into).collect(),
-            left_out: list.dropped.clone(),
-            key_changes: list
-                .key_changes
-                .iter()
-                .map(|change| RecoveryKeyChangeView {
-                    by: change.by.as_ref().map(|by| listed(by, name)),
-                    by_is_member: change.by_is_member,
-                    at_ms: millis(change.at),
-                })
-                .collect(),
-        }
-    }
-}
-
-// ----- Removing devices ----------------------------------------------------------------------
-
-/// Device entry from the signed device list.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct ListedDeviceView {
-    pub id: String,
-    pub name: String,
-    pub added_by: AddedByView,
-    pub added_ms: i64,
-}
-
-fn listed(
-    device: &s::RosterDevice,
-    name: impl Fn(s::DeviceId) -> Option<String>,
-) -> ListedDeviceView {
-    ListedDeviceView {
-        id: device.keys.id().to_string(),
-        name: device.name.clone(),
-        added_by: added_by(device.added_by, name),
-        added_ms: millis(device.added_at),
-    }
-}
-
-/// Recovery key action required for a removal. `by` identifies the acting device if known.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum RecoveryAdviceView {
-    /// Current recovery key remains valid. Suggest replacing it if a device was stolen.
-    Keep,
-    /// Current recovery key remains valid, but was replaced since the last review.
-    /// Ask the user to verify; if unrecognized, re-plan and remove the acting device too.
-    AskAboutChange {
-        by: Option<ListedDeviceView>,
-        at_ms: i64,
-    },
-    /// A removed or departing device replaced the recovery key, so it may be compromised.
-    /// Require the user to confirm a new recovery key and pass it to `remove_devices`.
-    MustReplace {
-        by: Option<ListedDeviceView>,
-        at_ms: i64,
-    },
-    /// A new recovery key is required because a removed or departing device used the current
-    /// key, an unlisted device had access, or the device list is being repaired.
-    MustReplaceAnyway,
-}
-
-/// Preview of a planned removal. Present all fields to the user before confirming.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct RemovalView {
-    /// True if this removal also overwrites an untrusted server device list. Warn that
-    /// recently added devices may need to be paired again.
-    pub is_repair: bool,
-    /// Devices being removed: requested targets plus any unconfirmed devices they admitted.
-    pub leaving: Vec<ListedDeviceView>,
-    /// Devices remaining in the account that will receive the new account key. Ask the user
-    /// to verify every entry; re-plan if any device is unrecognized.
-    pub remaining: Vec<ListedDeviceView>,
-    /// Unlisted server devices that will also be locked out.
-    pub unlisted: Vec<UnlistedDeviceView>,
-    /// Subset of `leaving` removed only because of who admitted them. If they belong to the
-    /// user, they can be paired again.
-    pub in_doubt: Vec<ListedDeviceView>,
-    /// Devices previously removed by a departing device. If they belong to the user, they
-    /// can be paired again.
-    pub wrongly_removed: Vec<ListedDeviceView>,
-    /// Devices removed earlier by an unverified device; ask whether any belong to the user
-    /// and should be re-paired. This may simply reflect normal device retirement.
-    pub perhaps_wrongly_removed: Vec<ListedDeviceView>,
-    pub recovery: RecoveryAdviceView,
-}
-
-/// Planned removal awaiting confirmation.
-#[derive(uniffi::Object)]
-pub struct Removal(Arc<s::Removal>);
-
-#[uniffi::export]
-impl Removal {
-    pub fn view(&self) -> RemovalView {
-        let it = &self.0;
-        // Collect all referenced devices to resolve `added_by` names.
-        let lists = [
-            &it.remaining,
-            &it.leaving,
-            &it.wrongly_removed,
-            &it.perhaps_wrongly_removed,
-        ];
-        let name = |id| {
-            let mut all = lists.iter().flat_map(|list| list.iter());
-            let one = all.find(|device| device.keys.id() == id);
-            one.map(|device| device.name.clone())
-        };
-        let device = |device: &s::RosterDevice| listed(device, name);
-        let devices = |list: &[s::RosterDevice]| list.iter().map(device).collect();
-        RemovalView {
-            is_repair: it.is_repair,
-            leaving: devices(&it.leaving),
-            remaining: devices(&it.remaining),
-            unlisted: it.unlisted.iter().map(Into::into).collect(),
-            in_doubt: devices(&it.in_doubt),
-            wrongly_removed: devices(&it.wrongly_removed),
-            perhaps_wrongly_removed: devices(&it.perhaps_wrongly_removed),
-            recovery: match &it.recovery {
-                s::RecoveryAdvice::Keep => RecoveryAdviceView::Keep,
-                s::RecoveryAdvice::AskAboutChange { by, at } => {
-                    RecoveryAdviceView::AskAboutChange {
-                        by: by.as_ref().map(device),
-                        at_ms: millis(*at),
-                    }
-                }
-                s::RecoveryAdvice::MustReplace { by, at, .. } => RecoveryAdviceView::MustReplace {
-                    by: by.as_ref().map(device),
-                    at_ms: millis(*at),
-                },
-                s::RecoveryAdvice::MustReplaceAnyway => RecoveryAdviceView::MustReplaceAnyway,
-            },
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum RemovalOutcomeView {
-    Done,
-    /// Account state changed before commit so the removal no longer matches what the user
-    /// confirmed. Target devices may already be locked out; re-plan and confirm. Any new
-    /// recovery key the user already wrote down is retained.
-    ConfirmAgain,
 }
 
 // ----- Push notifications ------------------------------------------------------------------
@@ -649,7 +411,7 @@ impl DazeEngine {
     }
 
     /// Generates a draft recovery key for account creation, key replacement, or a removal
-    /// that requires rotation. Takes effect only when passed to one of those operations.
+    /// that needs one. Takes effect only when passed to one of those operations.
     pub fn draft_recovery_key(&self) -> Result<Arc<RecoveryKey>> {
         Ok(Arc::new(RecoveryKey(Arc::new(
             self.app.draft_recovery_key()?,
@@ -773,89 +535,66 @@ impl DazeEngine {
 
     // ----- Devices -----
 
-    /// Returns the account's device list (works offline without server-only metadata).
-    pub async fn devices(&self) -> Result<Arc<DeviceList>> {
-        Ok(Arc::new(DeviceList(self.app.devices().await?)))
+    /// The devices in the account. Offline, these are the ones in the last verified list.
+    /// Devices that signed out or are being removed are left out.
+    pub async fn devices(&self) -> Result<Vec<DeviceView>> {
+        Ok(views(&self.app.devices().await?))
     }
 
-    /// Records explicit user confirmation of every device and recovery key change in `list`
-    /// (do not call merely on view appearance). Covers only the snapshot in `list`. Unrecognized
-    /// devices must be removed before calling this so recovery key rotation rules apply. If
-    /// `list` had `is_alarming`, clears the alarm unless the server list is still untrusted.
-    pub async fn mark_devices_reviewed(&self, list: Arc<DeviceList>) -> Result<()> {
-        Ok(self.app.mark_reviewed(list.0.clone()).await?)
-    }
-
-    /// Locks out an unlisted device reported only by the server.
-    pub async fn remove_unlisted_device(&self, device_id: String) -> Result<()> {
-        let id = self::device_id(&device_id)?;
-        Ok(self.app.remove_unlisted(id).await?)
+    /// Stops pointing out these devices as new. Pass only devices that the user was shown.
+    pub async fn acknowledge_devices(&self, device_ids: Vec<String>) -> Result<()> {
+        let ids: Result<Vec<_>> = device_ids.iter().map(|id| device_id(id)).collect();
+        Ok(self.app.acknowledge_devices(ids?).await?)
     }
 
     pub async fn rename_this_device(&self, name: String) -> Result<()> {
         Ok(self.app.rename_this_device(name).await?)
     }
 
-    /// Computes a removal plan without modifying state. A device cannot remove itself (use
-    /// `leave_sync_account`). Passing an empty list rotates keys (and repairs an untrusted
-    /// device list). `DeviceListNotTrusted` means this device cannot repair the list; repair
-    /// from another device or forget and re-pair this one.
-    pub async fn plan_removal(&self, device_ids: Vec<String>) -> Result<Arc<Removal>> {
-        let ids: Result<Vec<_>> = device_ids.iter().map(|id| device_id(id)).collect();
-        let removal = self.app.plan_removal(ids?).await?;
-        Ok(Arc::new(Removal(Arc::new(removal))))
+    /// Whether removing this device takes a new recovery key, because it knows the present one
+    /// or someone who isn't in the list has used that.
+    pub async fn removal_needs_recovery_key(&self, device_id: String) -> Result<bool> {
+        let id = self::device_id(&device_id)?;
+        Ok(self.app.removal_needs_recovery_key(id).await?)
     }
 
-    /// Executes a planned removal. `confirmed_ids` must match `removal.remaining` shown to
-    /// the user. `new_recovery_key` is required for `MustReplace` and `MustReplaceAnyway`;
-    /// otherwise pass `None` (passing a key when not needed fails with `Internal` without
-    /// making changes). Resumes automatically after `Offline` or `Busy`.
-    pub async fn remove_devices(
+    /// Removes another device from the account and changes the account key. For this device,
+    /// there is `sign_out_of_sync_account`.
+    ///
+    /// Fails with `NewRecoveryKeyNeeded` if it takes a new recovery key and none was given, which
+    /// can also turn out only now: let the user save one, and call this again with it. After
+    /// `Offline` or `Busy`, nothing has changed. Once the server has locked the device out, this
+    /// succeeds, and the rest finishes by itself even after a crash.
+    pub async fn remove_device(
         &self,
-        removal: Arc<Removal>,
-        confirmed_ids: Vec<String>,
+        device_id: String,
         new_recovery_key: Option<Arc<RecoveryKey>>,
-    ) -> Result<RemovalOutcomeView> {
-        let ids: Result<Vec<_>> = confirmed_ids.iter().map(|id| device_id(id)).collect();
+    ) -> Result<()> {
+        let id = self::device_id(&device_id)?;
         let key = new_recovery_key.map(|key| key.0.clone());
-        let outcome = self
-            .app
-            .remove_devices(removal.0.clone(), ids?, key)
-            .await?;
-        Ok(outcome.into())
+        Ok(self.app.remove_device(id, key).await?)
     }
 
-    /// Aborts an unfinished removal that can no longer complete as confirmed.
-    pub async fn abandon_removal(&self) -> Result<()> {
-        Ok(self.app.abandon_removal().await?)
-    }
-
-    /// Replaces the recovery key, invalidating the previous key immediately. If the previous
-    /// key may have been exposed, run a key-rotation-only removal instead to rotate the
-    /// account key as well.
+    /// Replaces the recovery key, invalidating the previous key. Also changes the account key
+    /// and locks out intruders when that is needed.
     pub async fn replace_recovery_key(&self, new_key: Arc<RecoveryKey>) -> Result<()> {
         Ok(self.app.replace_recovery_key(new_key.0.clone()).await?)
     }
 
     // ----- Leaving -----
 
-    /// Signs this device out of the account while keeping local data. Another device must
-    /// still remove this device (shown with `has_left`) to rotate the account key; if no
-    /// other device remains, only the recovery key can regain access.
-    pub async fn leave_sync_account(&self) -> Result<()> {
-        Ok(self.app.leave_account().await?)
+    /// Signs this device out while keeping local calendars, rules, and settings. The other
+    /// devices change the account key by themselves; if there is no other device, only the
+    /// recovery key can regain access. Also the way out of `SyncAttention::SignedOut`, and then
+    /// works offline, too. Otherwise, `Offline` means that nothing has changed.
+    pub async fn sign_out_of_sync_account(&self) -> Result<()> {
+        Ok(self.app.sign_out().await?)
     }
 
     /// Permanently deletes the sync account and all server data for all devices.
     /// Local data on each device is preserved.
     pub async fn delete_sync_account(&self) -> Result<()> {
         Ok(self.app.delete_account().await?)
-    }
-
-    /// Clears local sync state for a device already out of the account so it can be paired
-    /// again. Local calendar data is preserved.
-    pub async fn forget_sync_account(&self) -> Result<()> {
-        Ok(self.app.forget_account().await?)
     }
 
     // ----- Push notifications -----

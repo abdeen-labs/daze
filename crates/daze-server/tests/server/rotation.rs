@@ -42,9 +42,8 @@ async fn removing_a_device_replaces_the_key_and_everything_under_it() {
         .error(ErrorCode::NotFound);
 
     account.remove(&mac, &lost).await;
-    let pin = account.roster.head();
     let rotating = account
-        .prepare_rotation(&server, &mac, &[&lost], &pin)
+        .prepare_rotation(&server, &mac, &[&lost], false)
         .await;
     let old_key = account.key.clone();
     let reply = mac
@@ -217,10 +216,11 @@ async fn an_abandoned_or_idle_rotation_leaves_everything_as_it_was() {
     account.write(&rule("a", "x"), 0).await;
     account.publish_one("event", NOW + 5000, NOW + 9000).await;
     account.remove(mac, &lost).await;
-    let pin = account.roster.head();
     let before = contents(&server, &account).await;
 
-    let rotating = account.prepare_rotation(&server, mac, &[&lost], &pin).await;
+    let rotating = account
+        .prepare_rotation(&server, mac, &[&lost], false)
+        .await;
     assert_ne!(contents(&server, &account).await, before);
     mac.delete(&rotating.path("")).await.done();
     assert_eq!(contents(&server, &account).await, before);
@@ -229,7 +229,9 @@ async fn an_abandoned_or_idle_rotation_leaves_everything_as_it_was() {
         .error(ErrorCode::NotFound);
 
     // One that nobody continues ends by itself, ten minutes after its last request.
-    let rotating = account.prepare_rotation(&server, mac, &[&lost], &pin).await;
+    let rotating = account
+        .prepare_rotation(&server, mac, &[&lost], false)
+        .await;
     server.clock.advance(599);
     let record = EncryptedRecord {
         id: RecordId([1; 16]),
@@ -304,9 +306,8 @@ async fn a_commit_that_does_not_add_up_changes_nothing() {
     account.publish_one("event", NOW + 500, NOW + 900).await;
     account.remove(&mac, &lost).await;
     let other = server.account().await;
-    let pin = account.roster.head();
     let rotating = account
-        .prepare_rotation(&server, &mac, &[&lost], &pin)
+        .prepare_rotation(&server, &mac, &[&lost], false)
         .await;
     let before = contents(&server, &account).await;
     let commit = || rotating.commit.clone();
@@ -403,8 +404,9 @@ async fn a_device_added_by_recovery_meanwhile_stops_the_commit() {
     let (account, lost) = server.account_with_phone().await;
     let mac = &account.mac;
     account.remove(mac, &lost).await;
-    let pin = account.roster.head();
-    let rotating = account.prepare_rotation(&server, mac, &[&lost], &pin).await;
+    let rotating = account
+        .prepare_rotation(&server, mac, &[&lost], false)
+        .await;
     let newcomer = server.device(Platform::Macos);
     let _: RecoveryLoginResponse = newcomer
         .send_raw(recovery_login(&newcomer, &account.recovery))
@@ -425,16 +427,14 @@ async fn a_commit_swaps_the_recovery_key_and_the_old_one_is_refused() {
     let server = Server::start().await;
     let (mut account, thief) = server.account_with_phone().await;
     let mac = account.mac.clone();
-    let reviewed = account.roster.head();
     let first = RecoveryKey::from_text(&account.recovery.to_text()).unwrap();
     // The device that is about to be removed set a recovery key that only its holder knows.
     account.replace_recovery(&server, &thief).await.done();
     let thiefs = RecoveryKey::from_text(&account.recovery.to_text()).unwrap();
     account.remove(&mac, &thief).await;
     let rotating = account
-        .prepare_rotation(&server, &mac, &[&thief], &reviewed)
+        .prepare_rotation(&server, &mac, &[&thief], true)
         .await;
-    assert!(rotating.new_recovery.is_some());
 
     // Until the commit, nothing is swapped.
     let try_login = async |key: &RecoveryKey| {
@@ -484,8 +484,7 @@ async fn a_device_outside_the_roster_is_shut_out_by_replacing_only_the_keys() {
         .ok();
     account.remove(&mac, &intruder).await;
 
-    let pin = account.roster.head();
-    let rotating = account.prepare_rotation(&server, &mac, &[], &pin).await;
+    let rotating = account.prepare_rotation(&server, &mac, &[], true).await;
     let _: CommitRotationResponse = mac
         .post(&rotating.path("/commit"), &rotating.commit)
         .await
@@ -504,11 +503,9 @@ async fn several_devices_can_be_removed_before_one_rotation() {
     let server = Server::start().await;
     let (mut account, one) = server.account_with_phone().await;
     let two = account.add_phone(&server).await;
-    let reviewed = account.roster.head();
     let three = account.add_mac(&server, &two).await;
     let kept = account.add_phone(&server).await;
     let mac = account.mac.clone();
-    // The third was brought in by the second, so the plan removes it as well.
     for device in [&one, &two, &three] {
         account.remove(&mac, device).await;
         device
@@ -517,7 +514,7 @@ async fn several_devices_can_be_removed_before_one_rotation() {
             .error(ErrorCode::DeviceRemoved);
     }
     let rotating = account
-        .prepare_rotation(&server, &mac, &[&one, &two], &reviewed)
+        .prepare_rotation(&server, &mac, &[&one, &two, &three], false)
         .await;
     assert_eq!(rotating.commit.keys.len(), 2);
     let new_key = rotating.rotation.new_key().clone();
@@ -549,9 +546,8 @@ async fn an_alert_due_around_a_commit_is_sent_once() {
     account.publish_one("later", NOW + 100, NOW + 900).await;
     assert_eq!(server.send_due().await.len(), 1);
     account.remove(&mac, &lost).await;
-    let pin = account.roster.head();
     let rotating = account
-        .prepare_rotation(&server, &mac, &[&lost], &pin)
+        .prepare_rotation(&server, &mac, &[&lost], false)
         .await;
 
     // Due when the commit comes, but not sent yet.
@@ -591,9 +587,8 @@ async fn an_alert_that_is_being_retried_survives_the_commit() {
             retry_after: None,
         }));
     let first = server.send_due().await;
-    let pin = account.roster.head();
     let rotating = account
-        .prepare_rotation(&server, &mac, &[&lost], &pin)
+        .prepare_rotation(&server, &mac, &[&lost], false)
         .await;
     account.commit_rotation(&mac, rotating).await;
     server.clock.advance(10);
@@ -617,9 +612,8 @@ async fn a_commit_happens_all_at_once() {
         account.write(&rule(&format!("rule {n}"), "x"), 0).await;
     }
     account.remove(&mac, &lost).await;
-    let pin = account.roster.head();
     let rotating = account
-        .prepare_rotation(&server, &mac, &[&lost], &pin)
+        .prepare_rotation(&server, &mac, &[&lost], false)
         .await;
     let keys = [account.key.clone(), rotating.rotation.new_key().clone()];
     let reader = tokio::spawn(async move {

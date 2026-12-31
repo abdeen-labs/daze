@@ -1,4 +1,4 @@
-//! Creating, recovering, leaving and deleting an account, and the recovery key.
+//! Creating, recovering, signing out of and deleting an account, and the recovery key.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -14,8 +14,8 @@ async fn recovered(server: &Server, key: &str) -> Result<Device> {
     Ok(device)
 }
 
-fn names(list: &DeviceList) -> Vec<&str> {
-    list.devices.iter().map(|it| it.name.as_str()).collect()
+fn names(list: &[DeviceInfo]) -> Vec<&str> {
+    list.iter().map(|it| it.name.as_str()).collect()
 }
 
 #[tokio::test]
@@ -102,14 +102,13 @@ async fn the_recovery_key_alone_brings_everything_back() {
     let rule: kinds::RuleRecord = new.shown("r1").unwrap();
     assert_eq!(rule.name, "Meetings");
 
-    // The other devices are told, until the user has looked.
+    // Whoever recovers knows their devices. The others are told about the new one.
+    assert!(new.sync().await.new_devices.is_empty());
     assert_eq!(mac.sync().await.new_devices, ["Recovered"]);
     let list = mac.client.devices().await.unwrap();
-    assert!(list.devices.iter().any(|it| it.is_new
+    assert!(list.iter().any(|it| it.is_new
         && it.added_by == AddedBy::RecoveryKey
         && it.id == new.client.device_id().unwrap()));
-    mac.client.mark_reviewed(&list).await.unwrap();
-    assert!(mac.sync().await.new_devices.is_empty());
 }
 
 #[tokio::test]
@@ -210,7 +209,7 @@ async fn deleting_the_account_leaves_nothing_even_if_the_answer_is_lost() {
     assert!(mac.shown::<kinds::RuleRecord>("r1").is_some());
     // The phone isn't told why, and keeps what it has.
     let error = phone.client.sync(&*phone.data).await.unwrap_err();
-    assert_eq!(error, Error::NotRecognized);
+    assert_eq!(error, Error::SignedOut);
     assert_eq!(phone.client.membership().unwrap(), Membership::Member);
 }
 
@@ -238,57 +237,84 @@ async fn a_wrong_clock_doesnt_keep_a_device_out() {
     assert_eq!(mac.sync().await.waiting, 0);
 }
 
-/// Whoever recovers sees this account's devices for the first time on this one. What a device
-/// brought in is as suspect as the device, until the user has looked at the list.
-#[tokio::test]
-async fn after_a_recovery_no_device_is_taken_for_known() {
-    let server = Server::start().await;
-    let (mac, key) = server.mac_with_key().await;
-    let phone = server.add_phone(&mac).await;
-    phone.sync().await;
-    let new = recovered(&server, &key).await.unwrap();
-    assert_eq!(new.sync().await.new_devices, ["First Mac", "Phone"]);
-    // Something of its own in the list doesn't make the rest seen.
-    new.client.rename_this_device("New").await.unwrap();
-    assert_eq!(new.sync().await.new_devices.len(), 2);
-
-    let lost = mac.client.device_id().unwrap();
-    let removal = new.client.plan_removal(&[lost]).await.unwrap();
-    assert_eq!(removal.leaving.len(), 2);
-    assert_eq!(removal.remaining.len(), 1);
-    let list = new.client.devices().await.unwrap();
-    new.client.mark_reviewed(&list).await.unwrap();
-    assert!(new.sync().await.new_devices.is_empty());
-    let removal = new.client.plan_removal(&[lost]).await.unwrap();
-    assert_eq!(removal.leaving.len(), 1);
-    assert_eq!(removal.remaining.len(), 2);
+/// What a device looks like once it is out of the account for good.
+fn assert_erased(device: &Device) {
+    assert_eq!(device.client.membership().unwrap(), Membership::None);
+    assert!(device.secrets.keys().is_empty());
+    // The app's own rule is the user's, and stays.
+    assert!(device.shown::<kinds::RuleRecord>("r1").is_some());
+    assert_eq!(
+        device.state(|state| state.list("sync.meta")).unwrap().len(),
+        0,
+        "something of the account is left"
+    );
 }
 
-/// Someone has the recovery key and logs in with it, but never signs the device into the list.
-#[tokio::test]
-async fn a_device_that_only_the_server_lists_is_reported_and_locked_out() {
-    let server = Server::start().await;
-    let (mac, key) = server.mac_with_key().await;
-    assert!(!mac.sync().await.unlisted_devices);
-    let thief = server.device(ThisDevice::Iphone);
-    thief.wire.cut_after(1, Fault::AnswerLost);
-    thief.client.recover(&key, "Thief").await.unwrap_err();
-
-    assert!(mac.sync().await.unlisted_devices);
-    let list = mac.client.devices().await.unwrap();
-    assert_eq!((list.devices.len(), list.unlisted.len()), (1, 1));
-    assert!(list.unlisted[0].is_iphone);
-    // Looking at the list doesn't make it go away.
-    mac.client.mark_reviewed(&list).await.unwrap();
-    assert!(mac.sync().await.unlisted_devices);
-    mac.client
-        .remove_unlisted(list.unlisted[0].id)
-        .await
-        .unwrap();
-    assert!(!mac.sync().await.unlisted_devices);
-    assert_eq!(server.count("SELECT count(*) FROM devices").await, 1);
-    // A device of the user's own isn't thrown out this way.
-    let own = mac.client.device_id().unwrap();
-    mac.client.remove_unlisted(own).await.unwrap();
+async fn with_a_rule(server: &Server) -> (Device, Device) {
+    let (mac, phone) = server.mac_and_phone().await;
+    mac.save(&crate::records::rule("r1", "Meetings"));
     mac.sync().await;
+    phone.sync().await;
+    (mac, phone)
+}
+
+#[tokio::test]
+async fn a_member_signs_out_only_with_a_connection() {
+    let server = Server::start().await;
+    let (mac, phone) = with_a_rule(&server).await;
+    phone.wire.offline.store(true, Ordering::SeqCst);
+    assert_eq!(phone.client.sign_out().await, Err(Error::Offline));
+    phone.wire.repair();
+    assert_eq!(phone.client.membership().unwrap(), Membership::Member);
+    phone.sync().await;
+    assert_eq!(mac.client.devices().await.unwrap().len(), 2);
+
+    // The server has done it, but the phone doesn't hear of it until the next try.
+    phone.wire.cut_after(1, Fault::AnswerLost);
+    assert_eq!(phone.client.sign_out().await, Err(Error::Offline));
+    phone.wire.repair();
+    phone.client.sign_out().await.unwrap();
+    assert_erased(&phone);
+    assert_eq!(names(&mac.client.devices().await.unwrap()), ["First Mac"]);
+}
+
+/// However a device got out of the account, it says the same, and signing out clears it up.
+#[tokio::test]
+async fn a_device_that_is_out_of_the_account_can_sign_out_and_join_again() {
+    for cause in ["removed", "account deleted", "spoiled list"] {
+        for offline in [false, true] {
+            let case = format!("{cause}, offline: {offline}");
+            let server = Server::start().await;
+            let (mac, mut phone) = with_a_rule(&server).await;
+            match cause {
+                "removed" => {
+                    let id = phone.client.device_id().unwrap();
+                    mac.client.remove_device(id, None).await.unwrap();
+                }
+                "account deleted" => mac.client.delete_account().await.unwrap(),
+                _ => {
+                    let version = crate::pairing::roster(&server).await.1;
+                    crate::pairing::set_roster(&server, &(vec![1; 300], version)).await;
+                }
+            }
+            if offline {
+                // It has to have noticed before.
+                let error = phone.client.sync(&*phone.data).await.unwrap_err();
+                assert_eq!(error, Error::SignedOut, "{case}");
+                phone.restart();
+                phone.wire.offline.store(true, Ordering::SeqCst);
+            }
+            phone.client.sign_out().await.unwrap();
+            assert_erased(&phone);
+            phone.wire.repair();
+            let new = server.mac().await;
+            let mut invite = new.client.show_invite().await.unwrap();
+            let code = invite.code().unwrap();
+            let mut joining = phone.client.scan_invite(&code, "Phone").unwrap();
+            phone.client.check_joining(&mut joining).await.unwrap();
+            new.client.check_invite(&mut invite).await.unwrap();
+            phone.client.check_joining(&mut joining).await.unwrap();
+            phone.sync().await;
+        }
+    }
 }

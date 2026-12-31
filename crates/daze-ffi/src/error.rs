@@ -157,15 +157,11 @@ pub enum SyncError {
     #[error("invalid pairing response")]
     PairingNotGenuine,
 
-    /// Security alarm: see `SyncAttention::DeviceListAlarm`.
-    #[error("device list cannot be trusted")]
-    DeviceListNotTrusted,
     #[error("device list is full")]
     DeviceListFull,
-    /// This device is no longer in the account; see `SyncState.attention` for details
-    /// and offer to forget the account locally.
-    #[error("device was removed from the account")]
-    OutOfAccount,
+    /// See `SyncAttention::SignedOut`.
+    #[error("this device can't sync with the account anymore")]
+    SignedOut,
     /// Another device uses a newer version of Daze.
     #[error("newer version of Daze required")]
     UpdateNeeded,
@@ -199,17 +195,13 @@ impl From<daze_sync::Error> for SyncError {
             E::ClocksDisagree => Self::ClocksDisagree,
             E::PairingCodeUsed => Self::PairingCodeUsed,
             E::PairingNotGenuine => Self::PairingNotGenuine,
-            E::RosterNotTrusted => Self::DeviceListNotTrusted,
             E::DeviceListFull => Self::DeviceListFull,
-            E::NotRecognized | E::DeviceRemoved | E::RemovedFromRoster | E::PairAgain => {
-                Self::OutOfAccount
-            }
+            E::SignedOut => Self::SignedOut,
             E::NeedsUpdate => Self::UpdateNeeded,
             E::TooLarge => Self::TooLarge,
             E::UnexpectedAnswer
             | E::Refused(_)
             | E::InvalidAddress
-            | E::RecoveryKeyNotNeeded
             | E::TooManyCalendars
             | E::SecretsFailed
             | E::Damaged

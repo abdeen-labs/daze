@@ -19,40 +19,23 @@ struct SyncSettingsView: View {
             }
         }
         .sheet(item: $sheet) { sheet in
-            SyncSheetContent(sheet: sheet, sync: sync, commands: commands) { self.sheet = $0 }
-                .id(sheet.id)
-                .dazeSheet()
+            SyncSheetContent(sheet: sheet, sync: sync).dazeSheet()
         }
-        .onChange(of: sheet?.id) { sync.isAsking = sheet != nil }
+        .onChange(of: sheet) { sync.isAsking = sheet != nil }
         .onDisappear { sync.isAsking = false }
     }
 }
 
 /// Modal sheets presented from Sync settings.
-enum SyncSheet: Identifiable {
+enum SyncSheet: Hashable, Identifiable {
     case create, recover
     /// Pair this device (`join`) or another device (`addDevice`).
     case join, addDevice
-    case remove([String])
-    case unlisted(UnlistedDeviceView)
-    case keyChange(RecoveryKeyQuestion)
-    case replaceKey, leave, delete, forget
+    case replaceKey
+    /// Shows the new recovery key that removing this device needs.
+    case remove(DeviceView)
 
-    var id: String {
-        switch self {
-        case .create: "create"
-        case .recover: "recover"
-        case .join: "join"
-        case .addDevice: "add-device"
-        case .remove(let ids): "remove/" + ids.joined(separator: "/")
-        case .unlisted(let device): "unlisted/\(device.id)"
-        case .keyChange: "key-change"
-        case .replaceKey: "replace-key"
-        case .leave: "leave"
-        case .delete: "delete"
-        case .forget: "forget"
-        }
-    }
+    var id: Self { self }
 }
 
 private struct SyncSheetContent: View {
@@ -60,8 +43,6 @@ private struct SyncSheetContent: View {
 
     let sheet: SyncSheet
     let sync: SyncModel
-    let commands: SettingsCommands
-    let show: (SyncSheet?) -> Void
 
     var body: some View {
         switch sheet {
@@ -74,15 +55,8 @@ private struct SyncSheetContent: View {
             case .join: JoinByScanningSheet(sync: sync, pushes: model.pushes)
             case .addDevice: AddMacSheet(sync: sync)
         #endif
-        case .remove(let ids):
-            RemovalSheet(model: RemovalModel(removing: ids, sync: sync), sync: sync)
-        case .unlisted(let device):
-            RemoveUnlistedSheet(device: device, sync: sync) { show(.remove([])) }
-        case .keyChange(let question): KeyChangeSheet(question: question, sync: sync, show: show)
-        case .replaceKey: ReplaceRecoveryKeySheet(sync: sync)
-        case .leave: LeaveAccountSheet(sync: sync)
-        case .delete: DeleteAccountSheet(sync: sync)
-        case .forget: ForgetAccountSheet(sync: sync)
+        case .replaceKey: NewRecoveryKeySheet(sync: sync)
+        case .remove(let device): NewRecoveryKeySheet(removing: device, sync: sync)
         }
     }
 }
@@ -164,6 +138,9 @@ private struct StartRow: View {
 // MARK: - In an account
 
 private struct SyncAccountView: View {
+    @State private var question: Leaving?
+    @State private var isLeaving = false
+
     let sync: SyncModel
     let commands: SettingsCommands
     let show: (SyncSheet) -> Void
@@ -178,16 +155,17 @@ private struct SyncAccountView: View {
     var body: some View {
         let state = sync.state
         Form {
-            SyncStateSection(sync: sync)
-            AttentionSections(sync: sync, commands: commands, show: show)
+            if !state.isOut { SyncStateSection(sync: sync) }
+            AttentionSections(sync: sync, commands: commands, show: show) { question = .signOut }
+                .disabled(isLeaving)
             #if os(iOS)
                 PushPermissionSection(isOnSyncPage: true)
             #endif
-            // Hide account management sections while the server rejects this device.
+            // A device that can't sync anymore can't manage the account.
             if state.phase == .member, !state.isOut {
                 DevicesSection(sync: sync, commands: commands, show: show)
                 RecoveryKeySection(show: show)
-                LeavingSection(show: show)
+                LeavingSection(isLeaving: isLeaving) { question = $0 }
             }
         }
         .formStyle(.daze)
@@ -196,6 +174,25 @@ private struct SyncAccountView: View {
                 phase: state.phase, synced: state.lastSyncedMs, attention: state.attention)
         ) {
             if state.phase == .member, !state.isOut { await sync.loadDevices() }
+        }
+        .question({ Text($0.question) }, presenting: $question) { leaving in
+            CommandButton(leaving.confirm, role: .destructive) { leave(leaving) }
+            CommandButton("Cancel", role: .cancel) {}
+        } message: { leaving in
+            Text(leaving.message(isOut: state.isOut, isOnlyDevice: sync.isOnlyDevice))
+        }
+    }
+
+    private func leave(_ leaving: Leaving) {
+        isLeaving = true
+        Task {
+            await commands.attempt(leaving.activity) {
+                switch leaving {
+                case .signOut: try await sync.signOut()
+                case .delete: try await sync.deleteAccount()
+                }
+            }
+            isLeaving = false
         }
     }
 }
@@ -213,7 +210,7 @@ private struct SyncStateSection: View {
                             .font(Theme.Typeface.section)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    if !state.isOut { SyncStatusLine(progress: SyncProgress(state)) }
+                    SyncStatusLine(progress: SyncProgress(state))
                     if state.phase == .settingUp {
                         Text(
                             "Merging local data with your account. Sync continues in the background."
@@ -223,11 +220,9 @@ private struct SyncStateSection: View {
                     }
                 }
             } actions: {
-                if !state.isOut {
-                    Button("Sync now") { Task { await sync.syncNow() } }
-                        .buttonStyle(.dazeSecondary)
-                        .disabled(state.isSyncing)
-                }
+                Button("Sync now") { Task { await sync.syncNow() } }
+                    .buttonStyle(.dazeSecondary)
+                    .disabled(state.isSyncing)
             }
         }
     }
@@ -241,35 +236,22 @@ private struct AttentionSections: View {
     let sync: SyncModel
     let commands: SettingsCommands
     let show: (SyncSheet) -> Void
+    let signOut: () -> Void
 
     var body: some View {
-        let attention = sync.state.attention
-        let stuck = sync.stuckRemoval
-        ForEach(attention, id: \.self) { one in
-            let notice = SyncAttentionNotice(
-                one, duringAlarm: attention.contains(.deviceListAlarm),
-                knowsRemoval: !stuck.isEmpty)
-            let remedies = notice.remedies.filter {
-                $0 != .confirmDevices || sync.canReviewDevices
-            }
+        ForEach(sync.state.attention, id: \.self) { attention in
+            let notice = SyncAttentionNotice(attention, newDevices: sync.newDevices)
             Section {
                 VStack(alignment: .leading, spacing: Theme.Space.m) {
                     AttentionText(notice: notice)
-                    if !remedies.isEmpty {
-                        WrappingLine(spacing: Theme.Space.m) {
-                            ForEach(remedies, id: \.self) { remedy in
-                                Button(remedy.label) { resolve(remedy) }
-                                    .buttonStyle(
-                                        DazeButtonStyle(
-                                            kind: remedy == remedies.first ? .primary : .secondary,
-                                            size: .small))
-                            }
-                        }
-                        // Align buttons with the notice text above.
-                        .padding(
-                            .leading,
-                            typeSize.isAccessibilitySize
-                                ? 0 : AttentionText.iconColumn + Theme.Space.m)
+                    if let remedy = notice.remedy {
+                        Button(remedy.label) { resolve(remedy) }
+                            .buttonStyle(DazeButtonStyle(kind: .primary, size: .small))
+                            // Align the button with the notice text above.
+                            .padding(
+                                .leading,
+                                typeSize.isAccessibilitySize
+                                    ? 0 : AttentionText.iconColumn + Theme.Space.m)
                     }
                 }
             }
@@ -278,22 +260,13 @@ private struct AttentionSections: View {
 
     private func resolve(_ remedy: SyncRemedy) {
         switch remedy {
-        case .repairList, .replaceKeys: show(.remove([]))
-        case .removeLeftDevice:
+        case .signOut: signOut()
+        case .replaceRecoveryKey: show(.replaceKey)
+        case .acknowledge(let ids):
             Task {
-                if sync.devices == nil { await sync.loadDevices() }
-                show(.remove((sync.devices?.devices ?? []).filter(\.hasLeft).map(\.id)))
-            }
-        case .planRemovalAgain: show(.remove(sync.stuckRemoval))
-        case .abandonRemoval:
-            Task { await commands.attempt(.abandonRemoval) { try await sync.abandonRemoval() } }
-        case .forgetAccount: show(.forget)
-        case .confirmDevices:
-            Task {
-                let review = await commands.attempt(.confirmDevices) {
-                    try await sync.reviewDevices()
+                await commands.attempt(.acknowledgeDevices) {
+                    try await sync.acknowledgeDevices(ids)
                 }
-                if case .askAboutKey(let question) = review { show(.keyChange(question)) }
             }
         case .showCalendars: model.settingsDestination = .calendars(id: nil)
         }
@@ -329,6 +302,15 @@ private struct AttentionText: View {
 private struct DevicesSection: View {
     @State private var isRenaming = false
     @State private var name = ""
+    @State private var pendingRemoval: DeviceView?
+    /// The device being removed right now.
+    @State private var removing: String?
+
+    #if os(macOS)
+        private static let addTitle: LocalizedStringKey = "Add iPhone"
+    #else
+        private static let addTitle: LocalizedStringKey = "Add Mac"
+    #endif
 
     let sync: SyncModel
     let commands: SettingsCommands
@@ -336,35 +318,26 @@ private struct DevicesSection: View {
 
     var body: some View {
         Section {
-            if let list = sync.devices {
-                ForEach(list.unlisted, id: \.id) { device in
-                    DeviceRow {
-                        UnlistedDeviceLabel(device: device)
-                    } actions: {
-                        Button("Remove", role: .destructive) { show(.unlisted(device)) }
-                    }
-                }
-                ForEach(list.devices, id: \.id) { device in
-                    DeviceRow {
-                        DeviceLabel(
-                            name: device.name, addedBy: device.addedBy, addedMs: device.addedMs,
-                            kind: device.kind, isThisDevice: device.isThisDevice
-                        ) {
-                            if device.hasLeft {
-                                DeviceBadge("Signed out")
-                            } else if device.isNew {
-                                DeviceBadge("New")
+            if let devices = sync.devices {
+                ForEach(devices, id: \.id) { device in
+                    WordsBetweenControls {
+                        DeviceLabel(device: device)
+                    } leading: {
+                    } trailing: {
+                        Group {
+                            if device.isThisDevice {
+                                Button("Rename") {
+                                    name = device.name
+                                    isRenaming = true
+                                }
+                            } else if device.id == removing {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Button("Remove", role: .destructive) { pendingRemoval = device }
+                                    .disabled(removing != nil)
                             }
                         }
-                    } actions: {
-                        if device.isThisDevice {
-                            Button("Rename") {
-                                name = device.name
-                                isRenaming = true
-                            }
-                        } else {
-                            Button("Remove", role: .destructive) { show(.remove([device.id])) }
-                        }
+                        .buttonStyle(.dazeSmall)
                     }
                 }
             } else if sync.devicesFailure == nil {
@@ -380,13 +353,30 @@ private struct DevicesSection: View {
                         .buttonStyle(.dazeSecondary)
                 }
             }
-            #if os(macOS)
-                Button("Add iPhone", icon: .plus) { show(.addDevice) }
-                    .buttonStyle(.dazeSmall)
-            #else
-                Button("Add Mac", icon: .plus) { show(.addDevice) }
-                    .buttonStyle(.dazeSmall)
-            #endif
+            // The cards belong to one row, because a section repeats its modifiers on every row.
+            Button(Self.addTitle, icon: .plus) { show(.addDevice) }
+                .buttonStyle(.dazeSmall)
+                .renameCard(
+                    "Rename device", isPresented: $isRenaming, name: $name,
+                    note: Text(
+                        "Shown on your other synced devices. Doesn’t change the system device name.")
+                ) {
+                    Task {
+                        await commands.attempt(.renameDevice) {
+                            try await sync.renameThisDevice(name)
+                        }
+                    }
+                }
+                .question(
+                    { Text(DeviceWording.removalQuestion($0.kind)) }, presenting: $pendingRemoval
+                ) { device in
+                    CommandButton("Remove", role: .destructive) { remove(device) }
+                    CommandButton("Cancel", role: .cancel) {}
+                } message: { device in
+                    Text(
+                        "“\(DeviceWording.name(device.name))” stops syncing. What’s already on it stays there."
+                    )
+                }
         } header: {
             Text("Devices")
         } footer: {
@@ -400,25 +390,16 @@ private struct DevicesSection: View {
                 )
             #endif
         }
-        .renameCard(
-            "Rename device", isPresented: $isRenaming, name: $name,
-            note: Text("Shown on your other synced devices. Doesn’t change the system device name.")
-        ) {
-            Task { await commands.attempt(.renameDevice) { try await sync.renameThisDevice(name) } }
-        }
     }
-}
 
-private struct DeviceRow<Label: View, Actions: View>: View {
-    @ViewBuilder let label: Label
-    @ViewBuilder let actions: Actions
-
-    var body: some View {
-        WordsBetweenControls {
-            label
-        } leading: {
-        } trailing: {
-            actions.buttonStyle(.dazeSmall)
+    private func remove(_ device: DeviceView) {
+        removing = device.id
+        Task {
+            let isRemoved = await commands.attempt(.removeDevice) {
+                try await sync.removeDevice(device.id)
+            }
+            removing = nil
+            if isRemoved == false { show(.remove(device)) }
         }
     }
 }
@@ -430,7 +411,7 @@ private struct RecoveryKeySection: View {
         Section("Recovery key") {
             TextWithActions {
                 Text(
-                    "Required to recover your account if you lose all devices. Daze can’t show your current key, only replace it."
+                    "Gets you back in if you lose all your devices. Daze can’t show it again, only replace it."
                 )
                 .foregroundStyle(.dazeMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -443,16 +424,18 @@ private struct RecoveryKeySection: View {
 }
 
 private struct LeavingSection: View {
-    let show: (SyncSheet) -> Void
+    let isLeaving: Bool
+    let ask: (Leaving) -> Void
 
     var body: some View {
         Section {
             WrappingLine(spacing: Theme.Space.m) {
-                Button("Leave account") { show(.leave) }
-                    .buttonStyle(.dazeSecondary)
-                Button("Delete account", role: .destructive) { show(.delete) }
-                    .buttonStyle(.dazeSecondary)
+                Button("Sign out") { ask(.signOut) }
+                Button("Delete account", role: .destructive) { ask(.delete) }
+                if isLeaving { ProgressView().controlSize(.small) }
             }
+            .buttonStyle(.dazeSecondary)
+            .disabled(isLeaving)
         }
     }
 }

@@ -20,13 +20,10 @@ import os
 @Observable
 final class SyncModel {
     private(set) var state = SyncState.off
-    /// Last loaded device list, or nil before loading or without an account.
-    private(set) var devices: DeviceListView?
+    /// The account's devices as last loaded, or nil before loading or without an account.
+    private(set) var devices: [DeviceView]?
     /// Error from the most recent device list load.
     private(set) var devicesFailure: UserNotice?
-    /// Device IDs from the most recent removal attempt this session, used to replan a stalled
-    /// removal.
-    private var lastRemoval: [String] = []
 
     /// True while a Sync settings sheet is presented, preventing external dismissal.
     @ObservationIgnored var isAsking = false
@@ -39,8 +36,6 @@ final class SyncModel {
     @ObservationIgnored private var engine: EngineClient?
     @ObservationIgnored private let relay = SyncRelay()
     @ObservationIgnored private var background: [Task<Void, Never>] = []
-    /// Engine-backed handle corresponding to `devices`.
-    @ObservationIgnored private var shownList: DeviceList?
     @ObservationIgnored private var deviceReads = 0
     @ObservationIgnored private var newestDeviceRead = 0
 
@@ -90,8 +85,6 @@ final class SyncModel {
         newestDeviceRead = deviceReads
         if devices != nil { devices = nil }
         if devicesFailure != nil { devicesFailure = nil }
-        shownList = nil
-        lastRemoval = []
     }
 
     // MARK: Syncing
@@ -212,12 +205,11 @@ final class SyncModel {
         deviceReads += 1
         let read = deviceReads
         do {
-            let list = try await call { try await $0.devices() }
+            let devices = try await call { try await $0.devices() }
             // Ignore stale responses that finished out of order.
             guard read > newestDeviceRead else { return }
             newestDeviceRead = read
-            shownList = list
-            devices = list.view()
+            self.devices = devices
             devicesFailure = nil
         } catch {
             guard read > newestDeviceRead else { return }
@@ -226,32 +218,15 @@ final class SyncModel {
         }
     }
 
-    /// True when a device list has been loaded and can be confirmed.
-    var canReviewDevices: Bool { shownList != nil }
+    var newDevices: [DeviceView] { devices?.filter(\.isNew) ?? [] }
 
-    /// Marks the currently displayed device list as reviewed by the user. Call only on explicit
-    /// user confirmation. Prompts about any unreviewed recovery key changes first.
-    func reviewDevices() async throws -> DeviceReview {
-        guard let shownList else { return .notPossible }
-        // Ordered oldest first, matching the engine.
-        let changes = shownList.view().keyChanges.map {
-            RecoveryKeyChange(by: $0.by, atMs: $0.atMs)
-        }
-        guard changes.isEmpty else {
-            return .askAboutKey(RecoveryKeyQuestion(changes: changes, list: shownList))
-        }
-        try await confirm(shownList)
-        return .confirmed
-    }
+    /// True if no other device is in the account, or nil while the devices aren't known.
+    var isOnlyDevice: Bool? { devices?.allSatisfy(\.isThisDevice) }
 
-    /// Confirms both the recovery key changes and the device list shown to the user.
-    func acceptKeyChanges(_ question: RecoveryKeyQuestion) async throws {
-        try await confirm(question.list)
-    }
-
-    /// Confirms the exact `list` snapshot shown to the user so newer devices remain unreviewed.
-    private func confirm(_ list: DeviceList) async throws {
-        try await call { try await $0.markDevicesReviewed(list: list) }
+    /// Records that the user saw these devices. Pass only the ones that were on screen, so a
+    /// device added meanwhile still gets its warning.
+    func acknowledgeDevices(_ ids: [String]) async throws {
+        try await call { try await $0.acknowledgeDevices(deviceIds: ids) }
         await loadDevices()
     }
 
@@ -261,47 +236,25 @@ final class SyncModel {
         await loadDevices()
     }
 
-    /// Revokes an unapproved device reported only by the server. Follow with a key rotation.
-    func removeUnlistedDevice(_ id: String) async throws {
-        try await call { try await $0.removeUnlistedDevice(deviceId: id) }
-        await loadDevices()
-    }
-
-    var thisDeviceID: String? { devices?.devices.first { $0.isThisDevice }?.id }
-
-    // MARK: Removing
-
-    func planRemoval(of ids: [String]) async throws -> Removal {
-        try await call { try await $0.planRemoval(deviceIds: ids) }
-    }
-
-    /// `kept` is the exact list of remaining devices the user confirmed.
-    func remove(
-        _ removal: Removal, of ids: [String], keeping kept: [String],
-        newRecoveryKey: RecoveryKey?
-    ) async throws -> RemovalOutcomeView {
-        lastRemoval = ids
-        let outcome = try await call {
-            try await $0.removeDevices(
-                removal: removal, confirmedIds: kept, newRecoveryKey: newRecoveryKey)
+    /// Removes another device. Returns false, with nothing changed, if that needs a new recovery
+    /// key first. Another device can make the key necessary at any moment, so the engine may
+    /// still ask for one after saying that none is needed.
+    @discardableResult
+    func removeDevice(_ id: String, newRecoveryKey: RecoveryKey? = nil) async throws -> Bool {
+        if newRecoveryKey == nil,
+            try await call({ try await $0.removalNeedsRecoveryKey(deviceId: id) })
+        {
+            return false
         }
-        if outcome == .done { lastRemoval = [] }
+        do {
+            try await call {
+                try await $0.removeDevice(deviceId: id, newRecoveryKey: newRecoveryKey)
+            }
+        } catch SyncError.NewRecoveryKeyNeeded where newRecoveryKey == nil {
+            return false
+        }
         await loadDevices()
-        return outcome
-    }
-
-    func abandonRemoval() async throws {
-        try await call { try await $0.abandonRemoval() }
-        lastRemoval = []
-        await loadDevices()
-    }
-
-    /// Target device IDs for a stalled removal, combining devices selected this session and
-    /// already signed-out devices.
-    var stuckRemoval: [String] {
-        (devices?.devices ?? [])
-            .filter { !$0.isThisDevice && ($0.hasLeft || lastRemoval.contains($0.id)) }
-            .map(\.id)
+        return true
     }
 
     // MARK: Recovery key and leaving
@@ -310,20 +263,14 @@ final class SyncModel {
         try await call { try await $0.replaceRecoveryKey(newKey: key) }
     }
 
-    func leaveAccount() async throws {
-        try await call { try await $0.leaveSyncAccount() }
+    /// Signs this device out, also when it can't sync anymore. Its local data stays.
+    func signOut() async throws {
+        try await call { try await $0.signOutOfSyncAccount() }
         await reread()
     }
 
     func deleteAccount() async throws {
         try await call { try await $0.deleteSyncAccount() }
-        await reread()
-    }
-
-    /// Clears local sync credentials for a device already removed from the account; local data
-    /// stays intact.
-    func forgetAccount() async throws {
-        try await call { try await $0.forgetSyncAccount() }
         await reread()
     }
 
@@ -343,45 +290,12 @@ final class SyncModel {
     }
 }
 
-/// Outcome of reviewing the device list.
-enum DeviceReview: Equatable {
-    case confirmed
-    /// Confirmation paused until the user reviews recent recovery key changes.
-    case askAboutKey(RecoveryKeyQuestion)
-    /// No loaded device list available to confirm.
-    case notPossible
-}
-
-/// A recovery key replacement that occurred since the user last confirmed their devices.
-struct RecoveryKeyChange: Equatable {
-    /// Device that replaced the key, if known.
-    let by: ListedDeviceView?
-    let atMs: Int64
-}
-
-struct RecoveryKeyQuestion: Equatable {
-    /// Oldest first; always non-empty.
-    let changes: [RecoveryKeyChange]
-    /// Exact device list snapshot being confirmed.
-    fileprivate let list: DeviceList
-
-    static func == (one: Self, other: Self) -> Bool { one.list === other.list }
-}
-
 nonisolated extension SyncState {
     static let off = SyncState(
         phase: .off, isSyncing: false, lastSyncedMs: nil, trouble: nil, attention: [])
 
-    /// True when the server rejects this device and the only recovery is forgetting the account
-    /// locally.
-    var isOut: Bool {
-        attention.contains {
-            switch $0 {
-            case .removedFromAccount, .serverSaysRemoved, .notRecognized, .pairAgain: true
-            default: false
-            }
-        }
-    }
+    /// True when this device can't sync anymore, and signing out is the only thing left to do.
+    var isOut: Bool { attention.contains(.signedOut) }
 }
 
 nonisolated extension SyncError {

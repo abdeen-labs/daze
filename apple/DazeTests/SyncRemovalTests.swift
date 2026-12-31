@@ -5,220 +5,89 @@ import Testing
 @testable import Daze
 
 @MainActor @Suite(.serialized) struct SyncRemovalTests {
-    private func removal(
-        of ids: [String], _ setUp: (inout SampleSync) -> Void = { _ in }
-    ) async -> (SyncBench, RemovalModel) {
-        let bench = await SyncBench(setUp)
+    @Test func aDeviceGoesAfterOneQuestion() async throws {
+        let bench = await SyncBench()
         await bench.sync.loadDevices()
-        let model = RemovalModel(removing: ids, sync: bench.sync)
-        await model.plan()
-        return (bench, model)
-    }
-
-    @Test func showsWhatTheEngineListsAndConfirmsExactlyThat() async {
-        let (bench, model) = await removal(of: ["old-phone"])
-        #expect(model.view?.leaving.map(\.id) == ["old-phone"])
-        #expect(model.view?.remaining.map(\.id) == ["this", "phone", "studio"])
-        // Prompt only covers other devices, not this Mac.
-        #expect(model.others.map(\.id) == ["phone", "studio"])
-
-        await model.goOn()
-        #expect(model.phase == .reviewing, "Proceeded without user confirmation")
-        model.knowsAll = true
-        let calls = await bench.calls { await model.goOn() }
-        #expect(calls == [.remove(keeping: ["this", "phone", "studio"], withNewKey: false)])
-        #expect(model.phase == .done)
-        #expect(bench.sync.devices?.devices.map(\.id) == ["this", "phone", "studio"])
-    }
-
-    @Test func aDeviceThePersonDoesNotKnowGoesTooAndEverythingIsAskedAgain() async {
-        let (bench, model) = await removal(of: ["old-phone"])
-        model.knowsAll = true
-        let calls = await bench.calls { await model.alsoRemove("studio") }
-        #expect(calls == [.planRemoval(["old-phone", "studio"])])
-        #expect(model.view?.remaining.map(\.id) == ["this", "phone"])
-        #expect(!model.knowsAll)
-        #expect(!model.canAlsoRemove("this"), "This Mac can't remove itself")
-    }
-
-    @Test func aRepairNeedsANewKeyBeforeAnythingIsRemoved() async {
-        let (bench, model) = await removal(of: []) { $0.list.isAlarming = true }
-        #expect(model.view?.isRepair == true)
-        model.knowsAll = true
-        var calls = await bench.calls { await model.goOn() }
-        #expect(calls.isEmpty)
-        #expect(model.phase == .showingKey)
-
-        let key = model.recoveryKey!
-        calls = await bench.calls { await model.finish(with: key.key!) }
-        #expect(
-            calls == [
-                .remove(keeping: ["this", "phone", "studio", "old-phone"], withNewKey: true)
-            ])
-        #expect(model.phase == .done)
-        #expect(!model.hasUnsettledKey)
-    }
-
-    @Test func asksWhetherAKeyChangeWasThePersonsAndOffersToRemoveWhoDidIt() async {
-        let (bench, model) = await removal(of: ["old-phone"]) {
-            $0.adjustPlan = { view in
-                if let studio = view.remaining.first(where: { $0.id == "studio" }) {
-                    view.recovery = .askAboutChange(by: studio, atMs: 0)
-                } else {
-                    view.recovery = .mustReplace(by: nil, atMs: 0)
-                }
-            }
+        var isRemoved = false
+        let calls = try await bench.calls {
+            isRemoved = try await bench.sync.removeDevice("studio")
         }
-        model.knowsAll = true
-        #expect(!model.canGoOn, "The question wasn't answered")
-        model.ownsChange = true
-        #expect(model.canGoOn)
-        #expect(!model.needsNewKey)
-
-        #expect(model.suspect?.id == "studio")
-        await model.alsoRemove("studio")
-        #expect(model.needsNewKey)
-        #expect(model.suspect == nil)
-        #expect(bench.engine.syncCalls.last == .planRemoval(["old-phone", "studio"]))
+        #expect(isRemoved)
+        #expect(calls == [.remove("studio", withNewKey: false)])
+        #expect(bench.sync.devices?.map(\.id) == ["this", "phone", "old-phone"])
     }
 
-    /// Reuses the recovery key the user already wrote down instead of generating a second one.
-    @Test func aChangeMeanwhileAsksAgainAndKeepsTheNewKey() async {
-        let (bench, model) = await removal(of: ["old-phone"]) {
-            $0.outcomes = [.confirmAgain]
-            $0.adjustPlan = { $0.recovery = .mustReplaceAnyway }
-        }
-        model.knowsAll = true
-        await model.goOn()
-        let key = model.recoveryKey!
-        // Another device removes it first.
-        bench.engine.updateSync { $0.list.devices.removeAll { $0.id == "old-phone" } }
-        await model.finish(with: key.key!)
-        #expect(model.phase == .reviewing)
-        #expect(model.changedMeanwhile)
-        #expect(!model.knowsAll)
-        #expect(model.requested.isEmpty, "It would ask for a device that's gone")
-
-        model.knowsAll = true
-        await model.goOn()
-        #expect(model.phase == .done)
-        #expect(
-            bench.engine.syncCalls.last
-                == .remove(
-                    keeping: ["this", "phone", "studio"], withNewKey: true))
+    @Test func aRemovalThatFailsLeavesTheDevice() async {
+        let bench = await SyncBench { $0.nextFailure = .Offline }
+        await bench.sync.loadDevices()
+        await #expect(throws: SyncError.Offline) { try await bench.sync.removeDevice("studio") }
+        #expect(bench.sync.devices?.contains { $0.id == "studio" } == true)
     }
 
-    /// If the initial plan required a new recovery key that the user saved, but the revised
-    /// plan no longer requires one, do not report the new key as active before installing it.
-    @Test func aNewKeyThatTheLastPlanDoesNotNeedIsPutInForceAnyway() async {
-        let (bench, model) = await removal(of: ["old-phone"]) {
-            $0.outcomes = [.confirmAgain]
-            $0.adjustPlan = { $0.recovery = .mustReplaceAnyway }
+    /// The engine may say that no new key is needed and then ask for one, when another device
+    /// changed the account in between.
+    @Test(arguments: [true, false])
+    func aNewKeyIsShownBeforeTheDeviceGoes(isKnownBefore: Bool) async throws {
+        let bench = await SyncBench {
+            $0.needsNewKey = (toRemove: true, whenAsked: isKnownBefore)
         }
-        model.knowsAll = true
-        await model.goOn()
-        let key = model.recoveryKey!
-        bench.engine.updateSync { $0.adjustPlan = { _ in } }
-        await model.finish(with: key.key!)
-        #expect(!model.needsNewKey)
-        #expect(model.hasUnsettledKey)
+        await bench.sync.loadDevices()
+        let studio = try #require(bench.sync.devices?.first { $0.id == "studio" })
+        #expect(try await !bench.sync.removeDevice(studio.id))
+        #expect(bench.sync.devices?.contains(studio) == true)
 
-        model.knowsAll = true
-        bench.engine.updateSync { $0.keyFailure = .Offline }
-        var calls = await bench.calls { await model.goOn() }
-        #expect(
-            calls == [
-                .remove(keeping: ["this", "phone", "studio"], withNewKey: false),
-                .replaceRecoveryKey,
-            ])
-        #expect(!model.installedNewKey, "It says that a key works which doesn't")
-        #expect(model.hasUnsettledKey)
-        guard case .keyNotInstalled = model.phase else {
-            Issue.record("The failure isn't shown: \(model.phase)")
-            return
-        }
-
-        calls = await bench.calls { await model.installNewKey() }
-        #expect(calls == [.replaceRecoveryKey])
-        #expect(model.phase == .done)
-        #expect(model.installedNewKey)
-        #expect(!model.hasUnsettledKey)
+        let replacement = KeyReplacement(removing: studio, sync: bench.sync)
+        await replacement.key.load()
+        let key = try #require(replacement.key.key)
+        let calls = await bench.calls { await replacement.finish(with: key) }
+        #expect(calls == [.remove("studio", withNewKey: true)])
+        #expect(replacement.isDone)
+        #expect(bench.sync.devices?.contains(studio) == false)
     }
 
-    @Test func anOrdinaryRemovalSaysNothingAboutANewKey() async {
-        let (bench, model) = await removal(of: ["old-phone"])
-        model.knowsAll = true
-        await model.goOn()
-        #expect(model.phase == .done)
-        #expect(!model.installedNewKey)
-        #expect(!bench.engine.syncCalls.contains(.replaceRecoveryKey))
-    }
+    /// The key on screen may be written down already, so a retry has to use it too.
+    @Test(arguments: [true, false])
+    func aFailureKeepsTheNewKeyForTheNextTry(removesDevice: Bool) async throws {
+        let bench = await SyncBench { $0.needsNewKey = (toRemove: true, whenAsked: true) }
+        await bench.sync.loadDevices()
+        let studio = try #require(bench.sync.devices?.first { $0.id == "studio" })
+        let replacement = KeyReplacement(
+            removing: removesDevice ? studio : nil, sync: bench.sync)
+        await replacement.key.load()
+        let key = try #require(replacement.key.key)
 
-    @Test func offlineItGoesOnByItselfAndTheOldKeyIsStillNeeded() async {
-        let (bench, model) = await removal(of: []) {
-            $0.adjustPlan = { $0.recovery = .mustReplaceAnyway }
-        }
-        model.knowsAll = true
-        await model.goOn()
-        let key = model.recoveryKey!
         bench.engine.updateSync { $0.nextFailure = .Offline }
-        await model.finish(with: key.key!)
-        #expect(model.phase == .goesOnLater)
-        #expect(model.hasUnsettledKey)
-    }
+        await replacement.finish(with: key)
+        #expect(!replacement.isDone)
+        #expect(replacement.failure != nil)
+        #expect(!replacement.isWorking)
+        #expect(bench.sync.devices?.contains(studio) == true)
 
-    @Test func leavingTheLastDeviceIsToldApart() {
-        func list(_ devices: [DeviceView]) -> DeviceListView {
-            DeviceListView(
-                devices: devices, isAlarming: false, unlisted: [], leftOut: [], keyChanges: [])
-        }
-        let me = DeviceView.sample(id: "a", name: "", by: .itself, addedMs: 0, isThis: true)
-        let other = DeviceView.sample(id: "b", name: "", by: .itself, addedMs: 0)
-        let gone = DeviceView.sample(id: "c", name: "", by: .itself, addedMs: 0, hasLeft: true)
-        #expect(LeavingAdvice(list([me, other])) == .othersFinish)
-        #expect(LeavingAdvice(list([me, gone])) == .lastOne)
-        #expect(LeavingAdvice(nil) == .unknown)
+        await replacement.key.load()
+        #expect(replacement.key.key === key)
+        await replacement.finish(with: key)
+        #expect(replacement.isDone)
+        #expect(replacement.failure == nil)
+        #expect(bench.sync.devices?.contains(studio) == !removesDevice)
     }
 }
 
 @MainActor struct SyncWordingTests {
     @Test(arguments: [
-        (SyncAttention.deviceListAlarm, [SyncRemedy.repairList, .confirmDevices]),
-        (.unlistedDevices, []),
-        (.recoveryKeyExposed, [.replaceKeys]),
-        (.removedFromAccount, [.forgetAccount]),
-        (.serverSaysRemoved, [.forgetAccount]),
-        (.notRecognized, [.forgetAccount]),
-        (.pairAgain, [.forgetAccount]),
-        (.removalNeeded, [.removeLeftDevice]),
-        (.removalUnfinished, [.abandonRemoval]),
-        (.devicesLeftOut(names: ["Mac"]), [.confirmDevices]),
-        (.newDevices(names: ["Mac"]), [.confirmDevices]),
-        (.updateNeeded, []),
-        (.tooManyCalendars, [.showCalendars]),
+        (SyncAttention.signedOut, SyncRemedy?.some(.signOut)),
+        (.recoveryKeyUsed, .replaceRecoveryKey),
+        (.updateNeeded, nil),
+        (.tooManyCalendars, .showCalendars),
     ])
-    func everyProblemOffersWhatResolvesIt(attention: SyncAttention, remedies: [SyncRemedy]) {
-        #expect(SyncAttentionNotice(attention).remedies == remedies)
+    func everyProblemOffersWhatResolvesIt(attention: SyncAttention, remedy: SyncRemedy?) {
+        #expect(SyncAttentionNotice(attention).remedy == remedy)
     }
 
-    @Test func aRemovalOnlyTheServerClaimsIsNotStatedAsFact() {
-        let claimed = SyncAttentionNotice(.serverSaysRemoved)
-        #expect(claimed.title.contains("Server says"))
-        #expect(claimed.message.contains("Only the server claims this"))
-        #expect(
-            SyncAttentionNotice(.removedFromAccount).message.contains("your devices removed it"))
-    }
-
-    @Test func duringAnAlarmAnUnlistedDeviceMayBeThePersons() {
-        #expect(!SyncAttentionNotice(.unlistedDevices).message.contains("may be your own"))
-        #expect(
-            SyncAttentionNotice(.unlistedDevices, duringAlarm: true).message
-                .contains("may be your own"))
-    }
-
-    @Test func namesNewDevicesEvenWithoutAName() {
-        let message = SyncAttentionNotice(.newDevices(names: ["Studio", ""])).message
-        #expect(message.contains("Studio and Unnamed device"))
+    /// Without the devices there is no telling which ones OK would cover.
+    @Test func newDevicesAreNamedBeforeTheyCanBeDismissed() {
+        let notice = SyncAttentionNotice(.newDevices(names: ["Studio", ""]))
+        #expect(notice.message.contains("Studio and Unnamed device were added"))
+        #expect(notice.remedy == nil)
     }
 
     /// Someone whose code was taken has to look where the devices are listed, which a Mac that
@@ -278,47 +147,36 @@ import Testing
             name: "First Mac", inviteCode: "", recoveryKey: try #require(key.key))
         #expect(isReady)
         await first.loadDevices()
-        #expect(first.devices?.devices.map(\.name) == ["First Mac"])
+        #expect(first.devices?.map(\.name) == ["First Mac"])
 
         try await second.recoverAccount(
             recoveryKey: groups.joined(separator: " ").lowercased(), name: "Second Mac")
         await second.loadDevices()
-        #expect(Set(second.devices?.devices.map(\.name) ?? []) == ["First Mac", "Second Mac"])
+        #expect(Set(second.devices?.map(\.name) ?? []) == ["First Mac", "Second Mac"])
+        // A device that just got in is never asked about the ones that were there before.
+        #expect(second.newDevices.isEmpty)
+        #expect(second.state.attention.isEmpty)
         await first.syncNow()
         await first.loadDevices()
-        #expect(first.devices?.devices.count == 2)
+        #expect(first.newDevices.map(\.name) == ["Second Mac"])
 
-        // The second replaces the recovery key, which the first has to be asked about before
-        // it confirms anything.
+        // The second replaces the recovery key, so the first needs a new one to remove it.
         let newKey = RecoveryKeyModel(sync: second)
         await newKey.load()
         try await second.replaceRecoveryKey(with: try #require(newKey.key))
         await first.loadDevices()
-        let review = try await first.reviewDevices()
-        guard case .askAboutKey(let question) = review else {
-            Issue.record("The replaced key isn't asked about: \(review)")
-            return
-        }
-        #expect(question.changes.map(\.by?.name) == ["Second Mac"])
-        #expect(first.devices?.devices.contains(where: \.isNew) == true)
-
-        // The first removes the second, which has replaced the key, so a new one is needed.
-        let removal = RemovalModel(
-            removing: first.devices!.devices.filter { !$0.isThisDevice }.map(\.id), sync: first)
-        await removal.plan()
-        removal.knowsAll = true
-        removal.ownsChange = true
-        #expect(removal.view?.remaining.map(\.name) == ["First Mac"])
-        await removal.goOn()
-        let lastKey = try #require(removal.recoveryKey, "It kept a key that the second one knows")
-        await removal.finish(with: try #require(lastKey.key))
-        #expect(removal.phase == .done)
-        #expect(removal.installedNewKey)
-        #expect(first.devices?.devices.map(\.name) == ["First Mac"])
+        let other = try #require(first.devices?.first { !$0.isThisDevice })
+        #expect(
+            try await !first.removeDevice(other.id), "It kept a key that the second one knows")
+        let removal = KeyReplacement(removing: other, sync: first)
+        await removal.key.load()
+        await removal.finish(with: try #require(removal.key.key))
+        #expect(removal.isDone)
+        #expect(first.devices?.map(\.name) == ["First Mac"])
 
         await second.syncNow()
         #expect(await wait { second.state.isOut })
-        try await second.forgetAccount()
+        try await second.signOut()
         #expect(second.state.phase == .noAccount)
         try await first.deleteAccount()
         #expect(first.state.phase == .noAccount)
@@ -365,11 +223,16 @@ import Testing
         await showing.value
         #expect(waiting.phase == .done)
 
-        // Each device tells its own name with a sync.
-        for model in [mac, newMac, phone] { await model.syncNow() }
-        await phone.loadDevices()
-        #expect(
-            Set(phone.devices?.devices.map(\.name) ?? []) == ["Mac", "Phone", "New Mac"])
+        // Each device tells its own name with a sync, so the first Mac comes last to see the others'.
+        for model in [newMac, phone, mac] {
+            await model.syncNow()
+            await model.loadDevices()
+        }
+        #expect(Set(phone.devices?.map(\.name) ?? []) == ["Mac", "Phone", "New Mac"])
+        // Only the Mac that had no part in it is told about the new one.
+        #expect(phone.newDevices.isEmpty)
+        #expect(newMac.newDevices.isEmpty)
+        #expect(mac.newDevices.map(\.name) == ["New Mac"])
         // The server takes the iPhone's token, and forgets it.
         try await phone.setPushToken(Data(repeating: 7, count: 32), environment: .development)
         try await phone.removePushToken()

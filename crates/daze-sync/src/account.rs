@@ -70,16 +70,13 @@ impl SyncClient {
             recovery: self.recovery_setup(&key, &roster)?,
             roster: seal_record(&key, &roster.to_record()?, 0, &mut rng)?,
         };
-        let head = roster.head();
         Setup::Create {
             request: Zeroizing::new(to_json(&request)?),
             name: name.to_owned(),
             identity: Identity {
                 key,
                 device,
-                sync_pin: head,
-                reviewed_pin: head,
-                never_reviewed: false,
+                sync_pin: roster.head(),
             },
         }
         .save(&*self.secrets)?;
@@ -125,16 +122,14 @@ impl SyncClient {
             &request.roster.sealed.0,
         )?;
         let roster =
-            VerifiedRoster::verify(&content, identity.key.account_id(), &[identity.sync_pin])?;
+            VerifiedRoster::verify(&content, identity.key.account_id(), &identity.sync_pin)?;
         self.join(&identity, &roster, 1, &name)
     }
 
     /// Joins an existing account using only the recovery key (`name` is shown to other devices).
     ///
     /// Safe to retry on failure. Afterward, display the device list so the user can remove
-    /// lost devices. All other devices appear as new until [`SyncClient::mark_reviewed`], and
-    /// removing one beforehand cascades to every device it admitted. Calendar alerts are
-    /// restored as calendars re-publish.
+    /// lost devices. Calendar alerts are restored as calendars re-publish.
     pub async fn recover(&self, recovery_key: &str, name: &str) -> Result<()> {
         let _turn = self.turn.lock().await;
         self.refuse_if_member()?;
@@ -183,16 +178,20 @@ impl SyncClient {
                     key,
                     device: DeviceKeys::from_bytes(&device.expose_bytes()[..])?,
                     sync_pin: roster.head(),
-                    reviewed_pin: roster.head(),
-                    never_reviewed: true,
                 },
                 roster_version: record.version,
                 roster,
             };
             let sealed = self.seal_roster(&session, &session.roster)?;
-            if self.put_roster(&session, sealed).await? {
-                let version = record.version + 1;
-                return self.join(&session.identity, &session.roster, version, name);
+            match self.put_roster(&session, sealed).await {
+                Ok(true) => {
+                    let version = record.version + 1;
+                    return self.join(&session.identity, &session.roster, version, name);
+                }
+                // Another device changed the list, or locked this one out before it was in it.
+                // Logging in again shows what became of it.
+                Ok(false) | Err(Error::SignedOut) => {}
+                Err(error) => return Err(error),
             }
         }
         Err(Error::Busy { retry_after: None })
@@ -228,14 +227,30 @@ impl SyncClient {
         parse(&answer)
     }
 
-    /// Removes this device from the server and erases local sync state. Another device must
-    /// still complete key rotation (this device will show [`crate::DeviceInfo::has_left`]).
-    pub async fn leave(&self) -> Result<()> {
+    /// Removes this device from the account and erases local sync state. The other devices
+    /// change the account key by themselves. Local events, rules, and settings remain.
+    ///
+    /// If this device is out of the account already, only the local part is left to do, and
+    /// that works offline, too. For a member, [`Error::Offline`] means that nothing changed.
+    pub async fn sign_out(&self) -> Result<()> {
         let _turn = self.turn.lock().await;
-        let identity = self.identity()?;
+        let Some(identity) = Identity::load(&*self.secrets)? else {
+            return match Setup::load(&*self.secrets)? {
+                Some(Setup::Create { .. }) => self.erase(),
+                _ => Err(Error::NotSetUp),
+            };
+        };
         let path = format!("/v1/devices/{}", identity.device.id());
-        self.gone(self.transport.delete(&identity.device, &path).await)?;
-        self.erase()
+        match self
+            .transport
+            .delete_if_there(&identity.device, &path)
+            .await
+        {
+            Err(failure) if failure.error != Error::SignedOut && !self.is_signed_out()? => {
+                Err(failure.error)
+            }
+            _ => self.erase(),
+        }
     }
 
     /// Permanently deletes the account and all server data for every device, and erases local
@@ -244,22 +259,12 @@ impl SyncClient {
     pub async fn delete_account(&self) -> Result<()> {
         let _turn = self.turn.lock().await;
         let identity = self.identity()?;
-        self.gone(self.transport.delete(&identity.device, "/v1/account").await)?;
-        self.erase()
-    }
-
-    /// Treats `BadSignature`/`DeviceRemoved` after an uncertain retry as already completed.
-    fn gone(&self, answer: Call<()>) -> Result<()> {
-        match answer {
-            Err(failure)
-                if failure.uncertain
-                    && (failure.is(ErrorCode::BadSignature)
-                        || failure.is(ErrorCode::DeviceRemoved)) =>
-            {
-                Ok(())
-            }
-            answer => Ok(answer?),
+        match self.transport.delete(&identity.device, "/v1/account").await {
+            // It was gone when the request was sent again after a lost answer.
+            Err(failure) if failure.uncertain && failure.error == Error::SignedOut => {}
+            answer => answer?,
         }
+        self.erase()
     }
 
     pub(crate) fn refuse_if_member(&self) -> Result<()> {

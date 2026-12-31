@@ -60,8 +60,8 @@ pub enum ErrorCode {
     ClockSkew,
     /// Nonce was previously used. Re-sign with a fresh nonce.
     Replayed,
-    /// Device was removed from its account. Stop syncing and notify the user. Do not erase
-    /// local data without confirmation, as this claim comes from the untrusted server.
+    /// Device was removed from its account. Stop syncing and notify the user, but erase
+    /// nothing until they sign out, as this claim comes from the untrusted server.
     DeviceRemoved,
     InvalidInvite,
     NotFound,

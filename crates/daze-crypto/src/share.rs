@@ -36,8 +36,8 @@ use crate::device::{SealingPrivateKey, SealingPublicKey};
 use crate::encoding::{Reader, field_list};
 use crate::secret::Secret;
 use crate::{
-    ACCOUNT_KEY_LEN, AcceptedRepair, AccountId, AccountKey, DeviceId, DeviceKeys, DevicePublicKeys,
-    Error, ROSTER_PIN_LEN, RecordContent, RecordId, RecordKey, RecordKind, Result, RosterPin,
+    ACCOUNT_KEY_LEN, AccountId, AccountKey, DeviceId, DeviceKeys, DevicePublicKeys, Error,
+    ROSTER_PIN_LEN, RecordContent, RecordId, RecordKey, RecordKind, Result, RosterPin,
     VerifiedRoster,
 };
 
@@ -327,43 +327,18 @@ impl ReceivedKey {
     ///
     /// Save the key and pin the roster's head together.
     pub fn finish(&self, roster: &RecordContent) -> Result<(AccountKey, VerifiedRoster)> {
-        let roster = self.verify(roster)?;
-        match &self.known {
-            Some(known) if !roster.contains(&known.head()) => Err(Error::RosterNotTrusted),
-            _ => Ok((self.key.clone(), roster)),
+        let roster = VerifiedRoster::verify(roster, self.key.account_id(), &self.head)?;
+        if let Some(known) = &self.known
+            && !roster.contains(&known.head())
+        {
+            return Err(Error::RosterNotTrusted);
         }
-    }
-
-    /// Accepts a repaired roster that does not contain this device's pin, provided the repair
-    /// rules in [`crate::roster`] are satisfied. Call after [`ReceivedKey::finish`] returns
-    /// [`Error::RosterNotTrusted`]; if this also returns [`Error::RosterNotTrusted`], treat it
-    /// as a security alarm.
-    ///
-    /// `reviewed` is this device's reviewed pin.
-    pub fn finish_after_repair(
-        &self,
-        roster: &RecordContent,
-        reviewed: RosterPin,
-    ) -> Result<AcceptedRepair> {
-        let known = self.known.as_ref().ok_or(Error::RosterNotTrusted)?;
-        let roster = self.verify(roster)?;
-        let (reviewed, dropped) = roster.replaces(known, reviewed)?;
-        Ok(AcceptedRepair {
-            key: self.key.clone(),
-            roster,
-            reviewed,
-            dropped,
-        })
-    }
-
-    fn verify(&self, roster: &RecordContent) -> Result<VerifiedRoster> {
-        let roster = VerifiedRoster::verify(roster, self.key.account_id(), &[self.head])?;
         if roster.find(self.sender.id()).is_none() {
             return Err(Error::UnknownSender);
         }
         if roster.find(self.recipient).is_none() {
             return Err(Error::NotInRoster);
         }
-        Ok(roster)
+        Ok((self.key.clone(), roster))
     }
 }

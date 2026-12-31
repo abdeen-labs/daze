@@ -37,3 +37,43 @@ final class RecoveryKeyModel {
         }
     }
 }
+
+/// Shows a new recovery key and then puts it in force, by itself or as part of removing a device.
+///
+/// Trying again uses the same key: the person may have written it down, and the failed attempt
+/// may have reached the server.
+@Observable
+final class KeyReplacement {
+    let key: RecoveryKeyModel
+    /// The device whose removal needs the new key, or nil to replace only the key.
+    let device: DeviceView?
+    private(set) var isWorking = false
+    private(set) var isDone = false
+    private(set) var failure: String?
+
+    @ObservationIgnored private let sync: SyncModel
+
+    init(removing device: DeviceView? = nil, sync: SyncModel) {
+        self.device = device
+        self.sync = sync
+        key = RecoveryKeyModel(sync: sync)
+    }
+
+    func finish(with newKey: RecoveryKey) async {
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            if let device {
+                try await sync.removeDevice(device.id, newRecoveryKey: newKey)
+            } else {
+                try await sync.replaceRecoveryKey(with: newKey)
+            }
+            failure = nil
+            isDone = true
+        } catch {
+            let activity = device == nil ? EngineActivity.replaceRecoveryKey : .removeDevice
+            failure = UserNotice(error, during: activity).message
+        }
+    }
+}

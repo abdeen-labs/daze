@@ -354,9 +354,8 @@ async fn removed_devices_are_reported_beyond_a_rotation() {
     both.sort();
     assert_eq!(removed().await, both);
     // A rotation that keeps the recovery key says nothing about who knows it.
-    let reviewed = account.roster.head();
     let rotating = account
-        .prepare_rotation(&server, &mac, &[&phone, &second], &reviewed)
+        .prepare_rotation(&server, &mac, &[&phone, &second], false)
         .await;
     let list: DevicesResponse = mac.get("/v1/devices").await.ok();
     assert!(list.rotation_needed);
@@ -436,9 +435,8 @@ async fn deleting_an_account_leaves_no_row_about_it() {
         }));
     account.publish_one("busy", NOW - 10, NOW + 3600).await;
     server.send_due().await;
-    let pin = account.roster.head();
     let rotating = account
-        .prepare_rotation(&server, &mac, &[&second], &pin)
+        .prepare_rotation(&server, &mac, &[&second], false)
         .await;
     account.commit_rotation(&mac, rotating).await;
     let calendar = account.calendar("one");
@@ -478,10 +476,9 @@ async fn deleting_an_account_leaves_no_row_about_it() {
         device: Some(mac.as_new()),
     };
     let _: OpenPairingResponse = mac.post("/v1/pairing", &request).await.ok();
-    let pin = account.roster.head();
     account.remove(&mac, &phone).await;
     account
-        .prepare_rotation(&server, &mac, &[&phone], &pin)
+        .prepare_rotation(&server, &mac, &[&phone], false)
         .await;
     // What only a phone has, and it is gone.
     for statement in [

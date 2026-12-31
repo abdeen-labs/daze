@@ -1,29 +1,19 @@
 //! Account key rotation: generates a new account key and re-encrypts all stored data.
 //!
-//! Also used with an empty removal list when an unlisted device (e.g. one known only to the
-//! server) may possess the account key.
-//!
 //! Because a removed device retains the old account key and all derived keys, revoking server
 //! access alone is insufficient. The rotating device:
 //!
-//! 1. syncs, verifies the roster against its pin, calls [`VerifiedRoster::plan_removal`], and
-//!    **displays the remaining devices to the user** for explicit confirmation;
-//! 2. instructs the server to revoke every device removed by the plan and open a rotation
-//!    (freezing account writes);
-//! 3. syncs and re-plans, then calls [`crate::RemovalPlan::confirm`] with the user-confirmed
-//!    device list (restarting at step 1 if the list changed). If this returns
-//!    [`crate::Confirmed::NeedsRecoveryKey`], generates a new recovery key, has the user record
-//!    and confirm it, and attaches it;
-//! 4. calls [`Rotation::start`] and persists the new key in the Keychain as pending;
-//! 5. re-encrypts every record via [`Rotation::record`] and every alert via [`Rotation::alert`];
-//! 6. seals the updated roster, device keys, and recovery backup via [`Rotation::roster`],
+//! 1. has the server lock out every device that isn't to stay, and open a rotation, which
+//!    freezes the account's data;
+//! 2. verifies the roster against its pin and signs what changes in it: the removed devices
+//!    ([`VerifiedRoster::without`]) and, if they or anyone else who shouldn't know the recovery
+//!    key, a new one ([`VerifiedRoster::with_recovery`]);
+//! 3. calls [`Rotation::start`] with that roster. Nothing has to change in it, since a device
+//!    that was never in the roster may have the account key, too;
+//! 4. re-encrypts every record via [`Rotation::record`] and every alert via [`Rotation::alert`];
+//! 5. seals the updated roster, device keys, and recovery backup via [`Rotation::roster`],
 //!    [`Rotation::seal_to_devices`], and [`Rotation::wrap_for_recovery`];
-//! 7. uploads staged data and commits atomically, then pins the new roster (advancing both
-//!    current and reviewed pins) and activates the new key.
-//!
-//! If the server's roster cannot be decrypted or verified, plan with
-//! [`VerifiedRoster::plan_repair`] on the last locally verified roster; the remaining steps are
-//! identical, using the server record's version in step 6.
+//! 6. uploads it all and commits atomically, then pins the new roster and activates the new key.
 //!
 //! Skip any record or alert that fails to open or returns [`Error::Misplaced`], since a
 //! malicious member could plant corrupt items to block its own removal.
@@ -51,7 +41,7 @@ use rand_core::CryptoRng;
 
 use crate::share::Purpose;
 use crate::{
-    AccountKey, AlertId, CalendarId, ConfirmedRoster, DeviceId, DeviceKeys, Error, EventRef, IdKey,
+    AccountKey, AlertId, CalendarId, DeviceId, DeviceKeys, Error, EventRef, IdKey,
     ONE_OFF_CALENDAR_KEY, RecordId, RecordKind, Result, SealedAccountKey, VerifiedRoster,
     WrappedAccountKey,
 };
@@ -83,12 +73,12 @@ pub struct ResealedAlert {
 }
 
 impl Rotation {
+    /// `roster` is the one to go on with: every device in it gets the new key.
     pub fn start(
         current: &AccountKey,
-        remaining: ConfirmedRoster,
+        roster: VerifiedRoster,
         rng: &mut impl CryptoRng,
     ) -> Result<Self> {
-        let roster = remaining.into_roster();
         if roster.account_id() != current.account_id() {
             return Err(Error::InvalidRoster);
         }
@@ -99,7 +89,7 @@ impl Rotation {
         })
     }
 
-    /// The confirmed roster, to pin after the commit.
+    /// The roster, to pin after the commit.
     pub fn remaining(&self) -> &VerifiedRoster {
         &self.roster
     }
@@ -108,7 +98,7 @@ impl Rotation {
         &self.new
     }
 
-    /// The new key for every device the user confirmed, including the sender itself: its copy
+    /// The new key for every device that stays, including the sender itself: its copy
     /// saves it if it crashes between the commit and updating its Keychain.
     pub fn seal_to_devices(
         &self,
@@ -164,7 +154,7 @@ impl Rotation {
         }))
     }
 
-    /// Seals the confirmed roster as the version after `version`.
+    /// Seals the roster as the version after `version`.
     pub fn roster(&self, version: u64, rng: &mut impl CryptoRng) -> Result<ResealedRecord> {
         let id = self.new.id_key().record_id(RecordKind::ROSTER, "");
         let version = version + 1;

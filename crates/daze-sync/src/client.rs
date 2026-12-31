@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use daze_core::platform::SecretStore;
 use daze_crypto::{
-    AcceptedRepair, AccountKey, DeviceId, RecordContent, RecordKind, RosterPin, SealedAccountKey,
-    VerifiedRoster,
+    AccountKey, DeviceId, RecordContent, RecordKind, SealedAccountKey, VerifiedRoster,
 };
 use daze_proto::{
     AccountResponse, Blob, EncryptedRecord, ErrorCode, Platform, PutRecord, PutRecordResult,
@@ -87,6 +86,13 @@ impl Session {
         self.identity.key.generation()
     }
 
+    fn check_membership(&self) -> Result<()> {
+        match self.roster.find(self.me()) {
+            Some(_) => Ok(()),
+            None => Err(Error::SignedOut),
+        }
+    }
+
     pub fn ids(&self) -> AlertIds {
         AlertIds::new(self.identity.key.id_key())
     }
@@ -110,18 +116,11 @@ fn roster_id(identity: &Identity) -> daze_proto::RecordId {
 
 /// Encrypted cached roster. Stored encrypted in SQLite because the roster contains the
 /// recovery key recipient (whose secret would allow forging wrapped account keys); trust
-/// is anchored solely by the pins in Keychain.
+/// is anchored solely by the pin in Keychain.
 #[derive(Serialize, Deserialize)]
 struct StoredRoster {
     version: u64,
     sealed: Blob,
-}
-
-/// Device dropped during a roster repair.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct Dropped {
-    pub id: String,
-    pub name: String,
 }
 
 /// Generation-keyed roster cache key so old and new generations coexist safely during rotation.
@@ -197,13 +196,6 @@ impl SyncClient {
     }
 
     /// Erases all local sync secrets and state while preserving local calendar data.
-    /// Does not notify the server; use [`SyncClient::leave`] or [`SyncClient::delete_account`]
-    /// for server-side removal.
-    pub async fn forget(&self) -> Result<()> {
-        let _turn = self.turn.lock().await;
-        self.erase()
-    }
-
     pub(crate) fn erase(&self) -> Result<()> {
         // Delete account identity first so any crash leaves no active membership.
         for name in [
@@ -223,7 +215,20 @@ impl SyncClient {
 
     /// Checks server account generation and catches up on any rotated account key before
     /// returning an active [`Session`].
-    pub(crate) async fn refresh(&self, _turn: &Turn<'_>) -> Result<Session> {
+    pub(crate) async fn refresh(&self, turn: &Turn<'_>) -> Result<Session> {
+        let was_out = self.is_signed_out()?;
+        let refreshed = self.try_refresh(turn, was_out).await;
+        match &refreshed {
+            Ok(_) if was_out => self
+                .state
+                .within(|state| state.delete(space::META, meta::SIGNED_OUT))?,
+            Err(Error::SignedOut) => self.note_signed_out()?,
+            _ => {}
+        }
+        refreshed
+    }
+
+    async fn try_refresh(&self, _turn: &Turn<'_>, was_out: bool) -> Result<Session> {
         let mut identity = self.identity()?;
         let account: AccountResponse = self.transport.get(&identity.device, "/v1/account").await?;
         if account.account_id != account_out(identity.key.account_id()) {
@@ -236,7 +241,24 @@ impl SyncClient {
             // Generations are strictly monotonic.
             return Err(Error::UnexpectedAnswer);
         }
-        self.session(identity).await
+        let mut session = self.session(identity).await?;
+        if was_out {
+            // The cached list is still a good one. What was wrong may be the server's.
+            self.update_roster(&mut session).await?;
+        }
+        session.check_membership()?;
+        Ok(session)
+    }
+
+    /// Whether this device was unable to sync with the account when it last tried.
+    pub fn is_signed_out(&self) -> Result<bool> {
+        self.state
+            .within(|state| Ok(state.get(space::META, meta::SIGNED_OUT)?.is_some()))
+    }
+
+    fn note_signed_out(&self) -> Result<()> {
+        self.state
+            .within(|state| state.write(space::META, meta::SIGNED_OUT, &()))
     }
 
     /// Loads the cached verified roster, or fetches it from the server if the cache is missing.
@@ -264,73 +286,43 @@ impl SyncClient {
             roster_version: record.version,
         };
         let roster = session.roster.clone();
-        self.trust(&mut session, roster, record.version, false)?;
+        self.trust(&mut session, roster, record.version)?;
         Ok(session)
     }
 
-    /// Persists a verified or locally constructed roster and advances pins. When `shown` is
-    /// true and the user had previously confirmed the entire prior roster, advances
-    /// `reviewed_pin` for entries authored solely by this device.
+    /// Persists a verified or locally constructed roster and advances the pin.
     pub(crate) fn trust(
         &self,
         session: &mut Session,
         roster: VerifiedRoster,
         version: u64,
-        shown: bool,
     ) -> Result<()> {
         let identity = &mut session.identity;
-        // Compare against the loaded roster head (sync_pin may lag if a previous write crashed).
-        let before = session.roster.head();
-        let all_confirmed = !identity.never_reviewed && identity.reviewed_pin == before;
-        let me = identity.device.id();
-        let is_mine = (0..)
-            .zip(roster.events())
-            .all(|(at, entry)| at <= before.sequence() || entry.by == me);
-        let confirms = shown && all_confirmed && is_mine;
         let head = roster.head();
         // Write SQLite before Keychain: a roster ahead of sync_pin still verifies, whereas
         // advancing sync_pin before persisting the roster would reject the cached roster on crash.
-        self.state.within(|state| {
-            store_roster(state, &identity.key, &roster, version, &self.runtime)?;
-            if confirms {
-                let confirmed = reviewed(state)?;
-                let mut ids = ids_in(&roster);
-                // Preserve unconfirmed status for any previously present device.
-                ids.retain(|id| {
-                    session.roster.find(*id).is_none() || confirmed.contains(&id.to_string())
-                });
-                store_reviewed(state, &ids)?;
-            }
-            Ok(())
-        })?;
+        self.state
+            .within(|state| store_roster(state, &identity.key, &roster, version, &self.runtime))?;
         if identity.sync_pin != head {
             identity.sync_pin = head;
-            if confirms {
-                identity.reviewed_pin = head;
-            }
             identity.save(&*self.secrets)?;
         }
         session.roster = roster;
         session.roster_version = version;
-        if session.roster.find(session.me()).is_none() {
-            return Err(Error::RemovedFromRoster);
-        }
-        Ok(())
+        session.check_membership()
     }
 
-    /// Decrypts and verifies a server roster against pinned heads. Persists `ROSTER_ALARM`
-    /// on failure before returning [`Error::RosterNotTrusted`].
+    /// Decrypts and verifies a server roster against the pinned head. One that fails is not used
+    /// for anything, and nothing is synced until the server has a good one.
     fn read_roster(&self, identity: &Identity, record: &EncryptedRecord) -> Result<VerifiedRoster> {
-        let checked = open_record(&identity.key, record)
-            .map_err(Error::from)
-            .and_then(|content| verify(&content, identity));
-        let alarm = checked.is_err();
-        self.state
-            .within(|state| state.write(space::META, meta::ROSTER_ALARM, &alarm))?;
-        checked.map_err(|error| {
-            log::error!("rejected untrusted device list from server: {error}");
-            Error::RosterNotTrusted
-        })
+        let content = open_record(&identity.key, record);
+        content
+            .and_then(|content| verify(&content, identity))
+            .or_else(|error| {
+                log::error!("rejected untrusted device list from server: {error}");
+                self.note_signed_out()?;
+                Err(Error::SignedOut)
+            })
     }
 
     /// Verifies and adopts a server roster record.
@@ -349,7 +341,7 @@ impl SyncClient {
         {
             return Ok(());
         }
-        self.trust(session, roster, record.version, false)
+        self.trust(session, roster, record.version)
     }
 
     /// Fetches and verifies the latest roster from the server.
@@ -359,20 +351,6 @@ impl SyncClient {
             .get(&session.identity.device, &session.roster_path())
             .await?;
         self.accept_roster(session, &record)
-    }
-
-    /// Like [`SyncClient::accept_roster`], but returns `Ok(Some(version))` when the server
-    /// roster fails verification so a repair can overwrite that version while keeping the
-    /// prior trusted roster in `session`.
-    pub(crate) fn try_accept_roster(
-        &self,
-        session: &mut Session,
-        record: &EncryptedRecord,
-    ) -> Result<Option<u64>> {
-        match self.accept_roster(session, record) {
-            Err(Error::RosterNotTrusted) => Ok(Some(record.version)),
-            done => done.map(|()| None),
-        }
     }
 
     /// Encrypts `roster` as the next version on top of `session.roster_version`.
@@ -414,87 +392,38 @@ impl SyncClient {
             .get(&identity.device, "/v1/devices/me/key")
             .await;
         let rotated = match answer {
-            Err(failure) if failure.is(ErrorCode::NotFound) => return Err(Error::PairAgain),
+            // The key was changed without a copy for this device.
+            Err(failure) if failure.is(ErrorCode::NotFound) => return Err(Error::SignedOut),
             answer => answer?,
         };
-        // Require the sender to be present in our previously verified roster.
+        // Require the sender to be present in our previously verified roster. If it isn't, this
+        // device missed the removal of everyone it knew.
         let known = self.known_roster(identity)?;
         let sealed = SealedAccountKey::from_bytes(&rotated.sealed_key.0)?;
-        let received = match sealed.open_rotated(&identity.key, &known, &identity.device) {
-            Err(daze_crypto::Error::UnknownSender) => return Err(Error::PairAgain),
-            received => received?,
-        };
         let record = &rotated.roster;
-        let opened = received
-            .record_key()
-            .open(record_in(record.id), record.version, &record.sealed.0)
-            .and_then(|content| match received.finish(&content) {
-                // Fall back to repair verification if the rotating device repaired a diverged roster.
-                Err(daze_crypto::Error::RosterNotTrusted) => {
-                    received.finish_after_repair(&content, identity.reviewed_pin)
-                }
-                finished => finished.map(|(key, roster)| AcceptedRepair {
-                    key,
-                    roster,
-                    reviewed: identity.reviewed_pin,
-                    dropped: Vec::new(),
-                }),
+        let opened = sealed
+            .open_rotated(&identity.key, &known, &identity.device)
+            .and_then(|received| {
+                let content = received.record_key().open(
+                    record_in(record.id),
+                    record.version,
+                    &record.sealed.0,
+                )?;
+                received.finish(&content)
             });
-        let AcceptedRepair {
-            key,
-            roster,
-            reviewed,
-            dropped,
-        } = match opened {
-            Ok(opened) => opened,
-            Err(error) => {
-                log::error!("rejected untrusted device list during key rotation: {error}");
-                self.state
-                    .within(|state| state.write(space::META, meta::ROSTER_ALARM, &true))?;
-                return Err(Error::RosterNotTrusted);
-            }
-        };
+        let (key, roster) = opened.map_err(|error| {
+            log::error!("rejected a changed account key: {error}");
+            Error::SignedOut
+        })?;
         if key.generation() != rotated.generation {
             return Err(Error::UnexpectedAnswer);
         }
-
-        let pending = PendingRemoval::load(&*self.secrets)?;
-        let confirmed = pending.and_then(|pending| {
-            let pin = pending.committed.filter(|head| roster.contains(head))?;
-            let devices = pending.keep;
-            Some(Confirmation { pin, devices })
-        });
         let new = Identity {
             sync_pin: roster.head(),
-            // Advance reviewed_pin if this rotation matches our own confirmed removal.
-            reviewed_pin: confirmed
-                .as_ref()
-                .map_or(reviewed, |confirmed| confirmed.pin),
-            never_reviewed: identity.never_reviewed && confirmed.is_none(),
             key,
             device: daze_crypto::DeviceKeys::from_bytes(&identity.device.expose_bytes()[..])?,
         };
-        if roster.find(new.device.id()).is_none() {
-            return Err(Error::RemovedFromRoster);
-        }
-        if !dropped.is_empty() {
-            // Persist dropped devices before switching keys so crashes cannot suppress the warning.
-            self.state.within(|state| {
-                let mut all: Vec<Dropped> =
-                    state.read(space::META, meta::DROPPED)?.unwrap_or_default();
-                for device in &dropped {
-                    let id = device.keys.id().to_string();
-                    if all.iter().all(|known| known.id != id) {
-                        all.push(Dropped {
-                            id,
-                            name: device.name.clone(),
-                        });
-                    }
-                }
-                state.write(space::META, meta::DROPPED, &all)
-            })?;
-        }
-        self.change_key(identity, &new, &roster, record.version, confirmed)
+        self.change_key(identity, &new, &roster, record.version)
     }
 
     /// Loads the locally cached roster for verifying key-rotation senders (the server only
@@ -504,8 +433,8 @@ impl SyncClient {
             .state
             .within(|state| load_roster(state, &identity.key))?;
         // Cannot authenticate a key-rotation sender without a cached trusted roster.
-        let (content, _) = stored.ok_or(Error::PairAgain)?;
-        verify(&content, identity)
+        let (content, _) = stored.ok_or(Error::SignedOut)?;
+        verify(&content, identity).map_err(|_| Error::SignedOut)
     }
 
     /// Transitions local state and Keychain items to a new account key. Idempotent on
@@ -516,7 +445,6 @@ impl SyncClient {
         new: &Identity,
         roster: &VerifiedRoster,
         roster_version: u64,
-        confirmed: Option<Confirmation>,
     ) -> Result<()> {
         let ids = AlertIds::new(new.key.id_key());
         // Only near-term upcoming alerts could already be displayed on screen under old IDs.
@@ -538,10 +466,6 @@ impl SyncClient {
             }
             state.delete(space::META, meta::CURSOR)?;
             state.write(space::META, meta::KEY_CHANGED, &())?;
-            state.write(space::META, meta::ROSTER_ALARM, &false)?;
-            if let Some(confirmed) = &confirmed {
-                store_reviewed(state, &confirmed.devices)?;
-            }
             store_roster(state, &new.key, roster, roster_version, &self.runtime)
         })?;
         // Update shared notification extension keys first since new-generation pushes can arrive immediately.
@@ -549,15 +473,19 @@ impl SyncClient {
         let former = FormerAlertKey::replaced(old.key.alert_key(), now);
         AlertKeys::save(&*self.secrets, &new.key, Some(&former))?;
         new.save(&*self.secrets)?;
-        if confirmed.is_some() {
+        let pending = PendingRemoval::load(&*self.secrets)?;
+        let committed = pending.and_then(|pending| pending.committed);
+        if committed.is_some_and(|head| roster.contains(&head)) {
+            // This was the change that the user had asked for on this device.
             self.secrets.delete(REMOVAL_SECRET)?;
         }
         self.state
             .within(|state| state.delete(space::META, &roster_key(old.key.generation())))
     }
 
-    /// Initializes local state and Keychain items upon joining an account. Marks only this
-    /// device as reviewed so all other devices are surfaced for user review.
+    /// Initializes local state and Keychain items upon joining an account. The devices that are
+    /// there already are nothing new to the user, who has just used one of them or the recovery
+    /// key to get in.
     pub(crate) fn join(
         &self,
         identity: &Identity,
@@ -568,7 +496,12 @@ impl SyncClient {
         self.state.within(|state| {
             state.clear()?;
             store_roster(state, &identity.key, roster, roster_version, &self.runtime)?;
-            store_reviewed(state, &[identity.device.id()])?;
+            let known: Vec<String> = roster
+                .devices()
+                .iter()
+                .map(|device| device.keys.id().to_string())
+                .collect();
+            state.write(space::META, meta::KNOWN_DEVICES, &known)?;
             state.write(space::META, meta::DEVICE_NAME, name)
         })?;
         AlertKeys::save(&*self.secrets, &identity.key, None)?;
@@ -578,13 +511,8 @@ impl SyncClient {
     }
 }
 
-fn verify(content: &RecordContent, identity: &Identity) -> Result<VerifiedRoster> {
-    let pins = [identity.sync_pin, identity.reviewed_pin];
-    Ok(VerifiedRoster::verify(
-        content,
-        identity.key.account_id(),
-        &pins,
-    )?)
+fn verify(content: &RecordContent, identity: &Identity) -> daze_crypto::Result<VerifiedRoster> {
+    VerifiedRoster::verify(content, identity.key.account_id(), &identity.sync_pin)
 }
 
 fn store_roster(
@@ -602,25 +530,4 @@ fn store_roster(
         &roster_key(key.generation()),
         &StoredRoster { version, sealed },
     )
-}
-
-/// Snapshot of devices and roster pin explicitly confirmed during a removal.
-pub(crate) struct Confirmation {
-    pub pin: RosterPin,
-    pub devices: Vec<DeviceId>,
-}
-
-fn ids_in(roster: &VerifiedRoster) -> Vec<DeviceId> {
-    let devices = roster.devices().iter();
-    devices.map(|device| device.keys.id()).collect()
-}
-
-/// Returns device IDs present in the last user-reviewed device list.
-pub(crate) fn reviewed(state: &dyn State) -> Result<Vec<String>> {
-    Ok(state.read(space::META, meta::REVIEWED)?.unwrap_or_default())
-}
-
-pub(crate) fn store_reviewed(state: &dyn State, devices: &[DeviceId]) -> Result<()> {
-    let ids: Vec<String> = devices.iter().map(DeviceId::to_string).collect();
-    state.write(space::META, meta::REVIEWED, &ids)
 }

@@ -2,16 +2,16 @@
 //!
 //! | Item | Contents | Readers | Keychain accessibility |
 //! | --- | --- | --- | --- |
-//! | [`ACCOUNT_SECRET`] | account key, device private keys, both roster pins | main app | after first unlock, this device only |
+//! | [`ACCOUNT_SECRET`] | account key, device private keys, roster pin | main app | after first unlock, this device only |
 //! | [`ALERT_KEYS_SECRET`] | current alert key, plus previous alert key and replacement timestamp for 24h post-rotation | main app **and iOS notification extension** | after first unlock, this device only, shared Keychain access group |
 //! | [`SETUP_SECRET`] | in-flight account creation request or recovery device keys | main app | after first unlock, this device only |
-//! | [`REMOVAL_SECRET`] | confirmed in-flight removal state and optional new recovery key | main app | after first unlock, this device only |
+//! | [`REMOVAL_SECRET`] | unfinished removal and optional new recovery key | main app | after first unlock, this device only |
 //!
 //! All items require `AfterFirstUnlockThisDeviceOnly` so background sync and the locked-screen
 //! notification extension can read them while preventing iCloud Keychain sync or backup restores
 //! (cloning device private keys would create an unauthorized duplicate device).
 //!
-//! [`ACCOUNT_SECRET`] bundles the account key and roster pins into one atomic item so they
+//! [`ACCOUNT_SECRET`] bundles the account key and roster pin into one atomic item so they
 //! can never be updated out of sync.
 
 use daze_core::platform::SecretStore;
@@ -97,17 +97,12 @@ fn load(store: &dyn SecretStore, name: &str) -> Result<Option<Zeroizing<Vec<u8>>
     Ok(store.get(name)?.map(Zeroizing::new))
 }
 
-/// Device identity, account key, and trusted roster pins.
+/// Device identity, account key, and trusted roster pin.
 pub(crate) struct Identity {
     pub key: AccountKey,
     pub device: DeviceKeys,
     /// Head of the latest verified roster; advances monotonically on valid updates.
     pub sync_pin: RosterPin,
-    /// Head of the latest roster explicitly confirmed by the user on this device; see [`crate::suspects`].
-    pub reviewed_pin: RosterPin,
-    /// True if the user has never explicitly confirmed the device list on this device;
-    /// `reviewed_pin` then marks only where this device's local history starts.
-    pub never_reviewed: bool,
 }
 
 impl Identity {
@@ -123,8 +118,6 @@ impl Identity {
             key: key.map_err(|_| Error::Damaged)?,
             device: DeviceKeys::from_bytes(reader.field()?).map_err(|_| Error::Damaged)?,
             sync_pin: reader.pin()?,
-            reviewed_pin: reader.pin()?,
-            never_reviewed: reader.array()? != [0],
         }))
     }
 
@@ -135,8 +128,6 @@ impl Identity {
             .field(self.key.expose_bytes())
             .field(&self.device.expose_bytes()[..])
             .field(&self.sync_pin.to_bytes())
-            .field(&self.reviewed_pin.to_bytes())
-            .field(&[u8::from(self.never_reviewed)])
             .save(store, ACCOUNT_SECRET)
     }
 }
@@ -272,14 +263,11 @@ impl Setup {
         let account = AccountId::from_bytes(reader.array()?);
         let generation = reader.generation()?;
         let key = AccountKey::from_parts(account, generation, reader.field()?);
-        let pin = reader.pin()?;
         Ok(Some(Self::Create {
             identity: Identity {
                 key: key.map_err(|_| Error::Damaged)?,
                 device,
-                sync_pin: pin,
-                reviewed_pin: pin,
-                never_reviewed: false,
+                sync_pin: reader.pin()?,
             },
             request: Zeroizing::new(reader.field()?.to_vec()),
             name: String::from_utf8(reader.field()?.to_vec()).map_err(|_| Error::Damaged)?,
@@ -309,23 +297,15 @@ impl Setup {
     }
 }
 
-/// Confirmed removal persisted until rotation commits or is abandoned.
+/// What the user asked for, kept until the account key has been changed accordingly.
+#[derive(Default, Clone)]
 pub(crate) struct PendingRemoval {
     pub remove: Vec<DeviceId>,
-    /// Devices the user confirmed to keep; any change requires re-confirmation.
-    pub keep: Vec<DeviceId>,
-    /// Public login key of the recovery key active at confirmation time.
-    pub recovery_shown: [u8; 32],
-    /// Formatted new recovery key retained across retries so the user's written key stays valid.
+    /// The new recovery key to put in force. The user has written it down, so it comes into
+    /// force even if it turns out not to be needed anymore.
     pub recovery_key: Option<Zeroizing<String>>,
-    /// Roster pin from the last commit attempt, used to recognize success after a lost response.
+    /// Roster head of the last commit attempt, used to recognize success after a lost response.
     pub committed: Option<RosterPin>,
-    /// True if the user confirmed overwriting an untrusted server roster.
-    pub repair: bool,
-    /// Unlisted server devices the user confirmed will be locked out.
-    pub unlisted: Vec<DeviceId>,
-    /// Account key generation when confirmed (key-rotation-only removals require advancing past it).
-    pub generation: u32,
 }
 
 impl PendingRemoval {
@@ -335,44 +315,27 @@ impl PendingRemoval {
         };
         let mut reader = Reader::new(&bytes)?;
         let remove = reader.devices()?;
-        let keep = reader.devices()?;
-        let recovery_shown = reader.array()?;
         let recovery_key = std::str::from_utf8(reader.field()?).map_err(|_| Error::Damaged)?;
-        let committed = reader.field()?;
-        let repair = reader.array()? != [0];
-        let unlisted = reader.devices()?;
-        let generation = reader.generation()?;
         Ok(Some(Self {
             remove,
-            keep,
-            recovery_shown,
             recovery_key: (!recovery_key.is_empty())
                 .then(|| Zeroizing::new(recovery_key.to_owned())),
-            committed: if committed.is_empty() {
+            committed: if reader.is_empty() {
                 None
             } else {
-                Some(RosterPin::from_bytes(committed).map_err(|_| Error::Damaged)?)
+                Some(reader.pin()?)
             },
-            repair,
-            unlisted,
-            generation,
         }))
     }
 
     pub fn save(&self, store: &dyn SecretStore) -> Result<()> {
-        let ids = |devices: &[DeviceId]| -> Vec<u8> {
-            devices.iter().flat_map(|id| *id.as_bytes()).collect()
-        };
-        let committed = self.committed.map(RosterPin::to_bytes);
-        Writer::new()
-            .field(&ids(&self.remove))
-            .field(&ids(&self.keep))
-            .field(&self.recovery_shown)
-            .field(self.recovery_key.as_ref().map_or(&[], |key| key.as_bytes()))
-            .field(committed.as_ref().map_or(&[], |pin| &pin[..]))
-            .field(&[u8::from(self.repair)])
-            .field(&ids(&self.unlisted))
-            .field(&self.generation.to_be_bytes())
-            .save(store, REMOVAL_SECRET)
+        let remove: Vec<u8> = self.remove.iter().flat_map(|id| *id.as_bytes()).collect();
+        let mut out = Writer::new()
+            .field(&remove)
+            .field(self.recovery_key.as_ref().map_or(&[], |key| key.as_bytes()));
+        if let Some(committed) = self.committed {
+            out = out.field(&committed.to_bytes());
+        }
+        out.save(store, REMOVAL_SECRET)
     }
 }

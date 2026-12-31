@@ -4,15 +4,14 @@
 
     /// The sample engine's account: its devices, and what the server would answer.
     ///
-    /// It checks nothing and encrypts nothing. What a removal does is only good enough to look
-    /// at; the rules are in `daze-crypto`.
+    /// It checks nothing and encrypts nothing; the rules are in `daze-crypto`.
     nonisolated struct SampleSync: Sendable {
         /// What was asked of the engine, so tests can check it.
         enum Call: Equatable, Sendable {
             case syncNow
             case create(name: String, inviteCode: String?)
             case recover(key: String, name: String)
-            case leave, delete, forget
+            case signOut, delete
             case showJoiningCode(name: String)
             case cancelJoining
             case showInvite, cancelInvite
@@ -21,12 +20,9 @@
             case setPushToken(Data, PushEnvironmentView)
             case removePushToken
             case handlePush(Data)
-            case reviewed([String])
+            case acknowledge([String])
             case rename(String)
-            case removeUnlisted(String)
-            case planRemoval([String])
-            case remove(keeping: [String], withNewKey: Bool)
-            case abandonRemoval
+            case remove(String, withNewKey: Bool)
             case replaceRecoveryKey
         }
 
@@ -40,23 +36,19 @@
         }
 
         var state = SyncState.off
-        var list = DeviceListView(
-            devices: [], isAlarming: false, unlisted: [], leftOut: [], keyChanges: [])
+        var devices: [DeviceView] = []
         var calls: [Call] = []
         /// What the next call but `syncNow` and `devices` fails with.
         var nextFailure: SyncError?
-        /// What replacing the recovery key fails with the next time.
-        var keyFailure: SyncError?
+        /// What removing any device needs, and what the engine says about it when asked. They
+        /// differ when another device changes the account in between.
+        var needsNewKey = (toRemove: false, whenAsked: false)
         /// The answers to the next checks of a pairing code. After them it stays as it is.
         var checks: [Check] = [.waiting, .waiting, .waiting, .waiting, .used, .joined]
-        /// The next removals end with these. After them they succeed.
-        var outcomes: [RemovalOutcomeView] = []
         /// What the next pushes turn out to be. After them none can be read.
         var pushes: [PushResultView] = []
         /// The events of pushed alerts that have reached this device.
         var alertedEvents: [String: AlertedEventView] = [:]
-        /// Changes the plan that the sample would make.
-        var adjustPlan: @Sendable (inout RemovalView) -> Void = { _ in }
 
         mutating func take(_ call: Call) throws {
             calls.append(call)
@@ -71,8 +63,8 @@
             state.lastSyncedMs = Date.now.ms
             state.trouble = nil
             state.attention = []
-            if list.devices.isEmpty {
-                list.devices = [
+            if devices.isEmpty {
+                devices = [
                     .sample(id: "this", name: name, by: addedBy, addedMs: Date.now.ms, isThis: true)
                 ]
             }
@@ -81,27 +73,14 @@
         mutating func getOut() {
             state = .off
             state.phase = .noAccount
-            list = DeviceListView(
-                devices: [], isAlarming: false, unlisted: [], leftOut: [], keyChanges: [])
+            devices = []
         }
 
-        /// The devices go, and with them those they brought in.
-        func plan(removing ids: [String]) -> RemovalView {
-            var leaving = Set(ids)
-            for device in list.devices {
-                if case .device(let by, _) = device.addedBy, leaving.contains(by), device.isNew {
-                    leaving.insert(device.id)
-                }
-            }
-            let listed = list.devices.map(ListedDeviceView.init)
-            var view = RemovalView(
-                isRepair: list.isAlarming,
-                leaving: listed.filter { leaving.contains($0.id) },
-                remaining: listed.filter { !leaving.contains($0.id) },
-                unlisted: list.unlisted, inDoubt: [], wronglyRemoved: [], perhapsWronglyRemoved: [],
-                recovery: list.isAlarming || ids.isEmpty ? .mustReplaceAnyway : .keep)
-            adjustPlan(&view)
-            return view
+        /// Warns about the devices that are still new, as the engine does.
+        mutating func updateNewDevices() {
+            state.attention.removeAll { if case .newDevices = $0 { true } else { false } }
+            let names = devices.filter(\.isNew).map(\.name)
+            if !names.isEmpty { state.attention.append(.newDevices(names: names)) }
         }
     }
 
@@ -111,8 +90,7 @@
             func ago(days: Double) -> Int64 { now.ms - Int64(days * 86_400_000) }
             sync.state.phase = .member
             sync.state.lastSyncedMs = now.ms - 40_000
-            sync.state.attention = [.newDevices(names: ["Alex’s Old iPhone"])]
-            sync.list.devices = [
+            sync.devices = [
                 .sample(
                     id: "this", name: "Alex’s MacBook Pro", by: .itself, addedMs: ago(days: 92),
                     isThis: true),
@@ -128,25 +106,18 @@
                     addedMs: ago(days: 0.4),
                     kind: .iphone, isNew: true),
             ]
+            sync.updateNewDevices()
         }
     }
 
     nonisolated extension DeviceView {
         static func sample(
             id: String, name: String, by addedBy: AddedByView, addedMs: Int64,
-            kind: DeviceKind = .mac, isThis: Bool = false, isNew: Bool = false,
-            hasLeft: Bool = false
+            kind: DeviceKind = .mac, isThis: Bool = false, isNew: Bool = false
         ) -> DeviceView {
             DeviceView(
                 id: id, name: name, addedBy: addedBy, addedMs: addedMs, isThisDevice: isThis,
-                isNew: isNew, kind: kind, hasLeft: hasLeft)
-        }
-    }
-
-    nonisolated extension ListedDeviceView {
-        init(_ device: DeviceView) {
-            self.init(
-                id: device.id, name: device.name, addedBy: device.addedBy, addedMs: device.addedMs)
+                isNew: isNew, kind: kind)
         }
     }
 
@@ -158,28 +129,6 @@
         ]
 
         override func text() -> String { Self.groups.joined(separator: "-") }
-    }
-
-    nonisolated final class SampleDeviceList: DeviceList, @unchecked Sendable {
-        private var shown: DeviceListView?
-
-        convenience init(_ view: DeviceListView) {
-            self.init(noHandle: .init())
-            shown = view
-        }
-
-        override func view() -> DeviceListView { shown! }
-    }
-
-    nonisolated final class SampleRemoval: Removal, @unchecked Sendable {
-        private var shown: RemovalView?
-
-        convenience init(_ view: RemovalView) {
-            self.init(noHandle: .init())
-            shown = view
-        }
-
-        override func view() -> RemovalView { shown! }
     }
 
     /// Shaped like a real one, so that the QR code looks right. It says nothing.

@@ -14,9 +14,9 @@ nonisolated enum EngineActivity: Sendable {
     case loadSettings, mergeCalendar
     case showAlerts, answerAlert, joinCall
     case signIn, signOut, addGoogleCalendar, loadSharing, changeSharing, settleProblem, reply
-    case createAccount, recoverAccount, joinAccount, addPhone, addMac, loadDevices, confirmDevices
-    case renameDevice, removeDevice, abandonRemoval, makeRecoveryKey, replaceRecoveryKey
-    case leaveAccount, deleteAccount, forgetAccount
+    case createAccount, recoverAccount, joinAccount, addPhone, addMac, loadDevices
+    case acknowledgeDevices, renameDevice, removeDevice, makeRecoveryKey, replaceRecoveryKey
+    case deleteAccount
     case loadReminders, openReminder, createReminder, saveReminder, completeReminder
     case deleteReminder, changeReminderSettings
     case addAssistant, changeAssistants
@@ -54,15 +54,12 @@ nonisolated enum EngineActivity: Sendable {
         case .addPhone: String(localized: "Couldn’t add iPhone")
         case .addMac: String(localized: "Couldn’t add Mac")
         case .loadDevices: String(localized: "Couldn’t load devices")
-        case .confirmDevices: String(localized: "Couldn’t confirm devices")
+        case .acknowledgeDevices: String(localized: "Couldn’t dismiss this warning")
         case .renameDevice: String(localized: "Couldn’t rename device")
         case .removeDevice: String(localized: "Couldn’t remove device")
-        case .abandonRemoval: String(localized: "Couldn’t cancel removal")
         case .makeRecoveryKey: String(localized: "Couldn’t create recovery key")
         case .replaceRecoveryKey: String(localized: "Couldn’t replace recovery key")
-        case .leaveAccount: String(localized: "Couldn’t leave account")
         case .deleteAccount: String(localized: "Couldn’t delete account")
-        case .forgetAccount: String(localized: "Couldn’t forget account")
         case .loadReminders: String(localized: "Couldn’t load reminders")
         case .openReminder: String(localized: "Couldn’t open reminder")
         case .createReminder: String(localized: "Couldn’t create reminder")
@@ -186,11 +183,11 @@ nonisolated extension UserNotice {
         case .NoAccount:
             String(localized: "This device isn’t signed in to a Sync account.")
         case .AlreadyInAccount:
-            String(localized: "This device is already in a Sync account. Leave it first.")
+            String(localized: "This device is already in a Sync account. Sign out first.")
         case .Offline:
             String(localized: "Couldn’t reach the sync server. Check your internet connection and try again.")
         case .Busy:
-            String(localized: "The sync server is busy or another device is rotating account keys. Try again shortly.")
+            String(localized: "The sync server is busy. Try again in a moment.")
         case .SecretsUnavailable:
             String(localized: "The Keychain is locked. Unlock this device and try again.")
         case .InvalidInvite:
@@ -202,7 +199,7 @@ nonisolated extension UserNotice {
         case .RecoveryKeyUnknown:
             String(localized: "No account matches this recovery key. It may have been replaced or deleted.")
         case .NewRecoveryKeyNeeded:
-            String(localized: "A new recovery key is required. Start again to generate one.")
+            String(localized: "You need a new recovery key first. Try again to get one.")
         case .PairingExpired:
             String(localized: "This pairing code has expired. Codes are valid for five minutes.")
         case .WrongCode:
@@ -217,14 +214,10 @@ nonisolated extension UserNotice {
             activity == .joinAccount
                 ? String(localized: "The pairing response couldn’t be verified. On a device that’s already in the account, review your devices and remove any you don’t recognize.")
                 : String(localized: "The pairing response couldn’t be verified. Review your devices and remove any you don’t recognize.")
-        case .DeviceListNotTrusted:
-            activity == .removeDevice
-                ? String(localized: "This device can’t repair the device list. Try from another device, or forget the account and pair again.")
-                : String(localized: "The device list couldn’t be verified. Repair it first.")
         case .DeviceListFull:
             String(localized: "This account has reached its device limit. Remove unused devices and try again.")
-        case .OutOfAccount:
-            String(localized: "This device was removed from the account. Forget the account and pair again.")
+        case .SignedOut:
+            String(localized: "This device can’t sync with your account. Sign out in Sync settings, then join again.")
         case .UpdateNeeded:
             String(localized: "Another device uses a newer version of Daze. Update Daze and try again.")
         case .TooLarge:

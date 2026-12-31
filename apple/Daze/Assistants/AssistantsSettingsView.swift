@@ -134,8 +134,19 @@
                         pendingRemoval = assistant
                     }
                 }
+                // The card belongs to one row, because a section repeats its modifiers on every row.
                 Button("Add assistant", icon: .plus, action: add)
                     .buttonStyle(.dazeSmall)
+                    .question(
+                        { Text("Remove “\($0.name)”?") }, presenting: $pendingRemoval
+                    ) { assistant in
+                        CommandButton("Remove", role: .destructive) {
+                            Task { await model.remove(assistant.id) }
+                        }
+                        CommandButton("Cancel", role: .cancel) {}
+                    } message: { _ in
+                        Text("Revokes access immediately.")
+                    }
             } header: {
                 Text("Assistants")
             } footer: {
@@ -144,14 +155,6 @@
                         "Changes take effect immediately; some assistants require a restart."
                     )
                 }
-            }
-            .question({ Text("Remove “\($0.name)”?") }, presenting: $pendingRemoval) { assistant in
-                CommandButton("Remove", role: .destructive) {
-                    Task { await model.remove(assistant.id) }
-                }
-                CommandButton("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text("Revokes access immediately.")
             }
         }
     }
@@ -426,17 +429,17 @@
                     Button("Change") { isChanging = true }
                         .buttonStyle(.dazeSmall)
                         .accessibilityLabel("Change port")
+                        .centerCard(isPresented: $isChanging) {
+                            PortCard(port: port) {
+                                isChanging = false
+                            } change: { port in
+                                isChanging = false
+                                Task { await model.setPort(port) }
+                            }
+                        }
                 } label: {
                     Text("Port \(String(port))")
                     FormNote("Local connections only.")
-                }
-            }
-            .centerCard(isPresented: $isChanging) {
-                PortCard(port: port) {
-                    isChanging = false
-                } change: { port in
-                    isChanging = false
-                    Task { await model.setPort(port) }
                 }
             }
         }

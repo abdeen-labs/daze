@@ -255,17 +255,12 @@ async fn session(server: &Server) -> (Vec<Needle>, String) {
         let error = new.client.recover(typed, "marker-new").await.unwrap_err();
         said += &format!("{error} {error:?}");
     }
-    let removal = mac
-        .client
-        .plan_removal(&[second.client.device_id().unwrap()])
-        .await
-        .unwrap();
-    let keep: Vec<_> = removal.remaining.iter().map(|it| it.keys.id()).collect();
+    let gone = second.client.device_id().unwrap();
     mac.wire.cut_after(6, Fault::AnswerLost);
-    let cut = mac.client.remove_devices(&removal, &keep, None).await;
+    let cut = mac.client.remove_device(gone, None).await;
     said += &format!("{cut:?}");
     mac.wire.repair();
-    mac.client.resume_removal().await.unwrap();
+    mac.sync().await;
     phone.sync().await;
     mac.save(&marked_rule("marker-rule-after"));
     mac.sync().await;

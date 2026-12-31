@@ -79,12 +79,16 @@ import Testing
 
     @Test func joinsWithATypedCode() async throws {
         let bench = await SyncBench.withoutAccount(checks: [.waiting, .joined])
-        let attempt = try await bench.sync.join(with: typed, name: " Alex’s iPhone ")
-        #expect(bench.engine.syncCalls.contains(.scanInvite(name: "Alex’s iPhone")))
-        let pairing = model(.joinAccount, attempt)
-        await pairing.run()
-        #expect(pairing.phase == .done)
-        #expect(await bench.wait { bench.sync.state.phase == .member })
+        let calls = try await bench.calls {
+            let attempt = try await bench.sync.join(with: typed, name: " Alex’s iPhone ")
+            let pairing = model(.joinAccount, attempt)
+            await pairing.run()
+            #expect(pairing.phase == .done)
+            #expect(await bench.wait { bench.sync.state.phase == .member })
+        }
+        // Nothing about the devices that were there before is asked, or answered unasked.
+        #expect(calls == [.scanInvite(name: "Alex’s iPhone")])
+        #expect(bench.sync.state.attention.isEmpty)
     }
 
     @Test func closingTheSheetTakesTheAnswerBack() async throws {
@@ -120,6 +124,6 @@ import Testing
         #expect(pairing.phase == .done)
         #expect(bench.engine.syncCalls.count { $0 == .approveMac } == 2)
         await bench.sync.loadDevices()
-        #expect(bench.sync.devices?.devices.contains { $0.id == "new-mac" } == true)
+        #expect(bench.sync.devices?.contains { $0.id == "new-mac" } == true)
     }
 }

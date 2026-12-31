@@ -103,7 +103,8 @@ pub const MAX_REMOVED_DEVICES: usize = 2000;
 /// `devices` is server-reported only. **Never encrypt an account key to a device solely because
 /// it appears in this list**, as the server could inject its own. Device names, keys, inviter,
 /// and timestamps must come from the verified `roster`. A device present only in `devices`
-/// either had its recovery interrupted or is unauthorized; offer to remove it.
+/// logged in with the recovery key: it is about to sign itself into the roster, or it is
+/// unauthorized, and then the recovery key has to be replaced.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DevicesResponse {
     pub devices: Vec<Device>,
@@ -113,8 +114,8 @@ pub struct DevicesResponse {
     /// oldest first, capped at [`MAX_REMOVED_DEVICES`]. Rotations that keep the recovery key do
     /// not clear this list.
     ///
-    /// Any device absent from `roster` indicates a removed unauthorized device that may still
-    /// know the recovery key; **the user must replace the recovery key**. Another device may
+    /// Any device that was never in `roster` indicates a removed unauthorized device that may
+    /// still know the recovery key; **the user must replace the recovery key**. Another device may
     /// have removed it, so this list is the only signal. The server is not trusted beyond this
     /// hint: omitting an entry leaves the intrusion unnoticed (no worse than having no list),
     /// and fabricating an entry only prompts an unnecessary recovery key replacement; the server

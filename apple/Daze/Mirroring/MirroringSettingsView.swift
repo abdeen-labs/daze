@@ -66,22 +66,24 @@ private struct RulesSection: View {
                     }
                 }
             }
+            // The card belongs to one row, because a section repeats its modifiers on every row.
             Button("Add rule", icon: .plus) { edit(nil) }
                 .buttonStyle(.dazeSecondary)
                 .disabled(calendars.count < 2 || model.destinations.isEmpty)
-        }
-        .question(
-            { Text("Delete “\(MirroringWording.title(of: $0))”?") }, presenting: $pendingDeletion
-        ) { rule in
-            CommandButton("Delete rule and copies", role: .destructive) {
-                Task { await model.delete(ruleID: rule.id, keepingCopies: false) }
-            }
-            CommandButton("Delete rule, keep copies") {
-                Task { await model.delete(ruleID: rule.id, keepingCopies: true) }
-            }
-            CommandButton("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Kept copies become regular editable events.")
+                .question(
+                    { Text("Delete “\(MirroringWording.title(of: $0))”?") },
+                    presenting: $pendingDeletion
+                ) { rule in
+                    CommandButton("Delete rule and copies", role: .destructive) {
+                        Task { await model.delete(ruleID: rule.id, keepingCopies: false) }
+                    }
+                    CommandButton("Delete rule, keep copies") {
+                        Task { await model.delete(ruleID: rule.id, keepingCopies: true) }
+                    }
+                    CommandButton("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("Kept copies become regular editable events.")
+                }
         }
     }
 }

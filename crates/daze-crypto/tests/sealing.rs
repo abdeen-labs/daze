@@ -436,7 +436,7 @@ fn a_recovery_login_is_tied_to_the_new_device_and_the_request() {
 /// The Mac removes the tablet; the phone stays.
 fn rotation() -> Rotation {
     let roster = add(&roster(), &mac(), &tablet());
-    let remaining = confirm_removal(&roster, tablet().id(), &roster.head());
+    let remaining = without(&roster, &tablet());
     Rotation::start(&account_key(), remaining, &mut TestRng::new(51)).unwrap()
 }
 
@@ -470,18 +470,11 @@ fn a_rotated_key_is_taken_only_from_a_device_in_the_roster() {
     let intruder = DeviceKeys::generate(&mut TestRng::new(60));
     let theirs = VerifiedRoster::create(account(), &intruder, recovery_key().recipient(), NOW);
     let theirs = add(&add(&theirs, &intruder, &phone()), &intruder, &tablet());
-    let plan = theirs
-        .plan_removal(intruder.id(), &[tablet().id()], &theirs.head())
+    let remaining = theirs.without(&intruder, &[tablet().id()], NOW).unwrap();
+    let forged = Rotation::start(&account_key(), remaining, &mut TestRng::new(61))
+        .unwrap()
+        .seal_to_devices(&intruder, &mut TestRng::new(62))
         .unwrap();
-    let kept = ids(plan.remaining());
-    let forged = Rotation::start(
-        &account_key(),
-        ready(plan.confirm(&kept, &intruder, NOW).unwrap()),
-        &mut TestRng::new(61),
-    )
-    .unwrap()
-    .seal_to_devices(&intruder, &mut TestRng::new(62))
-    .unwrap();
     assert_eq!(
         forged[1]
             .1
@@ -601,7 +594,7 @@ fn the_new_roster_leaves_the_removed_device_out() {
         .record_key()
         .open(moved.id, 5, &moved.sealed)
         .unwrap();
-    let opened = VerifiedRoster::verify(&record, account(), &[roster().head()]).unwrap();
+    let opened = VerifiedRoster::verify(&record, account(), &roster().head()).unwrap();
     assert_eq!(ids(opened.devices()), [mac().id(), phone().id()]);
 }
 
@@ -735,7 +728,7 @@ fn the_last_generation_cannot_wrap_around() {
     assert_eq!(
         Rotation::start(
             &renumbered(u32::MAX),
-            confirm_removal(&roster(), phone().id(), &roster().head()),
+            without(&roster(), &phone()),
             &mut TestRng::new(1)
         )
         .err(),

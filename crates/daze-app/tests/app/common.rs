@@ -287,12 +287,6 @@ impl Device {
         Arc::new(self.app.draft_recovery_key().unwrap())
     }
 
-    /// The user says that they recognize every device in the list.
-    pub async fn confirm_devices(&self) {
-        let list = self.app.devices().await.unwrap();
-        self.app.mark_reviewed(list).await.unwrap();
-    }
-
     pub async fn sync(&self) {
         self.app.sync_now().await.unwrap();
     }

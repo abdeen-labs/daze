@@ -33,8 +33,8 @@ nonisolated extension PushedAlertView {
         await bench.model.becameActive()
         await bench.pushes.update()
         #expect(tokenCount(bench) == 1)
-        // Leaving the account clears server-side device state, so rejoining must re-register the token.
-        try await bench.sync.leaveAccount()
+        // Signing out clears server-side device state, so rejoining must re-register the token.
+        try await bench.sync.signOut()
         #expect(await bench.wait { bench.sync.state.phase == .noAccount })
         await bench.pushes.update()
         try await bench.sync.recoverAccount(recoveryKey: "key", name: "Phone")

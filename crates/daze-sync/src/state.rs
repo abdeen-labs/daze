@@ -127,19 +127,19 @@ pub(crate) mod space {
 pub(crate) mod meta {
     /// Prefix followed by account key generation for cached encrypted rosters.
     pub const ROSTER: &str = "roster.";
-    pub const ROSTER_ALARM: &str = "roster_alarm";
+    /// Present while this device can't sync with the account; see [`crate::Error::SignedOut`].
+    pub const SIGNED_OUT: &str = "signed_out";
     pub const CURSOR: &str = "cursor";
     /// Monotonic local sequence counter.
     pub const COUNTER: &str = "counter";
     /// Flag set when the account key rotated until reported to the host.
     pub const KEY_CHANGED: &str = "key_changed";
     pub const DEVICE_NAME: &str = "device_name";
-    /// Device IDs present in the last user-reviewed device list.
-    pub const REVIEWED: &str = "reviewed_devices";
-    /// Names of devices dropped by a roster repair, cleared once reviewed.
-    pub const DROPPED: &str = "dropped_devices";
-    /// Exposed `(device_id, recovery_login_key)` pairs from unlisted server devices.
-    pub const EXPOSED: &str = "exposed_recovery_keys";
+    /// IDs of the devices that were there when this one joined or that the user has
+    /// acknowledged since.
+    pub const KNOWN_DEVICES: &str = "known_devices";
+    /// Who has the recovery key and shouldn't.
+    pub const EXPOSURES: &str = "recovery_key_exposures";
 }
 
 /// JSON-serialized state helpers.

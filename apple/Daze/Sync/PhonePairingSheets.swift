@@ -25,11 +25,6 @@
                     ScannedPairing(
                         model: pairing, done: "iPhone added to your account.",
                         again: { self.pairing = nil })
-                    if pairing.phase == .done {
-                        // The engine marks existing devices as new until reviewed.
-                        Text("Review your devices in Sync settings and confirm you recognize them.")
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                     if pairing.phase == .done, let pushes, pushes.permission == .notAsked {
                         Text("Allow notifications to receive alerts on this iPhone.")
                             .fixedSize(horizontal: false, vertical: true)

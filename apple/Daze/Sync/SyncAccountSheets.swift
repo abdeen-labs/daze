@@ -17,7 +17,6 @@ struct SyncSheetFrame<Content: View>: View {
             }
             .padding(Theme.Space.xxl)
             .frame(width: 520)
-            .toggleStyle(.dazeCheck)
         #else
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.xl) {
@@ -34,7 +33,6 @@ struct SyncSheetFrame<Content: View>: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
-            .toggleStyle(.dazeSwitch)
         #endif
     }
 }
@@ -252,72 +250,59 @@ struct RecoverAccountSheet: View {
     }
 }
 
-// MARK: - Replacing the recovery key
+// MARK: - A new recovery key
 
-struct ReplaceRecoveryKeySheet: View {
+/// Replaces the recovery key, or finishes removing a device that needs a new one.
+struct NewRecoveryKeySheet: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var key: RecoveryKeyModel
-    @State private var isAtKey = false
-    @State private var isWorking = false
-    @State private var failure: String?
-    @State private var isDone = false
+    @State private var model: KeyReplacement
+    @State private var isAtKey: Bool
 
-    let sync: SyncModel
-
-    init(sync: SyncModel) {
-        self.sync = sync
-        key = RecoveryKeyModel(sync: sync)
+    /// Pass the device whose removal needs the key, or nil to replace only the key.
+    init(removing device: DeviceView? = nil, sync: SyncModel) {
+        model = KeyReplacement(removing: device, sync: sync)
+        isAtKey = device != nil
     }
 
     var body: some View {
-        SyncSheetFrame(title: "Replace recovery key") {
-            if isDone {
-                Text(
-                    "Your new recovery key is active and the old key no longer works. Discard the old recovery key."
-                )
-                .fixedSize(horizontal: false, vertical: true)
+        SyncSheetFrame(title: model.device == nil ? "Replace recovery key" : "New recovery key") {
+            if model.isDone {
+                Text("Your new recovery key is active. The old one no longer works.")
+                    .fixedSize(horizontal: false, vertical: true)
                 DoneButton { dismiss() }
             } else {
-                if let failure {
+                if !isAtKey {
+                    Text(
+                        "You’ll get a new recovery key. The old one stops working once you replace it."
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    if let device = model.device {
+                        Text(
+                            "Removing “\(DeviceWording.name(device.name))” needs a new recovery key."
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    RecoveryKeyView(model: model.key).task { await model.key.load() }
+                }
+                if let failure = model.failure {
                     SettingsWarning(message: Text(failure))
                     Text("Keep both your old and new recovery keys until replacement succeeds.")
                         .fixedSize(horizontal: false, vertical: true)
-                } else if isAtKey {
-                    RecoveryKeyView(model: key).task { await key.load() }
-                } else {
-                    Text(
-                        "Generates a new recovery key. The old key stops working as soon as you replace it."
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
                 }
                 KeyStepActions(
-                    key: isAtKey ? key : nil, first: failure == nil ? "Continue" : "Try again",
-                    last: "Replace key", isWorking: isWorking, cancel: { dismiss() }
-                ) {
-                    failure = nil
-                    isAtKey = true
-                } finish: {
-                    replace(with: $0)
-                }
+                    key: isAtKey ? model.key : nil, first: "Continue", last: last,
+                    isWorking: model.isWorking, cancel: { dismiss() }, begin: { isAtKey = true }
+                ) { key in Task { await model.finish(with: key) } }
             }
         }
-        .disabled(isWorking)
-        .interactiveDismissDisabled(isWorking || isAtKey)
+        .disabled(model.isWorking)
+        .interactiveDismissDisabled(isAtKey && !model.isDone)
     }
 
-    private func replace(with recoveryKey: RecoveryKey) {
-        isWorking = true
-        Task {
-            do {
-                try await sync.replaceRecoveryKey(with: recoveryKey)
-                isDone = true
-            } catch {
-                failure = UserNotice(error, during: .replaceRecoveryKey).message
-                key = RecoveryKeyModel(sync: sync)
-                isAtKey = false
-            }
-            isWorking = false
-        }
+    private var last: LocalizedStringKey {
+        if model.failure != nil { return "Try again" }
+        return model.device == nil ? "Replace key" : "Remove device"
     }
 }
 
@@ -331,157 +316,5 @@ struct DoneButton: View {
                 .buttonStyle(.dazePrimary)
                 .keyboardShortcut(.defaultAction)
         }
-    }
-}
-
-// MARK: - Leaving
-
-/// Destructive confirmation sheet with inline error reporting.
-private struct ConfirmationSheet<Content: View>: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var isWorking = false
-    @State private var failure: String?
-
-    let title: LocalizedStringKey
-    let confirm: LocalizedStringKey
-    let activity: EngineActivity
-    var canConfirm = true
-    let action: () async throws -> Void
-    var finished: () -> Void = {}
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        SyncSheetFrame(title: title) {
-            content.fixedSize(horizontal: false, vertical: true)
-            if let failure { SettingsWarning(message: Text(failure)) }
-            SyncSheetButtons(
-                confirm: confirm, role: .destructive, isWorking: isWorking,
-                canConfirm: canConfirm, cancel: { dismiss() }, action: run)
-        }
-        .interactiveDismissDisabled(isWorking)
-    }
-
-    private func run() {
-        isWorking = true
-        failure = nil
-        Task {
-            do {
-                try await action()
-                dismiss()
-                finished()
-            } catch {
-                failure = UserNotice(error, during: activity).message
-            }
-            isWorking = false
-        }
-    }
-}
-
-struct LeaveAccountSheet: View {
-    let sync: SyncModel
-
-    var body: some View {
-        ConfirmationSheet(
-            title: "Leave account", confirm: "Leave account",
-            activity: .leaveAccount, action: sync.leaveAccount
-        ) {
-            Text(
-                "\(DeviceWording.thisDeviceFirst) will stop syncing. Local calendars, rules, and settings remain on this device."
-            )
-            switch LeavingAdvice(sync.devices) {
-            case .othersFinish:
-                Text(
-                    "To complete removal and rotate keys, open Daze on another synced device and remove \(DeviceWording.thisDevice)."
-                )
-            case .lastOne:
-                Text(
-                    "This is the last device on your account. You’ll need your recovery key to sign back in."
-                )
-                .fontWeight(.bold)
-            case .unknown:
-                Text(
-                    "Open Daze on another synced device to remove \(DeviceWording.thisDevice) and rotate keys. If this is your last device, you’ll need your recovery key to sign back in."
-                )
-            }
-        }
-    }
-}
-
-struct DeleteAccountSheet: View {
-    @State private var isSure = false
-
-    let sync: SyncModel
-
-    var body: some View {
-        ConfirmationSheet(
-            title: "Delete account", confirm: "Delete account", activity: .deleteAccount,
-            canConfirm: isSure, action: sync.deleteAccount
-        ) {
-            Text(
-                "Deletes all synced data from the server and stops syncing on all devices. Alerts will no longer be sent to your iPhone. Local calendars, rules, and settings stay on each device."
-            )
-            Text("This cannot be undone, even with your recovery key.")
-                .fontWeight(.bold)
-            Toggle("Delete account for all devices", isOn: $isSure)
-        }
-    }
-}
-
-struct ForgetAccountSheet: View {
-    let sync: SyncModel
-
-    var body: some View {
-        ConfirmationSheet(
-            title: "Forget account", confirm: "Forget account",
-            activity: .forgetAccount, action: sync.forgetAccount
-        ) {
-            Text(
-                "Removes account keys from \(DeviceWording.thisDevice). Local calendars, rules, and settings stay on this device, and other devices aren’t affected."
-            )
-            Text("To sync again, pair with another device or sign in with your recovery key.")
-        }
-    }
-}
-
-/// Confirms removing an unapproved device reported only by the server.
-struct RemoveUnlistedSheet: View {
-    let device: UnlistedDeviceView
-    let sync: SyncModel
-    /// Continues into key rotation after removal.
-    let replaceKeys: () -> Void
-
-    var body: some View {
-        ConfirmationSheet(
-            title: device.kind == .mac
-                ? "Remove unapproved Mac" : "Remove unapproved iPhone",
-            confirm: "Remove", activity: .removeDevice,
-            action: { try await sync.removeUnlistedDevice(device.id) }, finished: replaceKeys
-        ) {
-            if sync.devices?.isAlarming == true {
-                Text(
-                    "This may be a device you recently added. Verify whether it still syncs before removing it; you can pair it again afterward."
-                )
-                .fontWeight(.bold)
-            }
-            Text("Immediately revokes server access. You’ll replace your account keys next.")
-        }
-    }
-}
-
-/// Guidance shown when leaving an account.
-nonisolated enum LeavingAdvice: Equatable, Sendable {
-    /// Another active device must remove this device to rotate keys.
-    case othersFinish
-    /// No other active devices remain; recovery key is required to return.
-    case lastOne
-    case unknown
-
-    init(_ list: DeviceListView?) {
-        guard let list else {
-            self = .unknown
-            return
-        }
-        // A signed-out device can't complete removal.
-        self = list.devices.contains { !$0.isThisDevice && !$0.hasLeft } ? .othersFinish : .lastOne
     }
 }

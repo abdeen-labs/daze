@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use daze_core::engine::ChangeSet;
 use daze_sync::{
-    DeviceId, DeviceList, Invite, InviteProgress, JoinProgress, Joining, PushEnvironment,
-    PushNotice, PushOutcome, ReceivedAlert, RecoveryKeyDraft, Removal, RemovalOutcome,
-    ScannedMacCode, SyncClient, read_push,
+    DeviceId, DeviceInfo, Invite, InviteProgress, JoinProgress, Joining, PushEnvironment,
+    PushNotice, PushOutcome, ReceivedAlert, RecoveryKeyDraft, ScannedMacCode, SyncClient,
+    read_push,
 };
 
 use crate::driver::Core;
@@ -179,37 +179,17 @@ impl App {
 
     // ----- Devices -----
 
-    /// See [`SyncClient::devices`]. Retains `is_alarming` until explicitly cleared by
-    /// review or removal, even if a subsequent server roster verifies cleanly.
-    pub async fn devices(&self) -> Result<DeviceList> {
-        self.run(|core| async move {
-            let mut list = core.client.devices().await?;
-            list.is_alarming |= core.has_alarm()?;
-            Ok(list)
-        })
-        .await
+    /// See [`SyncClient::devices`].
+    pub async fn devices(&self) -> Result<Vec<DeviceInfo>> {
+        self.run(|core| async move { Ok(core.client.devices().await?) })
+            .await
     }
 
-    /// See [`SyncClient::mark_reviewed`]. Clears the device list alarm if `list.is_alarming`
-    /// was set and the current roster is no longer untrusted.
-    pub async fn mark_reviewed(&self, list: DeviceList) -> Result<()> {
+    /// See [`SyncClient::acknowledge_devices`].
+    pub async fn acknowledge_devices(&self, devices: Vec<DeviceId>) -> Result<()> {
         self.run(|core| async move {
-            core.client.mark_reviewed(&list).await?;
-            if list.is_alarming {
-                core.end_alarm()?;
-            }
-            core.wake_fully();
-            Ok(())
-        })
-        .await
-    }
-
-    /// See [`SyncClient::remove_unlisted`].
-    pub async fn remove_unlisted(&self, id: DeviceId) -> Result<()> {
-        self.run(|core| async move {
-            core.client.remove_unlisted(id).await?;
-            core.wake_fully();
-            Ok(())
+            core.client.acknowledge_devices(&devices).await?;
+            core.check_new_devices()
         })
         .await
     }
@@ -220,41 +200,25 @@ impl App {
             .await
     }
 
-    /// See [`SyncClient::plan_removal`].
-    pub async fn plan_removal(&self, devices: Vec<DeviceId>) -> Result<Removal> {
-        self.run(|core| async move { Ok(core.client.plan_removal(&devices).await?) })
+    /// See [`SyncClient::removal_needs_recovery_key`].
+    pub async fn removal_needs_recovery_key(&self, device: DeviceId) -> Result<bool> {
+        self.run(|core| async move { Ok(core.client.removal_needs_recovery_key(device).await?) })
             .await
     }
 
-    /// See [`SyncClient::remove_devices`].
-    pub async fn remove_devices(
+    /// See [`SyncClient::remove_device`].
+    pub async fn remove_device(
         &self,
-        removal: Arc<Removal>,
-        confirmed: Vec<DeviceId>,
+        device: DeviceId,
         new_recovery_key: Option<Arc<RecoveryKeyDraft>>,
-    ) -> Result<RemovalOutcome> {
+    ) -> Result<()> {
         self.run(|core| async move {
-            let had_alarm = core.has_alarm()?;
-            let outcome = core
-                .client
-                .remove_devices(&removal, &confirmed, new_recovery_key.as_deref())
-                .await;
-            // Wake even on error so the next round resumes any started rotation.
+            let key = new_recovery_key.as_deref();
+            let removed = core.client.remove_device(device, key).await;
+            // The next round finishes what the connection has cut short, and finds out about
+            // the rest.
             core.wake_fully();
-            if had_alarm && outcome == Ok(RemovalOutcome::Done) {
-                core.end_alarm()?;
-            }
-            Ok(outcome?)
-        })
-        .await
-    }
-
-    /// See [`SyncClient::abandon_removal`].
-    pub async fn abandon_removal(&self) -> Result<()> {
-        self.run(|core| async move {
-            core.client.abandon_removal().await?;
-            core.wake_fully();
-            Ok(())
+            Ok(removed?)
         })
         .await
     }
@@ -262,22 +226,29 @@ impl App {
     /// See [`SyncClient::replace_recovery_key`].
     pub async fn replace_recovery_key(&self, new: Arc<RecoveryKeyDraft>) -> Result<()> {
         self.run(|core| async move {
-            core.client.replace_recovery_key(&new).await?;
+            let replaced = core.client.replace_recovery_key(&new).await;
             core.wake_fully();
-            Ok(())
+            Ok(replaced?)
         })
         .await
     }
 
     // ----- Leaving -----
 
-    /// Signs this device out of the account while retaining local calendars, rules, and settings.
-    pub async fn leave_account(&self) -> Result<()> {
+    /// Signs this device out while retaining local calendars, rules, and settings. See
+    /// [`SyncClient::sign_out`].
+    pub async fn sign_out(&self) -> Result<()> {
         self.run(|core| async move {
             let _round = core.pause_rounds().await;
-            core.hand_back_alerts()?;
-            let left = core.client.leave().await;
-            core.settle(left)
+            if let Err(error) = core.hand_back_alerts() {
+                // For a device that is out of the account already, there is no other way on.
+                if !core.client.is_signed_out()? {
+                    return Err(error);
+                }
+                log::warn!("failed to persist alert state");
+            }
+            let signed_out = core.client.sign_out().await;
+            core.settle(signed_out)
         })
         .await
     }
@@ -289,20 +260,6 @@ impl App {
             core.hand_back_alerts()?;
             let deleted = core.client.delete_account().await;
             core.settle(deleted)
-        })
-        .await
-    }
-
-    /// Clears local sync state for a device already out of the account so it can pair again.
-    pub async fn forget_account(&self) -> Result<()> {
-        self.run(|core| async move {
-            let _round = core.pause_rounds().await;
-            if core.hand_back_alerts().is_err() {
-                // Best-effort handoff; must not block recovery from an out-of-account state.
-                log::warn!("failed to persist alert state");
-            }
-            let forgotten = core.client.forget().await;
-            core.settle(forgotten)
         })
         .await
     }

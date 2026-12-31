@@ -178,8 +178,8 @@ async fn a_change_whose_answer_was_lost_isnt_made_twice() {
     sync_all(&[&mac, &phone]).await;
 
     mac.save(&rule("r1", "Renamed"));
-    // The account and the changes come before the upload.
-    mac.wire.cut_after(3, Fault::AnswerLost);
+    // The account, the devices and the changes come before the upload.
+    mac.wire.cut_after(4, Fault::AnswerLost);
     mac.client.sync(&*mac.data).await.unwrap_err();
     phone.sync().await;
     assert_eq!(name(&phone, "r1").unwrap(), "Renamed");

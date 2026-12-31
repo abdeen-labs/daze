@@ -7,9 +7,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use daze_crypto::pairing::{JoiningIphone, NewIphoneInvite, NewMac, PairingGrant, ScannedMac};
 use daze_crypto::{
-    AccountKey, AlertPayload, AlertTiming, Confirmed, DeviceKeys as Keys, EventRef, EventTime,
-    RecordContent, RecordKind, RecoveryKey, RequestToSign, RosterPin, Rotation, SealedAccountKey,
-    VerifiedRoster, os_random,
+    AccountKey, AlertPayload, AlertTiming, DeviceKeys as Keys, EventRef, EventTime, RecordContent,
+    RecordKind, RecoveryKey, RequestToSign, Rotation, SealedAccountKey, VerifiedRoster, os_random,
 };
 use daze_proto::*;
 use daze_server::testing::{ManualClock, RecordingPusher, TestDatabase};
@@ -699,14 +698,14 @@ impl Rotating {
 }
 
 impl Account {
-    /// Signs the removal of `remove`, reviewed when the roster was at `reviewed`, opens a
-    /// rotation, uploads everything sealed again, and leaves only the commit to do.
+    /// Signs the removal of `remove` and, if asked to, a new recovery key, opens a rotation,
+    /// uploads everything sealed again, and leaves only the commit to do.
     pub async fn prepare_rotation(
         &self,
         server: &Server,
         by: &Client,
         remove: &[&Client],
-        reviewed: &RosterPin,
+        replaces_recovery: bool,
     ) -> Rotating {
         let mut rng = os_random();
         let generation = self.key.generation();
@@ -715,23 +714,18 @@ impl Account {
             .await
             .ok();
         let remove: Vec<_> = remove.iter().map(|device| device.keys.id()).collect();
-        let plan = self
-            .roster
-            .plan_removal(by.keys.id(), &remove, reviewed)
-            .unwrap();
-        let remaining: Vec<_> = plan.remaining().iter().map(|it| it.keys.id()).collect();
         let now = server.now();
-        let mut new_recovery = None;
-        let confirmed = match plan.confirm(&remaining, &by.keys, now).unwrap() {
-            Confirmed::Ready(roster) => roster,
-            Confirmed::NeedsRecoveryKey(incomplete) => {
-                let key = RecoveryKey::generate(&mut rng);
-                let roster = incomplete.with_recovery_key(&key, &by.keys, now).unwrap();
-                new_recovery = Some(key);
-                roster
-            }
-        };
-        let rotation = Rotation::start(&self.key, confirmed, &mut rng).unwrap();
+        let mut roster = self.roster.clone();
+        if !remove.is_empty() {
+            roster = roster.without(&by.keys, &remove, now).unwrap();
+        }
+        let new_recovery = replaces_recovery.then(|| RecoveryKey::generate(&mut rng));
+        if let Some(key) = &new_recovery {
+            roster = roster
+                .with_recovery(&by.keys, key.recipient(), now)
+                .unwrap();
+        }
+        let rotation = Rotation::start(&self.key, roster, &mut rng).unwrap();
         let id = started.rotation_id;
 
         let changes = by.changes(0, generation).await;

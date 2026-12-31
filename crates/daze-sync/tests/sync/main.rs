@@ -9,4 +9,3 @@ mod pairing;
 mod privacy;
 mod records;
 mod removal;
-mod repair;

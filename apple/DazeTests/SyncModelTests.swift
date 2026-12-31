@@ -54,76 +54,59 @@ import Testing
         #expect(bench.engine.syncCalls.count { $0 == .syncNow } == before + 1)
     }
 
-    @Test func leavingForgetsTheDevices() async throws {
+    /// Also when the account doesn't take this device anymore.
+    @Test(arguments: [[], [SyncAttention.signedOut]])
+    func signingOutForgetsTheAccount(attention: [SyncAttention]) async throws {
         let bench = await SyncBench()
         await bench.sync.loadDevices()
-        #expect(bench.sync.devices?.devices.count == 4)
-        try await bench.sync.leaveAccount()
+        #expect(bench.sync.devices?.count == 4)
+        bench.engine.updateSync { $0.state.attention = attention }
+        #expect(await bench.wait { bench.sync.state.attention == attention })
+        let calls = try await bench.calls { try await bench.sync.signOut() }
+        #expect(calls == [.signOut])
         #expect(bench.sync.state.phase == .noAccount)
         #expect(bench.sync.devices == nil)
     }
 
-    @Test func confirmingTheDevicesConfirmsTheOnesOnScreen() async throws {
+    @Test func aSignOutThatFailsKeepsTheAccount() async {
+        let bench = await SyncBench { $0.nextFailure = .Offline }
+        await #expect(throws: SyncError.Offline) { try await bench.sync.signOut() }
+        #expect(bench.sync.state.phase == .member)
+    }
+
+    @Test func onlyTheLastDeviceIsToldThatItNeedsTheRecoveryKey() async {
+        let bench = await SyncBench()
+        func message(isOut: Bool = false) -> String {
+            Leaving.signOut.message(isOut: isOut, isOnlyDevice: bench.sync.isOnlyDevice)
+        }
+        #expect(message().contains("If this is your only device"), "The devices aren’t known yet")
+        await bench.sync.loadDevices()
+        #expect(!message().contains("recovery key"))
+        bench.engine.updateSync { $0.devices.removeAll { !$0.isThisDevice } }
+        await bench.sync.loadDevices()
+        #expect(message().contains("This is your only device"))
+        #expect(!message(isOut: true).contains("recovery key"))
+    }
+
+    @Test func okCoversOnlyTheDevicesThatTheWarningNames() async throws {
         let bench = await SyncBench()
         await bench.sync.loadDevices()
-        // A device joins after the user opened the list; it must remain marked new.
-        bench.engine.updateSync {
-            $0.list.devices.append(
-                .sample(id: "late", name: "Late", by: .recoveryKey, addedMs: 0, isNew: true))
-        }
-        let calls = try await bench.calls {
-            let result = try await bench.sync.reviewDevices()
-            #expect(result == .confirmed)
-        }
-        #expect(
-            calls == [.reviewed(["this", "phone", "studio", "old-phone"])])
-        #expect(bench.sync.devices?.devices.filter(\.isNew).map(\.id) == ["late"])
-    }
-
-    private static func change(by id: String, atMs: Int64) -> RecoveryKeyChange {
-        RecoveryKeyChange(
-            by: ListedDeviceView(id: id, name: id, addedBy: .itself, addedMs: 0), atMs: atMs)
-    }
-
-    /// Confirming devices must not implicitly approve an unreviewed recovery key change.
-    @Test func everyReplacedRecoveryKeyIsAskedAboutBeforeTheDevicesAreConfirmed() async throws {
-        let changes = [Self.change(by: "studio", atMs: 1), Self.change(by: "phone", atMs: 2)]
-        let bench = await SyncBench {
-            $0.list.keyChanges = changes.map {
-                RecoveryKeyChangeView(by: $0.by, byIsMember: true, atMs: $0.atMs)
-            }
-        }
-        await bench.sync.loadDevices()
-        var review: DeviceReview?
-        var calls = try await bench.calls { review = try await bench.sync.reviewDevices() }
-        #expect(calls.isEmpty, "It was confirmed without a word")
-        guard case .askAboutKey(let question) = review else {
-            Issue.record("It isn't asked about: \(String(describing: review))")
+        let notice = SyncAttentionNotice(
+            try #require(bench.sync.state.attention.first), newDevices: bench.sync.newDevices)
+        #expect(notice.message.contains("Alex’s Old iPhone was added"))
+        guard case .acknowledge(let ids) = notice.remedy else {
+            Issue.record("It can’t be dismissed: \(String(describing: notice.remedy))")
             return
         }
-        #expect(question.changes == changes)
-
-        // A device joins while the user reviews the prompt; it must remain marked new.
+        // Another device joins while the warning is on screen, and has to get its own.
         bench.engine.updateSync {
-            $0.list.devices.append(
+            $0.devices.append(
                 .sample(id: "late", name: "Late", by: .recoveryKey, addedMs: 0, isNew: true))
         }
-        await bench.sync.loadDevices()
-        calls = try await bench.calls { try await bench.sync.acceptKeyChanges(question) }
-        #expect(calls == [.reviewed(["this", "phone", "studio", "old-phone"])])
-        #expect(bench.sync.devices?.devices.filter(\.isNew).map(\.id) == ["late"])
-    }
-
-    @Test func aChangeThatWasNotThePersonsRemovesWhoeverMadeIt() async {
-        let bench = await SyncBench()
-        await bench.sync.loadDevices()
-        func removed(_ id: String) -> [String] {
-            bench.sync.devicesToRemove(ifNotMine: Self.change(by: id, atMs: 1))
-        }
-        #expect(removed("studio") == ["studio"])
-        // Exclude the current device and already-removed devices.
-        #expect(removed("this") == [])
-        #expect(removed("gone") == [])
+        let calls = try await bench.calls { try await bench.sync.acknowledgeDevices(ids) }
+        #expect(calls == [.acknowledge(["old-phone"])])
+        #expect(bench.sync.newDevices.map(\.id) == ["late"])
+        #expect(await bench.wait { bench.sync.state.attention == [.newDevices(names: ["Late"])] })
     }
 
     @Test func anAccountThatCannotBeSetUpYetGoesOnByItself() async throws {
@@ -145,22 +128,6 @@ import Testing
         await #expect(throws: SyncError.InvalidInvite) {
             try await bench.sync.createAccount(name: "Mac", inviteCode: "x", recoveryKey: key)
         }
-    }
-
-    /// Tracks pending removal targets alongside locked-out devices when a removal stalls.
-    @Test func aStuckRemovalIsKnownByWhatWasChosenAndWhoIsLockedOut() async throws {
-        let bench = await SyncBench {
-            $0.outcomes = [.confirmAgain]
-            $0.list.devices[1].hasLeft = true
-        }
-        await bench.sync.loadDevices()
-        #expect(bench.sync.stuckRemoval == ["phone"])
-        let removal = try await bench.sync.planRemoval(of: ["studio"])
-        _ = try await bench.sync.remove(
-            removal, of: ["studio"], keeping: [], newRecoveryKey: nil)
-        #expect(bench.sync.stuckRemoval == ["phone", "studio"])
-        try await bench.sync.abandonRemoval()
-        #expect(bench.sync.stuckRemoval == ["phone"])
     }
 }
 

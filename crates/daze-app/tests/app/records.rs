@@ -1,4 +1,4 @@
-use daze_app::{Attention, Phase};
+use daze_app::Phase;
 use daze_core::engine::{CalendarPatch, ChangeSet};
 use daze_core::model::*;
 use daze_core::recur::EditScope;
@@ -64,7 +64,7 @@ fn damage(device: &Device, id: &EventId) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_damaged_record_stops_neither_the_others_nor_the_alarm() {
+async fn a_damaged_record_doesnt_stop_the_others() {
     let server = Server::start().await;
     let (mac, phone) = server.mac_and_phone().await;
     let time = timed("2027-01-05T10:00", "2027-01-05T11:00");
@@ -74,10 +74,9 @@ async fn a_damaged_record_stops_neither_the_others_nor_the_alarm() {
     damage(&phone, &old);
     phone.add("After", timed("2027-01-06T10:00", "2027-01-06T11:00"));
     phone.sync().await;
-    server.replace_list(vec![1; 300], 99).await;
     mac.wire.requests.lock().unwrap().clear();
     mac.sync().await;
-    assert_eq!(mac.attention(), [Attention::DeviceListAlarm]);
+    assert_eq!(mac.attention(), []);
     // What it had stays as it was, and isn't uploaded over the damage by itself.
     let both = ["2027-01-05T10:00 Before", "2027-01-06T10:00 After"];
     assert_eq!(mac.list("2027-01-05", "2027-01-07"), both);

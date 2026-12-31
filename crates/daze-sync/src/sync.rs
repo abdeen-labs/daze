@@ -11,8 +11,7 @@ use std::collections::{HashMap, HashSet};
 use crate::alerts::AlertSet;
 use crate::client::{ROUNDS, Session};
 use crate::convert::{open_record, record_in, record_out};
-use crate::custody::{AlertKeys, Identity, PendingRemoval};
-use crate::devices::unlisted;
+use crate::custody::{AlertKeys, Identity};
 use crate::handled::{self, DismissedAlert};
 use crate::receive::{self, PushNotice, ReceivedAlert};
 use crate::records::{Entry, Incoming, writer_name};
@@ -43,25 +42,12 @@ pub struct SyncReport {
     /// True if the account key rotated since the last sync; refresh [`SyncClient::alert_ids`],
     /// re-publish calendars in [`crate::alerts::unpublished`], and re-check Google channels.
     pub key_changed: bool,
-    /// Names of unreviewed devices to surface to the user.
+    /// Names of the devices that another device let in and the user hasn't acknowledged here; see
+    /// [`SyncClient::acknowledge_devices`].
     pub new_devices: Vec<String>,
-    /// See [`crate::DeviceList::is_alarming`].
-    pub roster_alarm: bool,
-    /// See [`crate::DeviceList::dropped`]; repeated until reviewed.
-    pub dropped_devices: Vec<String>,
-    /// True if the server reports devices absent from the signed roster (see
-    /// [`crate::DeviceList::unlisted`]). **Warn the user.**
-    pub unlisted_devices: bool,
-    /// True if an unlisted device used the active recovery key. **Warn the user** and offer
-    /// a key-rotation-only removal (or at minimum [`SyncClient::replace_recovery_key`]).
-    pub recovery_key_exposed: bool,
-    /// True if a removed/departed device still holds the account key; offer removal of devices
-    /// with [`crate::DeviceInfo::has_left`], or a key-rotation-only removal if none are listed.
-    pub removal_needed: bool,
-    /// True if a locally started removal is pending; call [`SyncClient::resume_removal`].
-    pub removal_unfinished: bool,
-    /// True if that pending removal is a roster repair.
-    pub repair_unfinished: bool,
+    /// Someone who isn't in the device list has used the recovery key. **Warn the user**; the
+    /// way out is [`SyncClient::replace_recovery_key`].
+    pub recovery_key_used: bool,
     /// True if a record requires a newer version of Daze.
     pub needs_update: bool,
     /// Number of local record changes still queued after hitting conflict retry limits.
@@ -69,8 +55,8 @@ pub struct SyncReport {
     /// Number of local changes deferred because the server holds an unauthenticated record
     /// in their slot (retried on future syncs, never blindly overwritten).
     pub unreadable: usize,
-    /// Non-transient error encountered during exchange (e.g., host sink failure). **Still act
-    /// on all other fields of the report**, as device and security checks already ran.
+    /// Non-transient error that kept part of the round from happening (e.g., host sink failure).
+    /// **Still act on all other fields of the report.**
     pub incomplete: Option<Error>,
 }
 
@@ -84,29 +70,41 @@ struct Cursor {
 }
 
 impl SyncClient {
-    /// Runs a full sync round: drains queued mutations, pulls remote changes, and pushes
-    /// local record edits.
+    /// Runs a full sync round: checks the device list, finishes any change of the account key,
+    /// drains queued mutations, pulls remote changes, and pushes local record edits.
     ///
     /// Invoke on launch, after local edits, on [`PushNotice::Sync`], on app foreground, and
-    /// periodically while active. Non-transient exchange errors are returned via
-    /// [`SyncReport::incomplete`] so security warnings are never masked.
+    /// periodically while active. Other non-transient errors than [`Error::SignedOut`] are
+    /// returned via [`SyncReport::incomplete`] so that warnings are never masked.
     pub async fn sync(&self, sink: &dyn RecordSink) -> Result<SyncReport> {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;
+        let mut server = self.server_devices(&mut session).await?;
+        let mut key_failure = None;
+        if self.work(&session, &server)?.is_some() {
+            let is_told = &mut false;
+            let changed = self.change_account_key(&turn, session, server, is_told);
+            match changed.await {
+                // That has become a matter of the recovery key, which is reported below.
+                Ok(()) | Err(Error::NewRecoveryKeyNeeded) => {}
+                Err(error) if ends_round(&error) => return Err(error),
+                Err(error) => key_failure = Some(error),
+            }
+            session = self.refresh(&turn).await?;
+            server = self.server_devices(&mut session).await?;
+        }
+
         let mut report = SyncReport::default();
-        let failure = match self.exchange(&mut session, sink, &mut report).await {
-            Err(error) if error.is_temporary() => return Err(error),
-            exchanged => exchanged.err(),
+        report.incomplete = match self.exchange(&mut session, sink, &mut report).await {
+            Err(error) if ends_round(&error) => return Err(error),
+            exchanged => exchanged.err().or(key_failure),
         };
-        let server = match self.server_devices(&mut session).await {
-            // Surface the root exchange failure if fetching devices also fails.
-            Err(error) => return Err(failure.unwrap_or(error)),
-            Ok(server) => server,
-        };
-        report.incomplete = failure;
-        report.roster_alarm |= server.refused_roster.is_some();
-        report.unlisted_devices = !unlisted(&session, &server.devices).is_empty();
-        report.recovery_key_exposed = self.recovery_key_exposed(&session)?;
+        report.recovery_key_used = self.recovery_key_misused(&session)?;
+        let new = self.list(&session, Some(&server))?.into_iter();
+        report.new_devices = new
+            .filter(|device| device.is_new)
+            .map(|device| device.name)
+            .collect();
 
         let now = self.runtime.now();
         AlertKeys::forget_former(&*self.secrets, &session.identity.key, now)?;
@@ -115,25 +113,8 @@ impl SyncClient {
             report.waiting = state.list(space::OUTBOX)?.len();
             // Consume key-change flag regardless of which earlier call triggered `catch_up`.
             report.key_changed = state.get(space::META, meta::KEY_CHANGED)?.is_some();
-            state.delete(space::META, meta::KEY_CHANGED)?;
-            // Preserve any roster alarm triggered earlier in this round even if a valid roster followed.
-            report.roster_alarm |= state
-                .read::<bool>(space::META, meta::ROSTER_ALARM)?
-                .unwrap_or_default();
-            Ok(())
+            state.delete(space::META, meta::KEY_CHANGED)
         })?;
-        let known = self.known_devices()?;
-        report.dropped_devices = known.dropped;
-        report.new_devices = known
-            .devices
-            .into_iter()
-            .filter(|device| device.is_new)
-            .map(|device| device.name)
-            .collect();
-        let pending = PendingRemoval::load(&*self.secrets)?;
-        report.removal_unfinished = pending.is_some();
-        report.repair_unfinished = pending.is_some_and(|pending| pending.repair);
-        report.removal_needed = server.rotation_needed && !report.removal_unfinished;
         Ok(report)
     }
 
@@ -147,8 +128,7 @@ impl SyncClient {
         self.pull(session, report).await?;
         self.push(session, sink, report).await?;
         match self.apply_name(session).await {
-            // Do not let name publishing obscure roster alarms or fail the round when full.
-            Err(Error::RosterNotTrusted) => report.roster_alarm = true,
+            // Everything else still works.
             Err(Error::DeviceListFull) => {
                 log::warn!("device list full; skipping device name update")
             }
@@ -208,7 +188,7 @@ impl SyncClient {
             let dismissed = self.state.within(|state| {
                 for record in &page.records {
                     if record.id == roster_id {
-                        // Match by ID before decrypting so an unreadable roster still triggers verification/alarm.
+                        // Match by ID before decrypting so that one that can't be opened isn't skipped.
                         roster = Some(record);
                         continue;
                     }
@@ -246,11 +226,7 @@ impl SyncClient {
             })?;
             report.dismissed.extend(dismissed);
             if let Some(record) = roster {
-                match self.accept_roster(session, record) {
-                    // Surface alarm without aborting remaining data sync.
-                    Err(Error::RosterNotTrusted) => report.roster_alarm = true,
-                    done => done?,
-                }
+                self.accept_roster(session, record)?;
             }
             if !page.more {
                 return Ok(());
@@ -514,6 +490,11 @@ pub enum PushOutcome {
     /// Withdraw matching notifications.
     Dismissed(Vec<DismissedAlert>),
     Sync,
+}
+
+/// Whether nothing else would work either.
+fn ends_round(error: &Error) -> bool {
+    error.is_temporary() || *error == Error::SignedOut
 }
 
 fn incoming(generation: u32, version: u64, content: RecordContent) -> Incoming {

@@ -15,24 +15,56 @@ async fn both_ways_of_pairing_lead_to_the_same_account() {
     second.sync().await;
     // Its name comes with its first sync.
     phone.sync().await;
-    // The phone and the second Mac have confirmed nobody yet, whoever let them in.
-    assert_eq!(phone.sync().await.new_devices, ["First Mac", "Second Mac"]);
-    assert_eq!(second.sync().await.new_devices, ["First Mac", "Phone"]);
-    let list = phone.client.devices().await.unwrap();
-    phone.client.mark_reviewed(&list).await.unwrap();
-    let third = server.add_mac(&phone, "Third Mac").await;
-    third.sync().await;
-    for device in [&mac, &phone] {
-        let report = device.sync().await;
+    // Whoever joins has been let in by one of these devices, and approves none of them.
+    assert!(second.sync().await.new_devices.is_empty());
+    // The one that let it in knows about it. The other is told.
+    assert!(phone.sync().await.new_devices.is_empty());
+    assert_eq!(mac.sync().await.new_devices, ["Second Mac"]);
+    for device in [&mac, &phone, &second] {
         let rule: kinds::RuleRecord = device.shown("r1").unwrap();
         assert_eq!(rule.name, "Meetings");
-        // Whoever has confirmed the list and then approves a device needn't be told about it.
-        let is_told = device.kind == ThisDevice::Mac;
-        assert_eq!(report.new_devices.len(), if is_told { 2 } else { 0 });
         let list = device.client.devices().await.unwrap();
-        let names: Vec<_> = list.devices.iter().map(|it| it.name.as_str()).collect();
-        assert_eq!(names, ["First Mac", "Phone", "Second Mac", "Third Mac"]);
+        let names: Vec<_> = list.iter().map(|it| it.name.as_str()).collect();
+        assert_eq!(names, ["First Mac", "Phone", "Second Mac"]);
     }
+}
+
+#[tokio::test]
+async fn a_device_that_just_joined_isnt_asked_about_the_one_that_let_it_in() {
+    let server = Server::start().await;
+    let (mac, phone) = server.mac_and_phone().await;
+    assert!(phone.sync().await.new_devices.is_empty());
+    let list = phone.client.devices().await.unwrap();
+    assert_eq!(list.len(), 2);
+    assert!(list.iter().all(|device| !device.is_new));
+    // Also once the Mac has done something to the list.
+    mac.client.rename_this_device("My Mac").await.unwrap();
+    assert!(phone.sync().await.new_devices.is_empty());
+}
+
+#[tokio::test]
+async fn acknowledging_covers_only_the_devices_that_were_shown() {
+    let server = Server::start().await;
+    let (mut mac, phone) = server.mac_and_phone().await;
+    mac.sync().await;
+    server.add_mac(&phone, "Second Mac").await.sync().await;
+    let shown = mac.client.devices().await.unwrap();
+    let shown: Vec<DeviceId> = shown
+        .iter()
+        .filter(|it| it.is_new)
+        .map(|it| it.id)
+        .collect();
+    assert_eq!(shown.len(), 1);
+    // Between showing the list and the answer.
+    server.add_mac(&phone, "Third Mac").await.sync().await;
+    assert_eq!(mac.sync().await.new_devices, ["Second Mac", "Third Mac"]);
+    mac.client.acknowledge_devices(&shown).await.unwrap();
+    mac.restart();
+    assert_eq!(mac.sync().await.new_devices, ["Third Mac"]);
+    // What one device knows doesn't count for another.
+    let fourth = server.add_phone(&mac).await;
+    fourth.sync().await;
+    assert_eq!(phone.sync().await.new_devices, ["Phone"]);
 }
 
 #[tokio::test]
@@ -78,7 +110,7 @@ async fn an_approval_can_be_repeated_after_the_connection_broke() {
     assert_eq!(id, new.client.device_id().unwrap());
     for device in [&mac, &phone] {
         device.sync().await;
-        assert_eq!(device.client.devices().await.unwrap().devices.len(), 3);
+        assert_eq!(device.client.devices().await.unwrap().len(), 3);
     }
 }
 
@@ -91,7 +123,7 @@ async fn an_approval_starts_over_when_the_device_list_changed() {
     });
     let second = server.add_phone(&mac).await;
     let list = second.client.devices().await.unwrap();
-    assert!(list.devices.iter().any(|it| it.name == "My phone"));
+    assert!(list.iter().any(|it| it.name == "My phone"));
 }
 
 #[tokio::test]
@@ -161,7 +193,7 @@ async fn a_code_for_the_other_kind_of_device_is_refused() {
 
 /// Somebody photographed the screen and was faster.
 #[tokio::test]
-async fn the_second_iphone_to_use_a_code_raises_the_alarm() {
+async fn the_second_iphone_to_use_a_code_is_told() {
     let server = Server::start().await;
     let mac = server.mac().await;
     let thief = server.device(ThisDevice::Iphone);
@@ -174,7 +206,6 @@ async fn the_second_iphone_to_use_a_code_raises_the_alarm() {
     let mut joining = phone.client.scan_invite(&code, "Phone").unwrap();
     let error = phone.client.check_joining(&mut joining).await.unwrap_err();
     assert_eq!(error, Error::PairingCodeUsed);
-    assert!(error.is_alarm());
     // It is over, and not something to keep trying.
     let after = phone.client.check_joining(&mut joining).await;
     assert_eq!(after.unwrap_err(), Error::PairingOver);
@@ -182,7 +213,7 @@ async fn the_second_iphone_to_use_a_code_raises_the_alarm() {
     // The code goes off the screen as soon as it is used, and the list says by whom.
     mac.client.check_invite(&mut invite).await.unwrap();
     assert!(invite.code().is_none());
-    assert_eq!(mac.client.devices().await.unwrap().devices.len(), 2);
+    assert_eq!(mac.client.devices().await.unwrap().len(), 2);
 }
 
 /// Whoever knows the session but not the secret in the code, such as the server.
@@ -213,8 +244,8 @@ async fn an_iphone_that_never_saw_the_code_is_not_let_in() {
 
     let error = mac.client.check_invite(&mut invite).await.unwrap_err();
     assert_eq!(error, Error::PairingNotGenuine);
-    assert!(error.is_alarm() && invite.code().is_none());
-    assert_eq!(mac.client.devices().await.unwrap().devices.len(), 1);
+    assert!(invite.code().is_none());
+    assert_eq!(mac.client.devices().await.unwrap().len(), 1);
     let after = mac.client.check_invite(&mut invite).await;
     assert_eq!(after.unwrap_err(), Error::PairingOver);
 }
@@ -275,38 +306,20 @@ pub async fn set_roster(server: &Server, (sealed, version): &(Vec<u8>, i64)) {
     .unwrap();
 }
 
-/// An old list could bring a removed device back.
-#[tokio::test]
-async fn an_old_device_list_raises_the_alarm_and_isnt_used() {
-    let server = Server::start().await;
-    let mac = server.mac().await;
-    let old: (Vec<u8>, i64) = sqlx::query_as("SELECT sealed, version FROM records")
-        .fetch_one(&server.db.pool)
-        .await
-        .unwrap();
-    let _phone = server.add_phone(&mac).await;
-    mac.sync().await;
-    let present = sqlx::query_as("SELECT sealed, version FROM records")
-        .fetch_one(&server.db.pool)
-        .await
-        .unwrap();
-
-    set_roster(&server, &old).await;
-    let list = mac.client.devices().await.unwrap();
-    assert!(list.is_alarming);
-    assert_eq!(list.devices.len(), 2);
-    // Everything else goes on, and the alarm lasts until there is a good list again.
-    assert!(mac.sync().await.roster_alarm);
-    set_roster(&server, &present).await;
-    mac.client.rename_this_device("My Mac").await.unwrap();
-    assert!(!mac.client.devices().await.unwrap().is_alarming);
-}
-
 /// Logs in with the recovery key, but never signs itself into the list.
-pub async fn intruder(server: &Server, key: &str) {
+pub async fn intruder(server: &Server, key: &str) -> DeviceId {
+    let known: Vec<Vec<u8>> = device_ids(server).await;
     let thief = server.device(ThisDevice::Mac);
     thief.wire.cut_after(1, Fault::AnswerLost);
     thief.client.recover(key, "Thief").await.unwrap_err();
+    let all = device_ids(server).await;
+    let new = all.iter().find(|id| !known.contains(id)).unwrap();
+    DeviceId::from_bytes(new.as_slice().try_into().unwrap())
+}
+
+async fn device_ids(server: &Server) -> Vec<Vec<u8>> {
+    let ids = sqlx::query_scalar("SELECT device_id FROM devices");
+    ids.fetch_all(&server.db.pool).await.unwrap()
 }
 
 pub async fn roster(server: &Server) -> (Vec<u8>, i64) {
@@ -319,16 +332,18 @@ pub async fn roster(server: &Server) -> (Vec<u8>, i64) {
     .unwrap()
 }
 
-/// Spoiling the list must not also hide the device that it doesn't have.
+/// Neither an old list, which could bring a removed device back, nor a made-up one is ever used.
+/// Until there is a good one again, nothing is synced.
 #[tokio::test]
-async fn a_spoiled_device_list_hides_neither_itself_nor_an_intruder() {
+async fn a_spoiled_device_list_isnt_used_for_anything() {
     let server = Server::start().await;
     let (mut mac, key) = server.mac_with_key().await;
     let old = roster(&server).await;
-    let _phone = server.add_phone(&mac).await;
+    let phone = server.add_phone(&mac).await;
+    // Its name comes with its first sync, and changes the list.
+    phone.sync().await;
     mac.sync().await;
     let good = roster(&server).await;
-    intruder(&server, &key).await;
 
     let mut unreadable = good.clone();
     unreadable.0[60] ^= 1;
@@ -353,74 +368,34 @@ async fn a_spoiled_device_list_hides_neither_itself_nor_an_intruder() {
         ("old", old),
         ("made up", (sealed, good.1)),
     ] {
+        phone.save(&crate::records::rule("r1", name));
+        phone.sync().await;
         set_roster(&server, &spoiled).await;
-        let report = mac.sync().await;
-        assert!(report.roster_alarm, "{name}");
-        assert!(report.unlisted_devices, "{name}");
-        // It is there after a restart, and what was trusted before still is.
-        mac.restart();
-        let known = mac.client.known_devices().unwrap();
-        assert!(known.is_alarming, "{name}");
-        assert_eq!(known.devices.len(), 2, "{name}");
-        let list = mac.client.devices().await.unwrap();
-        assert!(list.is_alarming, "{name}");
-        assert_eq!(list.unlisted.len(), 1, "{name}");
+        mac.save(&crate::records::rule("r2", name));
+        let records = server
+            .count("SELECT sum(version)::bigint FROM records")
+            .await;
+        // Also after a restart.
+        for _ in 0..2 {
+            let refused = mac.client.sync(&*mac.data).await;
+            assert_eq!(refused.unwrap_err(), Error::SignedOut, "{name}");
+            let refused = mac.client.devices().await;
+            assert_eq!(refused.unwrap_err(), Error::SignedOut, "{name}");
+            mac.restart();
+        }
+        let after = server
+            .count("SELECT sum(version)::bigint FROM records")
+            .await;
+        assert_eq!(records, after, "{name}");
+        // What was trusted before still is.
+        assert_eq!(mac.client.known_devices().unwrap().len(), 2, "{name}");
 
         set_roster(&server, &good).await;
-        let report = mac.sync().await;
-        assert!(!report.roster_alarm, "{name}");
-        assert!(report.unlisted_devices, "{name}");
+        mac.sync().await;
+        let from_phone: kinds::RuleRecord = mac.shown("r1").unwrap();
+        assert_eq!(from_phone.name, name);
+        phone.sync().await;
+        let from_mac: kinds::RuleRecord = phone.shown("r2").unwrap();
+        assert_eq!(from_mac.name, name);
     }
-    // The intruder can be locked out while the list is spoiled.
-    let spoiled = (vec![1; 300], good.1);
-    set_roster(&server, &spoiled).await;
-    let list = mac.client.devices().await.unwrap();
-    let intruder = list.unlisted[0].id;
-    mac.client.remove_unlisted(intruder).await.unwrap();
-    let report = mac.sync().await;
-    assert!(report.roster_alarm && !report.unlisted_devices);
-}
-
-/// The server sends a spoiled list among the changes and a good one when asked directly.
-#[tokio::test]
-async fn an_alarm_is_reported_even_if_the_list_is_good_again_by_the_end() {
-    let server = Server::start().await;
-    let mac = server.mac().await;
-    mac.sync().await;
-    let good = roster(&server).await;
-    set_roster(&server, &(vec![1; 300], good.1)).await;
-    for table in [
-        "UPDATE records SET change_seq = change_seq + 1000",
-        "UPDATE accounts SET change_seq = change_seq + 1000",
-    ] {
-        sqlx::query(table).execute(&server.db.pool).await.unwrap();
-    }
-    let pool = server.db.pool.clone();
-    mac.wire.before("GET", "/v1/devices", async move {
-        sqlx::query("UPDATE records SET sealed = $1")
-            .bind(good.0)
-            .execute(&pool)
-            .await
-            .unwrap();
-    });
-    assert!(mac.sync().await.roster_alarm);
-    assert!(!mac.sync().await.roster_alarm);
-}
-
-/// A waiting rename has to read the list first. That it can't mustn't end the sync before the
-/// report.
-#[tokio::test]
-async fn a_waiting_rename_doesnt_keep_the_alarm_from_being_reported() {
-    let server = Server::start().await;
-    let (mac, key) = server.mac_with_key().await;
-    intruder(&server, &key).await;
-    mac.wire
-        .offline
-        .store(true, std::sync::atomic::Ordering::SeqCst);
-    mac.client.rename_this_device("My Mac").await.unwrap();
-    mac.wire.repair();
-    let good = roster(&server).await;
-    set_roster(&server, &(vec![1; 300], good.1 + 1)).await;
-    let report = mac.sync().await;
-    assert!(report.roster_alarm && report.unlisted_devices);
 }

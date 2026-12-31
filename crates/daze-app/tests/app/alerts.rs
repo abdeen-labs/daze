@@ -253,7 +253,7 @@ async fn alerts_shown_before_joining_and_after_leaving_are_not_repeated() {
     // The notification from before is still on the screen.
     mac.app.dismiss_alert(&due[0].id).unwrap();
 
-    mac.app.leave_account().await.unwrap();
+    mac.app.sign_out().await.unwrap();
     assert_eq!(titles(&mac), snoozed);
 }
 

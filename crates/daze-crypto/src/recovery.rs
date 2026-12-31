@@ -178,7 +178,7 @@ impl RecoveredKey {
         device: &DeviceKeys,
         now: i64,
     ) -> Result<(AccountKey, VerifiedRoster)> {
-        let roster = VerifiedRoster::verify(roster, self.key.account_id(), &[self.head])?;
+        let roster = VerifiedRoster::verify(roster, self.key.account_id(), &self.head)?;
         if *roster.recovery() != recovery.recipient() {
             return Err(Error::RosterNotTrusted);
         }

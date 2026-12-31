@@ -1,18 +1,39 @@
-//! Signed device list queries, review confirmation, recovery key replacement, and push tokens.
+//! The device list, who may know the recovery key, and push tokens.
+//!
+//! # Known devices
+//!
+//! The user is told about devices that another device let in. Everything in the list when this
+//! device joined is known, and so is everything it let in itself. Others are new until
+//! [`SyncClient::acknowledge_devices`].
+//!
+//! # Exposure of the recovery key
+//!
+//! The server gives a device access before it is in the signed list only if it logs in with the
+//! recovery key. A device that is recovering puts itself in the list right after that. One that
+//! doesn't has the recovery key and the account key, and may have no business having them. Such
+//! a sighting is stored at once, so that nothing the server says later can take it back, and
+//! stands until the device turns up in the list or the recovery key is replaced.
+//!
+//! The user hears of it only once the device has had [`RECOVERING_SECONDS`] to finish. Until the
+//! matter is settled the account key isn't changed without the user: that would lock out a
+//! device that is still recovering, and an intruder would get the next key with the recovery key.
 
-use std::collections::BTreeSet;
-
-use daze_crypto::{AddedBy, DeviceId, RosterDevice, RosterPin, VerifiedRoster};
+use daze_crypto::{AddedBy, DeviceId, RosterDevice, VerifiedRoster};
 use daze_proto::{DevicesResponse, ErrorCode, Platform, ReplaceRecoveryRequest};
 use daze_proto::{PushEnvironment, PushRegistration, Sensitive};
+use serde::{Deserialize, Serialize};
 
 use crate::account::RecoveryKeyDraft;
-use crate::client::{Dropped, ROUNDS, Session, store_reviewed};
+use crate::client::{ROUNDS, Session};
 use crate::convert::device_in;
-use crate::state::{meta, space};
-use crate::suspects::Suspects;
+use crate::custody::PendingRemoval;
+use crate::state::{State, meta, space};
 use crate::transport::Call;
 use crate::{Error, Result, SyncClient};
+
+/// How long a device that logged in with the recovery key may take to get into the device list
+/// before the user is warned.
+const RECOVERING_SECONDS: u64 = 5 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
@@ -23,69 +44,27 @@ pub struct DeviceInfo {
     /// Unix seconds.
     pub added_at: i64,
     pub is_this_device: bool,
-    /// True until confirmed on this device (all other devices start as new on freshly
-    /// paired or recovered devices).
+    /// Another device let it in, and the user hasn't acknowledged it here.
     pub is_new: bool,
-    /// Server-reported platform, or `None` when offline or absent from the server list.
+    /// Server-reported platform, or `None` when offline.
     pub is_iphone: Option<bool>,
-    /// True if the device signed out or was dropped by the server while still holding
-    /// the account key; offer removal to rotate keys.
-    pub has_left: bool,
 }
 
-#[derive(Debug, Clone)]
-pub struct DeviceList {
-    pub devices: Vec<DeviceInfo>,
-    /// True if the server's latest roster was unreadable or did not descend from this
-    /// device's trusted list. **Warn the user.** `devices` and `key_changes` reflect the
-    /// last trusted roster, so entries in [`DeviceList::unlisted`] may be legitimate
-    /// recently added devices.
-    ///
-    /// If persistent, offer [`SyncClient::plan_removal`] (with a suspected device or an
-    /// empty list) to repair the roster.
-    pub is_alarming: bool,
-    /// Devices accepted by the server without an entry in the signed roster. **Warn the
-    /// user** and offer [`SyncClient::remove_unlisted`]. A device mid-recovery appears here
-    /// briefly; a persistent unlisted device may hold the account and recovery keys, so
-    /// follow up with a key-rotation-only [`SyncClient::plan_removal`].
-    pub unlisted: Vec<UnlistedDevice>,
-    /// Names of devices dropped when another device repaired the roster. **Notify the user**
-    /// that any belonging to them must be paired again. Cleared by [`SyncClient::mark_reviewed`].
-    pub dropped: Vec<String>,
-    /// Recovery key replacements since the last review on this device, oldest first.
-    /// **Ask the user to verify each change** before calling [`SyncClient::mark_reviewed`];
-    /// if unrecognized, remove the acting device instead.
-    ///
-    /// If never reviewed on this device, covers changes since account creation or since
-    /// this device recovered with the key.
-    pub key_changes: Vec<RecoveryKeyChange>,
-    shown: RosterPin,
+/// Someone who has the recovery key and shouldn't.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+struct Exposure {
+    device: String,
+    /// Which recovery key: its public login key.
+    login_key: String,
+    /// Unix seconds, by this device's clock.
+    seen_at: i64,
+    /// It was in the device list and has been locked out. Otherwise it never was, which it can
+    /// still make up for.
+    was_member: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecoveryKeyChange {
-    /// Acting device (retained in the roster even after removal).
-    pub by: Option<RosterDevice>,
-    /// Whether the acting device is still a member.
-    pub by_is_member: bool,
-    /// Unix seconds according to the acting device's clock.
-    pub at: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnlistedDevice {
-    pub id: DeviceId,
-    /// Unverified server-reported platform.
-    pub is_iphone: bool,
-    /// Unverified server-reported timestamp (Unix seconds).
-    pub added_at: i64,
-}
-
-/// Pair of `(device_id, recovery_login_key_hex)` recording an unlisted recovery-key use.
-type Exposure = ([u8; 16], String);
-
-fn login_key(session: &Session) -> String {
-    let key = session.roster.recovery().login_key();
+fn login_key(roster: &VerifiedRoster) -> String {
+    let key = roster.recovery().login_key();
     key.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -94,44 +73,38 @@ pub(crate) struct ServerDevices {
     pub devices: Vec<daze_proto::Device>,
     /// True if a device was removed on the server and key rotation has not yet run.
     pub rotation_needed: bool,
-    /// Devices removed since the recovery key was last replaced.
-    pub removed: Vec<daze_proto::DeviceId>,
-    /// Version of the accompanying roster if verification failed.
-    pub refused_roster: Option<u64>,
 }
 
-pub(crate) fn unlisted(session: &Session, server: &[daze_proto::Device]) -> Vec<UnlistedDevice> {
-    server
-        .iter()
-        .filter(|device| session.roster.find(device_in(device.id)).is_none())
-        .map(|device| UnlistedDevice {
-            id: device_in(device.id),
-            is_iphone: device.platform == Platform::Ios,
-            added_at: device.added_at,
-        })
-        .collect()
+impl ServerDevices {
+    pub fn find(&self, id: DeviceId) -> Option<&daze_proto::Device> {
+        self.devices
+            .iter()
+            .find(|device| device_in(device.id) == id)
+    }
 }
 
-fn was_listed(session: &Session, id: DeviceId) -> bool {
-    session.roster.find(id).is_some() || session.roster.find_removed(id).is_some()
+pub(crate) fn was_listed(roster: &VerifiedRoster, id: DeviceId) -> bool {
+    roster.find(id).is_some() || roster.find_removed(id).is_some()
 }
 
 impl SyncClient {
-    /// Fetches the current device list from the server and verifies the signed roster.
-    ///
-    /// Call [`SyncClient::mark_reviewed`] once the user confirms all entries; until then,
-    /// unconfirmed devices admitted by a removed device are treated as suspect.
-    pub async fn devices(&self) -> Result<DeviceList> {
+    /// The devices in the account. When the server can't be reached, these are the ones in the
+    /// last list that this device verified.
+    pub async fn devices(&self) -> Result<Vec<DeviceInfo>> {
         let turn = self.turn.lock().await;
-        let mut session = self.refresh(&turn).await?;
-        let server = self.server_devices(&mut session).await?;
-        let mut list = self.device_list(&session, Some(&server.devices))?;
-        list.is_alarming |= server.refused_roster.is_some();
-        Ok(list)
+        let listed = async {
+            let mut session = self.refresh(&turn).await?;
+            let server = self.server_devices(&mut session).await?;
+            self.list(&session, Some(&server))
+        };
+        match listed.await {
+            Err(error) if error.is_temporary() => self.known_devices(),
+            listed => listed,
+        }
     }
 
-    /// Returns the last locally cached device list without contacting the server.
-    pub fn known_devices(&self) -> Result<DeviceList> {
+    /// The last list that this device verified, without contacting the server.
+    pub fn known_devices(&self) -> Result<Vec<DeviceInfo>> {
         let mut identity = self.identity()?;
         let mut roster = self.known_roster(&identity);
         if roster.is_err() {
@@ -144,168 +117,143 @@ impl SyncClient {
             roster: roster?,
             roster_version: 0,
         };
-        self.device_list(&session, None)
+        self.list(&session, None)
     }
 
-    fn device_list(
+    /// Leaves out the devices that signed out or are about to be removed: they are gone as far
+    /// as the user is concerned, and the change of the account key that takes them off the
+    /// signed list follows by itself.
+    pub(crate) fn list(
         &self,
         session: &Session,
-        server: Option<&[daze_proto::Device]>,
-    ) -> Result<DeviceList> {
-        let mut reviewed: Vec<String> = Vec::new();
-        let mut is_alarming = false;
-        let mut dropped: Vec<Dropped> = Vec::new();
-        let roster = &session.roster;
-        let mut key_changes = Vec::new();
-        self.state.within(|state| {
-            key_changes = Suspects::new(session, state)?.key_changes();
-            reviewed = crate::client::reviewed(state)?;
-            is_alarming = state
-                .read(space::META, meta::ROSTER_ALARM)?
-                .unwrap_or_default();
-            dropped = state.read(space::META, meta::DROPPED)?.unwrap_or_default();
-            Ok(())
-        })?;
+        server: Option<&ServerDevices>,
+    ) -> Result<Vec<DeviceInfo>> {
+        let me = session.me();
+        let known: Vec<String> = self
+            .state
+            .within(|state| state.read(space::META, meta::KNOWN_DEVICES))?
+            .unwrap_or_default();
+        let going = PendingRemoval::load(&*self.secrets)?.map_or(Vec::new(), |it| it.remove);
+        let is_there = |device: &&RosterDevice| {
+            let id = device.keys.id();
+            let is_gone = server.is_some_and(|server| server.find(id).is_none());
+            id == me || !is_gone && !going.contains(&id)
+        };
+        let devices = session.roster.devices().iter().filter(is_there);
         let info = |device: &RosterDevice| {
             let id = device.keys.id();
-            let on_server =
-                server.and_then(|devices| devices.iter().find(|device| device_in(device.id) == id));
+            let on_server = server.and_then(|server| server.find(id));
             DeviceInfo {
                 id,
                 name: device.name.clone(),
                 added_by: device.added_by,
                 added_at: device.added_at,
-                is_this_device: id == session.me(),
-                is_new: id != session.me() && !reviewed.contains(&id.to_string()),
+                is_this_device: id == me,
+                is_new: id != me
+                    && device.added_by != AddedBy::Device(me)
+                    && !known.contains(&id.to_string()),
                 is_iphone: on_server.map(|device| device.platform == Platform::Ios),
-                has_left: server.is_some() && on_server.is_none(),
             }
         };
-        Ok(DeviceList {
-            devices: session.roster.devices().iter().map(info).collect(),
-            is_alarming,
-            unlisted: server.map_or_else(Vec::new, |server| unlisted(session, server)),
-            dropped: dropped.into_iter().map(|device| device.name).collect(),
-            key_changes: key_changes
-                .into_iter()
-                .map(|change| {
-                    let member = roster.find(change.by);
-                    let by = member.or_else(|| roster.find_removed(change.by));
-                    RecoveryKeyChange {
-                        by: by.cloned(),
-                        by_is_member: member.is_some(),
-                        at: change.at,
-                    }
-                })
-                .collect(),
-            shown: session.roster.head(),
+        Ok(devices.map(info).collect())
+    }
+
+    /// Stops pointing out these devices as new. Pass only devices that the user was shown.
+    pub async fn acknowledge_devices(&self, devices: &[DeviceId]) -> Result<()> {
+        let _turn = self.turn.lock().await;
+        self.identity()?;
+        self.state.within(|state| {
+            let known: Option<Vec<String>> = state.read(space::META, meta::KNOWN_DEVICES)?;
+            let mut known = known.unwrap_or_default();
+            for id in devices.iter().map(DeviceId::to_string) {
+                if !known.contains(&id) {
+                    known.push(id);
+                }
+            }
+            state.write(space::META, meta::KNOWN_DEVICES, &known)
         })
     }
 
-    /// Fetches the server's device list and verifies the accompanying roster. If verification
-    /// fails, `session` retains the prior trusted roster so callers can still diff against it.
+    /// Fetches the server's device list and verifies the signed one that comes with it.
     pub(crate) async fn server_devices(&self, session: &mut Session) -> Result<ServerDevices> {
         let answer: DevicesResponse = self
             .transport
             .get(&session.identity.device, "/v1/devices")
             .await?;
-        let server = ServerDevices {
-            refused_roster: self.try_accept_roster(session, &answer.roster)?,
+        self.accept_roster(session, &answer.roster)?;
+        let on_server = answer.devices.iter().map(|device| &device.id);
+        let unlisted: Vec<DeviceId> = on_server
+            .chain(&answer.removed)
+            .map(|id| device_in(*id))
+            .filter(|id| !was_listed(&session.roster, *id))
+            .collect();
+        self.note_exposure(session, &unlisted, false)?;
+        Ok(ServerDevices {
             devices: answer.devices,
             rotation_needed: answer.rotation_needed,
-            removed: answer.removed,
-        };
-        self.note_exposure(session, &server)?;
-        Ok(server)
+        })
     }
 
-    /// Persists unlisted active or server-removed devices that may know the active recovery key.
-    /// Persisted locally so a malicious server cannot retroactively hide prior exposure.
-    fn note_exposure(&self, session: &Session, server: &ServerDevices) -> Result<()> {
-        let there = server.devices.iter().map(|device| &device.id);
-        let found: Vec<Exposure> = there
-            .chain(&server.removed)
-            .filter(|id| !was_listed(session, device_in(**id)))
-            .map(|id| (id.0, login_key(session)))
-            .collect();
-        if found.is_empty() {
+    /// Stores that these devices have the present recovery key and shouldn't.
+    pub(crate) fn note_exposure(
+        &self,
+        session: &Session,
+        devices: &[DeviceId],
+        was_member: bool,
+    ) -> Result<()> {
+        if devices.is_empty() {
             return Ok(());
         }
+        let login_key = login_key(&session.roster);
         self.state.within(|state| {
-            let mut exposed: BTreeSet<Exposure> =
-                state.read(space::META, meta::EXPOSED)?.unwrap_or_default();
-            let before = exposed.len();
-            exposed.extend(found.iter().cloned());
-            if exposed.len() > before {
-                state.write(space::META, meta::EXPOSED, &exposed)?;
+            let mut all = exposures(state)?;
+            let before = all.len();
+            // Whoever had a former key has nothing now.
+            all.retain(|it| it.login_key == login_key);
+            let mut has_changed = all.len() != before;
+            for device in devices.iter().map(DeviceId::to_string) {
+                let is_noted = |it: &Exposure| it.device == device && it.was_member == was_member;
+                if !all.iter().any(is_noted) {
+                    all.push(Exposure {
+                        device,
+                        login_key: login_key.clone(),
+                        seen_at: self.runtime.now(),
+                        was_member,
+                    });
+                    has_changed = true;
+                }
+            }
+            if has_changed {
+                state.write(space::META, meta::EXPOSURES, &all)?;
             }
             Ok(())
         })
     }
 
-    /// Returns true if an unlisted device is known to have used the active recovery key.
-    /// Cleared only by replacing the recovery key. Listed devices that joined via recovery
-    /// are evaluated separately during removal; see [`crate::removal`].
+    /// Those who have the present recovery key and shouldn't.
+    fn present_exposures(&self, session: &Session) -> Result<Vec<Exposure>> {
+        let login_key = login_key(&session.roster);
+        let mut all = self.state.within(exposures)?;
+        all.retain(|exposure| {
+            let id = exposure.device.parse().ok();
+            let is_listed = id.is_some_and(|id| was_listed(&session.roster, id));
+            exposure.login_key == login_key && (exposure.was_member || !is_listed)
+        });
+        Ok(all)
+    }
+
     pub(crate) fn recovery_key_exposed(&self, session: &Session) -> Result<bool> {
-        let exposed: Option<BTreeSet<Exposure>> = self
-            .state
-            .within(|state| state.read(space::META, meta::EXPOSED))?;
-        let login = login_key(session);
-        // Ignore devices that finished writing themselves into the signed roster.
-        Ok(exposed.unwrap_or_default().iter().any(|(device, key)| {
-            *key == login && !was_listed(session, DeviceId::from_bytes(*device))
-        }))
+        Ok(!self.present_exposures(session)?.is_empty())
     }
 
-    /// Records explicit user confirmation of every device and recovery key change in `list`
-    /// (**do not call merely when the screen appears**). Covers only the snapshot in `list`.
-    /// Remove any unrecognized device before calling this so recovery key rotation triggers
-    /// if that device joined with the current key.
-    pub async fn mark_reviewed(&self, list: &DeviceList) -> Result<()> {
-        let _turn = self.turn.lock().await;
-        let mut identity = self.identity()?;
-        let roster = self.known_roster(&identity)?;
-        // Ignore stale snapshots or snapshots not descended from the current trusted roster.
-        if !roster.contains(&list.shown) || list.shown.sequence() < identity.reviewed_pin.sequence()
-        {
-            return Ok(());
-        }
-        let shown: Vec<DeviceId> = list.devices.iter().map(|device| device.id).collect();
-        self.state.within(|state| {
-            let dropped: Option<Vec<Dropped>> = state.read(space::META, meta::DROPPED)?;
-            // Retain any newly dropped devices added after `list` was captured.
-            let mut untold = dropped.unwrap_or_default();
-            for name in &list.dropped {
-                if let Some(at) = untold.iter().position(|device| device.name == *name) {
-                    untold.remove(at);
-                }
-            }
-            state.write(space::META, meta::DROPPED, &untold)?;
-            store_reviewed(state, &shown)
-        })?;
-        identity.reviewed_pin = list.shown;
-        identity.never_reviewed = false;
-        identity.save(&*self.secrets)
-    }
-
-    /// Immediately revokes server access for an unlisted device from [`DeviceList::unlisted`].
-    /// **Follow up with a key-rotation-only [`SyncClient::plan_removal`]** to rotate both
-    /// the account key and recovery key; until replaced, any subsequent removal also requires
-    /// a new recovery key.
-    pub async fn remove_unlisted(&self, id: DeviceId) -> Result<()> {
-        let turn = self.turn.lock().await;
-        let mut session = self.refresh(&turn).await?;
-        // Allowed even during a roster alarm, evaluated against the last trusted roster.
-        let on_server = self.server_devices(&mut session).await?.devices;
-        if !unlisted(&session, &on_server).iter().any(|it| it.id == id) {
-            // Already removed or now present in the signed roster (which requires full removal).
-            return Ok(());
-        }
-        let path = format!("/v1/devices/{id}");
-        Ok(self
-            .transport
-            .delete_if_there(&session.identity.device, &path)
-            .await?)
+    /// Whether to tell the user about it, which a device that may still be recovering is no
+    /// reason for.
+    pub(crate) fn recovery_key_misused(&self, session: &Session) -> Result<bool> {
+        let now = self.runtime.now();
+        let is_certain = |exposure: &Exposure| {
+            exposure.was_member || now.abs_diff(exposure.seen_at) >= RECOVERING_SECONDS
+        };
+        Ok(self.present_exposures(session)?.iter().any(is_certain))
     }
 
     /// Updates this device's display name (deferred until next sync if offline).
@@ -355,19 +303,36 @@ impl SyncClient {
         let record = self.seal_roster(session, &roster)?;
         if self.put_roster(session, record).await? {
             let version = session.roster_version + 1;
-            self.trust(session, roster, version, true)?;
+            self.trust(session, roster, version)?;
             return Ok(true);
         }
         self.update_roster(session).await?;
         Ok(false)
     }
 
-    /// Replaces the recovery key, invalidating the previous key immediately. Safe to retry
-    /// with the same key after a temporary error.
+    /// Replaces the recovery key, invalidating the previous key. Safe to retry with the same key
+    /// after a temporary error.
+    ///
+    /// If someone else has the previous key or the account key, this changes the account key as
+    /// well and locks out every device that isn't in the list. As with
+    /// [`SyncClient::remove_device`], that finishes by itself once it has begun.
     pub async fn replace_recovery_key(&self, new: &RecoveryKeyDraft) -> Result<()> {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;
-        self.update_roster(&mut session).await?;
+        let server = self.server_devices(&mut session).await?;
+        let unfinished = PendingRemoval::load(&*self.secrets)?;
+        if unfinished.is_some()
+            || self.recovery_key_exposed(&session)?
+            || self.is_key_change_due(&session, &server)
+        {
+            let wanted = PendingRemoval {
+                recovery_key: Some(new.0.to_text()),
+                ..unfinished.clone().unwrap_or_default()
+            };
+            return self
+                .request(&turn, session, server, unfinished, wanted)
+                .await;
+        }
         for _ in 0..ROUNDS {
             let recipient = new.0.recipient();
             // Idempotent if a prior attempt succeeded before its response arrived.
@@ -390,7 +355,7 @@ impl SyncClient {
             match answer {
                 Ok(()) => {
                     let version = session.roster_version + 1;
-                    return self.trust(&mut session, roster, version, true);
+                    return self.trust(&mut session, roster, version);
                 }
                 Err(failure) if failure.is(ErrorCode::StaleVersion) => {
                     self.update_roster(&mut session).await?;
@@ -429,4 +394,10 @@ impl SyncClient {
             .delete_if_there(&identity.device, "/v1/devices/me/push-token")
             .await?)
     }
+}
+
+fn exposures(state: &dyn State) -> Result<Vec<Exposure>> {
+    Ok(state
+        .read(space::META, meta::EXPOSURES)?
+        .unwrap_or_default())
 }

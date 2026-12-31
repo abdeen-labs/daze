@@ -15,8 +15,8 @@ use daze_core::engine::{ChangeListener, ChangeSet};
 use daze_core::model::SourceKind;
 use daze_core::store::StoreTransaction;
 use daze_sync::{
-    AlertIds, AlertPlan, AlertPlanner, BoxFuture, Membership, RecordSink, RemovalOutcome, State,
-    SyncClient, SyncReport, alerts,
+    AlertIds, AlertPlan, AlertPlanner, BoxFuture, Membership, RecordSink, State, SyncClient,
+    SyncReport, alerts,
 };
 use tokio::sync::Notify;
 
@@ -223,25 +223,19 @@ impl Core {
         stored.map(|_| ())
     }
 
-    fn add_attention(&self, one: Attention) -> Result<()> {
-        self.change_attention(|attention| attention.push(one.clone()))
-    }
-
-    /// Returns true if an unacknowledged device list tampering alarm is persisted.
-    pub fn has_alarm(&self) -> Result<bool> {
-        let findings: Option<Vec<Attention>> =
-            self.within(|tx, _| Ok(read(tx, space::APP, key::FINDINGS)?))?;
-        Ok(findings.is_some_and(|all| all.contains(&Attention::DeviceListAlarm)))
-    }
-
-    /// Clears `DeviceListAlarm` after explicit user review or removal, provided the current
-    /// roster is no longer alarming. Never cleared automatically so a transiently valid
-    /// roster cannot mask earlier tampering.
-    pub fn end_alarm(&self) -> Result<()> {
-        if self.client.known_devices()?.is_alarming {
-            return Ok(());
-        }
-        self.change_attention(|all| all.retain(|one| *one != Attention::DeviceListAlarm))
+    /// Lists only those devices as new that the user hasn't acknowledged by now. That doesn't
+    /// have to wait for a connection.
+    pub fn check_new_devices(&self) -> Result<()> {
+        let known = self.client.known_devices()?.into_iter();
+        let new: Vec<String> = known.filter(|it| it.is_new).map(|it| it.name).collect();
+        self.change_attention(|attention| {
+            for one in attention.iter_mut() {
+                if let Attention::NewDevices(names) = one {
+                    names.clone_from(&new);
+                }
+            }
+            attention.retain(|one| *one != Attention::NewDevices(Vec::new()));
+        })
     }
 
     // ----- Rounds -----
@@ -277,16 +271,8 @@ impl Core {
         let mut trouble = Some(Trouble::Failed);
         if let Error::Sync(error) = error {
             log::warn!("sync failed: {error}");
-            let attention = match error {
-                E::RemovedFromRoster => Some(Attention::RemovedFromAccount),
-                E::DeviceRemoved => Some(Attention::ServerSaysRemoved),
-                E::NotRecognized => Some(Attention::NotRecognized),
-                E::PairAgain => Some(Attention::PairAgain),
-                E::RosterNotTrusted => Some(Attention::DeviceListAlarm),
-                _ => None,
-            };
-            if let Some(attention) = attention {
-                self.add_attention(attention)?;
+            if *error == E::SignedOut {
+                self.change_attention(|attention| attention.push(Attention::SignedOut))?;
                 trouble = None;
             }
             match error {
@@ -297,11 +283,6 @@ impl Core {
             }
         } else {
             log::warn!("sync failed due to engine error");
-        }
-        // Surface any roster alarm that was recorded before the round failed.
-        let list = self.client.known_devices();
-        if list.is_ok_and(|list| list.is_alarming) {
-            self.add_attention(Attention::DeviceListAlarm)?;
         }
         self.set_status(|status| status.trouble = trouble);
         Ok(())
@@ -360,26 +341,9 @@ impl Core {
     /// Exchanges records with the server and processes the resulting sync report.
     async fn exchange(&self) -> Result<()> {
         let report = self.client.sync(&Sink(self)).await?;
-        let mut incomplete = report.incomplete.clone();
-        let (is_unfinished, is_repair) = (report.removal_unfinished, report.repair_unfinished);
-        let needs_update = report.needs_update;
+        let incomplete = report.incomplete.clone();
         // Record warnings first so subsequent failures cannot suppress them.
         self.absorb(report)?;
-        if is_unfinished {
-            // User already confirmed this removal; resume automatically.
-            if self.client.resume_removal().await? == Some(RemovalOutcome::ConfirmAgain) {
-                self.add_attention(Attention::RemovalUnfinished)?;
-            } else {
-                if is_repair {
-                    self.end_alarm()?;
-                }
-                let mut report = self.client.sync(&Sink(self)).await?;
-                incomplete = report.incomplete.clone();
-                // Preserve `needs_update` since only the sync that fetched the record saw it.
-                report.needs_update |= needs_update;
-                self.absorb(report)?;
-            }
-        }
         incomplete.map_or(Ok(()), |error| Err(error.into()))
     }
 
@@ -391,36 +355,18 @@ impl Core {
             self.channels_checked.lock().forget();
         }
         let mut attention = Vec::new();
-        let mut note = |is_so: bool, what: Attention| {
-            if is_so {
-                attention.push(what);
-            }
-        };
-        note(report.roster_alarm, Attention::DeviceListAlarm);
-        note(report.unlisted_devices, Attention::UnlistedDevices);
-        note(report.recovery_key_exposed, Attention::RecoveryKeyExposed);
-        note(report.removal_needed, Attention::RemovalNeeded);
-        note(report.needs_update, Attention::UpdateNeeded);
-        note(
-            !report.dropped_devices.is_empty(),
-            Attention::DevicesLeftOut(report.dropped_devices),
-        );
-        note(
-            !report.new_devices.is_empty(),
-            Attention::NewDevices(report.new_devices),
-        );
-        let is_unfinished = report.removal_unfinished;
+        if report.recovery_key_used {
+            attention.push(Attention::RecoveryKeyUsed);
+        }
+        if !report.new_devices.is_empty() {
+            attention.push(Attention::NewDevices(report.new_devices));
+        }
+        if report.needs_update {
+            attention.push(Attention::UpdateNeeded);
+        }
         let shown = self.change_attention(|all| {
-            // All other items represent live state and are re-emitted on every report.
-            all.retain(|one| match one {
-                // Persists until acknowledged via review or removal.
-                Attention::DeviceListAlarm => true,
-                // Updated during alert publishing rather than record exchange.
-                Attention::TooManyCalendars => true,
-                // Re-evaluated when resumption is attempted.
-                Attention::RemovalUnfinished => is_unfinished,
-                _ => false,
-            });
+            // The report is about everything else. This is found out when publishing alerts.
+            all.retain(|one| *one == Attention::TooManyCalendars);
             all.extend(attention.iter().cloned());
         });
         if report.key_changed || report.one_offs_changed || !report.dismissed.is_empty() {

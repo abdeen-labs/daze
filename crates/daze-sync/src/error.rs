@@ -30,27 +30,12 @@ pub enum Error {
     /// Unhandled server error code (typically a client/server bug).
     #[error("server refused request: {0:?}")]
     Refused(ErrorCode),
-    /// Server rejected this device's signature (account deleted or server hostname mismatch).
-    #[error("server does not recognize this device")]
-    NotRecognized,
-
-    /// Server claims this device was removed without a signed roster confirming it.
-    /// Retain local state until the user explicitly confirms [`crate::SyncClient::forget`].
-    #[error("server reports device was removed from account")]
-    DeviceRemoved,
-    /// Signed device roster no longer contains this device (confirmed removal).
-    #[error("device was removed from the account")]
-    RemovedFromRoster,
-    /// Account key was rotated by an unknown device or while joining. Local data stays
-    /// intact; forget and re-pair to rejoin.
-    #[error("device must be paired again")]
-    PairAgain,
-    /// **Security alarm.** The server's device list does not descend from this device's
-    /// trusted list (rolled back, forged, or unreadable). Continue operating, refuse to
-    /// approve new devices, and warn the user. [`crate::SyncClient::plan_removal`] can
-    /// repair the list; if that also fails with this error, re-pair this device.
-    #[error("device list does not descend from trusted list")]
-    RosterNotTrusted,
+    /// This device can't sync with the account: it was removed, the account was deleted, the
+    /// server doesn't know it, it missed too much, or the server's device list doesn't descend
+    /// from the one this device trusts. Nothing is synced until a good list arrives. Local data
+    /// stays; the way out is [`crate::SyncClient::sign_out`] and joining again.
+    #[error("device can no longer sync with the account")]
+    SignedOut,
 
     #[error("invalid invite code")]
     InvalidInvite,
@@ -70,11 +55,11 @@ pub enum Error {
     /// Device clocks differ by more than one minute.
     #[error("device clocks differ by too much")]
     ClocksDisagree,
-    /// **Security alarm.** Another device claimed the pairing code first. Direct the user
+    /// Another device claimed the pairing code first. Direct the user
     /// to inspect the device list on the displaying device and remove unrecognized devices.
     #[error("pairing code already used by another device")]
     PairingCodeUsed,
-    /// **Security alarm.** Pairing response did not originate from a device that observed
+    /// Pairing response did not originate from a device that observed
     /// the code. No secrets were shared; generate a new code.
     #[error("invalid pairing response")]
     PairingNotGenuine,
@@ -91,13 +76,9 @@ pub enum Error {
     /// Account reached the server's calendar alert-set limit; retrying will not succeed.
     #[error("too many calendars with alerts")]
     TooManyCalendars,
-    /// Removal requires a new recovery key; see [`crate::Removal::recovery`].
+    /// The device to remove knows the recovery key, or someone else does who shouldn't.
     #[error("new recovery key required for removal")]
     NewRecoveryKeyNeeded,
-    /// Removal preserves the current recovery key, so supplying a new key is rejected to
-    /// prevent the user from recording an unused key.
-    #[error("removal does not require a new recovery key")]
-    RecoveryKeyNotNeeded,
     /// Server address was not a valid `host` or `host:port`.
     #[error("invalid sync server hostname")]
     InvalidAddress,
@@ -123,14 +104,6 @@ pub enum Error {
 }
 
 impl Error {
-    /// Returns true if this error indicates possible tampering requiring a user alert.
-    pub fn is_alarm(&self) -> bool {
-        matches!(
-            self,
-            Self::PairingCodeUsed | Self::PairingNotGenuine | Self::RosterNotTrusted
-        )
-    }
-
     /// Returns true if retrying the same call later may succeed without state changes.
     pub fn is_temporary(&self) -> bool {
         matches!(
@@ -142,8 +115,7 @@ impl Error {
     pub(crate) fn from_server(error: &ErrorBody) -> Self {
         let retry_after = error.retry_after;
         match error.code {
-            ErrorCode::BadSignature => Self::NotRecognized,
-            ErrorCode::DeviceRemoved => Self::DeviceRemoved,
+            ErrorCode::BadSignature | ErrorCode::DeviceRemoved => Self::SignedOut,
             ErrorCode::InvalidInvite => Self::InvalidInvite,
             // Next call will observe the new generation and fetch the rotated key first.
             ErrorCode::RotationInProgress | ErrorCode::StaleGeneration => {
@@ -163,7 +135,6 @@ impl From<daze_crypto::Error> for Error {
     fn from(error: daze_crypto::Error) -> Self {
         use daze_crypto::Error as E;
         match error {
-            E::RosterNotTrusted => Self::RosterNotTrusted,
             E::RosterFull => Self::DeviceListFull,
             E::CodeExpired => Self::PairingExpired,
             E::WrongCode => Self::WrongCode,

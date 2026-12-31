@@ -15,7 +15,7 @@
 //!
 //! | Area | Entry points |
 //! | --- | --- |
-//! | Account lifecycle (create, recover, leave, delete) | [`SyncClient::create_account`] and related methods |
+//! | Account lifecycle (create, recover, sign out, delete) | [`SyncClient::create_account`] and related methods |
 //! | Device pairing | [`pairing`] |
 //! | Device list and recovery key | [`SyncClient::devices`], [`SyncClient::replace_recovery_key`] |
 //! | Device removal and key rotation | [`removal`] |
@@ -29,8 +29,8 @@
 //! Every network call first checks the current account key generation. A device that missed
 //! one or more rotations fetches the latest wrapped account key sealed to it and migrates
 //! local state before continuing, provided the rotating device was already in its trusted
-//! roster. Otherwise it fails with [`Error::PairAgain`]; local data remains intact and
-//! [`SyncClient::forget`] plus re-pairing restores sync.
+//! roster. Otherwise it fails with [`Error::SignedOut`]; local data remains intact, and
+//! [`SyncClient::sign_out`] plus joining again restores sync.
 //!
 //! # Privacy and error invariants
 //!
@@ -55,7 +55,6 @@ pub mod records;
 pub mod removal;
 mod runtime;
 pub mod state;
-mod suspects;
 mod sync;
 pub mod transport;
 
@@ -63,15 +62,14 @@ pub use account::RecoveryKeyDraft;
 pub use alerts::{AlertPlan, AlertPlanner, AlertToSend, Published, ScheduledAlert};
 pub use client::{Membership, SyncClient, ThisDevice};
 pub use content::{AlertContent, AlertIds, AlertTime, AlertTiming, AlertedEvent};
-pub use daze_crypto::{AddedBy, DeviceId, RecordKind, RosterDevice};
+pub use daze_crypto::{AddedBy, DeviceId, RecordKind};
 pub use daze_proto::{AlertId, ErrorCode, PushEnvironment};
-pub use devices::{DeviceInfo, DeviceList, RecoveryKeyChange, UnlistedDevice};
+pub use devices::DeviceInfo;
 pub use error::{Error, Result};
 pub use handled::{DismissedAlert, FormerAlert, HandledAlert};
 pub use pairing::{Invite, InviteProgress, JoinProgress, Joining, ScannedMacCode};
 pub use receive::{PushNotice, ReceivedAlert, open_alert, read_push};
 pub use records::{Conflict, RecordChange, merge_fields};
-pub use removal::{RecoveryAdvice, Removal, RemovalOutcome};
 pub use runtime::{BoxFuture, Runtime};
 pub use state::{MemoryStateStore, State, StateStore};
 pub use sync::{PushOutcome, RecordSink, SyncReport};

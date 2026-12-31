@@ -40,10 +40,10 @@ async fn the_real_connection_carries_signed_requests_and_errors() {
         .create_account(Some(&invite), "Mac", &key)
         .await
         .unwrap();
-    assert_eq!(client.devices().await.unwrap().devices[0].name, "Mac");
+    assert_eq!(client.devices().await.unwrap()[0].name, "Mac");
 
     serving.abort();
     let _ = serving.await;
-    let error = client.devices().await.unwrap_err();
+    let error = client.sign_out().await.unwrap_err();
     assert_eq!(error, Error::Offline);
 }

@@ -88,9 +88,7 @@ pub use recovery::{
     WrappedAccountKey, verify_recovery_login,
 };
 pub use roster::{
-    AcceptedRepair, AddedBy, Confirmed, ConfirmedRoster, IncompleteRemoval, MAX_DEVICE_NAME_LEN,
-    ROSTER_PIN_LEN, RecoveryChange, RemovalPlan, RosterDevice, RosterEntry, RosterEvent, RosterPin,
-    Untrusted, VerifiedRoster, WronglyRemoved,
+    AddedBy, MAX_DEVICE_NAME_LEN, ROSTER_PIN_LEN, RosterDevice, RosterPin, VerifiedRoster,
 };
 pub use rotation::{ResealedAlert, ResealedRecord, Rotation};
 pub use seal::SEAL_OVERHEAD;
@@ -122,10 +120,10 @@ pub enum Error {
     #[error("invalid device roster")]
     InvalidRoster,
     /// Roster is internally valid but does not descend from this device's pinned history
-    /// (rollback or fork). Keep the current roster and warn the user.
+    /// (rollback or fork). Keep the current roster and use nothing that came with this one.
     #[error("device roster does not descend from trusted roster")]
     RosterNotTrusted,
-    #[error("device not in roster or confirmation list mismatch")]
+    #[error("device not in roster")]
     NotInRoster,
     #[error("invalid public key")]
     InvalidPublicKey,
