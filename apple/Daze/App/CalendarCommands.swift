@@ -54,8 +54,8 @@
 
             CommandGroup(before: .sidebar) {
                 @Bindable var model = model
-                Toggle("Show agenda", isOn: $model.showsAgenda)
-                    .keyboardShortcut("s", modifiers: [.command, .control])
+                Toggle("Show sidebar", isOn: $model.showsAgenda)
+                    .keyboardShortcut("s")
                     .disabled(isInactive)
                 Divider()
                 ForEach(ViewMode.allCases) { mode in

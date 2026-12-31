@@ -127,11 +127,16 @@ nonisolated enum Theme {
     }
 
     enum Toolbar {
-        static let height: CGFloat = 64
+        /// As tall as a window's title bar with a toolbar, which centers the window's buttons in it.
+        static let height: CGFloat = 52
         /// Minimum calendar width to show the title label on the New Event button.
         static let wordsWidth: CGFloat = 780
         /// Minimum calendar width to show the segmented view switcher instead of a dropdown menu.
         static let switcherWidth: CGFloat = 720
+        /// Where the sidebar button starts, after the window's own buttons.
+        static let sidebarButton: CGFloat = 88
+        /// Where the title starts, after those buttons, while the sidebar is hidden.
+        static let titleBesideButtons: CGFloat = 132
     }
 
     enum Month {

@@ -22,6 +22,8 @@
             }
             .motion(Theme.Motion.slide, value: model.showsAgenda)
             .background(.dazeWindow)
+            .background { TallTitleBar() }
+            .overlay(alignment: .topLeading) { SidebarButton() }
             .overlayPreferenceValue(EditorAnchorKey.self) { EditorLayer(anchor: $0) }
             .overlay { ReminderEditorLayer() }
             .editScopePrompt(model.scopePrompter)
@@ -33,11 +35,45 @@
             }
             .floatingHost()
             .ignoresSafeArea(.container, edges: .top)
+            .windowToolbarFullScreenVisibility(.onHover)
             .dazeLook(model.appearance)
             .navigationTitle(model.periodTitle)
             .task { await model.start() }
             .focusedSceneValue(\.calendarWindow, model)
         }
+    }
+
+    /// Shows and hides the sidebar, from the same place beside the window's own buttons either way.
+    private struct SidebarButton: View {
+        @Environment(AppModel.self) private var model
+
+        var body: some View {
+            let title: LocalizedStringKey = model.showsAgenda ? "Hide sidebar" : "Show sidebar"
+            Button(title, icon: .sidebar) { model.showsAgenda.toggle() }
+                .buttonStyle(.dazeIcon)
+                .help(model.showsAgenda ? "Hide sidebar (⌘S)" : "Show sidebar (⌘S)")
+                .frame(height: Theme.Toolbar.height)
+                .padding(.leading, Theme.Toolbar.sidebarButton)
+        }
+    }
+
+    /// Gives the window an empty toolbar, which makes its title bar as tall as `CalendarToolbar`.
+    /// The close, minimize, and zoom buttons then sit on one line with the title and controls.
+    private struct TallTitleBar: NSViewRepresentable {
+        final class TitleBarView: NSView {
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                guard let window, window.toolbar == nil else { return }
+                window.toolbar = NSToolbar()
+                window.toolbarStyle = .unified
+                window.titlebarSeparatorStyle = .none
+            }
+
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        }
+
+        func makeNSView(context: Context) -> TitleBarView { TitleBarView() }
+        func updateNSView(_ view: TitleBarView, context: Context) {}
     }
 
     private struct MainContent: View {

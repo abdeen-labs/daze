@@ -56,7 +56,7 @@ All controls live in `apple/Daze/Support/Theme`:
 
 ## Mac
 
-Today's agenda sits in a side column, where selecting an event expands it inline. Selecting an event in the calendar opens a detail card in that event's color adjacent to it. Creating an event opens an editor card next to its slot in the calendar; an expand button enlarges the card into a centered panel over the calendar alongside that day's schedule, and Daze persists the last-used editor size.
+The header's title and controls share one center line with the window's own buttons, with the side column shown or hidden. Today's agenda sits in a side column, which ⌘S and a button beside the window's own buttons show and hide, and where selecting an event expands it inline. Selecting an event in the calendar opens a detail card in that event's color adjacent to it. Creating an event opens an editor card next to its slot in the calendar; an expand button enlarges the card into a centered panel over the calendar alongside that day's schedule, and Daze persists the last-used editor size.
 
 On a trackpad, horizontal swipes in day or week view move to the next or previous day or week. Pinching outward zooms from month to week to day at the hovered day; pinching inward zooms back out.
 

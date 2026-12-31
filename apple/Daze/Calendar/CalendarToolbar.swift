@@ -69,8 +69,11 @@
                     .fixedSize()
                     .help("New event")
             }
-            // Leave room for window traffic-light buttons when the agenda sidebar is hidden.
-            .padding(.leading, model.showsAgenda ? labelWidth + Theme.Grid.gap / 2 : 88)
+            // Leave room for the window's buttons and the sidebar button when the sidebar is hidden.
+            .padding(
+                .leading,
+                model.showsAgenda
+                    ? labelWidth + Theme.Grid.gap / 2 : Theme.Toolbar.titleBesideButtons)
             .padding(.trailing, 14)
             .frame(height: Theme.Toolbar.height)
             .background { Color.clear.movesWindow() }
