@@ -1,5 +1,5 @@
-//! What Daze remembers about assistants. Everything but the tokens is in the device's settings,
-//! which don't sync: an assistant is connected to one Mac.
+//! Persistent assistant state stored in device-local settings (not synced across Macs).
+//! Tokens themselves are stored separately in the platform secret store.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -24,7 +24,7 @@ fn token_key(id: &str) -> String {
     format!("assistant-token/{id}")
 }
 
-/// What a client may do.
+/// Permission level granted to an assistant client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Access {
     View,
@@ -40,13 +40,13 @@ pub struct Client {
     pub last_used_at: Option<Timestamp>,
 }
 
-/// One use of a tool. It says nothing about the events involved.
+/// Single recorded tool invocation (contains no event data).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Activity {
     pub at: Timestamp,
     pub client: String,
     pub tool: String,
-    /// It was a change, and it went through.
+    /// True when a mutating tool call succeeded.
     pub changed: bool,
     pub failed: bool,
 }
@@ -57,25 +57,24 @@ pub(crate) struct Settings {
     pub port: u16,
     pub clients: Vec<Client>,
     pub hidden: Vec<Hidden>,
-    /// The calendars that weren't hidden when every hidden calendar was last there. Kept only
-    /// while something is hidden.
+    /// Calendars known to be visible the last time all hidden calendars were present.
+    /// Retained only while at least one calendar is hidden.
     pub known: Vec<Known>,
-    /// The reminder lists that assistants may see. Only the ones the user chose, so that a list
-    /// that comes back under another ID stays out until the user chooses it again.
+    /// Reminder list IDs explicitly shared with assistants. Stored as an allowlist so recreated
+    /// lists under new IDs remain private until re-enabled.
     pub reminder_lists: Vec<String>,
 }
 
-/// A calendar that no assistant may see. An iCloud calendar can come back under another ID,
-/// because Apple's system identifiers can change, and its row in Daze is dropped after a while.
-/// So this remembers enough to know it again. It stays when its calendar goes.
+/// A calendar hidden from assistants. Persists even if the calendar temporarily disappears so
+/// iCloud calendars that return under a new system ID can still be recognized.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Hidden {
     id: CalendarId,
     source: SourceKind,
-    /// What its source calls it.
+    /// Provider-assigned identifier, if any.
     remote_id: Option<String>,
     name: String,
-    /// Another calendar was taken to be this one, so it isn't missing.
+    /// Whether a newly appeared calendar already matched this hidden entry.
     found: bool,
 }
 
@@ -96,7 +95,7 @@ impl Hidden {
         }
     }
 
-    /// Whether a calendar that wasn't there before may be this one under a new ID.
+    /// Checks whether a newly appeared calendar matches this hidden calendar under a new ID.
     fn may_be(&self, calendar: &Calendar) -> bool {
         self.source == calendar.source
             && (self.name == calendar.name
@@ -113,12 +112,13 @@ impl Known {
     }
 }
 
-/// What assistants may see of the calendars there are now.
+/// Effective assistant visibility for the current set of calendars.
 pub(crate) struct Sharing {
     pub shared: Vec<Calendar>,
-    /// The user hid these.
+    /// Calendars explicitly hidden by the user.
     pub hidden: Vec<CalendarId>,
-    /// Hidden until the user decides, because each may be a hidden calendar under a new ID.
+    /// Calendars held back pending user confirmation because they may be a missing hidden iCloud
+    /// calendar under a new ID.
     pub undecided: Vec<CalendarId>,
 }
 
@@ -127,12 +127,12 @@ impl Settings {
         self.hidden.iter().any(|hidden| hidden.id == calendar.id)
     }
 
-    /// Decides about each calendar, and remembers what is needed to know the hidden ones again.
+    /// Classifies calendars into shared, hidden, and undecided sets and updates tracking metadata.
     ///
-    /// While a hidden iCloud calendar is missing, one that wasn't there before is hidden: for
-    /// good if it has the same name or system identifier, and otherwise until the user decides.
-    /// Calendars of the other sources keep their IDs, except that a feed or a local calendar
-    /// can be deleted and added again. Then its name decides.
+    /// While a hidden iCloud calendar is missing, unrecognized iCloud calendars are automatically
+    /// re-hidden if they match by name or `remote_id`, and otherwise marked undecided until the
+    /// user chooses. Other sources preserve stable IDs, except feeds and local calendars which
+    /// match by name if deleted and recreated.
     fn sort(&mut self, calendars: Vec<Calendar>) -> Sharing {
         for calendar in &calendars {
             for hidden in self.hidden.iter_mut().filter(|it| it.id == calendar.id) {
@@ -213,13 +213,13 @@ pub(crate) struct Book {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // Nothing guarded here can be left half-changed by a panic.
+    // Guarded state cannot be left partially updated after a panic.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Book {
-    /// Fails if the settings can't be read, because starting without them would forget which
-    /// calendars are hidden.
+    /// Loads assistant settings. Fails if settings cannot be read so hidden-calendar rules are
+    /// never silently dropped.
     pub fn open(engine: Arc<Engine>, secrets: Arc<dyn SecretStore>) -> Result<Self> {
         let settings = engine.device_setting(SETTINGS)?.unwrap_or_default();
         let activity = engine.device_setting(ACTIVITY).ok().flatten();
@@ -243,7 +243,7 @@ impl Book {
         lock(&self.activity).iter().cloned().collect()
     }
 
-    /// Changes the settings, in memory only once they are stored.
+    /// Persists settings changes to storage before updating in-memory state.
     pub fn change<T>(&self, change: impl FnOnce(&mut Settings) -> Result<T>) -> Result<T> {
         let mut settings = lock(&self.settings);
         let mut next = settings.clone();
@@ -255,13 +255,14 @@ impl Book {
         Ok(value)
     }
 
-    /// The only way to the calendars. Fails rather than showing one it isn't sure about.
+    /// Resolves the calendars visible to assistants. Fails closed rather than exposing unverified
+    /// calendars.
     pub fn sharing(&self) -> Result<Sharing> {
         let calendars = self.engine.calendars()?;
         self.change(|settings| Ok(settings.sort(calendars)))
     }
 
-    /// Also settles whether assistants may see a calendar that `sharing` was undecided about.
+    /// Updates a calendar's hidden state, also resolving undecided calendars.
     pub fn set_hidden(&self, id: &CalendarId, hidden: bool) -> Result<()> {
         let calendars = self.engine.calendars()?;
         let calendar = calendars
@@ -280,14 +281,14 @@ impl Book {
                 }
                 None => {}
             }
-            // Remembers the others now, in case this one is gone the next time.
+            // Snapshot visible calendars now in case the hidden calendar disappears later.
             settings.sort(calendars);
             Ok(())
         })
     }
 
-    /// Whether assistants may see a reminder list. It must be there to be shared, but not to be
-    /// taken back.
+    /// Shares or unshares a reminder list. Sharing requires the list to exist; unsharing always
+    /// succeeds.
     pub fn set_reminder_list_shared(&self, id: &str, shared: bool) -> Result<()> {
         if shared {
             let lists = self.engine.reminder_settings()?.lists;
@@ -333,7 +334,7 @@ impl Book {
         Ok((client, token))
     }
 
-    /// The client is out as soon as it is off the list, even if its token can't be deleted now.
+    /// Removes a client immediately, even if deleting its stored token fails.
     pub fn remove_client(&self, id: &str) -> Result<()> {
         self.change(|settings| {
             let before = settings.clients.len();
@@ -344,32 +345,32 @@ impl Book {
             Ok(())
         })?;
         if self.secrets.delete(&token_key(id)).is_err() {
-            log::warn!("the token of a removed assistant couldn't be deleted");
+            log::warn!("failed to delete token for removed assistant");
         }
         Ok(())
     }
 
-    /// The token of a client on the list. Reads the secret store, which can take a while.
+    /// Loads the token for an active client from the secret store (may block).
     pub fn token(&self, id: &ClientId) -> Option<Token> {
         self.access(id.as_str())?;
         let stored = match self.secrets.get(&token_key(id.as_str())) {
             Ok(stored) => stored?,
             Err(_) => {
-                log::warn!("the token of an assistant couldn't be read");
+                log::warn!("failed to read assistant token");
                 return None;
             }
         };
         Token::parse(std::str::from_utf8(&stored).ok()?).filter(|token| token.id == *id)
     }
 
-    /// `None` for a client that was removed.
+    /// Returns `None` if the client has been removed.
     pub fn access(&self, id: &str) -> Option<Access> {
         let settings = lock(&self.settings);
         let client = settings.clients.iter().find(|client| client.id == id)?;
         Some(client.access)
     }
 
-    /// Notes that a client used a tool. Failing to store it is no reason to fail the call.
+    /// Records a tool invocation. Storage errors are logged without failing the tool call.
     pub fn note(&self, id: &str, tool: &str, changed: bool, failed: bool) {
         let at = self.engine.now();
         let mut name = None;
@@ -392,7 +393,7 @@ impl Book {
         activity.truncate(MOST_ACTIVITY);
         let stored = self.engine.set_device_setting(ACTIVITY, &*activity);
         if noted.is_err() || stored.is_err() {
-            log::warn!("an assistant's activity couldn't be stored");
+            log::warn!("failed to store assistant activity");
         }
     }
 

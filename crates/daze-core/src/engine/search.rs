@@ -37,7 +37,7 @@ impl Engine {
         self.search(&calendars, query, now, limit)
     }
 
-    /// [`Engine::search_events`] in these calendars instead, whether or not they are shown.
+    /// Searches `calendars` directly regardless of calendar visibility; see [`Engine::search_events`].
     pub fn search_events_in(
         &self,
         calendars: &[CalendarId],
@@ -147,7 +147,7 @@ fn place_of(item: &OccurrenceItem, now: Timestamp) -> (bool, i64) {
     place(item.start, item.end, now)
 }
 
-/// Words to look for, without regard to case and accents.
+/// Case- and accent-folded search terms.
 pub(crate) struct Query {
     words: Vec<String>,
 }
@@ -161,7 +161,7 @@ impl Query {
         }
     }
 
-    /// A query without words is a blank one, and finds nothing.
+    /// Returns true if the query contains no search terms.
     pub(crate) fn is_empty(&self) -> bool {
         self.words.is_empty()
     }

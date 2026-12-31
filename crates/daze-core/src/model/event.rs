@@ -55,8 +55,8 @@ pub struct Event {
 
     pub alerts: EventAlerts,
 
-    /// Set on a copy that a mirroring rule made. This is a claim that anyone can make, except
-    /// that such an event is never copied again; see [`crate::mirroring`].
+    /// Unverified marker indicating a mirrored copy. Prevents re-mirroring; authenticity is
+    /// verified separately via [`crate::mirroring::is_copy_of`].
     pub mirror: Option<Mirror>,
 
     pub created_at: Option<Timestamp>,

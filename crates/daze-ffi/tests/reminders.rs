@@ -1,4 +1,4 @@
-//! The system's reminders, implemented the way Swift implements them.
+//! FFI integration tests exercising the `SystemReminderStore` bridge.
 
 use std::sync::{Arc, Mutex};
 
@@ -18,8 +18,8 @@ impl SecretStore for NoSecrets {
     }
 }
 
-/// Has one reminder, due 2027-01-05 09:00 in New York with an alarm then, and refuses every
-/// change after writing it down.
+/// Stub store with a single reminder (due 2027-01-05 09:00 America/New_York with an alarm)
+/// that records every `save_reminder` call and returns `Refused`.
 struct System(Mutex<Vec<SystemReminderEdit>>);
 
 const NINE: i64 = 1_799_157_600_000;

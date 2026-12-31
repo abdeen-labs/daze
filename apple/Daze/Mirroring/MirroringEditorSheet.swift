@@ -1,13 +1,13 @@
 import DazeFFI
 import SwiftUI
 
-/// Creates or changes a mirroring rule.
+/// Sheet for creating or editing a mirroring rule.
 struct MirroringEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @Bindable var model: MirroringEditorModel
     let calendars: [CalendarView]
-    /// The IDs of the calendars that can receive copies.
+    /// Calendar IDs eligible to act as mirroring destinations.
     let destinations: Set<String>
 
     var body: some View {
@@ -21,7 +21,7 @@ struct MirroringEditorSheet: View {
     private var fields: some View {
         Form {
             #if os(iOS)
-                // On macOS this sits beside the action buttons.
+                // On macOS, validation status renders above the bottom action buttons.
                 if problem != nil { Section { status } }
             #endif
             Section {
@@ -147,7 +147,7 @@ private struct CalendarPicker: View {
     }
 }
 
-/// The calendars of a rule that exists.
+/// Read-only calendar display for an existing rule.
 private struct FixedCalendarsSection: View {
     let rule: MirroringRuleView
 
@@ -184,7 +184,7 @@ private struct EventsSection: View {
     var body: some View {
         Section {
             FormPicker(
-                "Time ahead", note: Text("The past 2 weeks are always included."),
+                "Future range", note: Text("The past 2 weeks are always included."),
                 selection: $model.options.weeksAhead, current: length(model.options.weeksAhead)
             ) {
                 ForEach(model.weeks, id: \.self) { weeks in
@@ -193,7 +193,7 @@ private struct EventsSection: View {
             }
             Toggle("All-day events", isOn: $model.options.includesAllDay)
             Toggle("Events shown as free", isOn: $model.options.includesFree)
-            Toggle("Invitations you haven’t answered", isOn: $model.options.includesUnanswered)
+            Toggle("Unanswered invitations", isOn: $model.options.includesUnanswered)
         } header: {
             Text("Events to copy")
         } footer: {
@@ -212,9 +212,9 @@ private struct CopiesSection: View {
     var body: some View {
         Section {
             ChoicePills(
-                label: "Title of the copies", selection: $model.usesOriginalTitle,
+                label: "Copy title", selection: $model.usesOriginalTitle,
                 choices: [
-                    .init(value: false, title: String(localized: "Same title for all")),
+                    .init(value: false, title: String(localized: "Fixed title")),
                     .init(value: true, title: String(localized: "Original title")),
                 ])
             if !model.usesOriginalTitle {
@@ -223,11 +223,9 @@ private struct CopiesSection: View {
             Toggle("Location", isOn: $model.options.includesLocation)
             Toggle("Notes", isOn: $model.options.includesNotes)
         } header: {
-            Text("What copies show")
+            Text("Copied details")
         } footer: {
-            Text(
-                "People who can see the calendar you copy to can see this. Guests, video calls, and attachments are never copied."
-            )
+            Text("Guests, video calls, and attachments are never copied.")
         }
     }
 }

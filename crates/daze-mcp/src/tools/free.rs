@@ -1,4 +1,4 @@
-//! Finds time that nothing blocks.
+//! Finds available time slots between busy events.
 
 use std::collections::BTreeSet;
 
@@ -14,16 +14,16 @@ use super::read::around;
 use super::{Outcome, Reach, Spec, run, schemas};
 
 const MOST_DAYS: i32 = 92;
-/// A result ends after the day on which it reaches this many.
+/// Stops after completing the day that reaches this slot count.
 const MOST_SLOTS: usize = 100;
 const USUAL_MINUTES: u32 = 30;
 
 pub(super) const TOOLS: &[Spec] = &[Spec {
     name: "find_free_time",
     title: "Find free time",
-    description: "Finds the gaps between events within working hours, from now on. Events shown \
-                  as free and invitations the user declined don't count. An all-day event that \
-                  is shown as busy blocks its whole days, which are then listed.",
+    description: "Finds open time slots between busy events within working hours, starting from \
+                  now. Events marked as free and declined invitations do not block time. Busy \
+                  all-day events block their entire days and are listed in blocked_dates.",
     changes: false,
     destroys: false,
     about_reminders: false,
@@ -34,21 +34,21 @@ pub(super) const TOOLS: &[Spec] = &[Spec {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct FindFreeTime {
-    /// The first day, such as 2027-03-14.
+    /// First date to check (inclusive), e.g., 2027-03-14.
     first_date: String,
-    /// The last day, which is included. Without it, only the first day. At most 92 days.
+    /// Last date to check (inclusive). Defaults to first_date. Maximum range is 92 days.
     last_date: Option<String>,
-    /// The shortest gap that is useful, in minutes. 30 by default.
+    /// Minimum slot duration in minutes. Defaults to 30.
     min_minutes: Option<u32>,
-    /// When each day begins, such as 09:00, which is the default.
+    /// Start of working hours in HH:MM format. Defaults to 09:00.
     day_start: Option<String>,
-    /// When each day ends. 17:00 by default. 24:00 is midnight at the end of the day.
+    /// End of working hours in HH:MM format. Defaults to 17:00. Use 24:00 for end of day.
     day_end: Option<String>,
-    /// The days of the week to look at. Monday to Friday by default.
+    /// Days of the week to include. Defaults to Monday through Friday.
     weekdays: Option<Vec<WeekdayName>>,
-    /// Only events in these calendars count. Without it, all that the user shows in Daze.
+    /// Limit checks to these calendar IDs. Defaults to all calendars visible in Daze.
     calendar_ids: Option<Vec<String>>,
-    /// The IANA zone of the days and hours. The user's own by default.
+    /// IANA time zone for dates and working hours. Defaults to the user's device time zone.
     time_zone: Option<String>,
 }
 
@@ -96,18 +96,18 @@ impl WeekdayName {
 
 #[derive(Serialize, JsonSchema)]
 struct FreeTime {
-    /// The current time.
+    /// Current time.
     now: String,
-    /// The zone of every time here.
+    /// IANA time zone for all timestamps in this response.
     time_zone: String,
     free: Vec<Slot>,
-    /// Days that an all-day event blocks.
+    /// Dates blocked by busy all-day events.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     blocked_dates: Vec<String>,
-    /// There is more free time than is listed. Ask again with this as first_date.
+    /// More slots are available. Call again with this value as first_date.
     #[serde(skip_serializing_if = "Option::is_none")]
     continue_from: Option<String>,
-    /// Calendars that couldn't be read just now. The user may be busy at these times.
+    /// Calendars that could not be read; the user may be busy during listed slots.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unread_calendars: Vec<String>,
 }
@@ -120,7 +120,7 @@ struct Slot {
     minutes: i64,
 }
 
-/// The hours to look at, on the clock. No end is midnight at the end of the day.
+/// Daily working-hours window. `end: None` represents midnight at the end of the day (24:00).
 struct Hours {
     start: Time,
     end: Option<Time>,
@@ -141,7 +141,7 @@ fn hours(input: &FindFreeTime) -> Outcome<Hours> {
         )?),
     };
     if end.is_some_and(|end| end <= start) {
-        return Err("day_end has to be later than day_start.".into());
+        return Err("day_end must be later than day_start.".into());
     }
     Ok(Hours { start, end })
 }
@@ -188,7 +188,7 @@ fn find(reach: &Reach<'_>, input: &FindFreeTime) -> Outcome<FreeTime> {
 
     let mut free = Vec::new();
     let mut continue_from = None;
-    // Yesterday's gaps are of no use to anyone.
+    // Skip dates in the past.
     for date in first.max(clock.today()).series(1.day()) {
         if date > last {
             break;
@@ -243,7 +243,7 @@ fn next_minute(now: Timestamp) -> Timestamp {
     Timestamp::from_second(whole + 60).unwrap_or(now)
 }
 
-/// What is left of a span without the busy times, which are sorted by their start.
+/// Returns free intervals within `[start, end)` after subtracting sorted `busy` intervals.
 fn gaps(
     start: Timestamp,
     end: Timestamp,

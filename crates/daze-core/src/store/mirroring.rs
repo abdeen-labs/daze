@@ -10,27 +10,26 @@ use crate::mirroring::plan::Memory;
 use crate::mirroring::uid_prefix;
 use crate::model::{CalendarId, Event, Mirror, MirroringRule, MirroringRuleId};
 
-/// How long to look out for copies of a rule that was deleted. Another device can have been
-/// offline.
+/// Retention window for deleted-rule tombstones to catch copies created by offline devices.
 const REMEMBER_ENDED: SignedDuration = SignedDuration::from_hours(60 * 24);
 
-/// What became of a copy that was sent to its provider.
+/// Outcome of sending a mirrored copy to its provider.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MirrorNote {
-    /// The provider won't take it, for this reason.
+    /// Provider rejected the copy with the given reason.
     Refused(Mirror, String),
-    /// Another device made it first, perhaps from an older version of the source.
+    /// Another device already created this copy, possibly from an older source version.
     Adopted(Mirror),
-    /// An event with this `uid` was deleted.
+    /// Event `uid` was deleted and cannot be reused.
     Spent(CalendarId, String),
 }
 
-/// A rule that was deleted on this device.
+/// Tombstone for a rule deleted on this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndedRule {
     pub rule: MirroringRuleId,
     pub destination: CalendarId,
-    /// Whether the copies stay as ordinary events.
+    /// True if existing copies should be converted to regular events rather than deleted.
     pub keeps: bool,
 }
 
@@ -96,7 +95,7 @@ fn set_memory(conn: &Connection, rule: &str, source: &str, memory: Option<&Memor
 
 pub(super) fn note(conn: &Connection, note: &MirrorNote) -> Result<()> {
     let change = |mark: &Mirror, change: &dyn Fn(&mut Memory)| -> Result<()> {
-        // Without one, the rule is gone or this device didn't make the copy.
+        // If no memory exists, the rule was deleted or another device created the copy.
         let Some(mut memory) = memory(conn, &mark.rule, &mark.source)? else {
             return Ok(());
         };
@@ -107,7 +106,7 @@ pub(super) fn note(conn: &Connection, note: &MirrorNote) -> Result<()> {
         MirrorNote::Refused(mark, reason) => {
             change(mark, &|memory| memory.problem = Some(reason.clone()))
         }
-        // The next run compares again.
+        // Force re-comparison on the next run.
         MirrorNote::Adopted(mark) => change(mark, &|memory| memory.wanted = None),
         MirrorNote::Spent(calendar, uid) => {
             conn.prepare_cached(
@@ -121,14 +120,14 @@ pub(super) fn note(conn: &Connection, note: &MirrorNote) -> Result<()> {
     }
 }
 
-/// Mirroring rules, and what this device knows about their copies.
+/// Mirroring rule storage and local reconciliation state.
 impl Store {
-    /// Every rule, in an order that is the same on every device.
+    /// Returns all mirroring rules in a deterministic order across devices.
     pub fn mirroring_rules(&self) -> Result<Vec<MirroringRule>> {
         self.read(|tx| rules(tx))
     }
 
-    /// Stores a rule. The copies it had trouble with are tried again.
+    /// Saves a rule and clears prior copy rejection errors so they are retried.
     pub fn upsert_mirroring_rule(&self, rule: &MirroringRule) -> Result<()> {
         let tag = crate::mirroring::rule_tag(&rule.id);
         let memories = self.mirror_memories(&tag)?;
@@ -141,17 +140,17 @@ impl Store {
         })
     }
 
-    /// Returns whether the rule existed. Its copies stay.
+    /// Deletes a rule and its local state, returning whether it existed. Existing copies remain.
     pub fn delete_mirroring_rule(&self, id: &MirroringRuleId) -> Result<bool> {
         self.write(|tx| delete_rule(tx, id))
     }
 
-    /// Every event in a calendar whose `uid` says that a rule made it, by the rule's part of the
-    /// mark. The caller checks whether that is true. Copies that lost their mark are among them,
-    /// and so are those that a deleted rule let go of.
+    /// Returns all events in `calendar` whose `uid` matches `rule`'s prefix. Caller must verify
+    /// authenticity via [`crate::mirroring::is_copy_of`]. Includes copies whose marker was
+    /// stripped and copies kept after rule deletion.
     pub fn mirrored_events(&self, calendar: &CalendarId, rule: &str) -> Result<Vec<Event>> {
         let from = uid_prefix(rule);
-        // The first text after every one that begins with it: '~' follows all that an ID holds.
+        // Exclusive upper bound for the prefix range: '~' sorts after all base32hex ID characters.
         let to = format!("{from}~");
         self.read(|tx| {
             events::read_events(
@@ -179,7 +178,7 @@ impl Store {
         })
     }
 
-    /// `None` forgets.
+    /// Persists memory updates; `None` deletes the entry.
     pub fn set_mirror_memories<'a>(
         &self,
         rule: &str,
@@ -193,7 +192,7 @@ impl Store {
         })
     }
 
-    /// The `uid`s that can't be used again in a calendar.
+    /// Returns `uid`s that cannot be reused in `calendar`.
     pub fn spent_uids(&self, calendar: &CalendarId) -> Result<HashSet<String>> {
         self.read(|tx| {
             let mut statement =
@@ -203,8 +202,7 @@ impl Store {
         })
     }
 
-    /// Remembers that a rule was deleted here. A calendar that no longer exists has no copies to
-    /// look out for.
+    /// Records a deleted-rule tombstone. Fails if the destination calendar no longer exists.
     pub fn end_mirroring_rule(&self, ended: &EndedRule, now: Timestamp) -> Result<()> {
         self.write(|tx| {
             tx.execute(
@@ -239,7 +237,7 @@ impl Store {
         })
     }
 
-    /// The source calendar that the user chose or confirmed for a rule on this device.
+    /// Returns the source calendar chosen or confirmed for `rule` on this device.
     pub fn confirmed_mirroring_source(&self, rule: &str) -> Result<Option<CalendarId>> {
         self.read(|tx| confirmed_source(tx, rule))
     }

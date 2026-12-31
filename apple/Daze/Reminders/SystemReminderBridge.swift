@@ -2,13 +2,13 @@ import DazeFFI
 import EventKit
 import Synchronization
 
-/// Bridges the system's reminders to the Rust engine. Called on engine threads.
+/// Bridges EventKit reminders to the Rust engine. Methods are invoked on engine threads.
 nonisolated final class SystemReminderBridge: SystemReminderStore {
     let store: any ReminderStore
     private let patience: Duration
     private let turn = NSLock()
 
-    /// `patience` is how long a fetch may take before it counts as failed.
+    /// `patience` sets the timeout for asynchronous EventKit fetches before failing.
     init(store: any ReminderStore, patience: Duration = .seconds(20)) {
         self.store = store
         self.patience = patience
@@ -67,7 +67,7 @@ nonisolated final class SystemReminderBridge: SystemReminderStore {
         let value = Mutex<FetchedReminders?>(nil)
     }
 
-    /// Waits for EventKit, which calls back on a thread of its own.
+    /// Synchronously waits for an asynchronous EventKit fetch callback.
     private func fetch(_ query: ReminderQuery) throws -> [SystemReminder] {
         let answer = Answer()
         let arrived = DispatchSemaphore(value: 0)
@@ -111,7 +111,7 @@ nonisolated final class SystemReminderBridge: SystemReminderStore {
         case .due(let due):
             let components = try due.map { try DateComponents($0) }
             reminder.dueDateComponents = components
-            // Without it EventKit stores a due time as floating.
+            // Set `timeZone` explicitly; otherwise EventKit stores due times as floating.
             reminder.zone = components?.timeZone
         case .priority(let value): reminder.priority = Int(value)
         case .completed(let isCompleted): reminder.isCompleted = isCompleted

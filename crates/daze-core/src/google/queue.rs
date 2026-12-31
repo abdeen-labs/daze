@@ -347,7 +347,7 @@ pub(super) struct Writer<'a> {
     series: HashMap<EventId, Event>,
     ids: HashMap<EventId, EventId>,
     key: Option<String>,
-    /// The mark of the copy being written, if it is one.
+    /// Marker of the mirrored copy currently being written, if any.
     mirror: Option<Mirror>,
 }
 
@@ -383,7 +383,7 @@ impl<'a> Writer<'a> {
         })
     }
 
-    /// Goes on with another copy of a mirroring rule. `before` is what is stored of it.
+    /// Resets writer state for the next mirrored copy, given its previously stored `before` row.
     pub fn next_copy(&mut self, mirror: Option<Mirror>, before: Option<Event>) {
         self.mirror = mirror;
         self.key = None;
@@ -399,7 +399,7 @@ impl<'a> Writer<'a> {
         })
     }
 
-    /// Returns the copy's ID, which Google may not take again. `None` if Google never heard of it.
+    /// Deletes a copy and returns its Google event ID if it existed on Google (marking the ID spent).
     pub fn remove_copy(&mut self, copy: &Event) -> Option<String> {
         let google_id = copy.remote_id.clone().unwrap_or_default();
         let calendar = self.calendar.id.clone();
@@ -531,7 +531,7 @@ impl<'a> Writer<'a> {
                 (body, old.etag.clone(), shifted)
             }
             None => {
-                // A copy's ID is worked out, so that every device gives it the same one.
+                // Copies use deterministic IDs so every device generates the same Google event ID.
                 let chosen = row.remote_id.clone().filter(|_| self.mirror.is_some());
                 let google_id = chosen.unwrap_or_else(event::new_event_id);
                 let reader = self.queue.reader(&self.calendar.id)?;
@@ -625,7 +625,7 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    /// Returns whether Google can know the event.
+    /// Returns whether the event may already exist on Google.
     fn delete_event(&mut self, old: &Event, google_id: &str) -> bool {
         let key = self.key(google_id);
         let (known, server) = self.queue.forget(&key, google_id);

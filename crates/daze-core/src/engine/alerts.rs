@@ -177,7 +177,7 @@ impl Engine {
             &calendars,
             window,
             &mut |calendar, occurrence, event, series| {
-                // A copy never alerts, whatever the rules say: its source does that.
+                // Mirrored copies never trigger alerts; the source event handles alerting.
                 if ends_at(occurrence) <= from || copies.is_copy(event, series) {
                     return;
                 }

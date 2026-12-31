@@ -68,7 +68,7 @@ struct RepeatFields<Form: RepeatEditing>: View {
     }
 }
 
-/// The rules that have a pill of their own.
+/// Recurrence presets displayed as top-level choice pills.
 private enum PillChoice: Hashable {
     case never, keep, daily, weekly, monthly, custom
 }
@@ -157,7 +157,7 @@ private struct RepeatEndField<Form: RepeatEditing>: View {
                     context: form.context, today: model.clock.today, isShort: true)
             case .count(let count):
                 NumberField(
-                    "How many times",
+                    "Number of events",
                     value: Binding {
                         Int(count)
                     } set: {

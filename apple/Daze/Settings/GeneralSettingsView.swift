@@ -54,8 +54,7 @@ private struct DefaultCalendarPicker: View {
     let hasOtherDevices: Bool
     let onChange: (String) -> Void
 
-    /// The system identifies an iCloud calendar differently on each device, so this choice can't
-    /// sync. The other devices keep their own default.
+    /// iCloud calendar identifiers are device-local, so an iCloud default cannot sync.
     private var staysHere: Bool {
         hasOtherDevices && calendars.first { $0.id == selection }?.source == .iCloud
     }
@@ -70,9 +69,7 @@ private struct DefaultCalendarPicker: View {
             FormPicker(
                 "Default calendar",
                 note: staysHere
-                    ? Text(
-                        "This is the default on \(DeviceWording.thisDevice) only. To use the same one on all your devices, choose a Google or Daze calendar."
-                    )
+                    ? Text("iCloud default applies to \(DeviceWording.thisDevice) only.")
                     : nil,
                 selection: Binding(get: { selection }, set: { if let id = $0 { onChange(id) } }),
                 current: current.map { Text($0.name) } ?? Text("None"), hex: current?.color
@@ -141,7 +138,7 @@ private struct EventLengthPicker: View {
             }
             .task {
                 await model.refresh()
-                // Coming back from System Settings, the answer may be different.
+                // Refresh status when returning from System Settings.
                 let activations = NotificationCenter.default.notifications(
                     named: NSApplication.didBecomeActiveNotification
                 ).map { _ in }

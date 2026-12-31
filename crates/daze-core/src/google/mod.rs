@@ -4,7 +4,7 @@
 //! - [`auth`]: OAuth sign-in and access token management.
 //! - [`event`]: Bidirectional conversion between Google event JSON and [`crate::model::Event`].
 //! - [`edit`]: Field-level outbox edits and three-way rebase against server state.
-//! - [`mirrored`]: Copies made by mirroring rules, and what differs in sending them.
+//! - [`mirrored`]: Outbox writes and error handling for mirrored copies.
 //! - [`queue`]: In-memory outbox queue and edit planning.
 //! - [`sync`]: Outbox flushing and incremental/full event sync.
 //! - [`calendars`]: Calendar list sync, creation, and ACL sharing.

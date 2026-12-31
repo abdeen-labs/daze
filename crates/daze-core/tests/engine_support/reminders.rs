@@ -1,4 +1,4 @@
-//! The system's reminders in memory, with EventKit's way of completing one that repeats.
+//! In-memory fake [`SystemReminderStore`] modeling EventKit repeating-reminder completion.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -41,7 +41,7 @@ pub fn due_at(date: &str, hour: i32, minute: i32, zone: Option<&str>) -> SystemD
     }
 }
 
-/// A reminder in the list "home", with an alarm at its due time as the Reminders app sets it.
+/// Builds a reminder in list "home" with an optional alarm.
 pub fn reminder(id: &str, due: Option<SystemDue>, alarm: Option<&str>) -> SystemReminder {
     SystemReminder {
         id: id.to_string(),
@@ -64,7 +64,7 @@ pub struct FakeReminders {
     pub default_list: Mutex<Option<String>>,
     all: Mutex<Vec<SystemReminder>>,
     pub edits: Mutex<Vec<SystemReminderEdit>>,
-    /// How often all reminders were read.
+    /// Number of times `open_reminders` was called.
     pub reads: AtomicUsize,
     pub refusal: Mutex<Option<SystemCalendarError>>,
 }
@@ -82,7 +82,7 @@ impl FakeReminders {
         self.all().iter().find(|one| one.id == id).unwrap().clone()
     }
 
-    /// The changes of every edit since the last call.
+    /// Drains and returns recorded field changes since the last call.
     pub fn take_changes(&self) -> Vec<Vec<SystemReminderChange>> {
         let edits = std::mem::take(&mut *self.edits.lock().unwrap());
         edits.into_iter().map(|edit| edit.changes).collect()
@@ -96,7 +96,7 @@ impl FakeReminders {
     }
 }
 
-/// Moves a daily or weekly reminder on, and leaves a completed copy.
+/// Advances a daily/weekly repeating reminder and appends a completed copy.
 fn complete(all: &mut Vec<SystemReminder>, index: usize) {
     let copy_id = format!("{}-done-{}", all[index].id, all.len());
     let one = &mut all[index];
@@ -146,7 +146,7 @@ impl SystemReminderStore for FakeReminders {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let mut open = self.all().clone();
         open.retain(|one| !one.is_completed);
-        // The real one promises no order.
+        // EventKit does not guarantee ordering.
         open.reverse();
         Ok(open)
     }
@@ -197,7 +197,7 @@ impl SystemReminderStore for FakeReminders {
                 SystemReminderChange::AddAlarm(at) => one.alarms.push(at),
                 SystemReminderChange::RemoveAlarm(at) => {
                     let found = one.alarms.iter().position(|alarm| *alarm == at);
-                    one.alarms.remove(found.expect("no such alarm"));
+                    one.alarms.remove(found.expect("alarm not found"));
                 }
             }
         }
@@ -219,7 +219,7 @@ impl SystemReminderStore for FakeReminders {
     }
 }
 
-/// An engine on Tuesday, January 5, 2027 at noon in New York, with the lists "Home" and "Work".
+/// Test engine set to 2027-01-05 12:00 America/New_York with "Work" and "Home" lists.
 pub fn reminder_bench() -> (Bench, Arc<FakeReminders>) {
     let bench = Bench::new();
     bench.set_now("2027-01-05T17:00:00Z");

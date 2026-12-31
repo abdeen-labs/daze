@@ -1,4 +1,4 @@
-//! The whole way: a client starts the helper and talks to it over standard input and output.
+//! End-to-end tests spawning the `daze-mcp` stdio helper binary.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -62,7 +62,7 @@ impl Helper {
         answer
     }
 
-    /// Closes its input, as a client does when it is done, and returns what it still said.
+    /// Closes stdin and returns exit status, remaining stdout, and stderr.
     fn finish(mut self) -> (bool, String, String) {
         drop(self.input.take());
         let mut rest = String::new();
@@ -89,7 +89,7 @@ fn title(answer: &Value) -> &Value {
     &answer["result"]["structuredContent"]["events"][0]["title"]
 }
 
-/// Protocol versions up to 2025-11-25 begin with a handshake.
+/// Protocol versions up to 2025-11-25 require an explicit `initialize` handshake.
 #[test]
 fn a_client_that_initializes_can_use_the_tools() {
     let daze = a_day();
@@ -109,7 +109,7 @@ fn a_client_that_initializes_can_use_the_tools() {
     assert!(success && rest.is_empty() && log.is_empty(), "{rest}{log}");
 }
 
-/// Since 2026-07-28 there is no handshake, and each request says what it is.
+/// Protocol version 2026-07-28 is stateless and attaches client metadata to each request.
 #[test]
 fn a_client_without_a_handshake_can_use_the_tools() {
     let daze = a_day();
@@ -158,7 +158,7 @@ fn what_was_asked_before_the_end_is_still_answered() {
     assert_eq!(title(&serde_json::from_str(&rest).unwrap()), "Dentist");
 }
 
-/// The first message of a client, and what the helper answers when it can't reach Daze.
+/// Starts the helper with `variables`, sends `initialize`, and returns the JSON-RPC error message.
 fn refused(variables: &[(&str, &str)]) -> String {
     let mut helper = Helper::start(variables);
     let begin = json!({"jsonrpc": "2.0", "id": "a", "method": "initialize",
@@ -177,13 +177,18 @@ fn a_client_is_told_what_is_wrong() {
     let daze = Daze::new();
     let port = daze.port.to_string();
     let (client, token) = daze.assistants.add_client("Test", Access::View).unwrap();
-    assert!(refused(&[]).contains("DAZE_MCP_TOKEN isn't set"));
-    assert!(refused(&[("DAZE_MCP_TOKEN", &token[..40])]).contains("isn't a whole token"));
+    assert!(refused(&[]).contains("DAZE_MCP_TOKEN is not set"));
+    assert!(refused(&[("DAZE_MCP_TOKEN", &token[..40])]).contains("Invalid DAZE_MCP_TOKEN"));
 
-    // Nothing listens there, and this helper isn't inside an app that it could start.
+    // Nothing is listening on this port: fails either because Daze is not running (and the test
+    // binary is not inside Daze.app) or because a running Daze instance is not listening there.
     let nowhere = free_port().to_string();
     let away = refused(&[("DAZE_MCP_TOKEN", &token), ("DAZE_MCP_PORT", &nowhere)]);
-    assert!(away.contains("isn't running"), "{away}");
+    assert!(
+        away.contains("is not running")
+            || away.contains(&format!("did not respond on port {nowhere}")),
+        "{away}"
+    );
 
     daze.assistants.remove_client(&client.id).unwrap();
     let removed = refused(&[("DAZE_MCP_TOKEN", &token), ("DAZE_MCP_PORT", &port)]);
@@ -206,7 +211,7 @@ fn another_program_on_the_port_is_reported_and_told_nothing() {
     });
     let token = Token::generate().unwrap().text();
     let message = refused(&[("DAZE_MCP_TOKEN", &token), ("DAZE_MCP_PORT", &port)]);
-    assert!(message.contains("Another program"), "{message}");
+    assert!(message.contains("in use by another app"), "{message}");
     let heard = web.join().unwrap();
     assert_eq!(heard.lines().count(), 1, "{heard}");
     assert!(!heard.contains(token.rsplit('_').next().unwrap()));
@@ -227,7 +232,7 @@ fn the_helper_ends_when_the_client_is_removed() {
     helper.request(begin);
     daze.assistants.remove_client(&client.id).unwrap();
     let begun = Instant::now();
-    // Its input stays open, as with a client that is still running.
+    // Stdin remains open, matching an active MCP client.
     let status = helper.process.wait().unwrap();
     assert!(!status.success());
     assert!(begun.elapsed() < Duration::from_secs(5));

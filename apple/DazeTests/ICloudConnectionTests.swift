@@ -5,7 +5,7 @@ import Testing
 
 @testable import Daze
 
-/// The app on the real engine, with a stand-in for EventKit.
+/// iCloud integration tests against the real engine using `FakeEventStore`.
 @MainActor
 struct ICloudConnectionTests {
     let home = FakeCalendar("home", "Home")
@@ -55,7 +55,7 @@ struct ICloudConnectionTests {
         await model.start()
         await model.iCloud.connect()
         #expect(model.iCloud.state == state)
-        // The accounts page lists it, so the person finds out what to do.
+        // Keep iCloud listed on the Accounts page so the user sees the permission status.
         #expect(model.iCloud.isAccountListed)
         #expect(iCloudCalendars.isEmpty)
         // System permission prompts are only shown once; avoid redundant requests.

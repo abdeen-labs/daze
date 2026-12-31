@@ -2,13 +2,13 @@
     import DazeFFI
     import SwiftUI
 
-    /// The month: a header of weekday names over one row per week, which scroll without end.
+    /// Continuous scrolling month view with a weekday header over per-week rows.
     struct MonthView: View {
-        // Follow the system's text size.
+        // Scale row metrics with Dynamic Type.
         @ScaledMetric(relativeTo: .subheadline) private var line = Theme.Month.line
         @ScaledMetric(relativeTo: .body) private var header = Theme.Month.headerHeight
         @Environment(AppModel.self) private var model
-        /// Narrow columns leave the start times out, so that titles stay readable.
+        /// Hides event start times in narrow columns to keep titles readable.
         @State private var showsTimes = true
 
         var body: some View {
@@ -36,7 +36,7 @@
                         month: month, metrics: metrics, showsTimes: showsTimes,
                         occurrences: occurrences, reminders: reminders)
                 }
-                // The editor's card stays next to its event.
+                // Disable scrolling while the inline event editor is anchored to an event.
                 .scrollDisabled(model.editorForm != nil)
                 .onGeometryChange(for: Bool.self) { [line] proxy in
                     proxy.size.width / 7 >= line * 6.8

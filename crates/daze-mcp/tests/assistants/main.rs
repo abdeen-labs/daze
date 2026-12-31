@@ -1,5 +1,5 @@
-//! Assistants from the outside: over the port that the app listens on, and through the helper
-//! that a client starts. The engine is real, on a temporary database.
+//! End-to-end integration tests for the MCP server and `daze-mcp` helper binary
+//! backed by a real `Engine` on a temporary database.
 
 #[path = "../../../daze-core/tests/engine_support/mod.rs"]
 mod engine_support;
@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 
 use engine_support::Bench;
 
-/// A Daze with assistants turned on.
+/// Running Daze instance with the assistants server enabled.
 struct Daze {
     bench: Bench,
     assistants: Assistants,
@@ -45,7 +45,7 @@ impl std::ops::Deref for Daze {
 }
 
 impl Daze {
-    /// On January 1, 2027 at 7:00 in New York.
+    /// Starts with clock fixed to January 1, 2027 at 07:00 America/New_York.
     fn new() -> Self {
         Self::on(Bench::new())
     }
@@ -53,7 +53,7 @@ impl Daze {
     fn on(bench: Bench) -> Self {
         let secrets = bench.secrets.clone() as Arc<dyn SecretStore>;
         let assistants = Assistants::open(bench.engine.clone(), secrets).unwrap();
-        // Another test may take the port between finding it and using it.
+        // Retry in case another test binds the port between discovery and startup.
         for _ in 0..20 {
             let port = free_port();
             assistants.set_port(port).unwrap();
@@ -69,7 +69,7 @@ impl Daze {
         panic!("no free port");
     }
 
-    /// A new client, connected and past `initialize`.
+    /// Creates a new client, connects, and completes `initialize`.
     fn client(&self, access: Access) -> Client {
         let (_, token) = self.assistants.add_client("Test", access).unwrap();
         self.connect(&token)
@@ -110,11 +110,11 @@ fn free_port() -> u16 {
     socket.local_addr().unwrap().port()
 }
 
-/// An MCP client, down to the lines it sends.
+/// Raw line-oriented MCP test client.
 struct Client {
     lines: BufReader<std::net::TcpStream>,
     next: u64,
-    /// What the server said about itself.
+    /// Server metadata returned by `initialize`.
     server: Value,
 }
 
@@ -135,12 +135,14 @@ impl Client {
         self.lines.get_mut().write_all(line.as_bytes())
     }
 
-    /// `None` when the server has closed the connection.
+    /// Returns `None` once the server closes the connection.
     fn receive(&mut self) -> Option<Value> {
         let mut line = String::new();
         match self.lines.read_line(&mut line) {
             Ok(count) if count > 0 => Some(serde_json::from_str(&line).unwrap()),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => panic!("no answer"),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                panic!("timed out waiting for response")
+            }
             _ => None,
         }
     }
@@ -167,16 +169,16 @@ impl Client {
         answer["result"]["tools"].as_array().unwrap().clone()
     }
 
-    /// What a tool answers, or the message it fails with.
+    /// Invokes a tool, returning its structured payload or error message.
     fn call(&mut self, tool: &str, arguments: Value) -> Result<Value, String> {
         let params = json!({"name": tool, "arguments": arguments});
-        let answer = self.request("tools/call", params).expect("an answer");
+        let answer = self.request("tools/call", params).expect("response");
         let result = &answer["result"];
         assert!(result.is_object(), "{answer}");
         if result["isError"] == json!(true) {
             return Err(result["content"][0]["text"].as_str().unwrap().to_string());
         }
-        // Clients that don't read structured results get the same as text.
+        // Clients that do not read structuredContent receive the same payload as JSON text.
         let text = result["content"][0]["text"].as_str().unwrap();
         let structured = result["structuredContent"].clone();
         assert_eq!(serde_json::from_str::<Value>(text).unwrap(), structured);
@@ -188,7 +190,7 @@ impl Client {
             .unwrap_or_else(|error| panic!("{tool}: {error}"))
     }
 
-    /// The events from one day to another.
+    /// Lists events across an inclusive date range.
     fn list(&mut self, first: &str, last: &str) -> Vec<Value> {
         let range = json!({"first_date": first, "last_date": last});
         self.ok("list_events", range)["events"]
@@ -197,7 +199,7 @@ impl Client {
             .clone()
     }
 
-    /// The ID of the only event with this title on a day.
+    /// Returns the ID of the unique event with `title` on `day`.
     fn id_on(&mut self, day: &str, title: &str) -> String {
         let mut events = self.list(day, day);
         events.retain(|event| event["title"] == title);
@@ -218,7 +220,7 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap().to_string()
 }
 
-/// Each event as its start and title.
+/// Formats each event as `<start> <title>`.
 fn starts(events: &[Value]) -> Vec<String> {
     let start = |event: &Value| {
         let start = event.get("start").or(event.get("first_date"));

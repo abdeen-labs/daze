@@ -2,27 +2,27 @@
     import DazeFFI
     import SwiftUI
 
-    /// A call that can be joined now.
+    /// Active or imminent event with a joinable conference link.
     struct MenuBarCall: Equatable {
         let occurrence: OccurrenceView
         let conference: ConferenceView
     }
 
-    /// The events behind the menu bar item and its panel. Wakes only when the item could look
-    /// different, and never while it is out of the menu bar.
+    /// Tracks upcoming occurrences and joinable calls for the menu bar. Sleeps between display
+    /// transitions and stays idle when the item is hidden.
     @Observable
     final class MenuBarStatus {
-        /// Events in the calendars the menu bar shows. Nil until they have loaded once.
+        /// Visible occurrences for the menu bar; nil before the initial load completes.
         private(set) var occurrences: [OccurrenceView]?
         private(set) var call: MenuBarCall?
-        /// The time the item currently reflects.
+        /// Timestamp reflected by the current menu bar state.
         private(set) var now: Date
-        /// Incremented to load again, such as each time the panel opens.
+        /// Increment to trigger a reload, e.g. when the popover opens.
         var requests = 0
 
         init(now: Date = .now) { self.now = now }
 
-        /// Everything that needs a new load.
+        /// Inputs whose changes trigger a menu bar reload.
         struct Reload: Equatable {
             let isReady: Bool
             let options: MenuBarOptions
@@ -38,13 +38,14 @@
                 today = model.clock.today
                 context = model.clock.context
                 calendars = model.calendars
-                // The engine reports every change to events as an alert change too.
+                // The engine bumps `alertsRevision` on every event mutation.
                 alertsRevision = model.alertsRevision
                 requests = status.requests
             }
         }
 
-        /// Loads the events, then keeps `now` and `call` current until canceled.
+        /// Loads occurrences and updates `now` and `call` at each scheduled display transition
+        /// until canceled.
         func follow(_ model: AppModel) async {
             guard model.menuBar.options.isShown, model.phase == .ready else { return }
             await load(model)
@@ -62,8 +63,8 @@
         func load(_ model: AppModel) async {
             let options = model.menuBar.options
             let today = model.clock.today
-            // Tomorrow is always included, because its first event can be less than the longest
-            // lead away.
+            // Always fetch at least through tomorrow so events within the maximum lead time across
+            // midnight are included.
             let instants = model.clock.context.instants(in: today..<today + max(options.days, 2))
             // Keep the previous list on failure; the main window surfaces engine errors.
             guard

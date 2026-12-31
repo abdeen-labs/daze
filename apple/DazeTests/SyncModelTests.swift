@@ -14,8 +14,8 @@ import Testing
         #expect(await bench.wait { bench.sync.state.trouble == .offline })
     }
 
-    /// The engine only counts when it says something changed: the report's own content may be
-    /// old by the time it arrives.
+    /// Listener callbacks only signal a change; re-read state from the engine because the callback
+    /// payload may be stale.
     @Test func rereadsTheStateInsteadOfTrustingTheReport() async throws {
         let bench = await SyncBench()
         let listener = try #require(bench.engine.syncListener.withLock { $0 })
@@ -46,7 +46,7 @@ import Testing
             await bench.wait { bench.engine.syncCalls.count { $0 == .syncNow } == before + 2 })
     }
 
-    /// The iPhone's way of saying that the app is in front again.
+    /// Foreground activation triggers a sync.
     @Test func comingBackToTheFrontSyncs() async {
         let bench = await SyncBench()
         let before = bench.engine.syncCalls.count { $0 == .syncNow }
@@ -121,7 +121,7 @@ import Testing
             bench.sync.devicesToRemove(ifNotMine: Self.change(by: id, atMs: 1))
         }
         #expect(removed("studio") == ["studio"])
-        // This Mac can't remove itself, and one that is gone can't be removed again.
+        // Exclude the current device and already-removed devices.
         #expect(removed("this") == [])
         #expect(removed("gone") == [])
     }
@@ -134,7 +134,7 @@ import Testing
             name: " Test Mac ", inviteCode: " ", recoveryKey: key)
         #expect(!isReady)
         #expect(bench.sync.state.phase == .settingUp)
-        // Blanks around what was typed mean nothing, and no code isn't an empty code.
+        // Trim whitespace from inputs and treat a blank invite code as `nil`.
         #expect(bench.engine.syncCalls.contains(.create(name: "Test Mac", inviteCode: nil)))
     }
 
@@ -147,7 +147,7 @@ import Testing
         }
     }
 
-    /// The engine doesn't name the devices of a removal that got stuck.
+    /// Tracks pending removal targets alongside locked-out devices when a removal stalls.
     @Test func aStuckRemovalIsKnownByWhatWasChosenAndWhoIsLockedOut() async throws {
         let bench = await SyncBench {
             $0.outcomes = [.confirmAgain]
@@ -167,13 +167,13 @@ import Testing
 // MARK: - The recovery key
 
 @MainActor struct RecoveryKeyTests {
-    /// The user saves what is on screen, so that has to be the key that goes to the engine.
+    /// The displayed recovery key must match the key submitted to the engine.
     @Test func theKeyOnScreenIsTheOneThatIsUsed() async throws {
         let database = try RealEngine()
         let engine = try database.open(syncHost: "localhost:1")
         let model = RecoveryKeyModel { try engine.draftRecoveryKey() }
         await model.load()
-        // The sheet may load it again when it comes back.
+        // Repeated `load()` calls must not regenerate the key.
         await model.load()
         guard case .showing(let groups) = model.phase else {
             Issue.record("No key: \(model.phase)")
@@ -260,7 +260,7 @@ import Testing
     @Test func theCodeSurvivesBeingScanned() throws {
         let text = "DAZE1:" + String(repeating: "ABCDEFGHJKMNPQRSTVWXYZ23456789", count: 7)
         let image = try #require(QRCode.image(of: text))
-        // As large as it's shown, with the margin that the view adds.
+        // Render at display scale with the view's quiet-zone margin.
         let side = image.width * 6
         let context = try #require(
             CGContext(

@@ -1,4 +1,4 @@
-//! Dates and times as assistants read and write them.
+//! Date and time parsing and formatting for MCP tools.
 
 use daze_core::model::{EventTime, Window, Zone, to_civil, to_instant};
 use jiff::civil::{Date, DateTime, Time};
@@ -7,13 +7,13 @@ use jiff::{Timestamp, ToSpan};
 
 use super::{Outcome, ToolError};
 
-/// The current time, and the zone that a call's times are in.
+/// Current timestamp and effective time zone for a tool call.
 pub(super) struct Clock {
     pub now: Timestamp,
     pub zone: TimeZone,
-    /// The IANA name of `zone`.
+    /// IANA name of `zone`.
     pub name: String,
-    /// The device's zone, which all-day events and events without a zone follow.
+    /// Device time zone, used for all-day and floating events.
     pub device: TimeZone,
 }
 
@@ -22,7 +22,7 @@ impl Clock {
         let find = |name: &str| {
             TimeZone::get(name).map_err(|_| {
                 ToolError(format!(
-                    "There is no time zone {name:?}. Use an IANA name such as America/New_York."
+                    "Unknown time zone {name:?}. Use an IANA name such as America/New_York."
                 ))
             })
         };
@@ -43,7 +43,7 @@ impl Clock {
         to_civil(self.now, &self.zone).date()
     }
 
-    /// From the start of `first` to the end of `last`.
+    /// Returns the half-open window from the start of `first` through the end of `last`.
     pub fn days(&self, first: Date, last: Date) -> Outcome<Window> {
         let after = last.checked_add(1.day()).map_err(|_| out_of_range())?;
         Ok(Window::new(
@@ -56,7 +56,7 @@ impl Clock {
         to_instant(civil, &self.zone).map_err(|_| out_of_range())
     }
 
-    /// Reads a time of the day. One with an offset is an instant, and is moved to this zone.
+    /// Parses a date-time string. Values with an explicit offset are converted into `self.zone`.
     pub fn moment(&self, field: &str, text: &str) -> Outcome<DateTime> {
         let text = text.trim();
         if let Ok(instant) = text.parse::<Timestamp>() {
@@ -66,16 +66,16 @@ impl Clock {
         match text.parse::<DateTime>() {
             Ok(civil) if has_time => Ok(civil),
             Ok(_) => Err(ToolError(format!(
-                "{field} needs a time, such as 2027-03-14T09:00. For an all-day event, use \
+                "{field} requires a time, such as 2027-03-14T09:00. For an all-day event, use \
                  first_date and last_date instead."
             ))),
             Err(_) => Err(ToolError(format!(
-                "{field} isn't a date and time. Write it like 2027-03-14T09:00."
+                "Invalid date-time for {field}. Use ISO format such as 2027-03-14T09:00."
             ))),
         }
     }
 
-    /// The same moment as `civil` in this zone, on the clock of `zone`.
+    /// Converts `civil` from `self.zone` into wall-clock time in `zone`.
     pub fn on_clock_of(&self, civil: DateTime, zone: &Zone) -> Outcome<DateTime> {
         let zone = zone.resolve(&self.device)?;
         if zone == self.zone {
@@ -86,10 +86,10 @@ impl Clock {
 }
 
 pub(super) fn out_of_range() -> ToolError {
-    "That date is out of range.".into()
+    "Date is out of range.".into()
 }
 
-/// To the minute, unless there are seconds.
+/// Formats a civil date-time to minutes, or to seconds when non-zero.
 pub(super) fn show(civil: DateTime) -> String {
     let format = if civil.second() == 0 {
         "%Y-%m-%dT%H:%M"
@@ -101,25 +101,25 @@ pub(super) fn show(civil: DateTime) -> String {
 
 pub(super) fn date(field: &str, text: &str) -> Outcome<Date> {
     let text = text.trim();
-    // A date with a time would parse too, and its time would be lost.
+    // Reject date-times here so a time component is not silently discarded.
     let parsed = (text.len() == 10).then(|| text.parse().ok()).flatten();
     parsed.ok_or_else(|| {
         ToolError(format!(
-            "{field} isn't a date. Write it like 2027-03-14, without a time."
+            "Invalid date for {field}. Use YYYY-MM-DD (for example, 2027-03-14) without a time."
         ))
     })
 }
 
-/// The first and last day of a range. Without a last day, it is the first.
+/// Parses an inclusive date range (defaulting `last` to `first`) up to `most` days.
 pub(super) fn range(first: &str, last: Option<&str>, most: i32) -> Outcome<(Date, Date)> {
     let first = date("first_date", first)?;
     let last = last.map_or(Ok(first), |last| date("last_date", last))?;
     if last < first {
-        return Err("last_date is before first_date.".into());
+        return Err("last_date cannot be before first_date.".into());
     }
     if first.duration_until(last).as_hours() / 24 >= i64::from(most) {
         return Err(ToolError(format!(
-            "That range is too long. Ask for at most {most} days at a time."
+            "Date range is too long. Request at most {most} days at a time."
         )));
     }
     Ok((first, last))
@@ -128,10 +128,14 @@ pub(super) fn range(first: &str, last: Option<&str>, most: i32) -> Outcome<(Date
 pub(super) fn time_of_day(field: &str, text: &str) -> Outcome<Time> {
     let text = text.trim();
     let parsed = Time::strptime("%H:%M", text).ok();
-    parsed.ok_or_else(|| ToolError(format!("{field} isn't a time. Write it like 09:00.")))
+    parsed.ok_or_else(|| {
+        ToolError(format!(
+            "Invalid time for {field}. Use HH:MM (for example, 09:00)."
+        ))
+    })
 }
 
-/// The last day an all-day event covers. The engine counts to the day after it.
+/// Converts an engine exclusive end date to an inclusive last date.
 pub(super) fn last_day(end: Date) -> Date {
     end.yesterday().unwrap_or(end)
 }

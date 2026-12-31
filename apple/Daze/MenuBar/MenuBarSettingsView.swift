@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// The menu bar page: whether Daze is in the menu bar and what the item and its panel show.
+    /// Settings pane for configuring the menu bar item and popover panel.
     struct MenuBarSettingsView: View {
         @Environment(AppModel.self) private var model
         @Bindable var settings: MenuBarSettings
@@ -14,10 +14,10 @@
                     Toggle(isOn: $settings.options.isShown) {
                         LabelWithNote(
                             "Show Daze in the menu bar",
-                            note: "Alerts keep working when this is off.")
+                            note: "Alerts still run when hidden.")
                     }
                     FormPicker(
-                        "Item shows", selection: $settings.options.look,
+                        "Display", selection: $settings.options.look,
                         current: Text(options.look.name)
                     ) {
                         ForEach(MenuBarOptions.Look.allCases, id: \.self) { Text($0.name).tag($0) }
@@ -25,14 +25,14 @@
                     .disabled(!options.isShown)
                     Toggle(isOn: $settings.options.showsCallIcon) {
                         LabelWithNote(
-                            "Show a video icon when you can join a call",
-                            note: "From 10 minutes before the event until it ends.")
+                            "Show video icon for active calls",
+                            note: "Shown 10 minutes before start until the event ends.")
                     }
                     .disabled(!options.isShown)
                 }
                 Section("Next event") {
                     Toggle(
-                        "Show the next event and the time left",
+                        "Show next event",
                         isOn: $settings.options.showsNextEvent
                     )
                     .disabled(!options.isShown)
@@ -49,7 +49,7 @@
                     Toggle(isOn: $settings.options.hidesTitles) {
                         LabelWithNote(
                             "Hide titles",
-                            note: "Shows only the time left, for example while sharing your screen."
+                            note: "Shows only the countdown."
                         )
                     }
                     .disabled(!showsNextEvent)
@@ -73,7 +73,7 @@
                     if !calendars.isEmpty {
                         VStack(alignment: .leading, spacing: Theme.Space.m) {
                             LabelWithNote(
-                                "Calendars", note: "Also used for the next event and calls.")
+                                "Calendars", note: "Also applies to the next event and calls.")
                             WrappingLine(spacing: Theme.Control.pillSpacing) {
                                 ForEach(calendars, id: \.id) { calendar in
                                     Toggle(calendar.name, isOn: isIncluded(calendar.id))
@@ -94,7 +94,7 @@
             settings.options.isShown && settings.options.showsNextEvent
         }
 
-        /// Calendars hidden in Daze never appear in the menu bar, so they aren't offered.
+        /// Only calendars enabled in the main app can appear in the menu bar.
         private var calendars: [CalendarView] { model.calendars.filter(\.visible) }
 
         private func isIncluded(_ id: String) -> Binding<Bool> {
@@ -123,14 +123,14 @@
         @Binding var lead: MenuBarOptions.Lead
 
         var body: some View {
-            FormPicker("When it appears", selection: $lead, current: name(lead)) {
+            FormPicker("Show before start", selection: $lead, current: name(lead)) {
                 ForEach(MenuBarOptions.Lead.allCases, id: \.self) { name($0).tag($0) }
             }
         }
 
         private func name(_ lead: MenuBarOptions.Lead) -> Text {
             lead == .today
-                ? Text("Any time that day")
+                ? Text("All day")
                 : Text("\(AlertPhrases(locale: locale).length(minutes: lead.rawValue)) before")
         }
     }

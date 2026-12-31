@@ -5,7 +5,7 @@ import SwiftUI
     import SafariServices
 #endif
 
-/// When Daze offers to join a call from a list of events.
+/// Time window during which a call is considered joinable.
 nonisolated enum CallWindow {
     private static let leadMs: Int64 = 10 * 60_000
 
@@ -15,8 +15,8 @@ nonisolated enum CallWindow {
     }
 }
 
-/// Links that open a call in the service's app. The engine builds them, and this list decides
-/// once more which apps may be started, because the call comes from someone else's event.
+/// Validates custom URL schemes for native calling apps. Re-checked client-side because
+/// conference links can originate from external event invitations.
 nonisolated enum AppCallLink {
     static let schemes: Set<String> = [
         "jitsi-meet", "msteams", "sgnl", "slack", "tuple", "zoommtg", "zoomus",
@@ -30,18 +30,18 @@ nonisolated enum AppCallLink {
     }
 }
 
-/// One way to open a call.
+/// Strategy for opening a conference call.
 nonisolated enum CallAttempt: Equatable, Sendable {
-    /// The service's own scheme.
+    /// Opens using the service's custom URL scheme.
     case appLink(URL)
-    /// The web link, if an installed app has claimed the service's links.
+    /// Opens the web URL only if an installed app handles it as a universal link.
     case universalLink(URL)
-    /// The web link, as any link opens.
+    /// Opens the web URL using default system handling.
     case web(URL)
-    /// The web link, in the browser even if an app has claimed it.
+    /// Forces the web URL to open in a browser, bypassing installed apps.
     case browser(URL)
 
-    /// What to try for a call, in order. The last one always leads somewhere.
+    /// Ordered fallback attempts for opening a call; always ends with `.web`.
     static func inOrder(
         for conference: ConferenceView, opensApp: Bool, canOpen: (URL) -> Bool
     ) -> [CallAttempt] {
@@ -51,8 +51,7 @@ nonisolated enum CallAttempt: Equatable, Sendable {
         #if os(macOS)
             return [app, .universalLink(web), .web(web)].compactMap(\.self)
         #else
-            // Asking first whether an app is there would mean declaring its scheme, while a
-            // link that no app takes just fails.
+            // Avoids requiring LSApplicationQueriesSchemes; unclaimed universal links fail and fall through.
             return [.universalLink(web), app, .web(web)].compactMap(\.self)
         #endif
     }
@@ -64,15 +63,15 @@ nonisolated extension Optional {
     }
 }
 
-/// The parts of the system that open calls. Tests replace them, so that they start no app.
+/// System abstraction for launching call URLs, injectable for tests.
 struct CallSystem {
-    /// Whether an app is installed for a link with its own scheme.
+    /// Returns whether an installed app handles the given custom URL scheme.
     var canOpen: (URL) -> Bool
-    /// Returns false if nothing opened.
+    /// Attempts to open the call; returns false if unsuccessful.
     var open: @MainActor (CallAttempt) async -> Bool
 }
 
-/// The only place that opens a call, and the only one that may start another app.
+/// Central entry point for launching conference calls.
 enum CallOpener {
     static func join(_ conference: ConferenceView, openURL: OpenURLAction) {
         Task {
@@ -80,7 +79,7 @@ enum CallOpener {
         }
     }
 
-    /// Joins from outside a view, such as from a notification.
+    /// Joins a call outside a SwiftUI view context (e.g., from a notification).
     static func join(_ conference: ConferenceView) {
         Task {
             await join(conference, settings: .shared, system: .live) { url in
@@ -126,7 +125,7 @@ enum CallOpener {
                     case .web(let url):
                         _ = try await workspace.open(url, configuration: configuration)
                     case .universalLink(let url):
-                        // Fails without a word when no app has claimed the link.
+                        // Fails silently when no installed app claims the universal link.
                         configuration.requiresUniversalLinks = true
                         configuration.promptsUserIfNeeded = false
                         _ = try await workspace.open(url, configuration: configuration)
@@ -142,15 +141,15 @@ enum CallOpener {
             })
     }
 
-    /// An installed app that opens a service's calls.
+    /// Installed macOS app capable of opening calls for a conference service.
     struct InstalledCallApp: Identifiable, Equatable {
         /// The service's ID.
         let id: String
         let service: String
-        /// The app's name, which can differ from the service's.
+        /// Display name of the installed app, which may differ from the service name.
         let app: String
 
-        /// Every service with an installed app, by name.
+        /// Returns all supported call services that have an installed app, sorted by service name.
         static func all() -> [InstalledCallApp] {
             callServices()
                 .compactMap { service in
@@ -161,28 +160,28 @@ enum CallOpener {
                 .sorted { $0.service.localizedStandardCompare($1.service) == .orderedAscending }
         }
 
-        /// The name of the app that a call opens in, or nil for the browser.
+        /// Display name of the app that will handle the conference, or nil if it opens in a browser.
         static func name(for conference: ConferenceView, settings: CallSettings) -> String? {
             guard settings.opensApp(for: conference.service) else { return nil }
             if let link = AppCallLink.url(conference.appUrl), let app = app(for: link) {
                 return name(of: app)
             }
-            // Without an app link, only an app that claims the web link can open it.
+            // Without a custom scheme URL, fall back to apps that claim the service's web links.
             guard let id = conference.service,
                 let service = callServices().first(where: { $0.id == id })
             else { return nil }
             return appClaimingLinks(of: service).map(name(of:))
         }
 
-        /// The app that takes a link with its own scheme.
+        /// Returns the non-browser app registered for a custom scheme URL.
         fileprivate static func app(for link: URL) -> URL? {
             serviceApp(
                 among: NSWorkspace.shared.urlsForApplications(toOpen: link),
                 browsers: NSWorkspace.shared.urlsForApplications(toOpen: anyPage))
         }
 
-        /// An app that picks a browser for each link also claims the schemes of calling apps,
-        /// whether they are installed or not. It gets the web link instead, as the browser.
+        /// Filters out browser-router apps that register calling schemes alongside HTTP/HTTPS,
+        /// ensuring they receive the web URL instead of a custom scheme link.
         static func serviceApp(among handlers: [URL], browsers: [URL]) -> URL? {
             handlers.first { !browsers.contains($0) }
         }
@@ -191,7 +190,7 @@ enum CallOpener {
             NSWorkspace.shared.urlForApplication(toOpen: anyPage)
         }
 
-        /// A web address that no app claims, to ask which browsers there are.
+        /// Generic HTTPS URL used to query installed web browsers.
         private static let anyPage = URL(string: "https://example.com")!
 
         private static func location(of service: CallServiceView) -> URL? {
@@ -223,7 +222,7 @@ enum CallOpener {
                     return await UIApplication.shared.open(
                         url, options: [.universalLinksOnly: true])
                 case .browser(let url):
-                    // Opening the link any other way lets iOS hand it to the app.
+                    // Presenting SFSafariViewController prevents iOS from routing the URL to a native app via universal links.
                     guard let presenter = frontController else { return false }
                     presenter.present(SFSafariViewController(url: url), animated: true)
                     return true

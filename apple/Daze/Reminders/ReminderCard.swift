@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Everything Daze shows about one reminder: its state, dates, link, list, and notes.
+/// Popover or sheet card displaying a reminder's details.
 struct ReminderCard: View {
     @Environment(AppModel.self) private var model
     #if os(macOS)
@@ -35,7 +35,7 @@ struct ReminderCard: View {
     }
 }
 
-/// The content of the card, which the agenda shows in place.
+/// Detail body shared by `ReminderCard` and inline agenda expansion.
 struct ReminderDetails: View {
     private struct LoadID: Equatable {
         let reminder: ReminderView

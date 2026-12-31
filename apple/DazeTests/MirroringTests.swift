@@ -21,7 +21,7 @@ struct MirroringTests {
             home = try temporary.engine.createLocalCalendar(name: "Home", color: "#33B679")
         }
 
-        /// Saves a rule from Work to Home the way the sheet does.
+        /// Creates and saves a Work-to-Home rule through the editor model.
         func addRule() async throws -> MirroringRuleView {
             let editor = editor(nil)
             editor.sourceID = work.id
@@ -36,7 +36,7 @@ struct MirroringTests {
             return MirroringEditorModel(rule, others: others, engine: temporary.client)
         }
 
-        /// What the calendar view shows of a day.
+        /// Returns visible occurrences for the given day range.
         func shown(on day: Range<Int64>) throws -> [OccurrenceView] {
             try temporary.engine.occurrences(startMs: day.lowerBound, endMs: day.upperBound)
         }
@@ -72,13 +72,13 @@ struct MirroringTests {
         func text(_ rule: MirroringRuleView) -> String { wording.status(of: rule, now: now).text }
         #expect(MirroringWording.title(of: Self.rule(Self.status())) == "Work to Personal")
         #expect(text(Self.rule(Self.status(lastRunMs: now.ms - 240_000))) == "Updated 4 minutes ago")
-        // The clock of the page may be a little behind the engine's.
+        // Tolerate slight clock skew when `lastRunMs` is just ahead of `now`.
         #expect(text(Self.rule(Self.status(lastRunMs: now.ms + 500))) == "Updated just now")
         let refused = Self.status(
             lastRunMs: now.ms, refused: 2, problem: "Google rejected the title.")
         #expect(
             text(Self.rule(refused)) == "2 events couldn’t be copied. Google rejected the title.")
-        // A rule that is off isn't waiting for anything.
+        // Disabled rules do not display waiting warnings.
         let waiting = Self.status(waiting: .failed(calendar: "Work"))
         #expect(wording.status(of: Self.rule(waiting), now: now).isWarning)
         #expect(!wording.status(of: Self.rule(enabled: false, waiting), now: now).isWarning)
@@ -120,7 +120,7 @@ struct MirroringTests {
         editor.sourceID = page.work.id
         editor.destinationID = page.home.id
         #expect(editor.problem == .taken)
-        // Copying from the calendar that was the destination leaves the destination to choose.
+        // Switching the source to the current destination clears the destination selection.
         editor.sourceID = page.home.id
         #expect(editor.destinationID == nil)
         editor.destinationID = page.work.id
@@ -198,7 +198,7 @@ struct MirroringTests {
         _ = try engine.saveEvent(draft: draft, scope: .allEvents)
         let rule = try await page.addRule()
         await page.model.setShowsCopies(true)
-        // The engine waits a moment for more changes before it runs the rules.
+        // Wait for the engine's debounced mirroring pass to complete.
         for _ in 0..<100 where try page.shown(on: instants).count < 2 {
             try await Task.sleep(for: .milliseconds(100))
         }

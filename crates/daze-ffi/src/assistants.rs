@@ -1,7 +1,7 @@
-//! Access for assistants that speak the Model Context Protocol (Mac only). See `daze-mcp`.
+//! MCP assistant access (macOS only). See `daze-mcp`.
 //!
-//! The types and methods exist on every platform, because the Swift bindings are the same
-//! everywhere. On iPhone the status is `Unavailable` and every command fails with `ReadOnly`.
+//! These types and methods are exported on all platforms so the Swift bindings remain uniform.
+//! On iOS, status is `Unavailable` and mutating operations fail with `ReadOnly`.
 
 use crate::engine::DazeEngine;
 use crate::error::DazeError;
@@ -9,7 +9,7 @@ use crate::error::DazeError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AssistantAccess {
     View,
-    /// Can also create, change, and delete events.
+    /// Can read, create, update, and delete events.
     Edit,
 }
 
@@ -18,11 +18,11 @@ pub enum AssistantStatus {
     /// Not supported on this platform.
     Unavailable,
     Off,
-    /// Waiting for assistants on `AssistantsView::port`.
+    /// Listening for assistant connections on `AssistantsView::port`.
     On,
-    /// Another program uses the port. `start_assistants` tries again.
+    /// Port is already in use. Call `start_assistants` to retry.
     PortTaken,
-    /// Couldn't start for another reason. `start_assistants` tries again.
+    /// Failed to start the server. Call `start_assistants` to retry.
     Failed,
 }
 
@@ -36,50 +36,50 @@ pub struct AssistantView {
     pub is_connected: bool,
 }
 
-/// One tool call. Never contains anything about the events involved.
+/// Single MCP tool invocation. Never contains event content or metadata.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AssistantActivityView {
     pub at_ms: i64,
-    /// The assistant's name at the time.
+    /// Assistant name at the time of the call.
     pub assistant: String,
-    /// The tool's name in the protocol, such as `list_events`.
+    /// MCP tool name (for example, `list_events`).
     pub tool: String,
-    /// True if it changed calendars, and false if it only read them or failed.
+    /// True if the call modified calendar data; false if it was read-only or failed.
     pub changed: bool,
     pub failed: bool,
 }
 
-/// Everything the settings page shows.
+/// Snapshot of assistant configuration and status for the settings UI.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AssistantsView {
-    /// The user's choice. `status` says how it went.
+    /// User-configured enabled state; see `status` for actual server state.
     pub is_enabled: bool,
     pub status: AssistantStatus,
     pub port: u16,
-    /// In the order they were added.
+    /// Configured assistants in creation order.
     pub assistants: Vec<AssistantView>,
     pub hidden_calendar_ids: Vec<String>,
-    /// iCloud calendars that are hidden until `set_calendar_hidden_from_assistants` is called for
-    /// them, with either value. An iCloud calendar that the user hid is gone, and each of these
-    /// may be it under a new ID.
+    /// iCloud calendars hidden pending confirmation via `set_calendar_hidden_from_assistants`
+    /// (with either value). Populated when a previously hidden iCloud calendar disappears and
+    /// these calendars may be the same calendar under a new ID.
     pub undecided_calendar_ids: Vec<String>,
-    /// The reminder lists that assistants may see, as long as Daze shows them too. Every other
-    /// list is hidden from them, new ones included.
+    /// Reminder lists accessible to assistants (if also visible in Daze). All other lists,
+    /// including newly created ones, are hidden by default.
     pub shared_reminder_list_ids: Vec<String>,
-    /// The last 50 calls, latest first.
+    /// Most recent 50 tool calls, newest first.
     pub activity: Vec<AssistantActivityView>,
 }
 
-/// A new assistant with the texts that connect it. Each contains its token, which can't be read
-/// again. Show them once, and never store or log them.
+/// Newly registered assistant with connection snippets containing its one-time bearer token.
+/// Display once and never persist or log.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct NewAssistantView {
     pub id: String,
-    /// A whole JSON configuration file, as Claude Desktop and many others use.
+    /// Complete MCP JSON configuration file (for example, for Claude Desktop).
     pub config_file: String,
-    /// Only Daze's entry, for a file that already lists other servers.
+    /// Standalone Daze server entry for merging into an existing MCP configuration file.
     pub config_entry: String,
-    /// The shell command that adds Daze to Claude Code.
+    /// Shell command to register Daze with Claude Code.
     pub claude_code_command: String,
 }
 
@@ -89,24 +89,24 @@ impl DazeEngine {
         self.assistants.view()
     }
 
-    /// Starts listening if the user turned assistants on. Call at launch, and to try again after
-    /// `PortTaken` or `Failed`. The result is in `AssistantsView::status`.
+    /// Starts the assistant server if enabled. Call at launch or to retry after `PortTaken` or
+    /// `Failed`. Reflects the resulting state in `AssistantsView::status`.
     pub fn start_assistants(&self) -> Result<(), DazeError> {
         self.assistants.start()
     }
 
-    /// Turning it off disconnects every assistant. They can connect again when it is on.
+    /// Disabling disconnects all active assistants; they can reconnect once re-enabled.
     pub fn set_assistants_enabled(&self, enabled: bool) -> Result<(), DazeError> {
         self.assistants.set_enabled(enabled)
     }
 
-    /// Assistants added before keep the old port in their own configuration, and need the new
-    /// one there to connect again. Ports below 1024 fail with `InvalidInput`.
+    /// Updates the listener port. Previously configured assistants must update their config to
+    /// reconnect. Ports below 1024 fail with `InvalidInput`.
     pub fn set_assistants_port(&self, port: u16) -> Result<(), DazeError> {
         self.assistants.set_port(port)
     }
 
-    /// `helper_path` is the full path of the `daze-mcp` program inside this app.
+    /// `helper_path` is the absolute path to the bundled `daze-mcp` binary.
     pub fn add_assistant(
         &self,
         name: String,
@@ -116,7 +116,7 @@ impl DazeEngine {
         self.assistants.add(&name, access, &helper_path)
     }
 
-    /// Applies from the assistant's next call.
+    /// Takes effect on the assistant's next tool call.
     pub fn set_assistant_access(
         &self,
         assistant_id: String,
@@ -130,7 +130,7 @@ impl DazeEngine {
         self.assistants.remove(&assistant_id)
     }
 
-    /// Hides a calendar from every assistant, or shows it to them again.
+    /// Controls whether a calendar is hidden from all assistants.
     pub fn set_calendar_hidden_from_assistants(
         &self,
         calendar_id: String,
@@ -139,7 +139,7 @@ impl DazeEngine {
         self.assistants.set_hidden(calendar_id, hidden)
     }
 
-    /// Shows a reminder list to assistants, or hides it again. Applies from their next call.
+    /// Controls whether a reminder list is shared with assistants. Takes effect on the next call.
     pub fn set_reminder_list_shared_with_assistants(
         &self,
         list_id: String,
@@ -200,22 +200,22 @@ mod server {
         }
     }
 
-    /// `None` if the settings couldn't be read. The calendars work without assistants, and
-    /// starting with empty settings would show them calendars that the user has hidden.
+    /// `None` if assistant settings failed to load. Calendar functionality remains available, and
+    /// falling back to empty defaults would expose calendars the user had hidden.
     pub(crate) struct AssistantServer(Option<mcp::Assistants>);
 
     impl AssistantServer {
         pub fn open(engine: Arc<Engine>, secrets: Arc<dyn SecretStore>) -> Self {
             let opened = mcp::Assistants::open(engine, secrets);
             if let Err(error) = &opened {
-                log::error!("assistants are off: {error}");
+                log::error!("assistants disabled: {error}");
             }
             Self(opened.ok())
         }
 
         fn get(&self) -> Result<&mcp::Assistants, DazeError> {
             self.0.as_ref().ok_or_else(|| DazeError::Internal {
-                message: "the settings for assistants couldn't be read".to_string(),
+                message: "failed to read assistant settings".to_string(),
             })
         }
 
@@ -322,7 +322,7 @@ mod server {
 
     fn unavailable<T>() -> Result<T, DazeError> {
         Err(DazeError::ReadOnly {
-            message: "assistants can only be connected on a Mac".to_string(),
+            message: "assistants are only supported on macOS".to_string(),
         })
     }
 

@@ -27,7 +27,7 @@ final class PushedAlerts {
 
     /// Surfaces delivery or response failures to the user.
     @ObservationIgnored var onFailure: (UserNotice) -> Void = { _ in }
-    /// Opens the call of an event whose notification the user answered with "Join".
+    /// Opens the video call for an event when the user chooses "Join" on a notification.
     @ObservationIgnored var onJoin: (ConferenceView) -> Void = { _ in }
 
     /// Most recent push registration state sent to the server during this launch.
@@ -185,7 +185,7 @@ final class PushedAlerts {
         }
     }
 
-    /// The event's call as it is now, or the one the alert came with if the event isn't here.
+    /// Returns the event's current conference link, falling back to the pushed alert payload if unavailable locally.
     private func call(of alert: PushedAlertView) async -> ConferenceView? {
         guard let event = try? await sync.alertedEvent(alert.id),
             let detail = try? await engine.run({

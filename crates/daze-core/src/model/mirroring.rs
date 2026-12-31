@@ -1,24 +1,24 @@
-//! Mirroring rules and the mark that their copies carry. See [`crate::mirroring`].
+//! Mirroring rule definitions and copy markers. See [`crate::mirroring`].
 
 use serde::{Deserialize, Serialize};
 
 use super::ids::{CalendarId, MirroringRuleId};
 
-/// Marks an event as a copy that a mirroring rule made.
+/// Marker identifying an event as a mirrored copy.
 ///
-/// Both parts are hashes, so the mark says nothing about the rule or the source to anyone who
-/// can read the destination. [`crate::mirroring::mark`] makes them.
+/// Both fields are hashes so observers of the destination calendar cannot learn the rule ID or
+/// source event details. Constructed by [`crate::mirroring::mark`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Mirror {
     pub rule: String,
     pub source: String,
 }
 
-/// Copies events one way from a calendar to another and keeps the copies up to date.
+/// One-way rule that copies events from a source calendar to a destination calendar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirroringRule {
     pub id: MirroringRuleId,
-    /// `None` is named after its calendars.
+    /// Optional custom name; falls back to calendar names when `None`.
     pub name: Option<String>,
     pub enabled: bool,
     pub source: MirroredCalendar,
@@ -26,12 +26,12 @@ pub struct MirroringRule {
     pub options: MirroringOptions,
 }
 
-/// One end of a rule.
+/// Source or destination calendar reference for a mirroring rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirroredCalendar {
-    /// `None` when no calendar on this device is the one that was chosen on another.
+    /// `None` if no local calendar matches the calendar selected on another device.
     pub id: Option<CalendarId>,
-    /// What it was last called, to name a calendar that isn't here.
+    /// Last known display name, used when the calendar is absent on this device.
     pub name: String,
 }
 
@@ -40,7 +40,7 @@ pub struct MirroringOptions {
     pub weeks_ahead: u32,
     pub all_day: bool,
     pub free: bool,
-    /// Invitations the user hasn't answered.
+    /// Include invitations the user has not responded to.
     pub unanswered: bool,
     pub title: MirrorTitle,
     pub location: bool,

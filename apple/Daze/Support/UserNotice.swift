@@ -136,7 +136,7 @@ nonisolated extension UserNotice {
             case .createEvent, .saveEvent:
                 String(localized: "Check the event’s dates, times, and repeat settings. Make sure it ends after it starts.")
             case .addAssistant:
-                String(localized: "Daze can’t hold more assistants. Remove one you don’t use first.")
+                String(localized: "Assistant limit reached. Remove an unused assistant and try again.")
             default:
                 String(localized: "Check your input and try again.")
             }
@@ -154,7 +154,7 @@ nonisolated extension UserNotice {
         }
     }
 
-    /// Returns a message about reminders, or nil to fall back to generic wording.
+    /// Returns a reminder-specific error message, or nil to fall back to generic wording.
     private static func reminderMessage(
         for error: any Error, during activity: EngineActivity
     ) -> String? {
@@ -162,7 +162,7 @@ nonisolated extension UserNotice {
         case .NotFound:
             switch activity {
             case .createReminder:
-                String(localized: "There is no list for new reminders. Add one in the Reminders app.")
+                String(localized: "No default reminder list is available. Create a list in the Reminders app.")
             case .changeReminderSettings:
                 String(localized: "This list no longer exists.")
             default:

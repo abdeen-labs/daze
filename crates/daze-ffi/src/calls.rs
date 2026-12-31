@@ -1,23 +1,23 @@
-//! Video calls: what the app needs to open one in the service's own app.
+//! Video conference link metadata and native app URL resolution.
 
 use daze_core::calls::{self, AppPlatform};
 use daze_core::model as m;
 
 use crate::types::ConferenceView;
 
-/// A calling service Daze recognizes.
+/// Supported video conferencing service.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CallServiceView {
-    /// The value of [`ConferenceView::service`]. Never changes, so settings can hold it.
+    /// Stable identifier matching [`ConferenceView::service`]; safe to persist in settings.
     pub id: String,
     pub name: String,
-    /// The URL scheme of the service's Mac app, if Daze builds links for it.
+    /// Custom URL scheme for the macOS native app, if Daze constructs deep links for it.
     pub mac_scheme: Option<String>,
-    /// Bundle IDs of Mac apps that open the service's web links themselves.
+    /// Bundle IDs of macOS apps that handle the service's web URLs natively.
     pub mac_apps: Vec<String>,
 }
 
-/// Every service Daze recognizes, the most common first.
+/// Returns all supported conferencing services, ordered by popularity.
 #[uniffi::export]
 pub fn call_services() -> Vec<CallServiceView> {
     calls::all_services()
@@ -31,8 +31,8 @@ pub fn call_services() -> Vec<CallServiceView> {
         .collect()
 }
 
-/// The service and app link are worked out here rather than stored, so events saved before
-/// Daze knew a service gain them too.
+/// Resolves the service and native app URL on conversion rather than storing them, so events
+/// saved before a service was supported automatically pick them up.
 impl From<m::Conference> for ConferenceView {
     fn from(conference: m::Conference) -> Self {
         let service = calls::service_of(&conference.url);
@@ -47,9 +47,9 @@ impl From<m::Conference> for ConferenceView {
     }
 }
 
-/// The call of a pushed alert: the link it carries, or else one in its location, for an alert
-/// that had no room for the link. A location cut to fit the
-/// alert ends in an ellipsis, and a link cut with it would lead nowhere.
+/// Extracts a conference link from a push alert's call field, falling back to its location
+/// when the call link was omitted for space. Skips truncated locations (ending in `…`) to
+/// avoid returning broken URLs.
 pub(crate) fn call_in_alert(call: Option<&str>, location: Option<&str>) -> Option<ConferenceView> {
     let location = location.filter(|location| !location.ends_with('…'));
     call.and_then(calls::conference_at)
@@ -96,7 +96,7 @@ mod tests {
         let zoom = call_in_alert(Some("https://us02web.zoom.us/j/93123456789"), place).unwrap();
         assert_eq!(zoom.service.as_deref(), Some("zoom"));
         assert!(zoom.app_url.is_some());
-        // An event can have a call Daze doesn't know the service of.
+        // Events may carry a call URL from an unrecognized service.
         let other = call_in_alert(Some("https://calls.example.com/1"), place).unwrap();
         assert_eq!(other.url, "https://calls.example.com/1");
         assert_eq!((other.service, other.app_url), (None, None));

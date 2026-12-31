@@ -1,14 +1,14 @@
 import DazeFFI
 import EventKit
 
-/// Which reminders to fetch.
+/// Query filter for fetching reminders from the store.
 nonisolated enum ReminderQuery: Equatable, Sendable {
-    /// Not completed, with or without a due date.
+    /// Incomplete reminders, dated or undated.
     case open
     case completed(since: Date)
 }
 
-/// Abstraction over the reminders of `EKEventStore` so tests can substitute a fake store.
+/// Abstraction over `EKEventStore` reminder operations, enabling mock stores in tests.
 nonisolated protocol ReminderStore: Sendable {
     var access: SystemAccess { get }
     /// Prompts the user for access to reminders if not yet determined.
@@ -16,10 +16,10 @@ nonisolated protocol ReminderStore: Sendable {
     /// Yields when reminders or authorization may have changed.
     var changes: AsyncStream<Void> { get }
 
-    /// The lists of every account.
+    /// All reminder lists across all accounts.
     var lists: [any StoreReminderList] { get }
     var defaultList: (any StoreReminderList)? { get }
-    /// Searches every list. Calls back on any thread, with nil if the search failed.
+    /// Fetches matching reminders across all lists. Completion runs on an arbitrary thread; passes nil on failure.
     func fetch(_ query: ReminderQuery, then receive: @escaping @Sendable (FetchedReminders?) -> Void)
     func reminder(withID id: String) -> (any StoreReminder)?
     func makeReminder() -> any StoreReminder
@@ -31,8 +31,8 @@ nonisolated protocol ReminderStore: Sendable {
     func discard()
 }
 
-/// EventKit hands over its objects on another thread. They aren't thread-safe, so the receiver
-/// must be the only one to use them from then on.
+/// Wraps EventKit reminders delivered on an arbitrary callback thread.
+/// `EKReminder` instances are not thread-safe; ownership transfers exclusively to the receiver.
 nonisolated struct FetchedReminders: @unchecked Sendable {
     let reminders: [any StoreReminder]
 }
@@ -58,7 +58,7 @@ nonisolated protocol StoreReminder: AnyObject {
     var link: URL? { get set }
     var dueDateComponents: DateComponents? { get set }
     var zone: TimeZone? { get set }
-    /// 0 for none, then 1 (highest) to 9.
+    /// EventKit priority: 0 (none) or 1 (highest) through 9 (lowest).
     var priority: Int { get set }
     var isCompleted: Bool { get set }
     var rules: [EKRecurrenceRule] { get set }

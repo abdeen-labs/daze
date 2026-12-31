@@ -268,8 +268,8 @@ impl From<Field> for FieldView {
             Field::Color => Self::Color,
             Field::Attachments => Self::Attachments,
             Field::Details => Self::Details,
-            // Only copies made by a mirroring rule have a mark to change, and their edits never
-            // become problems.
+            // `Field::Mirror` only appears on engine-managed mirrored copies, which never surface
+            // edit conflicts to the UI.
             Field::Status | Field::Mirror => Self::Status,
         }
     }

@@ -46,7 +46,7 @@
                 }
                 .onChange(of: scenePhase) { _, scenePhase in
                     if scenePhase == .active { Task { await model.becameActive() } }
-                    // The system may stop the app before the moment to undo a check is over.
+                    // Flush debounced reminder completion updates before the app suspends.
                     if scenePhase == .background { Task { await model.reminders.flush() } }
                 }
                 .onChange(of: model.clock.today) { phone.todayChanged(from: $0, to: $1) }

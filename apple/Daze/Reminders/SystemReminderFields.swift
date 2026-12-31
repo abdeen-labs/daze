@@ -1,7 +1,7 @@
 import DazeFFI
 import EventKit
 
-// Conversions between EventKit's reminders and engine FFI records.
+// Conversions between EventKit reminder types and engine FFI records.
 
 nonisolated extension SystemReminderList {
     init(_ list: any StoreReminderList) {
@@ -26,7 +26,7 @@ nonisolated extension SystemReminder {
 }
 
 nonisolated extension SystemDue {
-    /// Returns nil without a complete date.
+    /// Returns nil if year, month, or day is missing.
     init?(_ components: DateComponents) {
         guard let year = components.year, let month = components.month, let day = components.day
         else { return nil }
@@ -49,7 +49,7 @@ nonisolated extension DateComponents {
             }
             return zone
         }
-        // EventKit raises an exception for any other calendar.
+        // EventKit requires a Gregorian calendar and throws an ObjC exception otherwise.
         self.init(
             calendar: Calendar(identifier: .gregorian), timeZone: due.time == nil ? nil : zone,
             year: Int(due.year), month: Int(due.month), day: Int(due.day),
@@ -59,7 +59,6 @@ nonisolated extension DateComponents {
 }
 
 nonisolated extension EKAlarm {
-    /// The time of an alarm that goes off at a time. Nil for one tied to a place or to the
-    /// start of the item.
+    /// Absolute trigger date for time-based alarms; nil for location-based or relative alarms.
     var plainDate: Date? { structuredLocation == nil ? absoluteDate : nil }
 }

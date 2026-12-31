@@ -1,4 +1,4 @@
-//! Events as a whole, for copying them. EventKit only gives occurrences.
+//! Reconstructs complete iCloud events for mirroring from EventKit occurrences.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -11,21 +11,22 @@ use crate::mirroring::copies::Source;
 use crate::model::{CalendarId, OccurrenceKey, Window};
 use crate::recur;
 
-/// What a calendar holds.
+/// Events reconstructed from an iCloud calendar.
 #[derive(Debug, Default)]
 pub(crate) struct WholeEvents {
     pub events: Vec<Source>,
-    /// The `uid`s of events that are there but can't be told apart or worked out.
+    /// UIDs of events present in the calendar that could not be uniquely identified or reconstructed.
     pub unread: HashSet<String>,
 }
 
 impl ICloudProvider {
-    /// Every event with an occurrence in the window. A series has its first occurrence's time, and
-    /// is corrected to show what EventKit shows in the window: exclusions for occurrences that are
-    /// missing, extra dates for those its rule doesn't give, and overrides for changed ones.
+    /// Returns every event with an occurrence overlapping `window`. Each series uses its first
+    /// occurrence's start time and is reconciled against EventKit's occurrences in `window`:
+    /// missing occurrences become exclusions, extra occurrences become RDATEs, and detached
+    /// occurrences become overrides.
     ///
-    /// Events that iCloud hasn't given an identifier yet are left out, since only this device
-    /// knows them.
+    /// Events without an iCloud-assigned identifier are skipped because they exist only on this
+    /// device.
     pub(crate) fn whole_events(
         &self,
         calendar: &CalendarId,
@@ -58,7 +59,7 @@ impl ICloudProvider {
                     whole.unread.insert(uid);
                 }
                 Err(error) => {
-                    log::warn!("an iCloud event can't be copied: {error}");
+                    log::warn!("failed to copy iCloud event: {error}");
                     whole.unread.insert(uid);
                 }
             }

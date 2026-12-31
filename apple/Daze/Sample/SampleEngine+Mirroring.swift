@@ -2,7 +2,7 @@
     import DazeFFI
     import Foundation
 
-    /// Mirroring rules in the sample engine, and what each one waits for.
+    /// In-memory sample mirroring rules and display settings.
     nonisolated struct SampleMirroring {
         var rules: [MirroringRuleView] = []
         var showsCopies = false
@@ -152,10 +152,11 @@
                 accountName: calendar.accountName)
         }
 
-        /// Every copy. The sample engine makes them anew each time instead of storing them.
+        /// Synthesized mirrored copies generated on demand from active rules.
         var mirroredEvents: [SampleEvent] { mirroring.rules.flatMap(copies(of:)) }
 
-        /// All events but the copies whose source calendar is shown as well.
+        /// Events to display, omitting mirrored copies whose source calendar is already visible
+        /// unless `showsCopies` is enabled.
         var shownEvents: [SampleEvent] {
             let visible = Set(calendars.filter(\.visible).map(\.id))
             let rules = mirroring.rules.filter { rule in

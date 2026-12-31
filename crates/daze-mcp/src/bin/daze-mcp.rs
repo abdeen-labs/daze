@@ -1,6 +1,6 @@
-//! The program that an MCP client starts. It passes lines between the client and Daze, and knows
-//! nothing about calendars. Standard output holds only protocol messages: anything else goes to
-//! standard error, which clients keep in their logs.
+//! Stdio bridge binary spawned by MCP clients.
+//! Forwards JSON-RPC lines between stdio and the running Daze app over loopback.
+//! Stdout is reserved strictly for protocol messages; diagnostics go to stderr.
 
 use std::env;
 use std::net::Ipv4Addr;
@@ -15,23 +15,23 @@ use tokio::io::{
 use tokio::net::TcpStream;
 use tokio::time::{Instant, sleep, timeout};
 
-/// Without it the program has no bundle identifier, and macOS doesn't start it in a sandbox.
+/// Embeds an Info.plist so the binary has a bundle identifier under macOS sandboxing.
 #[cfg(target_os = "macos")]
 #[used]
 #[unsafe(link_section = "__TEXT,__info_plist")]
 static INFO_PLIST: [u8; include_bytes!("../../Info.plist").len()] =
     *include_bytes!("../../Info.plist");
 
-/// How long Daze may take to start. Clients give up on a server after 30 seconds or more.
+/// Maximum wait for Daze to launch and bind its listener.
 const LAUNCH_TIME: Duration = Duration::from_secs(20);
-/// The same if it runs already, which is only of use while it is still starting.
+/// Wait budget when Daze is already running (e.g., still starting up).
 const ANSWER_TIME: Duration = Duration::from_secs(6);
 const RETRY: Duration = Duration::from_millis(200);
-/// How long answers may still take after the client has closed its side.
+/// Grace period to flush in-flight responses after the client closes stdin.
 const LAST_ANSWERS: Duration = Duration::from_secs(10);
-/// How long to go on telling a client what is wrong.
+/// How long to keep replying with a connection error before exiting.
 const LAST_WORDS: Duration = Duration::from_secs(10);
-/// The longest request that is read while there is no connection.
+/// Maximum JSON-RPC request size accepted while reporting a connection error.
 const MAX_LINE: u64 = 1024 * 1024;
 
 #[tokio::main(flavor = "current_thread")]
@@ -44,28 +44,27 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     };
-    // Standard input is read on a thread that can't be interrupted, and returning would wait
-    // for it.
+    // Stdin reads run on a blocking thread that cannot be canceled; exit explicitly.
     std::process::exit(i32::from(code != ExitCode::SUCCESS))
 }
 
 async fn connect() -> Result<TcpStream, String> {
     let token = env::var(TOKEN_VARIABLE).map_err(|_| {
         format!(
-            "{TOKEN_VARIABLE} isn't set. Add this assistant in Daze, under Settings > \
-             Assistants, and copy the setup it shows."
+            "{TOKEN_VARIABLE} is not set. Add this assistant in Daze under Settings > \
+             Assistants and copy the generated configuration."
         )
     })?;
     let token = Token::parse(&token).ok_or_else(|| {
         format!(
-            "{TOKEN_VARIABLE} isn't a whole token. Copy the setup again from Daze, under \
-             Settings > Assistants."
+            "Invalid {TOKEN_VARIABLE}. Copy the configuration again from Daze under Settings > \
+             Assistants."
         )
     })?;
     let port = match env::var(PORT_VARIABLE) {
         Ok(port) => port
             .parse()
-            .map_err(|_| format!("{PORT_VARIABLE} isn't a port number."))?,
+            .map_err(|_| format!("Invalid {PORT_VARIABLE}: expected a port number."))?,
         Err(_) => DEFAULT_PORT,
     };
 
@@ -74,19 +73,19 @@ async fn connect() -> Result<TcpStream, String> {
     match wire::greet(&mut stream, &token, port).await {
         Ok(()) => Ok(stream),
         Err(WireError::Closed) => Err(
-            "Daze doesn't accept this assistant. It may have been removed. Add it again in \
-             Daze, under Settings > Assistants, and copy the new setup."
+            "Daze rejected this assistant. It may have been removed. Add it again in Daze under \
+             Settings > Assistants and copy the new configuration."
                 .to_string(),
         ),
         Err(WireError::WrongProof | WireError::NotDaze | WireError::TimedOut) => Err(format!(
-            "Another program is using port {port}, or this token isn't from this copy of \
-             Daze. The token wasn't sent to it. See Settings > Assistants in Daze."
+            "Port {port} is in use by another app, or this token does not belong to this build of \
+             Daze. The token was not sent. Check Settings > Assistants in Daze."
         )),
-        Err(error) => Err(format!("The connection to Daze failed: {error}.")),
+        Err(error) => Err(format!("Failed to connect to Daze: {error}.")),
     }
 }
 
-/// Connects to Daze, starting it if nothing listens.
+/// Connects to Daze on localhost, launching Daze.app if it is not running.
 async fn reach(port: u16) -> Result<TcpStream, String> {
     let address = (Ipv4Addr::LOCALHOST, port);
     if let Ok(stream) = TcpStream::connect(address).await {
@@ -96,7 +95,7 @@ async fn reach(port: u16) -> Result<TcpStream, String> {
         ANSWER_TIME
     } else {
         let app = own_app().ok_or(
-            "Daze isn't running, and this helper isn't inside Daze.app, so it can't start it.",
+            "Daze is not running, and this helper is not inside Daze.app so it cannot launch Daze.",
         )?;
         start(&app)?;
         LAUNCH_TIME
@@ -109,24 +108,24 @@ async fn reach(port: u16) -> Result<TcpStream, String> {
         }
     }
     Err(format!(
-        "Daze didn't answer on port {port}. Open Daze and check under Settings > Assistants \
-         that assistants are on, and that this is the port shown there."
+        "Daze did not respond on port {port}. Open Daze and verify under Settings > Assistants \
+         that assistants are enabled and using this port."
     ))
 }
 
-/// The name of the app's process.
+/// Process name for the Daze macOS app.
 const APP_PROCESS: &str = "Daze";
 
-/// Whether this user has a process with that name. macOS treats opening an app that runs as a
-/// click on its icon in the Dock, so Daze would come to the front each time that a client starts
-/// while assistants are off.
+/// Checks whether the current user has a running process with `name`.
+/// Launching an already-running app via `/usr/bin/open` brings it to the foreground, so we check
+/// first to avoid stealing focus when assistants are disabled.
 #[cfg(target_os = "macos")]
 fn is_running(name: &str) -> bool {
-    // The sandbox leaves no other way to find out. The `libc` crate doesn't have the type of the
-    // records, `struct kinfo_proc`, whose layout is part of the system's binary interface.
+    // Under App Sandbox, sysctl is the only reliable way to inspect user processes.
+    // `libc` does not expose `struct kinfo_proc`, whose layout is part of the macOS ABI.
     const RECORD: usize = 648;
     const NAME: std::ops::Range<usize> = 243..260;
-    // SAFETY: `getuid` has no requirements.
+    // SAFETY: `getuid` has no preconditions.
     let user = unsafe { libc::getuid() };
     let mut query = [
         libc::CTL_KERN,
@@ -134,11 +133,10 @@ fn is_running(name: &str) -> bool {
         libc::KERN_PROC_UID,
         user.cast_signed(),
     ];
-    // Room for more processes than a user can have, so that one call is enough.
+    // Allocate enough room for all processes owned by the user in a single call.
     let mut records = vec![0_u8; RECORD * 16_384];
     let mut length = records.len();
-    // SAFETY: `query` has the length given, and `length` is the size of `records`, which the call
-    // replaces with the number of bytes it wrote.
+    // SAFETY: `query` has 4 elements and `length` is initialized to the size of `records`.
     let result = unsafe {
         libc::sysctl(
             query.as_mut_ptr(),
@@ -165,7 +163,7 @@ fn is_running(_: &str) -> bool {
     false
 }
 
-/// The app that this helper is part of.
+/// Locates the enclosing `.app` bundle for this helper binary.
 fn own_app() -> Option<PathBuf> {
     app_around(&env::current_exe().ok()?.canonicalize().ok()?)
 }
@@ -178,20 +176,19 @@ fn app_around(helper: &Path) -> Option<PathBuf> {
     (app.extension()? == "app").then(|| app.to_path_buf())
 }
 
-/// By its full path, so that it can't be another copy of Daze. In the background and hidden,
-/// because the user is busy in another app. They see its window when they click its icon.
+/// Launches the enclosing Daze.app bundle in the background (`-gj`) so it does not steal focus.
 fn start(app: &Path) -> Result<(), String> {
     let status = Command::new("/usr/bin/open")
         .arg("-gj")
         .arg(app)
         .stdin(Stdio::null())
-        // It must not write among the protocol's messages.
+        // Keep stdout clean for MCP protocol traffic.
         .stdout(Stdio::null())
         .status();
     if status.is_ok_and(|status| status.success()) {
         Ok(())
     } else {
-        Err("Daze isn't running and couldn't be started. Open it and try again.".to_string())
+        Err("Daze is not running and could not be launched. Open Daze and try again.".to_string())
     }
 }
 
@@ -209,7 +206,7 @@ async fn pass_through(stream: TcpStream) -> ExitCode {
             match from_app.read(&mut buffer).await {
                 Ok(0) | Err(_) => return,
                 Ok(count) => {
-                    // The client has gone if this fails.
+                    // Client closed stdout.
                     if out.write_all(&buffer[..count]).await.is_err() || out.flush().await.is_err()
                     {
                         return;
@@ -221,7 +218,7 @@ async fn pass_through(stream: TcpStream) -> ExitCode {
     tokio::pin!(answers);
     tokio::select! {
         _ = requests => {
-            // The client is done. What it asked before that still gets its answer.
+            // Client closed stdin; allow in-flight responses to finish.
             let _ = timeout(LAST_ANSWERS, answers).await;
             ExitCode::SUCCESS
         }
@@ -232,8 +229,8 @@ async fn pass_through(stream: TcpStream) -> ExitCode {
     }
 }
 
-/// Answers the client's requests with the problem. A program that only exits leaves its user with
-/// "server disconnected".
+/// Responds to incoming JSON-RPC requests with the connection error instead of exiting silently
+/// with a generic "server disconnected" error.
 async fn explain(problem: &str) {
     let mut input = BufReader::new(stdin());
     let _ = timeout(LAST_WORDS, async {
@@ -264,7 +261,7 @@ async fn explain(problem: &str) {
     .await;
 }
 
-/// `None` at the end, and for a line that is too long to be worth an answer.
+/// Reads one newline-terminated line, returning `None` on EOF or if it exceeds `MAX_LINE`.
 async fn next_line(input: &mut BufReader<Stdin>) -> Option<Vec<u8>> {
     let mut line = Vec::new();
     let read = input.take(MAX_LINE).read_until(b'\n', &mut line).await;
@@ -292,7 +289,7 @@ mod tests {
     fn a_running_program_is_found_by_its_name() {
         let this = env::current_exe().unwrap();
         let name = this.file_name().unwrap().to_str().unwrap();
-        // The system keeps 16 characters.
+        // macOS truncates process names in kinfo_proc to 16 bytes.
         assert!(is_running(&name[..name.len().min(16)]));
         assert!(!is_running("no-such-program"));
     }

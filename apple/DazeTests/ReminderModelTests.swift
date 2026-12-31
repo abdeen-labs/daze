@@ -5,7 +5,7 @@ import Testing
 
 @testable import Daze
 
-/// Reminders on the real engine, with a stand-in for EventKit.
+/// Reminder integration tests against the real engine using `FakeReminderStore`.
 @MainActor
 struct ReminderModelTests {
     let home = FakeReminderList("home", "Home")
@@ -29,7 +29,7 @@ struct ReminderModelTests {
 
     private var reminders: ReminderModel { model.reminders }
 
-    /// Starts the app with one reminder on January 13 and returns it as shown.
+    /// Starts the app with a single reminder on January 13 and returns its view.
     private func started(_ reminder: FakeReminder) async throws -> ReminderView {
         store.access = .full
         store.add(reminder)
@@ -65,7 +65,7 @@ struct ReminderModelTests {
         await model.start()
         await reminders.connection.connect()
         #expect(reminders.connection.state == state)
-        // The system asks only once.
+        // System permission prompts are only shown once; avoid redundant requests.
         await reminders.connection.connect()
         #expect(store.requests == 1)
 
@@ -84,12 +84,12 @@ struct ReminderModelTests {
         #expect(await model.wait { $0.reminders.due.map(\.title) == ["Plants", "Milk"] })
     }
 
-    /// EventKit can take a while to hand over years of reminders.
+    /// EventKit queries over large reminder histories can block for a long time.
     @Test func aSlowSystemDoesNotHoldUpTheCalendar() async throws {
         store.access = .full
         store.fetching = .hangs
         await model.start()
-        // As when the person turns many pages quickly.
+        // Simulate rapid navigation queueing multiple reminder reloads.
         let loads = (0..<ProcessInfo.processInfo.activeProcessorCount * 2).map { _ in
             Task { await reminders.reload(model.visibleDays) }
         }
@@ -97,7 +97,7 @@ struct ReminderModelTests {
         let start = ContinuousClock.now
         _ = try await engine.client.run { try $0.calendars() }
         #expect(ContinuousClock.now - start < .seconds(5))
-        // Ends the waiting for the loads that haven't begun.
+        // Unblock pending loads and cancel queued tasks.
         store.access = .denied
         loads.forEach { $0.cancel() }
     }
@@ -113,7 +113,7 @@ struct ReminderModelTests {
 
         reminders.toggle(shown)
         #expect(!reminders.isCompleted(shown))
-        // The saving that was under way must not go on.
+        // The pending save must be canceled when unchecked.
         await reminders.flush()
         #expect(!item.saved.isCompleted)
     }
@@ -126,7 +126,7 @@ struct ReminderModelTests {
         await reminders.flush()
         #expect(item.saved.isCompleted)
         #expect(!reminders.hasUnsavedTicks)
-        // Completed reminders are hidden unless the settings say otherwise.
+        // Completed reminders are hidden by default.
         #expect(await model.wait { $0.reminders.due.isEmpty })
     }
 
@@ -168,7 +168,7 @@ struct ReminderModelTests {
         #expect(reminders.form == nil)
         #expect(item.saved.due?.hour == 17)
         #expect(item.saved.text == "Use rainwater")
-        // Without an alarm the Reminders app would stay silent.
+        // Timed reminders must carry a due-time alarm so system notifications fire.
         let five = model.clock.context.date(on: Day(year: 2027, month: 1, day: 13), hour: 17)
         #expect(item.saved.alarms.map(\.absoluteDate) == [five])
     }
@@ -213,7 +213,7 @@ struct ReminderModelTests {
         model.selectedOccurrenceID = "event"
         #expect(model.selectedReminder == nil)
 
-        // As Escape does, and turning to another month.
+        // Clearing `selectedOccurrenceID` (e.g., via Escape or month navigation) also clears reminder selection.
         model.select(entry)
         model.selectedOccurrenceID = nil
         #expect(model.selectedReminder == nil)

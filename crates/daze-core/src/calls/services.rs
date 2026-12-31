@@ -1,38 +1,37 @@
-//! What the join links of each calling service look like.
+//! URL pattern definitions for supported calling services.
 //!
-//! The shapes come from the services' own documentation, the paths their apps claim in the
-//! `apple-app-site-association` file on their site, and their sites' live behavior. An entry
-//! marked "Unverified" had no such source for its path, so it relies on a host used only for
-//! calls, or on the most specific path known.
+//! Patterns are derived from service documentation, `apple-app-site-association` files, and live
+//! URL behavior. Entries marked "Unverified" lack an official path spec and rely on dedicated
+//! call hosts or the most specific known path.
 
 use url::Url;
 
 use super::app_link::AppLink;
 
-/// How sure it is that a link joins a call. The surest comes first.
+/// Confidence that a matching URL directly joins a call, ordered highest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Confidence {
-    /// The link does nothing but join a call.
+    /// Dedicated call-join link.
     Call,
-    /// The path has the distinctive shape of a self-hosted service, on a host nobody can list.
+    /// Distinctive path pattern of a self-hosted service on an arbitrary host.
     Lookalike,
-    /// A place where a call can happen, but that people link to for other reasons too.
+    /// Collaboration space that may host calls but is also linked for non-call purposes.
     Place,
 }
 
 #[derive(Debug)]
 pub struct Service {
-    /// Stays the same across versions: settings refer to it.
+    /// Stable identifier referenced by persisted settings.
     pub id: &'static str,
     pub name: &'static str,
     shapes: &'static [Shape],
     pub(super) app_link: Option<AppLink>,
-    /// Bundle IDs of Mac apps that open the service's web links themselves.
+    /// Bundle IDs of macOS apps that handle this service's web links directly.
     pub mac_apps: &'static [&'static str],
 }
 
 impl Service {
-    /// The URL scheme of the service's app on the Mac, if Daze can build links for it.
+    /// Custom URL scheme for the macOS app, if Daze constructs deep links for it.
     pub fn mac_scheme(&self) -> Option<&'static str> {
         self.app_link.map(AppLink::mac_scheme)
     }
@@ -41,23 +40,23 @@ impl Service {
 #[derive(Debug, Clone, Copy)]
 enum Host {
     Is(&'static str),
-    /// The domain itself or anything under it.
+    /// Exact domain or any subdomain.
     Within(&'static str),
-    /// Only something under the domain.
+    /// Subdomains only (excludes apex domain).
     Below(&'static str),
     Any,
 }
 
-/// One kind of link. See [`fits`] for what a path pattern can hold.
+/// URL matching rule. See [`fits`] for path pattern syntax.
 #[derive(Debug, Clone, Copy)]
 struct Shape {
     hosts: &'static [Host],
     paths: &'static [&'static str],
-    /// First path segments, or subdomains, that are pages of the service and not calls.
+    /// First path segments or subdomains representing non-call pages.
     except: &'static [&'static str],
-    /// The query must hold at least one of these, if any are listed.
+    /// Required query parameter names (at least one must be non-empty when non-empty).
     query: &'static [&'static str],
-    /// The fragment must start with this.
+    /// Required fragment prefix.
     fragment: &'static str,
     confidence: Confidence,
 }
@@ -130,7 +129,7 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "google-meet",
         "Google Meet",
-        // Besides codes such as abc-defg-hij, a Workspace meeting can have any nickname.
+        // Workspace meetings can use arbitrary nicknames in addition to standard codes (abc-defg-hij).
         &[
             shape(&[Is("meet.google.com")], &["/*"]).except(&[
                 "_auth",
@@ -204,14 +203,14 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "whatsapp",
         "WhatsApp",
-        // Unverified path, on a host used only for calls. The Mac app doesn't open these links
-        // itself, though the iPhone app does.
+        // Unverified path on a call-only host. The iOS app handles these links directly, but the
+        // macOS app does not.
         &[shape(&[Is("call.whatsapp.com")], &["/*/**"])],
     ),
     service(
         "signal",
         "Signal",
-        // A signal.group link is an invitation to a chat.
+        // signal.group links are group chat invites, not calls.
         &[shape(&[Is("signal.link")], &["/call"]).fragment("key=")],
     )
     .app_link(AppLink::Signal),
@@ -276,7 +275,7 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "jitsi",
         "Jitsi Meet",
-        // On other hosts a room is just a word after the slash, like any other page.
+        // Self-hosted Jitsi rooms use arbitrary top-level paths indistinguishable from regular pages.
         &[shape(&[Is("meet.jit.si")], &["/*/**"]).except(&["static"])],
     )
     .app_link(AppLink::Jitsi),
@@ -288,7 +287,7 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "bigbluebutton",
         "BigBlueButton",
-        // Self-hosted. These are the room links of its usual front end, Greenlight 2 and 3.
+        // Self-hosted; matches room links from the standard Greenlight 2/3 front end.
         &[shape(&[Any], &["/b/{room}", "/rooms/{room}/join"]).confidence(Lookalike)],
     ),
     service(
@@ -340,7 +339,7 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "3cx",
         "3CX",
-        // A system on its owner's own domain can't be told from any other site.
+        // Self-hosted 3CX domains cannot be distinguished from unrelated websites.
         &[shape(
             &[Below("3cx.net"), Below("3cx.us"), Below("3cx.eu")],
             &["/join/*", "/open/*", "/meet/*"],
@@ -349,7 +348,7 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "mitel",
         "MiTeam Meetings",
-        // Unverified path, on a host used only for calls.
+        // Unverified path on a call-only host.
         &[shape(&[Is("meet.mitel.io")], &["/*/**"])],
     ),
     service(
@@ -381,7 +380,7 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "roam",
         "Roam",
-        // ro.am/someone is a page for booking or knocking, not a call.
+        // ro.am/<user> is a booking/knocking page rather than a call link.
         &[
             shape(&[Is("ro.am")], &["/join/*"]),
             shape(&[Is("ro.am")], &["/r"]).fragment("/d/"),
@@ -400,7 +399,7 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "coscreen",
         "CoScreen",
-        // Unverified path, on a host used only for calls.
+        // Unverified path on a call-only host.
         &[shape(&[Is("join.coscreen.co")], &["/*/**"])],
     ),
     service(
@@ -414,7 +413,7 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "doxy",
         "Doxy.me",
-        // Unverified: a room is a name after the slash, so its own pages are ruled out.
+        // Unverified: rooms are top-level paths, so static site pages are excluded.
         &[shape(&[Is("doxy.me")], &["/*"]).except(&[
             "about",
             "account",
@@ -450,7 +449,7 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "theranest",
         "TheraNest",
-        // Unverified path, on a host used only for calls.
+        // Unverified path on a call-only host.
         &[shape(&[Is("meet.thera-link.com")], &["/*/**"])],
     ),
     service(
@@ -461,7 +460,7 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "practice-better",
         "Practice Better",
-        // Unverified: the web app's address for a video session, not one from an invitation.
+        // Unverified: matches the web app video session URL rather than an invite link.
         &[shape(
             &[Is("my.practicebetter.io"), Is("app.practicebetter.io")],
             &["/sessions/video/*/**"],
@@ -482,19 +481,19 @@ pub(super) static SERVICES: &[Service] = &[
     service(
         "beacon",
         "Beacon",
-        // Unverified: a room path the Beacon app leaves to the web page.
+        // Unverified: room path handled by the Beacon web page.
         &[shape(&[Is("beaconx.com")], &["/room/*/**"])],
     ),
     service(
         "miro",
         "Miro",
-        // A call happens inside a board and has no link of its own.
+        // Calls happen inside a board without a separate join URL.
         &[shape(&[Within("miro.com")], &["/app/board/*/**"]).confidence(Place)],
     ),
     service(
         "granola",
         "Granola",
-        // Unverified: no link that joins a call is documented, only links to notes.
+        // Unverified: only note URLs are documented, not direct call links.
         &[shape(&[Is("notes.granola.ai")], &["/d/*", "/t/*"]).confidence(Place)],
     ),
     service(
@@ -566,7 +565,7 @@ pub(super) static SERVICES: &[Service] = &[
     service("pop", "Pop", &[shape(&[Is("pop.com")], &["/j/*"])]),
 ];
 
-/// The service whose call a URL joins, and how sure that is.
+/// Matches `url` against known services, returning the highest-confidence match.
 pub(super) fn recognize(url: &Url) -> Option<(&'static Service, Confidence)> {
     let host = url.host_str()?;
     let path: Vec<&str> = url
@@ -620,9 +619,9 @@ impl Host {
     }
 }
 
-/// Whether a path has the shape of a pattern. In a pattern, `*` is one segment, `x*` one that
-/// starts with `x`, a final `**` anything more, `{digits}` a number, and `{room}` groups such
-/// as `abc-def-ghi`. Letter case doesn't matter.
+/// Matches `path` against a pattern case-insensitively: `*` is one segment, `x*` requires prefix
+/// `x`, trailing `**` matches any remainder, `{digits}` matches ASCII digits, and `{room}`
+/// matches Greenlight room codes.
 fn fits(pattern: &str, path: &[&str]) -> bool {
     let mut path = path.iter();
     for part in pattern.split('/').filter(|part| !part.is_empty()) {
@@ -649,8 +648,8 @@ fn fits(pattern: &str, path: &[&str]) -> bool {
     path.next().is_none()
 }
 
-/// Greenlight names a room with three or more groups of three lowercase letters or digits,
-/// the first of them from the owner's name.
+/// Matches Greenlight room slugs: three or more hyphen-separated 3-character lowercase
+/// alphanumeric groups.
 fn is_greenlight_room(segment: &str) -> bool {
     let groups: Vec<&str> = segment.split('-').collect();
     groups.len() >= 3

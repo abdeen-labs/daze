@@ -1,4 +1,4 @@
-//! The call link a feed gives in a property of its own, which needs no guessing.
+//! Extracts explicit conference URLs from dedicated iCalendar properties.
 
 use super::lines::{Props, is_web_url};
 use crate::calls;

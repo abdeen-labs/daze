@@ -1,9 +1,8 @@
-//! Video calls: finding the link that joins an event's call, naming the service, and
-//! building the link that opens the call in the service's own app.
+//! Conference call link detection, service identification, and native app deep-link generation.
 //!
-//! What each service's links look like is data, in [`services`]. Event text comes from other
-//! people, so a link is only ever recognized after parsing, and an app link is assembled from
-//! checked parts rather than copied.
+//! Service URL patterns are defined in [`services`]. Because event text is untrusted, links are
+//! recognized only after URL parsing and app links are reconstructed from validated components
+//! rather than copied verbatim.
 
 mod app_link;
 mod gateways;
@@ -20,13 +19,12 @@ use services::{Confidence, SERVICES};
 const MAX_SCANNED_BYTES: usize = 64 * 1024;
 const MAX_URL_BYTES: usize = 4 * 1024;
 
-/// Finds the link that joins an event's call.
+/// Extracts the join link for an event's conference call.
 ///
-/// The location is searched first, then the URL, then the notes, since notes may mention
-/// other calls. A link that surely joins a call beats one that only looks like it, wherever
-/// each is found, and a link to a place that merely can hold a call (a Miro board, a Discord
-/// channel) counts only as the location or URL. Links a mail gateway has wrapped are
-/// unwrapped. The result is always `https`.
+/// Searches `location`, then `url`, then `notes` (since notes often mention unrelated calls).
+/// Higher-confidence call links take precedence over lower-confidence ones regardless of field;
+/// general collaboration links (e.g., Miro boards, Discord channels) match only in `location` or
+/// `url`. Mail-gateway wrappers are unwrapped and the returned URL is always `https`.
 pub fn detect_conference(
     location: Option<&str>,
     notes: Option<&str>,
@@ -49,9 +47,8 @@ pub fn detect_conference(
     best.map(|(_, conference)| conference)
 }
 
-/// The call at a link that is already known to join one, such as one an alert carries. The
-/// link still comes from an event, so it must be a web link, but it can be to a service Daze
-/// doesn't know.
+/// Wraps an already-known conference URL (such as one from an alert). Must be a valid web URL,
+/// though the service need not be recognized.
 pub fn conference_at(address: &str) -> Option<Conference> {
     let url = web_url(address).filter(|url| url.len() <= MAX_URL_BYTES)?;
     Some(Conference {
@@ -60,12 +57,12 @@ pub fn conference_at(address: &str) -> Option<Conference> {
     })
 }
 
-/// The service a call link belongs to, or `None` for a link Daze doesn't know.
+/// Returns the recognized calling service for `address`, or `None` if unrecognized.
 pub fn service_of(address: &str) -> Option<&'static Service> {
     Some(services::recognize(&Url::parse(address).ok()?)?.0)
 }
 
-/// Every service Daze knows, in the order to list them.
+/// Returns all known calling services in display order.
 pub fn all_services() -> &'static [Service] {
     SERVICES
 }
@@ -79,7 +76,7 @@ fn links_in(text: &str) -> impl Iterator<Item = (Confidence, Conference)> {
 
 fn link_in_word(word: &str) -> Option<(Confidence, Conference)> {
     let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_']);
-    // Notes are often HTML, where an ampersand is written as an entity.
+    // Notes often contain HTML-escaped ampersands.
     let word = word.replace("&amp;", "&");
     let lower = word.to_ascii_lowercase();
     let start = [lower.find("https://"), lower.find("http://")]
@@ -92,7 +89,7 @@ fn link_in_word(word: &str) -> Option<(Confidence, Conference)> {
     };
     let mut url = gateways::unwrap(Url::parse(&address).ok()?);
     let (service, confidence) = services::recognize(&url)?;
-    // Every service listed serves HTTPS, and some old invitations say http.
+    // All listed services support HTTPS; upgrade legacy http invitations.
     let _ = url.set_scheme("https");
     let conference = Conference {
         url: url.to_string(),

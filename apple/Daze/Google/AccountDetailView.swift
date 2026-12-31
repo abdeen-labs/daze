@@ -195,7 +195,7 @@ private struct WithheldPermissionsSection: View {
 // MARK: - Calendars
 
 #if os(macOS)
-    /// Row for a calendar of an account with a visibility toggle and action menu.
+    /// Row for an account calendar with a visibility toggle and action menu.
     struct AccountCalendarRow: View {
         @Environment(AppModel.self) private var app
         @State private var model: CalendarDetailModel

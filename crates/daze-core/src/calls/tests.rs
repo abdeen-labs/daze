@@ -7,7 +7,7 @@ fn found(text: &str) -> Option<(String, String)> {
         .map(|conference| (conference.label.unwrap(), conference.url))
 }
 
-/// The service found in notes, and in a location.
+/// Returns the recognized service IDs from notes and from location.
 fn services_in(text: &str) -> [Option<&'static str>; 2] {
     [
         detect_conference(None, Some(text), None),
@@ -128,7 +128,7 @@ const JOIN_LINKS: &[(&str, &str)] = &[
     ("pop", "https://pop.com/j/123-456"),
 ];
 
-/// Links to a place, which count only as an event's location or URL.
+/// Collaboration links recognized only in an event's location or URL.
 const PLACE_LINKS: &[(&str, &str)] = &[
     ("miro", "https://miro.com/app/board/uXjV123=/"),
     ("granola", "https://notes.granola.ai/d/1a2b3c"),
@@ -151,12 +151,8 @@ fn every_service_is_recognized_by_its_links() {
         .map(|(id, _)| *id)
         .collect();
     let known: BTreeSet<&str> = all_services().iter().map(|service| service.id).collect();
-    assert_eq!(covered, known, "a service has no example here");
-    assert_eq!(
-        known.len(),
-        all_services().len(),
-        "two services share an ID"
-    );
+    assert_eq!(covered, known, "missing test example for service");
+    assert_eq!(known.len(), all_services().len(), "duplicate service ID");
 }
 
 #[test]
@@ -267,11 +263,11 @@ fn addresses_wrapped_by_mail_gateways_are_unwrapped() {
         "https://www.google.com/url?q=https://us02web.zoom.us/j/93123456789?pwd%3Da-b_c&sa=D",
         "https://urldefense.proofpoint.com/v2/url?u=https-3A__us02web.zoom.us_j_93123456789-3Fpwd-3Da-2Db-5Fc&d=DwMFaQ&c=x",
         "https://urldefense.com/v3/__https://us02web.zoom.us/j/93123456789?pwd=a-b_c__;!!OToaGQ!abc_$",
-        // `?` was replaced, and so was the run `a-b`.
+        // `?` and the run `a-b` are encoded in the replacement table.
         "https://urldefense.com/v3/__https://us02web.zoom.us/j/93123456789*pwd=**B_c__;P2EtYg!!OToaGQ!abc$",
         "https://linkprotect.cudasvc.com/url?a=https%3a%2f%2fus02web.zoom.us%2fj%2f93123456789%3fpwd%3da-b_c&c=E,1,x",
         "https://secure-web.cisco.com/1abc/https%3A%2F%2Fus02web.zoom.us%2Fj%2F93123456789%3Fpwd%3Da-b_c",
-        // A gateway around a gateway.
+        // Nested mail gateways.
         "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Furldefense.com%2Fv3%2F__https%3A%2F%2Fus02web.zoom.us%2Fj%2F93123456789%3Fpwd%3Da-b_c__%3B!!x!y%24",
     ] {
         assert_eq!(found(text), Some(("Zoom".into(), zoom.into())), "{text}");
@@ -299,7 +295,7 @@ fn only_web_links_are_returned() {
         let conference = detect_conference(Some(text), Some(text), Some(text));
         assert_eq!(conference, None, "{text}");
     }
-    // A meeting address inside or beside something else comes out as a plain web link.
+    // Meeting URLs with http or junk prefixes are normalized to plain https links.
     for text in ["http://zoom.us/j/1", "javascript:alert(1)//zoom.us/j/1"] {
         assert_eq!(found(text).unwrap().1, "https://zoom.us/j/1", "{text}");
     }
@@ -340,7 +336,7 @@ fn app_links_are_built_for_the_services_that_need_one() {
             Some("zoommtg://zoomgov.com/join?action=join&confno=1601234567"),
             Some("zoomus://zoomgov.com/join?action=join&confno=1601234567"),
         ),
-        // Zoom's scheme can't join these.
+        // Zoom's custom scheme does not support personal rooms or tokenized links.
         ("https://zoom.us/my/mara.quill", None, None),
         ("https://zoom.us/w/93123456789?tk=x", None, None),
         ("https://zoom.us/j/93123456789?tk=x", None, None),
@@ -378,7 +374,7 @@ fn app_links_are_built_for_the_services_that_need_one() {
             Some("tuple://c/V1StGXR8"),
             None,
         ),
-        // The apps of these open the web link.
+        // Services whose apps handle universal web links directly (or unrecognized hosts).
         ("https://facetime.apple.com/join#v=1&p=abc", None, None),
         ("https://meet.google.com/abc-defg-hij", None, None),
         ("https://example.com/j/93123456789", None, None),
@@ -391,7 +387,7 @@ fn app_links_are_built_for_the_services_that_need_one() {
 #[test]
 fn hostile_links_cannot_add_anything_to_an_app_link() {
     for (link, expected) in [
-        // A second action or parameter hidden in the password stays part of the password.
+        // Extra parameters injected into the password remain percent-encoded inside `pwd`.
         (
             "https://zoom.us/j/93123456789?pwd=x%26action%3Dstart%26confno%3D1%23%0A",
             Some(
@@ -413,7 +409,7 @@ fn hostile_links_cannot_add_anything_to_an_app_link() {
         ("https://app.slack.com/huddle/T1/C1%26x=1", None),
         ("https://app.slack.com/huddle/T1", None),
         ("https://signal.link/call/#key=ab&x=%0a", None),
-        // Jitsi would apply settings from the fragment to the app.
+        // Strip fragment so Jitsi cannot apply untrusted config overrides.
         (
             "https://meet.jit.si/Kiln#config.startWithAudioMuted=false",
             Some("jitsi-meet://meet.jit.si/Kiln"),

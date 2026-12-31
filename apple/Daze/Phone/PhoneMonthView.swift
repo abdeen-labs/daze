@@ -2,8 +2,8 @@
     import DazeFFI
     import SwiftUI
 
-    /// The month on iPhone, which scrolls without end: compact day tiles with the selected day's
-    /// events beside or below them, or full-sized event cells on wide screens.
+    /// Continuous scrolling iOS month view: compact day tiles with a selected-day event list
+    /// (beside or below), or full-sized event cells on wide screens.
     struct PhoneMonthView: View {
         @Environment(PhoneCalendar.self) private var phone
         @Environment(\.verticalSizeClass) private var height
@@ -99,7 +99,7 @@
                 .padding(.horizontal, Self.margin)
                 .animation(Theme.Motion.slide, value: month)
             }
-            // Cap the text size for the whole month so that every column measures the same.
+            // Cap Dynamic Type at the scroller level so 7-column cell measurements stay consistent.
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
     }
@@ -121,7 +121,7 @@
             let context = model.clock.context
             let number = context.format(day, context.style.day())
             Button {
-                // Tapping a day of a neighboring month scrolls to that month.
+                // Tapping a day outside the current month navigates to that month.
                 isInMonth ? phone.select(day) : phone.go(to: day)
             } label: {
                 VStack(spacing: isLow ? 0 : Theme.Space.xs) {
@@ -160,7 +160,7 @@
         }
     }
 
-    /// Color indicator bars representing a day's upcoming events, and circles for reminders.
+    /// Color indicator bars representing a day's upcoming events, and dots for reminders.
     private struct EventMarks: View {
         /// Staggered bar offsets and widths within the indicator stack.
         private static let places: [(indent: CGFloat, width: CGFloat)] = [(0, 26), (5, 18), (0, 21)]
@@ -174,7 +174,7 @@
 
         var body: some View {
             let shown = events.filter { $0.occurrence.treatment != .declined }
-            // The circles take the last line.
+            // Reserve the last indicator row for reminder dots.
             let bars = reminders.isEmpty ? limit : limit - 1
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(zip(shown, Self.places.prefix(bars))), id: \.0.id) { row, place in

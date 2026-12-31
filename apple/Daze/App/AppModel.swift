@@ -38,7 +38,7 @@ final class AppModel {
 
     /// Every calendar, in sidebar order.
     private(set) var calendars: [CalendarView] = []
-    /// Everything in `loadedDays`, sorted by start.
+    /// Occurrences in `loadedDays`, sorted by start time.
     private(set) var occurrences: [OccurrenceView] = []
     /// Today's occurrences for the agenda panel, independent of `loadedDays`.
     private(set) var todaysOccurrences: [OccurrenceView] = []
@@ -54,10 +54,10 @@ final class AppModel {
     private(set) var viewMode: ViewMode
     /// Days in the active period (excluding leading/trailing month padding).
     private(set) var periodDays: Range<Day>
-    /// The days on screen. On iPhone, also the pages beside them.
+    /// Days currently displayed (including adjacent swipe pages on iPhone).
     private(set) var visibleDays: Range<Day>
-    /// The days `occurrences` holds. The month view on the Mac loads more than it shows, so that
-    /// events are there before they scroll into view.
+    /// Day range loaded in `occurrences` (prefetches extra weeks around the macOS month view for
+    /// smooth scrolling).
     private(set) var loadedDays: Range<Day>
 
     /// Incremented each time the user navigates to today so the calendar scrolls to now
@@ -67,7 +67,7 @@ final class AppModel {
     /// Active day for keyboard navigation and new-event defaults.
     var selectedDay: Day?
     /// The selected event's `OccurrenceView.id`.
-    /// Only one thing is selected, so changing it lets go of a selected reminder.
+    /// Selecting an occurrence clears any selected reminder.
     var selectedOccurrenceID: String? { didSet { reminders.selectedID = nil } }
     /// Currently open detail popover and its anchor.
     var openDetail: DetailPresentation? {
@@ -104,7 +104,7 @@ final class AppModel {
     /// Current error notice presented to the user.
     var notice: UserNotice?
 
-    /// Opens a call in its app or the browser. Tests replace it.
+    /// Opens a conference call URL; replaceable in tests.
     @ObservationIgnored var openCall: (ConferenceView) -> Void = { CallOpener.join($0) }
     @ObservationIgnored private let relay = EngineChangeRelay()
     @ObservationIgnored private let defaults: UserDefaults
@@ -261,7 +261,7 @@ final class AppModel {
         }
     }
 
-    /// Not awaited, because the system can take a while to hand over reminders.
+    /// Reloads reminders asynchronously so EventKit latency does not block event updates.
     private func reloadReminders() {
         Task { await reminders.reload(loadedDays) }
     }
@@ -362,8 +362,8 @@ final class AppModel {
         updateVisibleDays()
     }
 
-    /// Follows the month view to the week at its top. A day that scrolls away is no longer
-    /// selected, so that a new event goes on a day the user sees.
+    /// Updates visible and focused days as the macOS month view scrolls, clearing selection if the
+    /// selected day scrolls off-screen.
     func scrollMonth(to top: Day) {
         guard viewMode == .month, pagedDays == nil, top != visibleDays.lowerBound else { return }
         closePopovers()

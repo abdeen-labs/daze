@@ -1,8 +1,8 @@
 import DazeFFI
 import SwiftUI
 
-/// A reminder in a list: the agenda, a day's "more" list, or the selected day on iPhone. It
-/// opens in place, as events do there.
+/// List row for a reminder in the agenda, day overflow popover, or iOS day view.
+/// Expands inline when opened unless an `opening` handler is provided.
 struct ReminderRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -10,7 +10,7 @@ struct ReminderRow: View {
 
     let entry: ReminderEntry
     let anchor: DetailPresentation.Anchor
-    /// Opens it elsewhere instead of in place.
+    /// Optional override to open the reminder externally instead of expanding inline.
     var opening: (() -> Void)?
 
     var body: some View {
@@ -101,8 +101,8 @@ struct ReminderRow: View {
     }
 }
 
-/// The reminders of one day in the agenda. Today has the overdue ones too, and those without
-/// a date behind a button.
+/// Agenda section listing a day's reminders. For today, also includes carried-over overdue
+/// reminders and a collapsible section for undated reminders.
 struct AgendaReminders: View {
     @Environment(AppModel.self) private var model
 
@@ -160,7 +160,7 @@ struct AgendaReminders: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// Today's come from the overview, which is there whatever days are on screen.
+    /// Returns dated reminders for `day`, using the overview for today regardless of loaded range.
     static func dated(on day: Day, in model: AppModel) -> [ReminderEntry] {
         let reminders = model.reminders
         guard day == model.clock.today else {

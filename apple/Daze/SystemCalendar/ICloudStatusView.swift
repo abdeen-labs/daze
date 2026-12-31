@@ -59,7 +59,7 @@ struct ICloudStatusView: View {
 }
 
 extension View {
-    /// Notices that access to calendars changed in System Settings when the user comes back.
+    /// Rechecks calendar access permission whenever the app becomes active (e.g., returning from System Settings).
     func recheckingICloud(_ connection: ICloudConnection) -> some View {
         task {
             #if os(macOS)

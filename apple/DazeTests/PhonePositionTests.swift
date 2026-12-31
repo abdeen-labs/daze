@@ -8,7 +8,7 @@ import Testing
 
 @testable import Daze
 
-/// Where the iPhone's pages lead. January 13, 2027 is a Wednesday.
+/// Page calculation tests for `PhonePosition` (January 13, 2027 is a Wednesday).
 struct PhonePositionTests {
     let context = DateContext.test()
     let today = Day(year: 2027, month: 1, day: 13)
@@ -65,7 +65,7 @@ struct PhonePositionTests {
     }
 }
 
-/// The iPhone's navigation over a started app on sample data.
+/// Integration tests for `PhoneCalendar` navigation using sample data.
 @MainActor
 @Suite(.serialized)
 struct PhoneCalendarTests {
@@ -100,7 +100,7 @@ struct PhoneCalendarTests {
         let phone = await started()
         let march = Day(year: 2027, month: 3, day: 1)
         phone.select(today + 2)
-        // Two weeks on, the view is still about January, so the chosen day stays.
+        // Two weeks down, the top row is still in January, so the selected day is preserved.
         phone.scrolled(to: phone.monthTop + 14)
         #expect(phone.position.day == today + 2)
         phone.scrolled(to: march - 1)
@@ -199,7 +199,8 @@ struct PhoneCalendarTests {
         }
     }
 
-    /// Whether a list gives up a touch before it can count as a tap.
+    /// Verifies that `SidewaysSwipe` captures horizontal gestures without interfering with
+    /// vertical list scrolling.
     @MainActor
     struct SidewaysSwipeTests {
         private final class Pan: UIPanGestureRecognizer {
@@ -209,7 +210,7 @@ struct PhoneCalendarTests {
 
         @Test(arguments: [
             (CGPoint(x: -30, y: 8), true), (CGPoint(x: 30, y: -8), true),
-            // Scrolling the list is left to the list.
+            // Vertical scrolling is handled by the list.
             (CGPoint(x: 8, y: -30), false), (CGPoint(x: -8, y: 30), false),
         ])
         func onlyASidewaysMovementTakesTheTouch(movement: CGPoint, takes: Bool) {

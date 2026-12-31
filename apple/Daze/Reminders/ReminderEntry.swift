@@ -1,16 +1,16 @@
 import DazeFFI
 import Foundation
 
-/// A reminder at one place in the calendar. An overdue one has two: its due date, and today.
+/// A calendar placement for a reminder. Overdue reminders have two entries: their due date and today.
 nonisolated struct ReminderEntry: Equatable, Identifiable, Sendable {
     let reminder: ReminderView
     let day: Day
-    /// Shown on `day`, today, because it was due on an earlier one.
+    /// True when shown on today's date as a carried-over overdue reminder.
     let isCarried: Bool
 
     var id: String { "reminder/\(reminder.id)/\(reminder.key)/\(isCarried ? "today" : "due")" }
 
-    /// Minutes after midnight if it belongs in the time grid. Nil in the all-day section.
+    /// Minutes after midnight for timed placement, or nil for the all-day section.
     var minute: Int? { isCarried ? nil : reminder.due?.minute }
 
     init(_ reminder: ReminderView, on day: Day, isCarried: Bool = false) {
@@ -19,13 +19,13 @@ nonisolated struct ReminderEntry: Equatable, Identifiable, Sendable {
         self.isCarried = isCarried
     }
 
-    /// The entry a reminder has on its own due date. Nil without one.
+    /// Creates an entry on the reminder's due date, or returns nil if undated.
     init?(due reminder: ReminderView) {
         guard let day = reminder.due?.day else { return nil }
         self.init(reminder, on: day)
     }
 
-    /// Everything that shows in `days`: what is due then, and on today what was due before it.
+    /// Builds entries visible in `days`, including overdue reminders carried over onto `today`.
     static func entries(
         due: [ReminderView], overdue: [ReminderView], in days: Range<Day>, today: Day
     ) -> [ReminderEntry] {
@@ -43,7 +43,7 @@ nonisolated extension ReminderDueView {
         }
     }
 
-    /// Minutes after midnight. Nil for a date without a time.
+    /// Minutes after midnight, or nil for date-only reminders.
     var minute: Int? {
         switch self {
         case .date: nil
@@ -64,16 +64,16 @@ nonisolated extension ReminderDueView {
 nonisolated extension ReminderView {
     var displayTitle: String {
         title.isEmpty
-            ? String(localized: "Untitled", comment: "Shown for an event that has no title.")
+            ? String(localized: "Untitled", comment: "Shown for a reminder that has no title.")
             : title
     }
 
-    /// Whether it is late at this time. A date counts as late once its day is over.
+    /// Returns true if incomplete and past its overdue threshold (end of due day for date-only reminders).
     func isOverdue(nowMs: Int64) -> Bool {
         !isCompleted && overdueMs.map { $0 <= nowMs } ?? false
     }
 
-    /// The due date as "Today", "Yesterday, 9:00 AM" or "Mon, Jan 11, 9:00 AM".
+    /// Formatted due date, e.g., "Today", "Yesterday, 9:00 AM", or "Mon, Jan 11, 9:00 AM".
     func dueWording(today: Day, in context: DateContext) -> String? {
         guard let due else { return nil }
         let date =
@@ -91,7 +91,7 @@ nonisolated extension ReminderView {
         guard let minute = due.minute else { return date }
         return String(
             localized: "\(date), \(context.timeOfDay(minute: minute))",
-            comment: "Event date followed by time.")
+            comment: "Reminder date followed by time.")
     }
 
     /// VoiceOver value: due date, state, priority, and list.
@@ -132,7 +132,7 @@ nonisolated extension ReminderPriorityView {
         }
     }
 
-    /// "!", "!!" or "!!!", as in the Reminders app.
+    /// Exclamation marks matching Apple Reminders priority display ("!", "!!", "!!!").
     var marks: String {
         switch self {
         case .none: ""
@@ -144,8 +144,8 @@ nonisolated extension ReminderPriorityView {
 }
 
 nonisolated extension LayoutItem {
-    /// A line on its day. One without a time comes before that day's timed events, and the
-    /// overdue ones come first, the oldest at the top.
+    /// Maps a reminder entry to a layout item. Untimed entries sort before timed events,
+    /// with carried-over overdue reminders first (oldest at the top).
     init(_ entry: ReminderEntry, in context: DateContext) {
         let startMs: Int64
         if entry.minute != nil, let dueMs = entry.reminder.dueMs {

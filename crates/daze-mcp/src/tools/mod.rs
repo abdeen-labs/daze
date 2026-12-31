@@ -1,5 +1,6 @@
-//! What an assistant can do. Each tool takes and returns JSON whose schema comes from its types.
-//! Errors are sentences for the model, which say what to do instead.
+//! MCP tool definitions and execution context.
+//! Input and output JSON schemas are derived from Rust types, and errors return actionable
+//! messages for the model.
 
 use std::any::Any;
 
@@ -23,23 +24,23 @@ mod write;
 
 use moment::Clock;
 
-/// Every tool, in the order that clients list them.
+/// All registered tools in the order returned by `tools/list`.
 pub(crate) fn all() -> impl Iterator<Item = &'static Spec> {
     [read::TOOLS, free::TOOLS, write::TOOLS, reminders::TOOLS]
         .into_iter()
         .flatten()
 }
 
-/// One tool.
+/// Metadata and handler for a single MCP tool.
 pub(crate) struct Spec {
     pub name: &'static str,
     title: &'static str,
     description: &'static str,
-    /// Whether it changes calendars. Clients that may only view don't get it.
+    /// Whether the tool modifies data. Hidden from view-only clients.
     pub changes: bool,
-    /// Whether it can overwrite or remove something. Means nothing for one that only reads.
+    /// Whether the tool overwrites or deletes data (ignored for read-only tools).
     destroys: bool,
-    /// Whether it works on reminders, which the user shares list by list.
+    /// Whether the tool operates on reminders (hidden when no lists are shared).
     pub about_reminders: bool,
     schemas: fn(Tool) -> Tool,
     pub run: fn(&Reach<'_>, JsonObject) -> Outcome<Value>,
@@ -49,12 +50,12 @@ impl Spec {
     pub fn describe(&self) -> Tool {
         let hints = ToolAnnotations::with_title(self.title).read_only(!self.changes);
         let hints = if self.changes {
-            // Making the same change twice leaves what making it once does, except for a new event.
+            // Mutating edits and deletes are destructive and idempotent; creations are neither.
             hints.destructive(self.destroys).idempotent(self.destroys)
         } else {
             hints
         };
-        // A change can reach other people, through a shared calendar or an invitation.
+        // Mutations can affect other people via shared calendars or invitations.
         let hints = hints.open_world(self.changes);
         let tool = Tool::new(self.name, self.description, JsonObject::new())
             .with_title(self.title)
@@ -63,7 +64,7 @@ impl Spec {
     }
 }
 
-/// The schemas of a tool that takes an `I` and returns an `O`.
+/// Attaches derived input and output JSON schemas for `I` and `O`.
 fn schemas<I: JsonSchema + Any, O: JsonSchema + Any>(mut tool: Tool) -> Tool {
     tool.input_schema = schema_for_input::<I>().expect("tools take an object");
     tool.with_raw_output_schema(schema_for_output::<O>())
@@ -74,11 +75,11 @@ fn run<I: DeserializeOwned, O: Serialize>(
     work: impl FnOnce(I) -> Outcome<O>,
 ) -> Outcome<Value> {
     let input = serde_json::from_value(Value::Object(arguments))
-        .map_err(|error| ToolError(format!("The arguments aren't right: {error}.")))?;
+        .map_err(|error| ToolError(format!("Invalid arguments: {error}.")))?;
     serde_json::to_value(work(input)?).map_err(|_| internal())
 }
 
-/// A sentence for the model.
+/// User-facing tool error message returned to the model.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ToolError(pub String);
 
@@ -100,16 +101,16 @@ impl From<Error> for ToolError {
     fn from(error: Error) -> Self {
         match error {
             Error::NotFound(_) => no_such_event(),
-            Error::ReadOnly(why) => Self(format!("This calendar doesn't allow that: {why}.")),
+            Error::ReadOnly(why) => Self(format!("This calendar does not allow that: {why}.")),
             Error::UnknownTimeZone(_)
             | Error::InvalidTime(_)
             | Error::InvalidRecurrence(_)
             | Error::InvalidData(_)
             | Error::InvalidDraft { .. } => {
-                Self(format!("That can't be saved: {}.", error.into_message()))
+                Self(format!("Could not save: {}.", error.into_message()))
             }
             Error::Database(_) | Error::Network(_) | Error::Other(_) => {
-                log::warn!("an assistant's call failed inside the engine");
+                log::warn!("assistant tool call failed in engine");
                 internal()
             }
         }
@@ -117,27 +118,26 @@ impl From<Error> for ToolError {
 }
 
 pub(crate) fn internal() -> ToolError {
-    "Daze couldn't do this because of a problem of its own. Trying again may help.".into()
+    "Daze encountered an internal error. Try again.".into()
 }
 
 fn no_such_event() -> ToolError {
-    "There is no event with this ID. It may have been moved or deleted. List or search again to \
-     get its current ID."
+    "No event found with this ID. It may have been moved or deleted. List or search events again \
+     to get its current ID."
         .into()
 }
 
-/// What one call may reach: the calendars and reminder lists that assistants may see, and
-/// nothing else.
+/// Scoped access to the calendars and reminder lists shared with assistants.
 pub(crate) struct Reach<'a> {
     engine: &'a Engine,
     access: Access,
     calendars: Vec<Calendar>,
-    /// The IDs of the lists that the user shares.
+    /// Shared reminder list IDs.
     reminder_lists: Vec<String>,
 }
 
 impl<'a> Reach<'a> {
-    /// `calendars` are the ones that assistants may see.
+    /// Creates a reach restricted to the shared `calendars` and `reminder_lists`.
     pub fn new(
         engine: &'a Engine,
         calendars: Vec<Calendar>,
@@ -156,20 +156,21 @@ impl<'a> Reach<'a> {
         Clock::new(self.engine.now(), zone, &self.engine.device_zone())
     }
 
-    /// A hidden calendar looks like one that doesn't exist.
+    /// Resolves a shared calendar by ID. Hidden calendars return the same error as nonexistent
+    /// ones.
     fn calendar(&self, id: &str) -> Outcome<&Calendar> {
         let calendar = self.calendars.iter().find(|one| one.id.as_str() == id);
         calendar.ok_or_else(|| {
-            format!("There is no calendar with the ID {id:?}. list_calendars gives the IDs.").into()
+            format!("No calendar found with ID {id:?}. Call list_calendars to see available IDs.")
+                .into()
         })
     }
 
-    /// The named calendars, or else the ones shown in Daze.
+    /// Resolves the requested calendar IDs, or defaults to calendars currently visible in Daze.
     fn chosen(&self, ids: Option<&[String]>) -> Outcome<Vec<CalendarId>> {
         match ids {
             Some([]) => Err(
-                "calendar_ids is empty. Leave it out to use the calendars that \
-                             are shown in Daze."
+                "calendar_ids cannot be empty. Omit it to use the calendars visible in Daze."
                     .into(),
             ),
             Some(ids) => ids
@@ -192,20 +193,20 @@ impl<'a> Reach<'a> {
             .collect()
     }
 
-    /// Whether an occurrence is in a calendar that assistants may see. The engine has already
-    /// left out mirrored copies whose original is in one of the calendars that were read.
+    /// Returns true if the occurrence belongs to a shared calendar. The engine already filters
+    /// mirrored duplicates whose originals are included.
     fn includes(&self, item: &OccurrenceItem) -> bool {
         self.calendars.iter().any(|one| one.id == item.calendar_id)
     }
 
-    /// An occurrence by the ID that a tool gave out. One in a hidden calendar isn't found.
+    /// Resolves an occurrence by its tool ID. Occurrences in hidden calendars return not found.
     fn find(&self, id: &str) -> Outcome<(&Calendar, EventDetail)> {
         let (event, key) = id
             .rsplit_once(ID_SEPARATOR)
             .and_then(|(event, key)| Some((EventId::from(event), key.parse().ok()?)))
             .ok_or_else(|| {
                 ToolError(format!(
-                    "{id:?} isn't an event ID. Use an ID exactly as another tool returned it."
+                    "Invalid event ID {id:?}. Pass an ID exactly as returned by another tool."
                 ))
             })?;
         self.detail(&event, &key)
@@ -224,12 +225,13 @@ impl<'a> Reach<'a> {
 
 const ID_SEPARATOR: char = '@';
 
-/// Names one occurrence: the event's ID and the occurrence's key, neither of which would do alone.
+/// Encodes an event ID and occurrence key as a single occurrence identifier.
 fn occurrence_id(event: &EventId, key: &OccurrenceKey) -> String {
     format!("{event}{ID_SEPARATOR}{key}")
 }
 
-/// Text from an event, cut to a length that leaves room for the rest. Says whether it was cut.
+/// Truncates text to `most` characters, appending an ellipsis and returning whether truncation
+/// occurred.
 fn cut(text: &str, most: usize) -> (String, bool) {
     match text.char_indices().nth(most) {
         Some((end, _)) => (format!("{}…", &text[..end]), true),

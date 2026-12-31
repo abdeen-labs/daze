@@ -31,7 +31,7 @@
                 .disabled(isEditing)
                 Button("New reminder") {
                     guard model.reminders.isConnected else {
-                        // Connecting is a choice of its own, made on that page.
+                        // Direct the user to Reminders settings rather than requesting permission implicitly.
                         model.settingsDestination = .reminders
                         openWindow(id: SettingsView.id)
                         return
@@ -94,7 +94,7 @@
                 }
                 .keyboardShortcut("e")
                 .disabled(isInactive || !canEditSelection)
-                Button(isSelectionCompleted ? "Mark as not completed" : "Mark as completed") {
+                Button(isSelectionCompleted ? "Mark as incomplete" : "Mark as completed") {
                     if let entry = model.selectedReminder { model.reminders.toggle(entry.reminder) }
                 }
                 .disabled(isInactive || !(model.selectedReminder?.reminder.canEdit ?? false))

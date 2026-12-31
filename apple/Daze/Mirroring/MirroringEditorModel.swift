@@ -4,13 +4,13 @@ import Foundation
 /// Draft state for creating or editing a mirroring rule.
 @Observable
 final class MirroringEditorModel: Identifiable {
-    /// What keeps the rule from being saved.
+    /// Validation error preventing the rule from being saved.
     enum Problem: Equatable {
         case noCalendars, taken, longName, longTitle
 
         var message: LocalizedStringResource {
             switch self {
-            case .noCalendars: "Choose a calendar to copy from and one to copy to."
+            case .noCalendars: "Select both source and destination calendars."
             case .taken: "Another rule already copies between these calendars."
             case .longName: "The name can’t be longer than 100 characters."
             case .longTitle: "The title can’t be longer than 200 characters."
@@ -18,7 +18,8 @@ final class MirroringEditorModel: Identifiable {
         }
     }
 
-    /// The rule being edited. Its calendars can't change.
+    /// Existing rule being edited, or nil when creating a new rule. Source and destination
+    /// calendars are immutable after creation.
     let rule: MirroringRuleView?
     var name: String
     var enabled: Bool
@@ -26,7 +27,7 @@ final class MirroringEditorModel: Identifiable {
         didSet { if destinationID == sourceID { destinationID = nil } }
     }
     var destinationID: String?
-    /// All but the title, which has its own properties.
+    /// Rule options excluding `title`, which is edited via `usesOriginalTitle` and `titleText`.
     var options: MirroringOptionsView
     var usesOriginalTitle: Bool
     var titleText: String
@@ -37,7 +38,8 @@ final class MirroringEditorModel: Identifiable {
     @ObservationIgnored private let others: [MirroringRuleView]
     @ObservationIgnored private let engine: EngineClient
 
-    /// Edits `rule`, or a new one when it is nil. `others` are the rest of the rules.
+    /// Initializes editor state for an existing `rule` or a new rule when nil. `others` contains
+    /// all other rules for duplicate-pair validation.
     init(_ rule: MirroringRuleView?, others: [MirroringRuleView], engine: EngineClient) {
         self.rule = rule
         self.others = others
@@ -74,12 +76,13 @@ final class MirroringEditorModel: Identifiable {
         return nil
     }
 
-    /// The choices for how far to look ahead, with the rule's own among them.
+    /// Available lookahead options in weeks, always including the rule's current value.
     var weeks: [UInt32] {
         Set([1, 2, 4, 8, 12, 26, 52, options.weeksAhead]).sorted()
     }
 
-    /// The rule ready to save. An empty title falls back to the engine's own.
+    /// Builds the `MirroringRuleDraft` for persistence. An empty custom title falls back to the
+    /// engine default.
     var draft: MirroringRuleDraft {
         let name = Self.tidied(name)
         var options = options
@@ -93,7 +96,7 @@ final class MirroringEditorModel: Identifiable {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Saves the rule and returns whether that worked.
+    /// Saves the rule and returns true on success.
     func save() async -> Bool {
         guard problem == nil, !isSaving else { return false }
         isSaving = true

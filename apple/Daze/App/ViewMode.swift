@@ -28,7 +28,7 @@ nonisolated enum ViewMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The days on screen when the view opens on `day`. A month shows whole weeks.
+    /// Visible day range when opening on `day`, including full-week rows for month view.
     func visibleDays(containing day: Day, in context: DateContext) -> Range<Day> {
         self == .month
             ? MonthScroll.visibleDays(from: MonthScroll.top(for: day, in: context))

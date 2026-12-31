@@ -18,8 +18,7 @@ final class ICloudConnection {
     }
 
     private(set) var state = State.unavailable
-    /// Whether iCloud belongs in the list of accounts: from the time the user connects it, also
-    /// when that didn't work.
+    /// Whether iCloud appears in the accounts list (shown once requested, even if access was denied).
     var isAccountListed: Bool { state != .unavailable && state != .notAsked }
     /// Whether the system permission prompt is currently presented.
     private(set) var isAsking = false

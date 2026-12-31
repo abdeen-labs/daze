@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// The timed reminders of the day and week views. Use it inside a `TimeGridLayout`.
+/// Timed reminder chips for day and week views, placed inside a `TimeGridLayout`.
 struct ReminderGridChips: View {
     let placed: [ReminderStacks.Placed]
     let days: Range<Day>
@@ -29,14 +29,14 @@ struct ReminderGridChips: View {
         }
     }
 
-    /// After an event at the same time.
+    /// Sorts reminders just after events at the same timestamp for accessibility navigation.
     private func priority(_ placed: ReminderStacks.Placed) -> Double {
         let minute = placed.entries[0].minute ?? 0
         return Double(placed.day.distance(to: days.upperBound) * 10_000 - minute) - 0.5
     }
 }
 
-/// Stands for the reminders of a stack that has no more room.
+/// Overflow chip representing stacked reminders that do not fit individually.
 private struct MoreReminders: View {
     @Environment(AppModel.self) private var model
     @State private var isOpen = false
@@ -49,7 +49,7 @@ private struct MoreReminders: View {
             model.closePopovers()
             isOpen = true
         } label: {
-            Text("\(entries.count) more", comment: "Overflow indicator for hidden events on a day.")
+            Text("\(entries.count) more", comment: "Overflow indicator for hidden reminders on a day.")
                 .font(Theme.Typeface.event)
                 .fontWeight(.semibold)
                 .foregroundStyle(.dazeInk)
@@ -73,7 +73,7 @@ private struct MoreReminders: View {
             .frame(width: Theme.Agenda.width)
             .background(.dazeCard)
         }
-        // The keyboard can open one of these, which has no chip of its own for the card.
+        // Open the overflow popover when keyboard navigation targets a hidden reminder.
         .onChange(of: model.reminders.openDetail) { _, detail in
             guard let detail, detail.anchor == .block(day: day),
                 entries.contains(where: { $0.id == detail.entryID })
@@ -87,7 +87,7 @@ private struct MoreReminders: View {
     }
 }
 
-/// The dragged reminder while it is over the time grid.
+/// Floating preview of a reminder dragged over the time grid.
 struct ReminderDragPreview: View {
     @Environment(AppModel.self) private var model
     @Environment(GridDragSession.self) private var session
@@ -116,7 +116,7 @@ struct ReminderDragPreview: View {
     }
 }
 
-/// The dragged reminder while it is over the all-day section.
+/// Preview of a reminder dragged over the all-day section.
 struct AllDayReminderPreview: View {
     @Environment(GridDragSession.self) private var session
 
@@ -145,7 +145,7 @@ struct AllDayReminderPreview: View {
 }
 
 #if os(macOS)
-    /// As `dragsTime` and `dragsDays` do for events.
+    /// Pointer drag modifier for moving reminders on macOS (analogous to `dragsTime`/`dragsDays`).
     private struct ReminderPointerDrag: ViewModifier {
         @Environment(AppModel.self) private var model
         @Environment(GridDragSession.self) private var session
@@ -159,7 +159,7 @@ struct AllDayReminderPreview: View {
                 .gesture(gesture, isEnabled: entry.reminder.canEdit)
                 .onChange(of: isActive) { _, isActive in
                     guard !isActive else { return }
-                    // `onEnded` normally got there first; this is for when it never runs.
+                    // Fallback cleanup when `DragGesture` cancels without firing `onEnded`.
                     let gesture = session.gestureCount
                     Task {
                         try? await Task.sleep(for: .milliseconds(100))
@@ -187,7 +187,7 @@ struct AllDayReminderPreview: View {
         }
     }
 #else
-    /// Holding a reminder in the all-day row and then dragging moves it, into the grid too.
+    /// Touch press-and-drag modifier for moving reminders from the all-day row on iOS.
     private struct AllDayReminderTouchDrag: ViewModifier {
         @Environment(AppModel.self) private var model
         @Environment(GridDragSession.self) private var session

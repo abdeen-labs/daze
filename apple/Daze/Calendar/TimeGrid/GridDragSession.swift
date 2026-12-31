@@ -19,14 +19,14 @@ final class GridDragSession {
     /// The event being dragged, or nil while creating one. Kept apart from `drag` so the
     /// blocks underneath don't redraw as the pointer moves.
     private(set) var occurrence: OccurrenceView?
-    /// The same for a reminder.
+    /// Reminder currently being dragged.
     private(set) var reminder: ReminderEntry?
 
     /// Kept up to date by the view.
     @ObservationIgnored var geometry = TimeGridGeometry(
         days: Day(number: 0)..<Day(number: 1), width: 1, hourHeight: Theme.Grid.hourHeight)
-    /// How far the grid is scrolled, and how high the all-day section above it is. A reminder
-    /// can be dragged from one to the other.
+    /// Current scroll offset and all-day header height for converting reminder drags across the
+    /// time grid and all-day boundary.
     @ObservationIgnored var scrolled: CGFloat = 0
     @ObservationIgnored var allDayHeight: CGFloat = 0
 
@@ -79,8 +79,8 @@ final class GridDragSession {
                     kind: kind ?? .create, from: origin.day, to: geometry.day(atX: location.x))))
     }
 
-    /// Drags a reminder. The locations are in the space of the time grid, or in that of the
-    /// all-day section above it.
+    /// Updates an active reminder drag from either the time grid (`isInGrid == true`) or the
+    /// all-day section.
     func update(
         _ entry: ReminderEntry, isInGrid: Bool, from start: CGPoint, to location: CGPoint,
         in model: AppModel
@@ -96,7 +96,8 @@ final class GridDragSession {
                     to: place(of: location, isInGrid: isInGrid))))
     }
 
-    /// The two areas share their columns, so only the height tells them apart.
+    /// Maps a drag location to an all-day slot or timed grid point using the vertical boundary
+    /// between sections.
     private func place(of location: CGPoint, isInGrid: Bool) -> ReminderDrag.Place {
         if isInGrid {
             return location.y < scrolled

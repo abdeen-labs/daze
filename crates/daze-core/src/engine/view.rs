@@ -20,7 +20,7 @@ pub struct ChangeSet {
     /// What [`AppSettings`] holds, also when it follows from something else: without the
     /// calendar that was the default, another one is.
     pub settings: bool,
-    /// Reminders, their lists, or the settings about them.
+    /// Reminders, reminder lists, or reminder settings.
     pub reminders: bool,
 }
 
@@ -182,7 +182,7 @@ pub struct EventDetail {
     pub effective_alerts: Vec<AlertSpec>,
     pub is_override: bool,
     pub can_edit: bool,
-    /// The calendar it was copied from, if this device knows the rule.
+    /// Source calendar name if this event is a recognized mirrored copy.
     pub mirrored_from: Option<String>,
 }
 

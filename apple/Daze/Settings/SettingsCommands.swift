@@ -35,7 +35,7 @@ final class SettingsCommands {
         }
     }
 
-    /// The same for the calls about reminders.
+    /// Runs one reminder engine call on the dedicated reminder queue. Returns nil and sets `notice` on failure.
     func performReminders<T: Sendable>(
         _ activity: EngineActivity,
         _ work: @escaping @Sendable (EngineClient.Engine) throws -> T

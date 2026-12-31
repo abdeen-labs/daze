@@ -10,7 +10,7 @@ The build reads the OAuth client ID from the `DAZE_GOOGLE_CLIENT_ID` build setti
 DAZE_GOOGLE_CLIENT_ID = 1234567890-abcdef.apps.googleusercontent.com
 ```
 
-Create an **iOS**-type OAuth client for the app's bundle ID in a Google Cloud project with the Google Calendar API enabled. The same client ID works for the macOS app and for debug builds, whose bundle ID differs, because the sign-in page is never told the bundle ID. It requires no client secret and no custom URL scheme registration; Daze derives the redirect URI directly from the client ID.
+Create an **iOS**-type OAuth client for the app's bundle ID in a Google Cloud project with the Google Calendar API enabled. The same client ID works for the macOS app and for debug builds, whose bundle ID differs, because the OAuth authorization request does not include the bundle ID. It requires no client secret and no custom URL scheme registration; Daze derives the redirect URI directly from the client ID.
 
 ## Scopes
 

@@ -7,7 +7,7 @@
     /// Keeps the Dock icon visible when all windows are closed (preserving the app menu,
     /// Command-Tab, and Command-Q without toggling activation policy).
     final class AppDelegate: NSObject, NSApplicationDelegate {
-        /// The app's delegate; `NSApp.delegate` is SwiftUI's own.
+        /// Active delegate instance (`NSApp.delegate` points to SwiftUI's wrapper).
         private(set) static weak var current: AppDelegate?
 
         let mainWindow = MainWindowOpener()
@@ -72,7 +72,7 @@
             false
         }
 
-        /// Saves a reminder that was checked a moment ago.
+        /// Flushes any pending debounced reminder completion updates before terminating.
         func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
             let reminders = model.reminders
             guard reminders.hasUnsavedTicks else { return .terminateNow }
@@ -93,12 +93,12 @@
         }
     }
 
-    /// Lets non-view code open the main window with SwiftUI's `openWindow` action, which `DazeApp`
-    /// hands over while its scenes are set up. That happens on every launch, before
-    /// `applicationDidFinishLaunching` and whether or not a window or the menu bar item appears.
+    /// Bridges SwiftUI's `openWindow` action so non-view code can open or activate the main window.
+    /// Adopted by `DazeApp` during scene setup before `applicationDidFinishLaunching`, regardless
+    /// of whether any window or the menu bar item is visible.
     final class MainWindowOpener {
         private var action: (() -> Void)?
-        /// True once anything has asked for the window.
+        /// True if `open()` has been called.
         private(set) var isRequested = false
 
         var canOpen: Bool { action != nil }
@@ -109,7 +109,7 @@
             if isWaiting { open() }
         }
 
-        /// Opens or brings the main window to the front, or does so once `adopt(_:)` supplies the
+        /// Opens or activates the main window, or queues the request until `adopt(_:)` supplies the
         /// action.
         func open() {
             isRequested = true

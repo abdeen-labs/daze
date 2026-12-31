@@ -15,11 +15,11 @@ use crate::custody::{Identity, Setup};
 use crate::transport::{Call, parse, to_json};
 use crate::{Error, Result, SyncClient};
 
-/// Newly generated recovery key. Required by all operations that establish or replace one, and
-/// has no effect until passed to one of them.
+/// Newly generated recovery key required by operations that establish or replace a recovery
+/// key. Has no effect until passed to one of those operations.
 ///
-/// Show [`RecoveryKeyDraft::text`] so that the user can save it. It is never persisted, so it
-/// can't be shown again later.
+/// Display [`RecoveryKeyDraft::text`] for the user to save offline. Never persisted, so it
+/// cannot be retrieved again later.
 pub struct RecoveryKeyDraft(pub(crate) RecoveryKey);
 
 impl RecoveryKeyDraft {

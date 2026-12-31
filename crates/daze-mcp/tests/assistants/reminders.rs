@@ -1,4 +1,4 @@
-//! Reminders, which the user shares list by list.
+//! Reminder tool tests (lists are opt-in per list).
 
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use super::engine_support::reminders::{FakeReminders, due_at, due_on, reminder, 
 use super::engine_support::system::weekly_rule;
 use super::{Daze, text};
 
-/// On Tuesday, January 5, 2027 at noon in New York, with both lists shared.
+/// Starts on Tuesday, January 5, 2027 at 12:00 America/New_York with both lists shared.
 fn shared() -> (Daze, Arc<FakeReminders>) {
     let (bench, system) = reminder_bench();
     let daze = Daze::on(bench);
@@ -22,7 +22,7 @@ fn shared() -> (Daze, Arc<FakeReminders>) {
     (daze, system)
 }
 
-/// Adds a reminder in the Reminders app, which the system reports.
+/// Inserts a reminder into the fake Reminders store and notifies the engine.
 fn add(daze: &Daze, system: &FakeReminders, reminder: SystemReminder) {
     system.add(reminder);
     daze.engine.system_reminders_changed();
@@ -64,7 +64,10 @@ fn reminders_stay_private_until_the_user_shares_them() {
         ("complete_reminder", json!({"id": "Secret@2027-01-05"})),
     ] {
         let refusal = client.call(tool, arguments).unwrap_err();
-        assert!(refusal.contains("doesn't share any reminders"), "{refusal}");
+        assert!(
+            refusal.contains("No reminder lists are shared"),
+            "{refusal}"
+        );
     }
     assert!(system.take_changes().is_empty());
 
@@ -141,14 +144,14 @@ fn a_list_hidden_in_daze_is_out_of_reach() {
     let found = client.ok("search_reminders", json!({"query": "hidden"}));
     assert!(titles(&found).is_empty());
 
-    // The same answer as for one that doesn't exist, so it gives nothing away.
+    // Returns the same error as a nonexistent reminder so hidden lists do not leak.
     let known = client.call("complete_reminder", json!({"id": "Hidden@2027-01-05"}));
     let unknown = client.call("complete_reminder", json!({"id": "Nothing@2027-01-05"}));
     assert_eq!(known.unwrap_err(), unknown.unwrap_err());
     let add = json!({"title": "New", "list_id": "work"});
     assert!(client.call("create_reminder", add).is_err());
 
-    // Also if it is where the user's own new reminders go.
+    // Even when the hidden list is the default list for new reminders.
     daze.engine.set_default_reminder_list(Some("work")).unwrap();
     assert!(
         client
@@ -158,7 +161,7 @@ fn a_list_hidden_in_daze_is_out_of_reach() {
     assert!(system.take_changes().is_empty());
 }
 
-/// The system can give a list another identifier. Daze can't tell it from a new list then.
+/// If the OS reassigns a list's ID, Daze treats it as a new unshared list until re-enabled.
 #[test]
 fn a_list_the_user_did_not_choose_is_never_shared() {
     let (bench, system) = reminder_bench();
@@ -183,7 +186,7 @@ fn a_list_the_user_did_not_choose_is_never_shared() {
     }
     let mut client = daze.client(Access::Edit);
 
-    // The others neither show nor take up room, and nothing says that they are there.
+    // Unshared lists do not appear, consume limit slots, or set `more`.
     for (tool, arguments) in [
         ("list_reminders", json!({})),
         ("search_reminders", json!({"query": "milk", "limit": 1})),
@@ -196,7 +199,7 @@ fn a_list_the_user_did_not_choose_is_never_shared() {
     let id = json!({"id": "Milk 1@2027-01-04"});
     assert!(client.call("complete_reminder", id).is_err());
 
-    // The shared list comes back under another identifier.
+    // Simulate the shared list reappearing with a new OS identifier.
     system.lists.lock().unwrap()[1].id = "home-2".to_string();
     system.all()[0].list_id = "home-2".to_string();
     daze.engine.system_reminders_changed();
@@ -222,7 +225,7 @@ fn completing_a_repeating_reminder_twice_moves_it_once() {
     assert_eq!(done["completed"], "Water plants");
     assert_eq!(done["next_due"], "2027-01-06");
     let again = client.call("complete_reminder", json!({"id": &id}));
-    assert!(again.unwrap_err().contains("moved on"));
+    assert!(again.unwrap_err().contains("already advanced"));
     assert_eq!(system.get("Water plants").due, Some(due_on("2027-01-06")));
 }
 

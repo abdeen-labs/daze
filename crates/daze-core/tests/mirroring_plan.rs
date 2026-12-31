@@ -1,4 +1,4 @@
-//! What the planner of mirroring rules decides, without an engine.
+//! Unit tests for the mirroring planner.
 
 use std::collections::{HashMap, HashSet};
 
@@ -34,7 +34,7 @@ fn rule() -> MirroringRule {
     }
 }
 
-/// An hour at 9 in New York.
+/// One-hour event starting at 09:00 America/New_York.
 fn event(uid: &str, day: &str) -> Event {
     let time = |hour: &str| format!("{day}T{hour}:00").parse().unwrap();
     let time = EventTime::Timed {
@@ -57,7 +57,7 @@ fn weekly(uid: &str, day: &str) -> Event {
     event
 }
 
-/// A destination that does what it is told, and what this device remembers about it.
+/// In-memory destination calendar and local planner memory harness.
 struct World {
     sources: Vec<Source>,
     unread: HashSet<String>,
@@ -65,7 +65,7 @@ struct World {
     memories: HashMap<String, Memory>,
     now: Timestamp,
     is_doubtful: bool,
-    /// The destination's own idea of a field.
+    /// Simulates provider-side normalization on written events.
     normalize: fn(&mut Event),
 }
 
@@ -118,7 +118,7 @@ impl World {
         )
     }
 
-    /// Carries out a plan. Returns how much it wrote.
+    /// Executes the current plan and returns the number of write steps.
     fn run(&mut self) -> usize {
         let plan = self.plan();
         for (source, memory) in plan.memories() {
@@ -182,7 +182,7 @@ fn what_the_destination_makes_of_a_copy_is_accepted_once() {
         assert_eq!(world.run(), 0);
         world.pass(60);
     }
-    // Not mistaken for a change that someone makes later.
+    // Subsequent external edits are still detected and reverted.
     world.there[0].event.title = "Mine".into();
     assert_eq!(world.run(), 0);
     world.pass(11);
@@ -196,7 +196,7 @@ fn undoing_the_same_thing_over_and_over_gets_slower() {
     world.run();
     world.run();
     let mut writes = 0;
-    // Something else deletes the copy every time it sees it.
+    // Simulate an external actor deleting the copy on every tick.
     for _ in 0..12 * 60 {
         world.there.clear();
         writes += world.run();
@@ -282,7 +282,7 @@ fn the_soonest_copies_are_written_first() {
         })
         .collect();
     assert!(titles[0].contains("2027-01-05") && titles[1].contains("2027-01-12"));
-    // The one left out is new again next time.
+    // Truncated step has no memory recorded so it will be planned again.
     assert_eq!(plan.memories().count(), 2);
 }
 
@@ -299,13 +299,17 @@ fn an_edit_on_its_way_is_not_queued_twice() {
 
 #[test]
 fn devices_in_different_zones_agree_on_the_edge_of_the_window() {
-    // Ended two days longer ago than the window reaches: history, but still an event.
+    // Event ended before the active window but inside the retention buffer.
     let mut world = World::new(vec![event("a", "2026-12-17")]);
-    assert_eq!(world.run(), 0, "too old to make");
+    assert_eq!(
+        world.run(),
+        0,
+        "event before active window should not be created"
+    );
     world.now = at("2026-12-20T12:00:00Z");
     assert_eq!(world.run(), 1);
     world.now = at("2027-01-01T12:00:00Z");
-    assert_eq!(world.run(), 0, "not deleted for being old");
+    assert_eq!(world.run(), 0, "historical copy should not be deleted");
     assert_eq!(world.there.len(), 1);
 }
 
@@ -332,7 +336,7 @@ fn a_series_read_a_span_at_a_time_keeps_the_exclusions_it_had() {
     world.now = at(first);
     world.sources = vec![read(first, &["20270111", "20270125"])];
     assert_eq!(world.run(), 1);
-    // A month on, the first one is out of sight, and the other was brought back.
+    // One month later, the first date is outside the read window and the second was restored.
     world.now = at(later);
     world.sources = vec![read(later, &[])];
     assert_eq!(world.run(), 1);
@@ -350,7 +354,7 @@ fn an_empty_source_that_may_still_be_loading_deletes_nothing_at_first() {
     world.is_doubtful = true;
     assert_eq!(world.run(), 0);
     world.pass(5);
-    // It was only loading.
+    // Source finished loading before patience elapsed.
     world.sources = sources;
     world.is_doubtful = false;
     assert_eq!(world.run(), 0);

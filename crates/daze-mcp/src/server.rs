@@ -1,4 +1,4 @@
-//! Listens on the loopback interface and runs a session for each client that gets in.
+//! Loopback TCP listener that authenticates assistant helpers and runs MCP sessions.
 
 use std::collections::HashMap;
 use std::io;
@@ -24,13 +24,13 @@ use crate::session::Session;
 use crate::wire::{self, ClientId, WireError};
 use crate::{Error, Result};
 
-/// Connections that haven't proved themselves yet. More are closed at once.
+/// Maximum concurrent unauthenticated handshakes; excess connections are dropped immediately.
 const MOST_GREETINGS: usize = 8;
-/// How long a failed attempt keeps its place, which limits how fast anyone can try again.
+/// Delay before releasing a handshake slot after a failed attempt, rate-limiting retries.
 const FAILED_PAUSE: Duration = Duration::from_secs(1);
-/// A client starts one helper for each of its windows, so one can have several.
+/// Maximum concurrent authenticated sessions (clients may spawn one helper per window).
 const MOST_SESSIONS: usize = 32;
-/// The longest message a client may send, in bytes. A longer one is refused, not stored.
+/// Maximum JSON-RPC line length in bytes.
 const MAX_LINE: usize = 256 * 1024;
 const CLOSING_TIME: Duration = Duration::from_secs(2);
 
@@ -38,37 +38,37 @@ const CLOSING_TIME: Duration = Duration::from_secs(2);
 pub enum Status {
     Off,
     Listening,
-    /// Another program uses the port, or another copy of Daze.
+    /// Port is already bound by another app or another instance of Daze.
     PortTaken,
-    /// The system refused to listen for another reason.
+    /// Binding the listener failed for another OS reason.
     Failed,
 }
 
-/// Everything the settings page shows.
+/// Snapshot of assistant settings and runtime state for the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Overview {
-    /// What the user chose. The status says how it went.
+    /// Whether the user enabled assistants. See `status` for actual listener state.
     pub enabled: bool,
     pub status: Status,
     pub port: u16,
     pub clients: Vec<Client>,
-    /// The IDs of the clients that are connected now.
+    /// Client IDs with at least one active session.
     pub connected: Vec<String>,
-    /// The user hid these.
+    /// Calendars explicitly hidden by the user.
     pub hidden_calendars: Vec<CalendarId>,
-    /// Also hidden, until [`Assistants::set_calendar_hidden`] says one way or the other. A
-    /// hidden iCloud calendar is missing, and each of these may be it under a new ID.
+    /// Calendars held back pending [`Assistants::set_calendar_hidden`] because a hidden iCloud
+    /// calendar is missing and may have returned under a new ID.
     pub undecided_calendars: Vec<CalendarId>,
-    /// The IDs of the reminder lists that assistants may see, as long as Daze shows them too.
+    /// Reminder list IDs shared with assistants (still subject to visibility in Daze).
     pub shared_reminder_lists: Vec<String>,
-    /// Latest first.
+    /// Recent tool invocations, newest first.
     pub activity: Vec<Activity>,
 }
 
-/// The server and its settings. Listening ends when this is dropped.
+/// MCP server controller and settings store. Dropping stops the listener.
 pub struct Assistants {
     shared: Arc<Shared>,
-    /// Also keeps two changes of the switch or the port from running into each other.
+    /// Serializes enable/disable and port changes.
     listener: Mutex<Listener>,
 }
 
@@ -78,9 +78,9 @@ struct Listener {
 }
 
 struct Running {
-    /// Ends the listener and all its sessions.
+    /// Cancels the listener and all active sessions.
     stop: CancellationToken,
-    /// Hangs up once the port is free again.
+    /// Signals when the listener socket has been dropped.
     closed: Receiver<()>,
 }
 
@@ -101,7 +101,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Assistants {
-    /// Reads the settings. Nothing listens until [`Assistants::start`].
+    /// Loads settings without starting the listener until [`Assistants::start`] is called.
     pub fn open(engine: Arc<Engine>, secrets: Arc<dyn SecretStore>) -> Result<Self> {
         Ok(Self {
             shared: Arc::new(Shared {
@@ -139,13 +139,13 @@ impl Assistants {
         })
     }
 
-    /// The port that a client's configuration has to name.
+    /// Returns the configured loopback port.
     pub fn port(&self) -> u16 {
         self.shared.book.settings().port
     }
 
-    /// Listens if the user turned this on and it isn't listening yet. Call it at launch, and to
-    /// try again after the port was taken. How it went is in [`Overview::status`].
+    /// Starts listening if enabled and not already running. Call at launch or to retry after
+    /// [`Status::PortTaken`].
     pub fn start(&self) -> Result<()> {
         let mut listener = lock(&self.listener);
         self.listen(&mut listener)
@@ -163,7 +163,7 @@ impl Assistants {
         self.listen(&mut listener)
     }
 
-    /// Ends every connection, because each was made to the old port.
+    /// Updates the listener port and closes existing connections.
     pub fn set_port(&self, port: u16) -> Result<()> {
         if port < 1024 {
             return Err(Error::ReservedPort);
@@ -177,13 +177,13 @@ impl Assistants {
         self.listen(&mut listener)
     }
 
-    /// Returns the client and its token, which can't be read again later.
+    /// Creates a client and returns its one-time token.
     pub fn add_client(&self, name: &str, access: Access) -> Result<(Client, String)> {
         let (client, token) = self.shared.book.add_client(name, access)?;
         Ok((client, token.text()))
     }
 
-    /// Applies to the next thing the client asks for, also over a connection it has.
+    /// Updates a client's access level, taking effect on its next tool call.
     pub fn set_access(&self, id: &str, access: Access) -> Result<()> {
         self.shared.book.change(|settings| {
             let client = settings.clients.iter_mut().find(|client| client.id == id);
@@ -192,7 +192,7 @@ impl Assistants {
         })
     }
 
-    /// Revokes the client's token and ends its connections.
+    /// Revokes a client's token and disconnects its active sessions.
     pub fn remove_client(&self, id: &str) -> Result<()> {
         self.shared.book.remove_client(id)?;
         for session in lock(&self.shared.sessions).values() {
@@ -207,7 +207,8 @@ impl Assistants {
         self.shared.book.set_hidden(id, hidden)
     }
 
-    /// Applies to the next call. An assistant sees which tools there are when it connects.
+    /// Updates reminder list sharing, taking effect on the next tool call. Clients see updated
+    /// tool availability when they list tools.
     pub fn set_reminder_list_shared(&self, id: &str, shared: bool) -> Result<()> {
         self.shared.book.set_reminder_list_shared(id, shared)
     }
@@ -239,7 +240,7 @@ impl Assistants {
                 listener.status = Status::Listening;
             }
             Err(error) => {
-                log::warn!("couldn't listen for assistants: {}", error.kind());
+                log::warn!("failed to listen for assistants: {}", error.kind());
                 listener.status = if error.kind() == io::ErrorKind::AddrInUse {
                     Status::PortTaken
                 } else {
@@ -252,7 +253,7 @@ impl Assistants {
 }
 
 impl Listener {
-    /// Waits until the port is free, so that it can be taken again right after this.
+    /// Cancels the listener and waits for the port to be released.
     fn end(&mut self) {
         if let Some(running) = self.running.take() {
             running.stop.cancel();
@@ -270,7 +271,7 @@ impl Drop for Assistants {
     }
 }
 
-/// Only the loopback address: nothing outside this Mac can connect.
+/// Binds strictly to loopback (`127.0.0.1`) so remote hosts cannot connect.
 fn bind(port: u16) -> io::Result<TcpListener> {
     let socket = std::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))?;
     socket.set_nonblocking(true)?;
@@ -284,7 +285,7 @@ async fn accept(shared: Arc<Shared>, socket: TcpListener, port: u16, stop: Cance
             accepted = socket.accept() => accepted,
         };
         let Ok((stream, _)) = accepted else {
-            // Out of file descriptors, most likely. Asking again at once would spin.
+            // Back off briefly on accept errors (e.g., file descriptor exhaustion) to avoid a tight spin.
             sleep(Duration::from_millis(200)).await;
             continue;
         };
@@ -304,7 +305,7 @@ async fn accept(shared: Arc<Shared>, socket: TcpListener, port: u16, stop: Cance
                     shared.serve(stream, client, stop).await;
                 }
                 Err(error) => {
-                    log::warn!("a connection for assistants was refused: {error}");
+                    log::warn!("rejected assistant connection: {error}");
                     tokio::select! {
                         () = ending.cancelled() => {}
                         () = sleep(FAILED_PAUSE) => {}
@@ -317,7 +318,7 @@ async fn accept(shared: Arc<Shared>, socket: TcpListener, port: u16, stop: Cance
 }
 
 impl Shared {
-    /// The connection is closed when this fails.
+    /// Runs the wire handshake; drops the connection on error.
     async fn admit(
         &self,
         mut stream: TcpStream,
@@ -338,7 +339,7 @@ impl Shared {
         {
             let mut sessions = lock(&self.sessions);
             if sessions.len() >= MOST_SESSIONS {
-                log::warn!("too many assistants are connected");
+                log::warn!("assistant session limit reached");
                 return;
             }
             sessions.insert(
@@ -350,21 +351,21 @@ impl Shared {
             );
         }
         let _ended = Ended(self, number);
-        // It may have been removed while it proved itself, before it was in the list above.
+        // Client may have been removed during the handshake before insertion above.
         if self.book.access(client.as_str()).is_none() {
             return;
         }
         let (read, write) = stream.into_split();
         let transport = AsyncRwTransport::new(read, write).with_max_line_length(MAX_LINE);
         let session = Session::new(self.book.clone(), client);
-        // Fails only if the client leaves, or says something else, before its first request.
+        // Only fails if the client disconnects or sends invalid data before its first request.
         if let Ok(running) = serve_server_with_ct(session, transport, stop).await {
             let _ = running.waiting().await;
         }
     }
 }
 
-/// Takes a session off the list however it ends.
+/// Removes a session entry from the active map on drop.
 struct Ended<'a>(&'a Shared, u64);
 
 impl Drop for Ended<'_> {

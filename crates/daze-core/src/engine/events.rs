@@ -248,7 +248,7 @@ impl Engine {
         self.delete_event_with(event_id, key, scope, true)
     }
 
-    /// Deletes an event. `notify_guests` says whether the provider emails its guests.
+    /// Deletes an event. `notify_guests` controls whether the provider sends cancellation emails.
     pub fn delete_event_with(
         &self,
         event_id: &EventId,

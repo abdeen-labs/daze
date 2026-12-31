@@ -305,10 +305,9 @@ pub struct ConferenceView {
     pub url: String,
     /// The service's name, such as "Google Meet", when known.
     pub label: Option<String>,
-    /// The ID of a service in [`crate::call_services`], when known.
+    /// Service ID from [`crate::call_services`], if recognized.
     pub service: Option<String>,
-    /// Opens the call in the service's app instead of the browser, when such a link exists.
-    /// Never a web link.
+    /// Native app deep link for opening the call directly, if available. Never an HTTP(S) URL.
     pub app_url: Option<String>,
 }
 
@@ -355,7 +354,7 @@ pub struct EventDetail {
     /// doesn't repeat.
     #[uniffi(default = None)]
     pub series_start: Option<SeriesStartView>,
-    /// The name of the calendar it was copied from, if this device knows the rule.
+    /// Source calendar name for mirrored copies, if the rule is known on this device.
     #[uniffi(default = None)]
     pub mirrored_from: Option<String>,
 }

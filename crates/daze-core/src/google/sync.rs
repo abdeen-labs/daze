@@ -170,7 +170,7 @@ impl GoogleProvider {
                 return self.bring_back(queue, id, error);
             }
             if let Some(mark) = entry.edit.mirror.clone() {
-                log::warn!("a mirrored event was refused: {}", error.sentence());
+                log::warn!("mirrored event rejected: {}", error.sentence());
                 return self.give_up_copy(queue, id, mark, error);
             }
             entry.row.state = EditState::Failed;
@@ -242,7 +242,7 @@ impl GoogleProvider {
                     .await;
                 match inserted {
                     Ok(resource) => Ok(Sent::Done(resource)),
-                    // Another device made the same copy, or an event with this ID was deleted.
+                    // Another device created the same copy, or an event with this ID was previously deleted.
                     Err(ApiError::Duplicate) if edit.mirror.is_some() => {
                         match self.fetch(account, at, id).await {
                             Ok(resource) => Ok(Sent::Newer(resource)),

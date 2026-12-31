@@ -167,8 +167,7 @@ struct ColorField: View {
     }
 }
 
-/// Says where else a calendar's color changes. Daze keeps one color for a calendar everywhere
-/// instead of an override of its own.
+/// Note indicating where calendar color changes sync (Daze does not keep local color overrides).
 nonisolated enum ColorWording {
     static func note(for source: CalendarSource) -> LocalizedStringResource? {
         switch source {

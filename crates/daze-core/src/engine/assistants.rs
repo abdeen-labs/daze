@@ -1,5 +1,5 @@
-//! What `daze-mcp` needs beyond the calls that the app uses: reading chosen calendars whether or
-//! not they are shown, and settings that stay on this device.
+//! Engine APIs for `daze-mcp`: querying arbitrary calendars (including hidden ones) and storing
+//! device-local settings.
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -10,19 +10,19 @@ use crate::error::Result;
 use crate::model::{Calendar, CalendarId, EventId, OccurrenceKey, SourceKind, Window};
 use crate::recur::EditScope;
 
-/// Occurrences from a chosen set of calendars.
+/// Occurrences collected from an explicit set of calendars.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChosenOccurrences {
-    /// In no particular order.
+    /// Unordered occurrences.
     pub items: Vec<OccurrenceItem>,
-    /// The calendars that couldn't be read, whose events are missing from `items`.
+    /// Calendars that failed to load; their events are omitted from `items`.
     pub unread: Vec<CalendarId>,
 }
 
 impl Engine {
-    /// Every occurrence in these calendars that overlaps the window, also in calendars that
-    /// aren't shown. A calendar that isn't there is skipped, and so is a mirrored copy of an
-    /// event in another of these calendars, unless the user has copies shown.
+    /// Returns occurrences overlapping `window` in `calendars`, including hidden calendars.
+    /// Unknown calendar IDs are skipped, and mirrored copies whose source is also in `calendars`
+    /// are hidden unless the user enabled showing mirrored copies.
     pub fn occurrences_in(
         &self,
         calendars: &[CalendarId],
@@ -44,10 +44,10 @@ impl Engine {
         Ok(ChosenOccurrences { items, unread })
     }
 
-    /// Whether other people would hear about an edit or a deletion even with `notify_guests`
-    /// off. Google leaves that to Daze, for every request that an edit takes. iCloud doesn't,
-    /// and with a wider scope any occurrence in the series can have guests. An error means that
-    /// it can't be ruled out.
+    /// Returns whether modifying or deleting the event would notify others even with
+    /// `notify_guests` disabled. Google respects `notify_guests`, whereas iCloud always notifies
+    /// attendees and wider scopes can affect occurrences with separate guests. Errors mean
+    /// notifications cannot be ruled out.
     pub fn always_tells_others(
         &self,
         event_id: &EventId,
@@ -64,17 +64,17 @@ impl Engine {
             .tells_others(&located, scope, &zone, (core.clock)())
     }
 
-    /// The device's zone, by its IANA name.
+    /// Returns the device's IANA time zone name.
     pub fn device_zone(&self) -> String {
         self.core.device().name
     }
 
-    /// A setting that stays on this device. `None` if it was never set. Never put a secret here.
+    /// Reads a device-local setting, returning `None` if unset. Must not store secrets.
     pub fn device_setting<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
         self.core.store.setting(key)
     }
 
-    /// Stores a setting that stays on this device. `key` must not be the name of one that syncs.
+    /// Writes a device-local setting. `key` must not collide with any synced setting key.
     pub fn set_device_setting<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
         self.core.store.set_setting(key, value)
     }

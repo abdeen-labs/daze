@@ -1,4 +1,4 @@
-//! Reminders through the engine, over a system store that lives in memory.
+//! Engine integration tests for reminders using an in-memory system store.
 
 mod engine_support;
 
@@ -33,7 +33,7 @@ fn item(bench: &Bench, id: &str) -> ReminderItem {
     bench.engine.reminder_detail(id).unwrap().item
 }
 
-/// Edits one reminder the way the editor does.
+/// Applies an editor-style draft mutation to reminder `id`.
 fn edit(
     bench: &Bench,
     id: &str,
@@ -100,7 +100,7 @@ fn a_range_has_what_is_due_on_its_days_with_dates_first_and_the_important_ones_u
     let (bench, system) = reminder_bench();
     system.add(reminder("before", Some(due_on("2027-01-05")), None));
     let late = due_at("2027-01-07", 4, 30, Some("UTC"));
-    // Still the 6th in New York.
+    // 04:30 UTC on Jan 7 is still Jan 6 in America/New_York.
     system.add(reminder("late", Some(late), None));
     system.add(reminder(
         "noon",
@@ -246,7 +246,7 @@ fn new_reminders_go_to_the_chosen_list_then_the_systems_then_any_that_takes_them
     engine.set_reminder_list_visible("work", true).unwrap();
     engine.set_default_reminder_list(Some("home")).unwrap();
     assert_eq!(target(), "home");
-    // Someone took away the right to write to it, and the system names a list that is gone.
+    // Make "home" read-only and delete the system default list "work".
     let mut lists = system.lists.lock().unwrap();
     lists[1].allows_changes = false;
     lists.push(list("shared", "Shared"));
@@ -318,7 +318,7 @@ fn moving_a_time_moves_its_alarm_and_no_other() {
     let (bench, system) = reminder_bench();
     let due = due_at("2027-01-06", 9, 0, Some(NEW_YORK));
     let mut one = reminder("one", Some(due), Some("2027-01-06T14:00:20Z"));
-    // An early nudge the user set in another app.
+    // Additional user-configured alarm from another app.
     one.alarms.insert(0, at("2027-01-05T14:00:00Z"));
     system.add(one);
     let key = item(&bench, "one").key;
@@ -334,7 +334,7 @@ fn moving_a_time_moves_its_alarm_and_no_other() {
     let early = at("2027-01-05T14:00:00Z");
     assert_eq!(moved.alarms, [early, at("2027-01-08T15:30:00Z")]);
 
-    // Without a time there is nothing left to go off at.
+    // Clearing the due time removes the due-time alarm while preserving others.
     let key = item(&bench, "one").key;
     engine
         .reschedule_reminder("one", &key, on("2027-01-09"))
@@ -460,7 +460,7 @@ fn a_weekly_rule_follows_the_weekday_of_a_date_that_moves() {
             .collect(),
         ..weekly_rule()
     };
-    // Tuesday only follows. Tuesday and Thursday are days of their own.
+    // Single matching weekday follows the new date; multi-weekday rules stay fixed.
     for (rule, expected) in [
         (on_tuesday(&[]), weekly_rule()),
         (on_tuesday(&[5]), on_tuesday(&[5])),
@@ -514,7 +514,7 @@ fn completing_a_repeating_reminder_moves_it_on_and_can_not_hit_the_next_one() {
     assert_eq!(next.due, Some(on("2027-01-12")));
     assert!(!next.is_completed);
 
-    // The same click again, as if another device had been first.
+    // Replaying completion for the old instance key is a no-op.
     engine
         .set_reminder_completed("plants", &shown.key, true)
         .unwrap();
@@ -523,7 +523,7 @@ fn completing_a_repeating_reminder_moves_it_on_and_can_not_hit_the_next_one() {
     let late = engine.reschedule_reminder("plants", &shown.key, on("2027-01-06"));
     assert!(matches!(late, Err(Error::NotFound(_))), "{late:?}");
 
-    // The completed copy is there to see for those who want to.
+    // Enabling completed reminders reveals the completed copy.
     engine.set_shows_completed_reminders(true).unwrap();
     let today = engine.reminder_overview().unwrap().today;
     assert_eq!(today.len(), 1);

@@ -2,14 +2,13 @@
     import DazeFFI
     import Foundation
 
-    /// Chooses the event the menu bar item names and the calls it offers to join, and words the
-    /// time left.
+    /// Selects the next event and joinable calls for the menu bar item, and formats countdown text.
     nonisolated enum MenuBarNextEvent {
-        /// An event that starts this soon replaces one still in progress. `CallWindow` lets people
-        /// join a call equally early.
+        /// Lead time (10 minutes) before an upcoming event takes precedence over an in-progress
+        /// event; matches `CallWindow` join lead time.
         static let handover: Int64 = 10 * 60_000
 
-        /// The event in progress or the next one within `lead`.
+        /// Returns the current in-progress event or the next event starting within `lead`.
         static func event(
             in occurrences: [OccurrenceView], nowMs: Int64, lead: MenuBarOptions.Lead,
             context: DateContext
@@ -23,7 +22,7 @@
             return current == nil || next.startMs - nowMs <= handover ? next : current
         }
 
-        /// Events whose call can be joined now, the latest to start first.
+        /// Joinable conference events ordered by start time descending.
         static func calls(in occurrences: [OccurrenceView], nowMs: Int64) -> [OccurrenceView] {
             occurrences
                 .filter {
@@ -34,8 +33,8 @@
                 .sorted { $0.startMs > $1.startMs }
         }
 
-        /// When the item could next look different. Nil when nothing in `occurrences` will
-        /// change it.
+        /// Next timestamp (in ms) when the menu bar display can change, or nil if no further
+        /// changes apply.
         static func nextChange(
             in occurrences: [OccurrenceView], nowMs: Int64, options: MenuBarOptions,
             context: DateContext
@@ -86,7 +85,8 @@
                     "Menu bar: time until an event starts, such as in 12 min. Follows its title.")
         }
 
-        /// The title on one line, cut to at most `limit` characters with "…" in place of the rest.
+        /// Collapses whitespace to a single line and truncates to at most `limit` characters with
+        /// an ellipsis.
         static func shortened(_ title: String, to limit: Int) -> String {
             let title = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             guard title.count > limit else { return title }
@@ -96,12 +96,12 @@
 
         private static let minute: Int64 = 60_000
 
-        /// Minutes left, rounded up so that the last one reads "1 min" until the start.
+        /// Remaining minutes rounded up so the final minute displays as "1 min" until start.
         private static func minutes(until startMs: Int64, nowMs: Int64) -> Int {
             Int((startMs - nowMs + minute - 1) / minute)
         }
 
-        /// Whether an event takes up the user's time: not all-day, declined, canceled, or free.
+        /// Returns true for timed, non-free events that are not declined or canceled.
         private static func counts(_ occurrence: OccurrenceView) -> Bool {
             occurrence.allDay == nil && !occurrence.isFree && occurrence.treatment != .declined
         }

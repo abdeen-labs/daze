@@ -1,5 +1,5 @@
-//! Running mirroring rules, and the settings about them. [`crate::mirroring`] explains how copies
-//! work and decides what to write; this reads both calendars and carries it out.
+//! Mirroring rule execution and settings. [`crate::mirroring`] defines copy semantics and
+//! plans writes; this module reads source and destination calendars and applies the plan.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -23,43 +23,43 @@ use crate::model::{
 use crate::provider::Located;
 use crate::store::{EndedRule, SHOW_MIRRORED_COPIES};
 
-/// How far back copies are kept up to date. What ended before is history.
+/// How far back copies are kept up to date. Events that ended earlier are treated as history.
 const BACK: SignedDuration = SignedDuration::from_hours(14 * 24);
-/// How far past the ends of its window a rule still keeps copies that are there. More than the
-/// difference between any two zones.
+/// Buffer past each end of the mirroring window where existing copies are retained. Exceeds the
+/// maximum offset between any two time zones.
 const SLACK: SignedDuration = SignedDuration::from_hours(48);
-/// An iCloud series is read at least this far ahead to find the occurrences that differ.
+/// Minimum lookahead when reading an iCloud series to find modified occurrences.
 const LIVE_AHEAD: SignedDuration = SignedDuration::from_hours(365 * 24);
 
-/// How long another device gets to catch up before this one undoes what it did. Longer than
-/// between two refreshes. iCloud can take its time, and doesn't say when it is done.
+/// Grace period before reverting another device's change. Longer than the interval between two
+/// refreshes. iCloud sync latency is higher and has no completion signal.
 const PATIENCE: SignedDuration = SignedDuration::from_mins(10);
 const PATIENCE_WITH_ICLOUD: SignedDuration = SignedDuration::from_mins(60);
 
-/// The most copies one rule writes per run, so that a new rule for a full calendar doesn't use up
-/// what Google allows per minute.
+/// Maximum copies written per rule per run so a new rule for a large calendar stays within
+/// Google's per-minute rate limits.
 const MOST_WRITES: usize = 50;
-/// When a rule that had more to write goes on.
+/// Delay before resuming a rule that has more copies to write.
 const NEXT_BATCH: SignedDuration = SignedDuration::from_secs(20);
 
-/// How old the last sync of a calendar may be to act on what it said.
+/// Maximum age of a calendar's last sync before its data is considered stale.
 const FRESH_GOOGLE: SignedDuration = SignedDuration::from_mins(60);
 const FRESH_LINK: SignedDuration = SignedDuration::from_mins(3 * 60);
 
-/// Gathers changes that come close together, such as those of one refresh.
+/// Debounce interval for coalescing closely spaced changes (such as a single refresh).
 const SETTLE: Duration = Duration::from_millis(1_500);
 
 const MOST_NAME: usize = 100;
 const MOST_TITLE: usize = 200;
 
-/// Why a rule doesn't run right now.
+/// Why a rule is currently paused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MirroringWait {
-    /// The calendar isn't on this device.
+    /// The calendar does not exist on this device.
     Missing {
         calendar: String,
     },
-    /// Daze may not read the system's calendars.
+    /// Daze does not have permission to read system calendars.
     NoAccess {
         calendar: String,
     },
@@ -70,34 +70,34 @@ pub enum MirroringWait {
     Failed {
         calendar: String,
     },
-    /// Not refreshed yet, or not for a while.
+    /// Not refreshed yet, or the last refresh is too old.
     Stale {
         calendar: String,
     },
-    /// The destination doesn't take changes anymore.
+    /// The destination calendar is read-only.
     ReadOnly {
         calendar: String,
     },
-    /// An older rule copies between the same calendars.
+    /// An older rule already mirrors between the same calendars.
     Duplicate,
-    /// The rule came from another device, and the user has yet to say that this iCloud calendar is
-    /// the one it means ([`Engine::confirm_mirroring_source`]). Anyone who shares a calendar picks
-    /// its name and what is in it, so neither can tell.
+    /// The rule synced from another device and the user has not yet confirmed that this iCloud
+    /// calendar is the intended source ([`Engine::confirm_mirroring_source`]). Shared calendar
+    /// owners control the name and contents, so neither can identify the calendar reliably.
     Unconfirmed {
         calendar: String,
         id: CalendarId,
     },
 }
 
-/// How a rule is doing on this device since the app started.
+/// Runtime status of a mirroring rule on this device since startup.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MirroringStatus {
     pub last_run: Option<Timestamp>,
     pub waiting: Option<MirroringWait>,
-    /// How many copies the destination refused, and why it refused the first.
+    /// Number of copies rejected by the destination, and the reason for the first rejection.
     pub refused: u32,
     pub problem: Option<String>,
-    /// More copies follow soon.
+    /// More copy batches are scheduled to run shortly.
     pub is_working: bool,
 }
 
@@ -105,32 +105,31 @@ pub struct MirroringStatus {
 pub struct MirroringRuleItem {
     pub rule: MirroringRule,
     pub status: MirroringStatus,
-    /// The calendar to ask the user about, if the rule waits for that.
+    /// Calendar to ask the user to confirm if the rule is waiting for confirmation.
     pub candidate: Option<MirroringCandidate>,
 }
 
-/// The calendar that a rule from another device seems to copy from, with what is known about it.
-/// Whoever shares a calendar picks its name and color. The rest comes from the system, but nothing
-/// in it says whether a calendar was shared or by whom.
+/// Calendar matched to a synced rule from another device, with metadata for user confirmation.
+/// Shared calendar owners choose its name and color; the remaining fields come from EventKit,
+/// which does not expose whether a calendar is shared or who owns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirroringCandidate {
     pub calendar: Calendar,
-    /// The title of its account.
+    /// Account title.
     pub account: Option<String>,
     pub is_subscribed: bool,
-    /// The name of another iCloud calendar that is called like this one, or like the one the rule
-    /// names.
+    /// Name of another iCloud calendar matching this calendar's name or the rule's stored source name.
     pub namesake: Option<String>,
 }
 
-/// A rule as the editor saves it.
+/// Mirroring rule payload submitted by the editor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirroringDraft {
     /// `None` for a new rule.
     pub id: Option<MirroringRuleId>,
     pub name: Option<String>,
     pub enabled: bool,
-    /// The calendars of an existing rule can't change, so both are ignored for one.
+    /// Source and destination calendars cannot be changed on an existing rule, so both are ignored on update.
     pub source: CalendarId,
     pub destination: CalendarId,
     pub options: MirroringOptions,
@@ -139,21 +138,21 @@ pub struct MirroringDraft {
 #[derive(Default)]
 pub(super) struct Mirroring {
     wake: Arc<Notify>,
-    /// Held for a whole run.
+    /// Held for the duration of a mirroring run.
     running: std::sync::Mutex<()>,
     status: std::sync::Mutex<HashMap<MirroringRuleId, MirroringStatus>>,
 }
 
 impl Mirroring {
-    /// Asks for a run soon. Does nothing until [`Engine::start_mirroring`].
+    /// Requests a mirroring run soon. No-op until [`Engine::start_mirroring`] is called.
     pub fn wake(&self) {
         self.wake.notify_one();
     }
 }
 
-/// Tells copies from other events, by the rules this device has.
+/// Identifies mirrored copies based on the rules configured on this device.
 pub(super) struct Copies {
-    /// By the rule's part of the mark.
+    /// Indexed by the rule tag portion of the copy marker.
     rules: HashMap<String, KnownRule>,
 }
 
@@ -161,12 +160,12 @@ struct KnownRule {
     id: MirroringRuleId,
     source: String,
     destination: CalendarId,
-    /// Its copies are left out, since the calendar they come from is read too.
+    /// Copies are hidden because their source calendar is also visible.
     is_hidden: bool,
 }
 
 impl Copies {
-    /// The rule that made an event. An occurrence is a copy if its series is one.
+    /// Returns the rule that created `event`, checking the parent series for occurrences.
     fn rule_of(&self, event: &Event, series: Option<&Event>) -> Option<&KnownRule> {
         let row = series.unwrap_or(event);
         let rule = self.rules.get(&row.mirror.as_ref()?.rule)?;
@@ -182,14 +181,14 @@ impl Copies {
             .is_some_and(|rule| rule.is_hidden)
     }
 
-    /// What the calendar that a copy comes from is called. `None` for any other event.
+    /// Returns the source calendar name for a mirrored copy, or `None` for any other event.
     pub fn source_of(&self, event: &Event, series: Option<&Event>) -> Option<&str> {
         self.rule_of(event, series).map(|rule| rule.source.as_str())
     }
 }
 
 impl Engine {
-    /// Runs mirroring rules in the background from now on, whenever something changes.
+    /// Starts running mirroring rules in the background whenever relevant data changes.
     pub fn start_mirroring(&self) -> Result<()> {
         let core = Arc::downgrade(&self.core);
         let wake = self.core.mirroring.wake.clone();
@@ -198,15 +197,15 @@ impl Engine {
         Ok(())
     }
 
-    /// Runs every rule now and sends what they wrote.
+    /// Runs all mirroring rules immediately and flushes any queued writes.
     pub async fn run_mirroring(&self) -> Result<()> {
         let core = self.core.clone();
         self.run(async move { core.mirror().await.map(|_| ()) })
             .await
     }
 
-    /// Every rule, by name. A source calendar that the user hasn't confirmed has no ID, and the
-    /// name is the one from the device that made the rule.
+    /// Lists all rules sorted by name. An unconfirmed source calendar has `id: None` and keeps the
+    /// name recorded by the device that created the rule.
     pub fn mirroring_rules(&self) -> Result<Vec<MirroringRuleItem>> {
         let calendars = self.core.calendars()?;
         let status = lock(&self.core.mirroring.status).clone();
@@ -218,7 +217,7 @@ impl Engine {
                 .find(|one| Some(&one.id) == rule.destination.id.as_ref());
             let status = status.get(&rule.id).cloned().unwrap_or_default();
             let candidate = match &status.waiting {
-                // Its name may have changed since the rule last ran.
+                // The calendar's name may have changed since the rule last ran.
                 Some(MirroringWait::Unconfirmed { id, .. }) if source.is_none() => {
                     self.candidate(id, &rule.source.name, &calendars)
                 }
@@ -264,7 +263,7 @@ impl Engine {
         calendars: &[Calendar],
     ) -> Option<MirroringCandidate> {
         let calendar = calendars.iter().find(|one| one.id == *id)?.clone();
-        // Names that differ in no more than this look the same.
+        // Normalize names to detect case- and whitespace-insensitive collisions.
         let plain = |name: &str| name.trim().to_lowercase();
         let names = [plain(&calendar.name), plain(rule_name)];
         let namesake = calendars.iter().find(|one| {
@@ -281,7 +280,8 @@ impl Engine {
         })
     }
 
-    /// Whether the calendar can receive copies. [`crate::mirroring`] says why iCloud can't.
+    /// Returns whether the calendar can act as a mirroring destination. See [`crate::mirroring`]
+    /// for why iCloud is excluded.
     pub fn can_hold_copies(calendar: &Calendar) -> bool {
         calendar.capabilities.edit_events
             && matches!(calendar.source, SourceKind::Local | SourceKind::Google)
@@ -292,12 +292,12 @@ impl Engine {
         let invalid = |message: &str| Err(Error::InvalidData(message.to_string()));
         let mut options = draft.options.clone();
         if !(1..=MirroringOptions::MOST_WEEKS).contains(&options.weeks_ahead) {
-            return invalid("a mirroring rule can look between 1 and 52 weeks ahead");
+            return invalid("mirroring window must be between 1 and 52 weeks");
         }
         if let MirrorTitle::Text(text) = &options.title {
             let text = text.trim();
             if text.chars().count() > MOST_TITLE {
-                return invalid("the title of the copies is too long");
+                return invalid("copied event title is too long");
             }
             options.title = if text.is_empty() {
                 MirrorTitle::default()
@@ -311,7 +311,7 @@ impl Engine {
             .as_ref()
             .is_some_and(|name| name.chars().count() > MOST_NAME)
         {
-            return invalid("the name of the rule is too long");
+            return invalid("mirroring rule name is too long");
         }
 
         let _editing = lock(&core.editing);
@@ -331,7 +331,7 @@ impl Engine {
                 let source = core.calendar(&draft.source)?;
                 let destination = core.calendar(&draft.destination)?;
                 if source.id == destination.id {
-                    return invalid("choose two different calendars");
+                    return invalid("source and destination calendars must differ");
                 }
                 if !Self::can_hold_copies(&destination) {
                     return Err(Error::ReadOnly(format!(
@@ -371,8 +371,8 @@ impl Engine {
         Ok(rule.id)
     }
 
-    /// The user says that this calendar is the one a rule copies from. See
-    /// [`MirroringWait::Unconfirmed`], which names it. Fails if the rule has another by now.
+    /// Confirms that `calendar` is the intended source for rule `id` (see
+    /// [`MirroringWait::Unconfirmed`]). Fails if the rule now references a different calendar.
     pub fn confirm_mirroring_source(
         &self,
         id: &MirroringRuleId,
@@ -384,7 +384,7 @@ impl Engine {
         let rule = rules.into_iter().find(|rule| rule.id == *id);
         let rule = rule.ok_or_else(|| Error::NotFound("mirroring rule".to_string()))?;
         if rule.source.id.as_ref() != Some(calendar) {
-            return Err(Error::NotFound("the rule's calendar".to_string()));
+            return Err(Error::NotFound("mirroring rule calendar".to_string()));
         }
         let source = core.calendar(calendar)?;
         core.store
@@ -393,7 +393,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Turning a rule off leaves its copies as they are.
+    /// Enables or disables a rule. Disabling a rule leaves existing copies untouched.
     pub fn set_mirroring_rule_enabled(&self, id: &MirroringRuleId, enabled: bool) -> Result<()> {
         let _editing = lock(&self.core.editing);
         let rules = self.core.store.mirroring_rules()?;
@@ -407,8 +407,9 @@ impl Engine {
         Ok(())
     }
 
-    /// Deletes a rule, and its copies unless `keep_copies` turns them into ordinary events. Only
-    /// this device does that. What Google can't be told right now is sent later.
+    /// Deletes a rule and removes its copies, or converts them to regular events when `keep_copies`
+    /// is true. Only this device performs the cleanup; Google writes that cannot be sent
+    /// immediately are queued.
     pub fn delete_mirroring_rule(&self, id: &MirroringRuleId, keep_copies: bool) -> Result<()> {
         let core = &self.core;
         let _running = lock(&core.mirroring.running);
@@ -441,7 +442,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether copies are shown even while their source calendar is.
+    /// Returns whether mirrored copies are shown even when their source calendar is visible.
     pub fn shows_mirrored_copies(&self) -> Result<bool> {
         let shows = self.core.store.setting(SHOW_MIRRORED_COPIES)?;
         Ok(shows.unwrap_or(false))
@@ -459,7 +460,7 @@ impl Engine {
     }
 }
 
-/// Waits for changes and runs the rules, for as long as the engine is open.
+/// Background loop that waits for changes and runs mirroring rules while the engine is alive.
 async fn keep_mirroring(core: Weak<Core>, wake: Arc<Notify>) {
     let mut wait: Option<Duration> = None;
     loop {
@@ -486,7 +487,7 @@ async fn keep_mirroring(core: Weak<Core>, wake: Arc<Notify>) {
     }
 }
 
-/// Both ends of a rule, ready to use.
+/// Resolved source and destination calendars for a rule run.
 struct Ends {
     source: Calendar,
     destination: Calendar,
@@ -494,15 +495,15 @@ struct Ends {
 
 impl Core {
     fn rules_changed(&self) {
-        // Which copies are hidden depends on the rules.
+        // Which copies are hidden depends on the active rules.
         self.announce(ChangeSet {
             settings: true,
             ..ChangeSet::EVENTS
         });
     }
 
-    /// The calendar that a rule copies from, if it is one of `calendars`. An iCloud calendar that
-    /// the user hasn't confirmed only looks like it, and counts as absent.
+    /// Returns the rule's source calendar if present in `calendars`. Unconfirmed iCloud calendars
+    /// are treated as absent.
     fn source_of<'a>(
         &self,
         rule: &MirroringRule,
@@ -521,7 +522,8 @@ impl Core {
         Ok(is_certain_source(source, confirmed.as_ref()).then_some(source))
     }
 
-    /// `calendars` are the ones that are read. A copy is hidden if its source is one of them.
+    /// Builds a lookup table for copies given the visible `calendars`. A copy is hidden when its
+    /// source calendar is included in `calendars`.
     pub(super) fn copies(&self, calendars: &[Calendar]) -> Result<Copies> {
         let shows = self.store.setting(SHOW_MIRRORED_COPIES)?.unwrap_or(false);
         let mut copies = Copies {
@@ -529,7 +531,7 @@ impl Core {
         };
         for rule in self.store.mirroring_rules()? {
             let source = self.source_of(&rule, calendars)?;
-            // One whose destination isn't here has no copies here.
+            // A rule whose destination is missing on this device has no local copies.
             let Some(destination) = rule.destination.id else {
                 continue;
             };
@@ -557,8 +559,7 @@ impl Core {
         Ok(())
     }
 
-    /// Runs every rule once, then sends what they wrote. Returns when to run again even if
-    /// nothing changes.
+    /// Runs all rules once and flushes queued edits. Returns the next scheduled run time, if any.
     pub(super) async fn mirror(&self) -> Result<Option<Timestamp>> {
         let (wrote, again_at) = block_in_place(|| self.run_rules())?;
         if wrote {
@@ -567,7 +568,8 @@ impl Core {
         Ok(again_at)
     }
 
-    /// Returns whether anything was written.
+    /// Runs all active and ended rules. Returns whether any writes occurred and the next
+    /// scheduled run time.
     fn run_rules(&self) -> Result<(bool, Option<Timestamp>)> {
         let _running = lock(&self.mirroring.running);
         let now = (self.clock)();
@@ -580,7 +582,7 @@ impl Core {
         let mut again_at: Option<Timestamp> = None;
         let mut statuses = HashMap::new();
         let calendars = self.calendars()?;
-        // The calendars of the rules so far that are on.
+        // Calendar pairs already claimed by enabled rules in this pass.
         let mut pairs = HashSet::new();
         for rule in &rules {
             let before = lock(&self.mirroring.status).get(&rule.id).cloned();
@@ -592,7 +594,7 @@ impl Core {
                 statuses.insert(rule.id.clone(), status);
                 continue;
             }
-            // Two devices can each have made one. Every device runs the same.
+            // Two devices may create duplicate rules independently; every device deterministically runs the first.
             let is_second = self
                 .source_of(rule, &calendars)?
                 .is_some_and(|source| !pairs.insert((&source.id, &rule.destination.id)));
@@ -616,10 +618,10 @@ impl Core {
                     again_at = next.min();
                 }
                 Ok(Err(wait)) => status.waiting = Some(wait),
-                // One rule's trouble is no reason to stop the others.
+                // One rule's failure should not block other rules.
                 Err(error) => {
-                    log::warn!("a mirroring rule failed: {}", kind(&error));
-                    status.problem = Some("The events couldn't be read or saved.".to_string());
+                    log::warn!("mirroring rule failed: {}", kind(&error));
+                    status.problem = Some("Couldn't read or save mirrored events.".to_string());
                 }
             }
             statuses.insert(rule.id.clone(), status);
@@ -651,8 +653,7 @@ impl Core {
         Ok((wrote, again_at))
     }
 
-    /// Both calendars, if each is here and what is known of it is current. Nothing is changed or
-    /// deleted otherwise.
+    /// Resolves both calendars if both are present and freshly synced; otherwise skips changes.
     fn ends(
         &self,
         rule: &MirroringRule,
@@ -741,7 +742,7 @@ impl Core {
         let tag = rule_tag(&rule.id);
         let reach = reach(rule, now);
         let is_live = source.source == SourceKind::ICloud;
-        // Before anything is locked, because it asks another process.
+        // Fetch live iCloud events before acquiring the editing lock because this calls another process.
         let live = is_live
             .then(|| self.read_live(source, reach.kept))
             .transpose()?;
@@ -794,7 +795,7 @@ impl Core {
         let is_waiting =
             !plan.steps.is_empty() && self.google.unsent_copies(&destination.id)? >= MOST_WRITES;
         let has_more = if is_waiting {
-            // What is queued has to go first. Google may be asking for a pause.
+            // Drain already-queued writes first; Google may be rate-limiting.
             plan.steps.clear();
             true
         } else {
@@ -814,7 +815,7 @@ impl Core {
         let actions: Vec<Action> = plan.steps.iter().map(|step| step.action.clone()).collect();
         let wrote = !actions.is_empty();
         if wrote {
-            // First, so that stopping in between only makes the next run compare again.
+            // Write copies before updating memories so an interruption simply re-compares on the next run.
             self.write_copies(destination, rule, actions)?;
         }
         self.store
@@ -851,7 +852,7 @@ impl Core {
         };
         let mut sources: Vec<Source> = singles
             .map(|mut event| {
-                // A stray repeat rule on an override means nothing.
+                // Ignore stray recurrence rules on override rows.
                 if event.is_override() {
                     event.recurrence = None;
                 }
@@ -863,8 +864,8 @@ impl Core {
         Ok(sources)
     }
 
-    /// The copies of series that were over before the rule's window. Without them, a copy would
-    /// be deleted, past included, when its series is ended.
+    /// Returns copies for series that ended before the mirroring window so an ended series is
+    /// truncated rather than deleted along with its past occurrences.
     fn ended_series(
         &self,
         rule: &MirroringRule,
@@ -903,8 +904,8 @@ impl Core {
         Ok(copies)
     }
 
-    /// The copies that a rule has in a calendar. Events that only claim to be its copies aren't
-    /// among them, and so are never touched.
+    /// Returns verified copies created by `rule` in `destination`. Events with unverified markers
+    /// are excluded and never modified.
     fn existing_copies(
         &self,
         destination: &Calendar,
@@ -933,7 +934,7 @@ impl Core {
         Ok(existing)
     }
 
-    /// The caller holds the editing lock.
+    /// Applies planned copy actions. Caller must hold the editing lock.
     fn write_copies(
         &self,
         destination: &Calendar,
@@ -956,9 +957,9 @@ impl Core {
                 Action::Create(mut event) => {
                     let mark = event.mirror.as_ref();
                     let mark = mark.ok_or_else(|| {
-                        Error::Other("a copy without a mark can't be made".to_string())
+                        Error::Other("mirrored copy requires a marker".to_string())
                     })?;
-                    // The same on every device, so that two that sync make one row.
+                    // Deterministic UID across devices so concurrent syncs converge on one row.
                     event.uid = crate::mirroring::uid(rule, mark, 0);
                     event.id = EventId::for_provider(&destination.id, &event.uid);
                     changes.upsert.push(event);
@@ -976,7 +977,7 @@ impl Core {
         self.store.apply_changes(&changes, &destination.id)
     }
 
-    /// Copies that another device made of a rule after it was deleted here.
+    /// Cleans up copies created by another device after a rule was deleted locally.
     fn clear_strays(&self, ended: &EndedRule, now: Timestamp) -> Result<bool> {
         let end = MirroredCalendar {
             id: Some(ended.destination.clone()),
@@ -998,7 +999,7 @@ impl Core {
     }
 }
 
-/// What running one rule did.
+/// Outcome of running a single mirroring rule.
 struct Run {
     wrote: bool,
     is_working: bool,

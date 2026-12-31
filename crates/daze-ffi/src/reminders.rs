@@ -1,8 +1,8 @@
 //! Reminders backed by EventKit (`EKEventStore`).
 //!
 //! The host app implements [`SystemReminderStore`] and registers it via
-//! [`DazeEngine::set_system_reminders`]. Records mirror EventKit fields directly; the engine
-//! decides what they mean. Reminders are never events and no calendar has any.
+//! [`DazeEngine::set_system_reminders`]. Records mirror EventKit fields directly, while the
+//! engine handles domain interpretation. Reminders are distinct from calendar events.
 
 use std::sync::Arc;
 
@@ -17,9 +17,9 @@ use crate::error::{DazeError, bad_input};
 use crate::system_calendar::{SystemAccess, SystemCalendarError, SystemRule};
 use crate::types::{LocalDate, LocalDateTime, RepeatView};
 
-// ----- The system's store ------------------------------------------------------------------
+// ----- System reminder store ---------------------------------------------------------------
 
-/// `EKCalendar` for reminders, of any account.
+/// EventKit reminder list (`EKCalendar`) across any account.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SystemReminderList {
     /// `calendarIdentifier`.
@@ -47,9 +47,9 @@ pub struct SystemDue {
     pub year: i32,
     pub month: i32,
     pub day: i32,
-    /// `None` when the components have no hour: the reminder has a date only.
+    /// `None` when components have no hour (date-only reminder).
     pub time: Option<SystemDueTime>,
-    /// The time zone's identifier. `None` for a floating time and for a date.
+    /// IANA time zone identifier. `None` for floating times and date-only reminders.
     pub time_zone: Option<String>,
 }
 
@@ -67,7 +67,7 @@ pub struct SystemReminder {
     pub is_completed: bool,
     pub completed_ms: Option<i64>,
     pub rules: Vec<SystemRule>,
-    /// `absoluteDate` of each alarm that has one and has no place.
+    /// `absoluteDate` (epoch ms) for each non-location-based alarm.
     pub alarms_ms: Vec<i64>,
 }
 
@@ -86,7 +86,7 @@ pub enum SystemReminderChange {
     Url {
         text: Option<String>,
     },
-    /// The item's own time zone follows that of the due date.
+    /// Updates due date and aligns the item's time zone with the due date.
     Due {
         due: Option<SystemDue>,
     },
@@ -103,7 +103,7 @@ pub enum SystemReminderChange {
     AddAlarm {
         ms: i64,
     },
-    /// Removes one alarm with this `absoluteDate` and no place.
+    /// Removes one non-location-based alarm matching this `absoluteDate` (epoch ms).
     RemoveAlarm {
         ms: i64,
     },
@@ -111,7 +111,7 @@ pub enum SystemReminderChange {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SystemReminderEdit {
-    /// `None` creates a reminder.
+    /// `None` to create a new reminder.
     pub id: Option<String>,
     pub changes: Vec<SystemReminderChange>,
 }
@@ -120,30 +120,30 @@ pub struct SystemReminderEdit {
 ///
 /// Called on the invoking engine thread, which the bridge may block while EventKit fetches.
 /// Methods must never trigger permission prompts; without full access, every method except
-/// `access` must fail with `NoAccess`. A failed save must leave no part of it behind.
+/// `access` must fail with `NoAccess`. Failed saves must not leave partial mutations behind.
 #[uniffi::export(foreign)]
 pub trait SystemReminderStore: Send + Sync {
     fn access(&self) -> SystemAccess;
 
-    /// The lists of every account.
+    /// Returns reminder lists across all accounts.
     fn lists(&self) -> Result<Vec<SystemReminderList>, SystemCalendarError>;
 
-    /// The identifier of `defaultCalendarForNewReminders()`.
+    /// Returns the identifier of `defaultCalendarForNewReminders()`.
     fn default_list(&self) -> Result<Option<String>, SystemCalendarError>;
 
-    /// Wraps `predicateForIncompleteReminders` without dates, for all lists.
+    /// Wraps `predicateForIncompleteReminders` with unbounded dates across all lists.
     fn open_reminders(&self) -> Result<Vec<SystemReminder>, SystemCalendarError>;
 
-    /// Wraps `predicateForCompletedReminders` from this instant on, for all lists.
+    /// Wraps `predicateForCompletedReminders` starting at `since_ms` across all lists.
     fn completed_reminders(
         &self,
         since_ms: i64,
     ) -> Result<Vec<SystemReminder>, SystemCalendarError>;
 
-    /// Wraps `calendarItem(withIdentifier:)` if it is a reminder.
+    /// Wraps `calendarItem(withIdentifier:)`, returning `None` if not a reminder.
     fn find_reminder(&self, id: String) -> Result<Option<SystemReminder>, SystemCalendarError>;
 
-    /// Applies the changes in order, commits once and returns the resulting reminder.
+    /// Applies changes in order, commits once, and returns the resulting reminder.
     fn save_reminder(
         &self,
         edit: SystemReminderEdit,
@@ -152,12 +152,12 @@ pub trait SystemReminderStore: Send + Sync {
     fn remove_reminder(&self, id: String) -> Result<(), SystemCalendarError>;
 }
 
-// ----- What the app shows ------------------------------------------------------------------
+// ----- View models -------------------------------------------------------------------------
 
-/// A due date on this device's clock.
+/// Reminder due date or timestamp in the device's local time zone.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum ReminderDueView {
-    /// A date without a time, the same wherever the device is.
+    /// Floating calendar date without a time component.
     Date {
         date: LocalDate,
     },
@@ -174,21 +174,21 @@ pub enum ReminderPriorityView {
     High,
 }
 
-/// A reminder as the calendar shows it. One that repeats appears once, as its current
-/// instance.
+/// Reminder view model for calendar display. Repeating reminders appear once as their
+/// current occurrence.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ReminderView {
     pub id: String,
-    /// Names the instance of a repeating reminder. Pass it to every action on this reminder.
+    /// Instance key for a repeating reminder. Pass back to mutation methods targeting this occurrence.
     pub key: String,
     pub list_id: String,
     pub title: String,
-    /// The color of its list, `#RRGGBB`.
+    /// Parent list color as `#RRGGBB`.
     pub color: String,
     pub due: Option<ReminderDueView>,
-    /// The instant of a due time. `None` for a date.
+    /// Due timestamp in epoch ms; `None` for date-only reminders.
     pub due_ms: Option<i64>,
-    /// The reminder is overdue from this instant on. `None` if it can't become overdue.
+    /// Epoch ms after which the reminder is considered overdue; `None` if it cannot become overdue.
     pub overdue_ms: Option<i64>,
     pub is_completed: bool,
     pub repeats: bool,
@@ -198,11 +198,11 @@ pub struct ReminderView {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ReminderOverview {
-    /// Open reminders that were due before today, the oldest first.
+    /// Incomplete reminders due before today, ordered oldest first.
     pub overdue: Vec<ReminderView>,
-    /// Due today, with completed ones if they are shown.
+    /// Reminders due today, including completed items when enabled.
     pub today: Vec<ReminderView>,
-    /// Open reminders without a due date.
+    /// Incomplete reminders with no due date.
     pub undated: Vec<ReminderView>,
 }
 
@@ -210,17 +210,16 @@ pub struct ReminderOverview {
 pub struct ReminderDetail {
     pub reminder: ReminderView,
     pub notes: Option<String>,
-    /// An `http` or `https` address. The system doesn't give apps the link that is set in the
-    /// Reminders app itself.
+    /// HTTP or HTTPS URL. EventKit does not expose links set inside the system Reminders app.
     pub url: Option<String>,
     pub repeat: RepeatView,
     pub completed_ms: Option<i64>,
 }
 
-/// The fields the editor offers. Keep the draft it started from, because saving takes both.
+/// Editable reminder fields. Retain the initial draft to pass as `original` when saving.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ReminderDraft {
-    /// `None` for a new reminder.
+    /// `None` when creating a new reminder.
     pub id: Option<String>,
     pub key: String,
     pub list_id: String,
@@ -228,7 +227,7 @@ pub struct ReminderDraft {
     pub notes: Option<String>,
     pub url: Option<String>,
     pub due: Option<ReminderDueView>,
-    /// Needs a due date. `Custom` keeps the rule there is.
+    /// Requires a due date. `Custom` preserves the existing recurrence rule.
     pub repeat: RepeatView,
     pub priority: ReminderPriorityView,
 }
@@ -238,31 +237,31 @@ pub struct ReminderListView {
     pub id: String,
     pub title: String,
     pub color: String,
-    /// A reminder can move only between lists of one account.
+    /// Reminders can only be moved between lists within the same account.
     pub account_id: String,
     pub account: String,
     pub can_edit: bool,
     pub is_visible: bool,
-    /// New reminders go here.
+    /// True if this is the default list for new reminders.
     pub is_default: bool,
 }
 
-/// All of it stays on this device, because the identifiers of lists mean nothing on another.
+/// Per-device reminder preferences (not synced, since EventKit list identifiers are device-local).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ReminderSettings {
-    /// By account and name. Empty without permission.
+    /// Lists sorted by account and title. Empty when permission is not granted.
     pub lists: Vec<ReminderListView>,
     pub shows_completed: bool,
 }
 
 #[uniffi::export]
 impl DazeEngine {
-    /// Attaches EventKit's reminders. Without permission there are none.
+    /// Registers the EventKit reminder store. No reminders are returned without full access.
     pub fn set_system_reminders(&self, store: Arc<dyn SystemReminderStore>) {
         self.engine.set_system_reminders(Arc::new(System(store)));
     }
 
-    /// Call on every `EKEventStoreChanged` notification and after the permission changes.
+    /// Notify the engine on every `EKEventStoreChanged` event and permission status change.
     pub fn system_reminders_changed(&self) {
         self.engine.system_reminders_changed();
     }
@@ -285,17 +284,17 @@ impl DazeEngine {
             .set_reminder_list_visible(&list_id, is_visible)?)
     }
 
-    /// `None` follows the default list in the system's settings.
+    /// Sets the default reminder list. `None` defers to the system default.
     pub fn set_default_reminder_list(&self, list_id: Option<String>) -> Result<(), DazeError> {
         Ok(self.engine.set_default_reminder_list(list_id.as_deref())?)
     }
 
-    /// Shows those completed in the past year too.
+    /// Controls whether reminders completed within the past year are included.
     pub fn set_shows_completed_reminders(&self, shows: bool) -> Result<(), DazeError> {
         Ok(self.engine.set_shows_completed_reminders(shows)?)
     }
 
-    /// Reminders due from `first` until before `end`, by date and time.
+    /// Returns reminders due in `[first, end)`, ordered by date and time.
     pub fn reminders(
         &self,
         first: LocalDate,
@@ -334,7 +333,7 @@ impl DazeEngine {
         })
     }
 
-    /// Fails with `NotFound` if no list accepts reminders.
+    /// Builds a draft for a new reminder. Fails with `NotFound` if no writable list exists.
     pub fn draft_for_new_reminder(
         &self,
         due: Option<ReminderDueView>,
@@ -347,8 +346,8 @@ impl DazeEngine {
         Ok(self.engine.draft_for_reminder(&id)?.into())
     }
 
-    /// Creates a reminder, or writes what differs between `original` and `draft`. Returns its
-    /// identifier.
+    /// Creates a new reminder or applies the diff between `original` and `draft`. Returns the
+    /// reminder identifier.
     pub fn save_reminder(
         &self,
         draft: ReminderDraft,
@@ -372,8 +371,8 @@ impl DazeEngine {
             .map_err(bad_input)
     }
 
-    /// Completing a repeating reminder moves it to its next date under the same `id`. If the
-    /// instance `key` is over already, nothing happens.
+    /// Marks a reminder complete or incomplete. Completing a repeating reminder advances it to
+    /// its next occurrence under the same `id`; stale instance `key` values are ignored.
     pub fn set_reminder_completed(
         &self,
         id: String,

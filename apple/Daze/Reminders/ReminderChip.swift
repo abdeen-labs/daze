@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// The round checkbox of a reminder, in the color of its list.
+/// Circular completion checkbox tinted with the reminder list color.
 struct ReminderCheck: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -26,19 +26,18 @@ struct ReminderCheck: View {
     }
 }
 
-/// A reminder on one line: a checkbox, the title, and what more fits. It has no fill of the
-/// list's color, so that it can't be taken for an event.
+/// Single-line reminder chip with checkbox, title, and optional time/date note.
+/// Intentionally uncolored so it remains visually distinct from calendar events.
 struct ReminderChip: View {
     let entry: ReminderEntry
     let isDone: Bool
     let isOverdue: Bool
-    /// The time, or for an overdue reminder in today's list its date. Left out where the
-    /// title needs the room.
+    /// Due time, or original due date for carried-over overdue reminders. Hidden when space is tight.
     let note: String?
-    /// Gives it a background and an outline, to stand on the time grid and over events.
+    /// Adds a card fill and border so the chip reads clearly over the time grid and events.
     var isRaised = false
     var isSelected = false
-    /// Leaves out everything but the checkbox, for a day that is mostly off screen.
+    /// Renders only the checkbox in narrow off-screen peek columns.
     var isPeek = false
     var toggle: (() -> Void)?
 
@@ -90,7 +89,7 @@ struct ReminderChip: View {
         }
     }
 
-    /// The whole leading end takes the click, because the circle alone is small.
+    /// Expands the tap target to the full leading padding around the checkbox.
     private var check: some View {
         ReminderCheck(hex: entry.reminder.color, isOn: isDone)
             .padding(.leading, isRaised ? Theme.Space.s : Theme.Space.xs)
@@ -101,7 +100,7 @@ struct ReminderChip: View {
     }
 }
 
-/// How a reminder looks at a moment. Derived in one place for every view that shows one.
+/// Snapshot of a reminder's completion and overdue visual state at a given timestamp.
 struct ReminderLook {
     let isDone: Bool
     let isOverdue: Bool
@@ -113,7 +112,7 @@ struct ReminderLook {
 }
 
 extension ReminderEntry {
-    /// The time it is due, or the date it was due for one that is carried over to today.
+    /// Trailing label: due time, or original due date when carried over to today.
     func note(in context: DateContext) -> String? {
         guard isCarried, let due = reminder.due else {
             return minute.map(context.shortTimeOfDay)
@@ -135,8 +134,7 @@ nonisolated extension DateContext {
 // MARK: - Interaction
 
 extension View {
-    /// One accessibility element for a reminder: a checkbox with its title. Everything else
-    /// is an action.
+    /// Combines a reminder into a single toggle accessibility element with secondary actions.
     func reminderAccessibility(
         _ entry: ReminderEntry, look: ReminderLook, isSelected: Bool = false,
         open: @escaping () -> Void
@@ -190,7 +188,7 @@ struct ReminderMenuItems: View {
     var body: some View {
         Button("Open", action: open)
         if reminder.canEdit {
-            Button(model.reminders.isCompleted(reminder) ? "Mark as not completed" : "Mark as completed") {
+            Button(model.reminders.isCompleted(reminder) ? "Mark as incomplete" : "Mark as completed") {
                 model.reminders.toggle(reminder)
             }
             Divider()
@@ -201,7 +199,7 @@ struct ReminderMenuItems: View {
     }
 }
 
-/// "New reminder" for the context menu of a day. Nothing until reminders are connected.
+/// Day context-menu button for creating a reminder; hidden until Reminders is connected.
 struct NewReminderItem: View {
     @Environment(AppModel.self) private var model
 
@@ -215,10 +213,10 @@ struct NewReminderItem: View {
 }
 
 #if os(macOS)
-    /// A reminder in the month, the all-day section, or the time grid.
+    /// Calendar reminder chip for month, all-day, and time-grid views on macOS.
     struct CalendarReminder: View {
         @Environment(AppModel.self) private var model
-        /// Present in the day and week views, where reminders can be dragged.
+        /// Drag session provided by day and week views.
         @Environment(GridDragSession.self) private var session: GridDragSession?
 
         let entry: ReminderEntry
@@ -260,7 +258,7 @@ struct NewReminderItem: View {
         }
     }
 #else
-    /// A reminder in the month, the all-day row, or the time grid.
+    /// Calendar reminder chip for month, all-day, and time-grid views on iOS.
     struct CalendarReminder: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
@@ -268,7 +266,7 @@ struct NewReminderItem: View {
 
         let entry: ReminderEntry
         var isRaised = false
-        /// In the narrow column of the next day, which another page owns.
+        /// True when rendered in the narrow next-day peek column.
         var isPeek = false
 
         var body: some View {

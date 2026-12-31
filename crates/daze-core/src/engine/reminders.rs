@@ -1,5 +1,5 @@
-//! Reminders of the system, shown beside the calendar. They are never events: see
-//! [`reminders`](crate::reminders).
+//! Engine facade for system reminders displayed alongside calendars. Reminders are kept
+//! distinct from calendar events; see [`crate::reminders`].
 
 use std::sync::Arc;
 
@@ -13,14 +13,14 @@ use crate::reminders::{
     ReminderOverview,
 };
 
-// These stay on the device, because the identifiers of lists mean nothing on another one.
+// Device-local settings because system reminder list IDs are not portable across devices.
 const HIDDEN_LISTS: &str = "hidden_reminder_lists";
 const DEFAULT_LIST: &str = "default_reminder_list";
 const SHOWS_COMPLETED: &str = "shows_completed_reminders";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReminderSettings {
-    /// By account and name. Empty without access.
+    /// Sorted by account and title. Empty without reminder access.
     pub lists: Vec<ReminderList>,
     pub shows_completed: bool,
 }
@@ -42,7 +42,7 @@ impl Core {
         }
     }
 
-    /// Reports a change to reminders, also when it failed: the system may have made part of it.
+    /// Announces a reminder change even on failure because the system may have partially applied it.
     fn changed_reminders<T>(&self, result: Result<T>) -> Result<T> {
         self.announce(ChangeSet::REMINDERS);
         result
@@ -50,13 +50,13 @@ impl Core {
 }
 
 impl Engine {
-    /// Connects the system's reminders. Without the user's permission there are none.
+    /// Connects the system reminder store. Yields no reminders without permission.
     pub fn set_system_reminders(&self, system: Arc<dyn SystemReminderStore>) {
         self.core.reminders.set_system(system);
         self.core.announce(ChangeSet::REMINDERS);
     }
 
-    /// Call when the system's reminders or the permission for them may have changed.
+    /// Call when system reminders or reminder permissions may have changed.
     pub fn system_reminders_changed(&self) {
         self.core.reminders.forget();
         self.core.announce(ChangeSet::REMINDERS);
@@ -83,7 +83,7 @@ impl Engine {
         self.core.changed_reminders(set)
     }
 
-    /// `None` goes back to the list that is the default in the system's settings.
+    /// Sets the default reminder list, or resets to the system default when `id` is `None`.
     pub fn set_default_reminder_list(&self, id: Option<&str>) -> Result<()> {
         let store = &self.core.store;
         let Some(id) = id else {
@@ -107,7 +107,7 @@ impl Engine {
 
     // ----- Reading -----
 
-    /// Reminders that are due from `first` until before `end`, on this device's calendar.
+    /// Returns reminders due in `[first, end)` in the device's time zone.
     pub fn reminders(&self, first: Date, end: Date) -> Result<Vec<ReminderItem>> {
         let core = &self.core;
         let (choices, device) = (core.list_choices()?, core.reminder_device());
@@ -115,7 +115,7 @@ impl Engine {
             .due_between(first, end, &choices, &device, (core.clock)())
     }
 
-    /// What is overdue, due today, or has no due date.
+    /// Returns overdue, due-today, and undated reminders.
     pub fn reminder_overview(&self) -> Result<ReminderOverview> {
         let core = &self.core;
         let (choices, device) = (core.list_choices()?, core.reminder_device());
@@ -135,7 +135,7 @@ impl Engine {
 
     // ----- Changing -----
 
-    /// A new reminder in the default list.
+    /// Creates a blank reminder draft targeting the default list.
     pub fn draft_for_new_reminder(&self, due: Option<ReminderDue>) -> Result<ReminderDraft> {
         let core = &self.core;
         core.reminders
@@ -146,7 +146,7 @@ impl Engine {
         self.core.reminders.draft(id, &self.core.reminder_device())
     }
 
-    /// Saves what the user changed since `original`, the draft the editor started from.
+    /// Saves changes relative to `original`, the draft the editor started from.
     pub fn save_reminder(
         &self,
         draft: &ReminderDraft,

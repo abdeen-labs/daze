@@ -66,8 +66,8 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         return (-count...count).map { first + $0 * (columnCount ?? 1) }
     }
 
-    /// Computes the updated position after swiping to the page starting on `first`,
-    /// which keeps the column.
+    /// Computes the updated position after swiping to the page starting on `first`, preserving
+    /// the column offset.
     func turned(to first: Day, in context: DateContext) -> PhonePosition {
         let current = page(in: context)
         guard first != current.lowerBound else { return self }

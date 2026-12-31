@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// What the menu bar item shows and what VoiceOver reads for it.
+    /// Visual content and VoiceOver description for the menu bar item.
     nonisolated struct MenuBarLabel: Equatable, Sendable {
         let showsIcon: Bool
         /// "30" or "Wed 30".
@@ -27,7 +27,7 @@
                     String(
                         localized:
                             "\(context.format(today, context.style.weekday(.abbreviated))) \(number)",
-                        comment: "Today in the menu bar, a weekday and a day of the month: Wed 30")
+                        comment: "Menu bar date format: abbreviated weekday and day number, e.g. Wed 30")
                 }
             showsCall = hasCall && options.showsCallIcon
 
@@ -64,9 +64,9 @@
             case text(String)
         }
 
-        /// The item as one template image. `MenuBarExtra` shows only the first image and the first
-        /// text of its label and ignores the label's accessibility modifiers, but it passes on an
-        /// image's description.
+        /// Renders the menu bar item as a single template image. `MenuBarExtra` displays only the
+        /// first image and text in its label and ignores label accessibility modifiers, but
+        /// preserves `NSImage.accessibilityDescription`.
         func image(isRightToLeft: Bool = NSApp.userInterfaceLayoutDirection == .rightToLeft)
             -> NSImage
         {
@@ -78,7 +78,7 @@
                 if day != nil, !showsCall { pieces.append((5, .text("·"))) }
                 pieces.append((5, .text(event)))
             }
-            // Same-width digits keep neighboring items still as the minutes count down.
+            // Tabular digits prevent neighboring menu bar items from shifting as the countdown updates.
             let font = NSFont.monospacedDigitSystemFont(
                 ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
             let attributes: [NSAttributedString.Key: Any] = [
@@ -110,7 +110,7 @@
                                 x: x, y: (Self.height - Self.iconSize) / 2, width: Self.iconSize,
                                 height: Self.iconSize))
                     case .text(let text):
-                        // Centers the capitals and digits on the icons.
+                        // Vertically aligns cap height with the icons.
                         let y = (Self.height - font.capHeight) / 2 + font.descender
                         (text as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: attributes)
                     }

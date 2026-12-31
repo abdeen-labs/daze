@@ -19,9 +19,9 @@ nonisolated extension PushedAlertView {
     }
 }
 
-/// The iPhone's side of alerts, on an engine that says what a push turns out to be.
+/// Tests for iPhone push-alert handling against `SyncBench`.
 @MainActor @Suite(.serialized) struct PushedAlertTests {
-    // MARK: Telling the server
+    // MARK: Push token registration
 
     @Test func theServerGetsTheTokenOnceThereIsAnAccount() async throws {
         let bench = await SyncBench.withoutAccount()
@@ -29,11 +29,11 @@ nonisolated extension PushedAlertView {
         #expect(!bench.engine.syncCalls.contains(.setPushToken(token, .development)))
         try await bench.sync.recoverAccount(recoveryKey: "key", name: "Phone")
         #expect(await tokens(1, in: bench))
-        // Neither coming back to the app nor a sync sends it again.
+        // Returning to the foreground or syncing does not re-upload an unchanged token.
         await bench.model.becameActive()
         await bench.pushes.update()
         #expect(tokenCount(bench) == 1)
-        // The server forgot it along with the device.
+        // Leaving the account clears server-side device state, so rejoining must re-register the token.
         try await bench.sync.leaveAccount()
         #expect(await bench.wait { bench.sync.state.phase == .noAccount })
         await bench.pushes.update()
@@ -58,7 +58,7 @@ nonisolated extension PushedAlertView {
 
     @Test func aTokenThatDidNotGetThroughIsSentAgainAfterTheNextSync() async throws {
         let bench = await SyncBench()
-        // Let the first look at the state pass, so that only the next sync can call for another.
+        // Complete initial state check so only the subsequent sync triggers a retry.
         await bench.pushes.update()
         bench.engine.change { $0.sync.nextFailure = .Offline }
         await bench.pushes.received(token: token)
@@ -93,11 +93,11 @@ nonisolated extension PushedAlertView {
         }
         #expect(await !bench.pushes.shouldShow(push))
         #expect(await bench.pushes.shouldShow(push))
-        // One that can't be read still says that something is coming up.
+        // Undecryptable payloads still display the fallback notification.
         #expect(await bench.pushes.shouldShow(push))
     }
 
-    // MARK: Answers
+    // MARK: Notification actions
 
     /// An event at 10:00, an hour from now, whose alert was pushed.
     private func benchWithEvent(isHere: Bool = true) async throws -> (SyncBench, AlertedEventView) {
@@ -122,7 +122,8 @@ nonisolated extension PushedAlertView {
         return (bench, event)
     }
 
-    /// iOS may suspend Daze right after, so the server has to have it by then.
+    /// iOS may suspend the app immediately after handling a notification response, so dismissal
+    /// must sync immediately.
     @Test func dismissingIsStoredAndThenSynced() async throws {
         let (bench, _) = try await benchWithEvent()
         let before = bench.engine.syncCalls.count
@@ -148,7 +149,7 @@ nonisolated extension PushedAlertView {
         let (bench, event) = try await benchWithEvent()
         var joined: [String] = []
         bench.model.openCall = { joined.append($0.url) }
-        // The sample event has lost its call, so the event opens instead of the old link.
+        // When the event no longer has a call link, open the event instead of the stale link.
         bench.engine.updateSync { $0.pushes = [Self.withCall, Self.withCall, Self.withCall] }
         await bench.pushes.respond(.join, to: push)
         #expect(joined.isEmpty)
@@ -164,7 +165,7 @@ nonisolated extension PushedAlertView {
         #expect(bench.engine.read { $0.finishedAlerts.contains("a") })
         #expect(bench.engine.syncCalls.last == .syncNow)
 
-        // The link that came with the alert is for an event that hasn't synced here yet.
+        // Fall back to the alert's embedded link when the event has not synced locally yet.
         bench.engine.updateSync { $0.alertedEvents = [:] }
         await bench.pushes.respond(.join, to: push)
         #expect(joined == [call.url, ConferenceView.test().url])
@@ -219,7 +220,7 @@ nonisolated extension PushedAlertView {
     }
 }
 
-/// What the notification extension does, short of being one.
+/// Tests for `PushedAlertContent` notification extension logic.
 @MainActor struct PushedAlertContentTests {
     private let context = DateContext.test()
     private var now: Date { context.date(on: Day(year: 2027, month: 1, day: 13), hour: 9) }
@@ -259,7 +260,7 @@ nonisolated extension PushedAlertView {
         }
     }
 
-    /// The same words as on the Mac, for the same event.
+    /// Notification copy matches macOS `AlertNotice` for the same event.
     @Test func readsLikeAnAlertOnTheMac() {
         let start = now.ms + 10 * minute
         let content = filled(
@@ -275,7 +276,7 @@ nonisolated extension PushedAlertView {
         let content = UNMutableNotificationContent()
         content.userInfo = ["daze": ["kind": "alert", "sealed": "nonsense"]]
         #expect(PushedAlertContent.opened(content, secrets: MemorySecrets()) == nil)
-        // Something that JSON has no form for mustn't crash the extension.
+        // Non-JSON-serializable `userInfo` values must not crash the extension.
         content.userInfo = ["date": Date.now]
         #expect(PushedAlertContent.opened(content, secrets: MemorySecrets()) == nil)
     }

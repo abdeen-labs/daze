@@ -87,7 +87,7 @@ const WEEK: i64 = 7 * 86_400;
 /// EventKit cuts a longer span off after four years.
 const LONGEST_SPAN: i64 = 200 * WEEK;
 
-/// How far ahead an occurrence with guests of its own is looked for: about twelve years.
+/// Lookahead horizon (~12 years) when scanning for recurring occurrences with their own guests.
 const GUEST_HORIZON: i64 = 3 * LONGEST_SPAN;
 
 /// Beyond these years there is nothing to ask for, and no end to the asking.
@@ -166,7 +166,7 @@ impl ICloudProvider {
         self.state().calendars.contains_key(id)
     }
 
-    /// What the system says about a calendar, if it is there right now.
+    /// Returns the cached EventKit calendar metadata, if currently present.
     pub(crate) fn system_calendar(&self, id: &CalendarId) -> Option<SystemCalendar> {
         self.state().calendars.get(id).cloned()
     }
@@ -202,7 +202,7 @@ impl ICloudProvider {
         matches!(Uid::parse(uid), Uid::Local(_))
     }
 
-    /// Whether Daze may read the system's calendars right now.
+    /// Returns whether full system calendar access is currently granted.
     pub(crate) fn has_access(&self) -> bool {
         let system = self.state().system.clone();
         system.is_some_and(|system| system.access() == SystemAccess::Full)
@@ -407,15 +407,15 @@ impl ICloudProvider {
 
     // ----- Reading -----
 
-    /// Whether iCloud would tell anyone about an edit or a deletion. It does so by itself and
-    /// can't be asked not to. An error means that it can't be ruled out.
+    /// Returns whether editing or deleting the event would cause iCloud to notify others.
+    /// iCloud sends notifications automatically and provides no opt-out. An error means
+    /// notifications cannot be ruled out.
     ///
-    /// A wider scope than one occurrence concerns the whole series, earlier occurrences too,
-    /// because splitting a series rewrites the part before the split. Each occurrence that was
-    /// changed on its own can have guests that the series doesn't have, and the other way
-    /// around. EventKit has no list of them, so this reads the series from a year before its
-    /// start, in case one was moved ahead of it, to [`GUEST_HORIZON`] from now or from the
-    /// occurrence.
+    /// Scopes wider than a single occurrence affect the entire series (including earlier
+    /// occurrences, since splitting rewrites the preceding part). Detached occurrences can carry
+    /// attendees independent of the master series; because EventKit provides no direct list of
+    /// overrides, this scans from one year before the series start (to catch moved-earlier
+    /// occurrences) through [`GUEST_HORIZON`] past `now` or the occurrence.
     pub(crate) fn tells_others(
         &self,
         located: &Located,
@@ -934,8 +934,8 @@ fn capabilities(calendar: &SystemCalendar) -> Capabilities {
     }
 }
 
-/// Whether an event has guests, or is someone else's invitation. The organizer of one isn't
-/// always among its attendees, and hears about the user's changes too.
+/// Returns whether the event has other attendees or is organized by someone else. Organizers
+/// are not always listed in `attendees`, yet still receive update notifications.
 fn involves_others(event: &Event) -> bool {
     let is_own = || {
         let mut attendees = event.attendees.iter();

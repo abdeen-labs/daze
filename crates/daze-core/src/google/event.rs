@@ -71,8 +71,8 @@ pub fn new_event_id() -> String {
     id
 }
 
-/// The private extended property that holds a copy's mark. "Properties that are private to the
-/// copy of the event that appears on this calendar."
+/// Private extended property key storing a copy's marker ("Properties that are private to the
+/// copy of the event that appears on this calendar").
 const MIRROR: &str = "dazeMirror";
 
 pub fn read_mirror(resource: &Value) -> Option<Mirror> {
@@ -797,7 +797,7 @@ impl Reader<'_> {
             event.time.is_all_day(),
             previous.zip(old_raw.as_ref()),
         );
-        // An event that the user duplicated has the mark too, but an ID of its own.
+        // User-duplicated events inherit the extended property but get a new ID; ignore stale markers.
         event.mirror = read_mirror(resource)
             .filter(|mark| crate::mirroring::mark_in(&event.uid).as_ref() == Some(mark));
         event.created_at = timestamp(&resource["created"]);

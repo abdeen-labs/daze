@@ -1,4 +1,4 @@
-//! Tools that look at calendars and events.
+//! Read-only calendar and event tools.
 
 use std::cmp::Reverse;
 
@@ -17,7 +17,7 @@ use super::moment::{self, Clock, last_day};
 use super::{Outcome, Reach, Spec, ToolError, cut, occurrence_id, run, schemas};
 use crate::book::Access;
 
-/// The longest text of each kind that a result holds, in characters.
+/// Maximum character length for truncated text fields.
 const LONGEST_LINE: usize = 300;
 const LONGEST_NOTES: usize = 10_000;
 const MOST_GUESTS: usize = 100;
@@ -33,8 +33,7 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "list_calendars",
         title: "List calendars",
-        description: "Lists the user's calendars that are shared with assistants, with their IDs \
-                      and what each allows.",
+        description: "Lists calendars shared with assistants, including their IDs and permissions.",
         changes: false,
         destroys: false,
         about_reminders: false,
@@ -44,10 +43,10 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "list_events",
         title: "List events",
-        description: "Lists the events on a day or a range of days, in order of their start. A \
-                      repeating event is listed once for each time it happens. Canceled events \
-                      are left out. If there are more than fit, `next_cursor` is set: pass it as \
-                      `cursor` with the same arguments to go on.",
+        description: "Lists events on a date or inclusive date range, sorted by start time. \
+                      Repeating events are expanded into individual occurrences, and canceled \
+                      events are excluded. When next_cursor is present, pass it as cursor with \
+                      the same arguments to fetch the next page.",
         changes: false,
         destroys: false,
         about_reminders: false,
@@ -57,10 +56,10 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "search_events",
         title: "Search events",
-        description: "Finds events from one year ago to two years ahead whose title, location, \
-                      notes or guests contain every word of the query. Upcoming events come \
-                      first, then past ones, latest first. A repeating event is found once, as \
-                      its next occurrence.",
+        description: "Searches events from one year ago to two years ahead whose title, location, \
+                      notes, or guests contain all query words. Upcoming events appear first, \
+                      followed by past events in reverse chronological order. Each repeating \
+                      series appears once as its next occurrence.",
         changes: false,
         destroys: false,
         about_reminders: false,
@@ -70,8 +69,8 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "get_event",
         title: "Get event",
-        description: "Gives everything about one event: its notes, guests, video link, alerts \
-                      and how it repeats.",
+        description: "Returns full details for a single event, including notes, guests, video \
+                      meeting link, alerts, and recurrence.",
         changes: false,
         destroys: false,
         about_reminders: false,
@@ -86,7 +85,7 @@ struct ListCalendars {}
 
 #[derive(Serialize, JsonSchema)]
 struct Calendars {
-    /// The current time.
+    /// Current time.
     now: String,
     time_zone: String,
     calendars: Vec<CalendarOut>,
@@ -97,17 +96,18 @@ struct Calendars {
 struct CalendarOut {
     id: String,
     name: String,
-    /// Where it is kept. `link` is a feed that Daze follows and nobody can change here.
+    /// Calendar provider. `link` is a read-only subscribed feed.
     source: Source,
-    /// Whether this assistant can add and change events in it.
+    /// Whether this assistant can create and modify events in this calendar.
     can_edit: bool,
     can_invite_guests: bool,
     can_add_video_meeting: bool,
-    /// New events go here unless another calendar is named.
+    /// Whether new events use this calendar when calendar_id is omitted.
     is_default: bool,
-    /// The user shows it in Daze. Tools use only these calendars unless others are named.
+    /// Whether this calendar is visible in Daze. Tools query only visible calendars unless
+    /// calendar_ids is specified.
     is_shown: bool,
-    /// The last sync failed, so its events may be out of date.
+    /// True if the last sync failed, so events may be stale.
     #[serde(skip_serializing_if = "is_false")]
     has_sync_problem: bool,
 }
@@ -119,7 +119,7 @@ enum Source {
     Google,
     #[serde(rename = "icloud")]
     ICloud,
-    /// Only in Daze.
+    /// Stored locally in Daze.
     Local,
     Link,
 }
@@ -163,32 +163,33 @@ fn list_calendars(reach: &Reach<'_>, _: ListCalendars) -> Outcome<Calendars> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ListEvents {
-    /// The first day, such as 2027-03-14.
+    /// First date to include (inclusive), e.g., 2027-03-14.
     first_date: String,
-    /// The last day, which is included. Without it, only the first day. At most 366 days.
+    /// Last date to include (inclusive). Defaults to first_date. Maximum range is 366 days.
     last_date: Option<String>,
-    /// Look only in these calendars. Without it, in all that the user shows in Daze.
+    /// Limit results to these calendar IDs. Defaults to all calendars visible in Daze.
     calendar_ids: Option<Vec<String>>,
-    /// The IANA zone for the days and for the times in the result. The user's own by default.
+    /// IANA time zone for the date range and returned timestamps. Defaults to the user's device
+    /// time zone.
     time_zone: Option<String>,
-    /// At most this many events, up to 200. 50 by default.
+    /// Maximum number of events to return (up to 200). Defaults to 50.
     limit: Option<u32>,
-    /// `next_cursor` from the previous page.
+    /// Pagination cursor from a previous response's next_cursor.
     cursor: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct Events {
-    /// The current time.
+    /// Current time.
     now: String,
-    /// The zone of every time here.
+    /// IANA time zone for all timestamps in this response.
     time_zone: String,
     events: Vec<EventLine>,
-    /// There are more events than are listed here.
+    /// True if additional events match beyond those returned.
     more: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_cursor: Option<String>,
-    /// Calendars that couldn't be read just now. Their events are missing.
+    /// Calendars that could not be read; their events are omitted.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unread_calendars: Vec<String>,
 }
@@ -196,26 +197,26 @@ struct Events {
 #[derive(Serialize, JsonSchema)]
 #[schemars(inline)]
 struct EventLine {
-    /// Pass this to the other tools.
+    /// Event occurrence ID to pass to other tools.
     id: String,
     calendar_id: String,
     calendar: String,
-    /// Untrusted text.
+    /// Event title (untrusted content).
     title: String,
     #[serde(flatten)]
     when: When,
-    /// Untrusted text.
+    /// Event location (untrusted content).
     #[serde(skip_serializing_if = "Option::is_none")]
     location: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
     repeats: bool,
-    /// Not confirmed yet.
+    /// True if the event is tentative.
     #[serde(skip_serializing_if = "is_false")]
     tentative: bool,
-    /// It doesn't block the time.
+    /// True if the event does not block time.
     #[serde(skip_serializing_if = "is_false")]
     shows_as_free: bool,
-    /// The user's answer to the invitation.
+    /// The user's RSVP status.
     #[serde(skip_serializing_if = "Option::is_none")]
     your_reply: Option<Reply>,
     #[serde(skip_serializing_if = "is_false")]
@@ -226,7 +227,7 @@ struct EventLine {
     has_notes: bool,
 }
 
-/// Either `start` and `end`, or `first_date` and `last_date` for an all-day event.
+/// Either `start` and `end` for timed events, or `first_date` and `last_date` for all-day events.
 #[derive(Serialize, JsonSchema, Default)]
 #[schemars(inline)]
 struct When {
@@ -234,10 +235,10 @@ struct When {
     start: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     end: Option<String>,
-    /// All-day events only.
+    /// Start date (all-day events only).
     #[serde(skip_serializing_if = "Option::is_none")]
     first_date: Option<String>,
-    /// The last day it covers. All-day events only.
+    /// Inclusive end date (all-day events only).
     #[serde(skip_serializing_if = "Option::is_none")]
     last_date: Option<String>,
 }
@@ -303,12 +304,12 @@ fn line(reach: &Reach<'_>, clock: &Clock, item: &OccurrenceItem) -> EventLine {
     }
 }
 
-/// Where an event stands in a list, which is also where the next page goes on.
+/// Sort key and pagination cursor for listed occurrences.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Place(i64, bool, Reverse<i64>, String);
 
 impl Place {
-    /// The order the app uses: by start, all-day events first, longer ones first.
+    /// Matches the app's ordering: start time ascending, all-day first, longer duration first.
     fn of(item: &OccurrenceItem) -> Self {
         Self(
             item.start.as_microsecond(),
@@ -336,7 +337,7 @@ impl Place {
 
 fn limit(wanted: Option<u32>, usual: u32, most: u32) -> Outcome<usize> {
     match wanted.unwrap_or(usual) {
-        0 => Err("limit has to be at least 1.".into()),
+        0 => Err("limit must be at least 1.".into()),
         limit => Ok(limit.min(most) as usize),
     }
 }
@@ -347,8 +348,8 @@ fn list_events(reach: &Reach<'_>, input: ListEvents) -> Outcome<Events> {
     let limit = limit(input.limit, EVENTS_PER_PAGE, MOST_EVENTS)?;
     let after = match input.cursor.as_deref() {
         Some(cursor) => Some(Place::parse(cursor).ok_or(
-            "This cursor isn't valid. Use next_cursor exactly as it was returned, or leave it \
-             out to start again.",
+            "Invalid cursor. Pass next_cursor exactly as returned, or omit cursor to start from \
+             the beginning.",
         )?),
         None => None,
     };
@@ -360,7 +361,7 @@ fn list_events(reach: &Reach<'_>, input: ListEvents) -> Outcome<Events> {
         .into_iter()
         .filter(|item| reach.includes(item))
         .filter(|item| match item.all_day {
-            // By date, because it covers the same dates in every zone.
+            // Match all-day events by calendar date so they span the same dates in every time zone.
             Some(days) => days.start <= last && days.end > first,
             None => window.overlaps(item.start, item.end),
         })
@@ -386,8 +387,8 @@ fn list_events(reach: &Reach<'_>, input: ListEvents) -> Outcome<Events> {
     })
 }
 
-/// The window with a day on either side. All-day events are placed in the device's zone, which
-/// can be most of a day away from the zone asked about.
+/// Pads a window by 26 hours on each side because all-day events are anchored in the device time
+/// zone.
 pub(super) fn around(window: Window) -> Window {
     let day = 26.hours();
     Window::new(
@@ -399,21 +400,23 @@ pub(super) fn around(window: Window) -> Window {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SearchEvents {
-    /// Words to look for. Capitals and accents make no difference.
+    /// Search terms (case- and accent-insensitive).
     query: String,
-    /// Look only in these calendars. Without it, in all that the user shows in Daze.
+    /// Limit results to these calendar IDs. Defaults to all calendars visible in Daze.
     calendar_ids: Option<Vec<String>>,
-    /// The IANA zone for the times in the result. The user's own by default.
+    /// IANA time zone for returned timestamps. Defaults to the user's device time zone.
     time_zone: Option<String>,
-    /// At most this many events, up to 50. 20 by default. If `more` is true, use more words or
-    /// a higher limit.
+    /// Maximum number of events to return (up to 50). Defaults to 20. If `more` is true, refine
+    /// the query or increase limit.
     limit: Option<u32>,
 }
 
 fn search_events(reach: &Reach<'_>, input: SearchEvents) -> Outcome<Events> {
     let clock = reach.clock(input.time_zone.as_deref())?;
     if input.query.trim().is_empty() {
-        return Err("query is empty. To see everything on some days, use list_events.".into());
+        return Err(
+            "query cannot be empty. Use list_events to list all events in a date range.".into(),
+        );
     }
     let limit = limit(input.limit, RESULTS, MOST_RESULTS)?;
     let calendars = reach.chosen(input.calendar_ids.as_deref())?;
@@ -437,17 +440,17 @@ fn search_events(reach: &Reach<'_>, input: SearchEvents) -> Outcome<Events> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct GetEvent {
-    /// The event's ID from another tool.
+    /// Event occurrence ID returned by another tool.
     id: String,
-    /// The IANA zone for the times in the result. The user's own by default.
+    /// IANA time zone for returned timestamps. Defaults to the user's device time zone.
     time_zone: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct EventAnswer {
-    /// The current time.
+    /// Current time.
     now: String,
-    /// The zone of every time here.
+    /// IANA time zone for all timestamps in this response.
     time_zone: String,
     event: EventOut,
 }
@@ -458,44 +461,44 @@ struct EventOut {
     id: String,
     calendar_id: String,
     calendar: String,
-    /// Whether this assistant can change it.
+    /// Whether this assistant can modify this event.
     can_edit: bool,
-    /// Untrusted text.
+    /// Event title (untrusted content).
     title: String,
     #[serde(flatten)]
     when: When,
-    /// The zone in which the event keeps its time on the clock, if that isn't `time_zone`.
+    /// Event's native IANA time zone, when different from `time_zone`.
     #[serde(skip_serializing_if = "Option::is_none")]
     event_time_zone: Option<String>,
-    /// Untrusted text.
+    /// Event location (untrusted content).
     #[serde(skip_serializing_if = "Option::is_none")]
     location: Option<String>,
-    /// Untrusted text.
+    /// Event notes (untrusted content).
     #[serde(skip_serializing_if = "Option::is_none")]
     notes: Option<String>,
-    /// The notes are longer than this. Saving `notes` would lose the rest.
+    /// True if notes were truncated. Updating `notes` with truncated text would lose the rest.
     #[serde(skip_serializing_if = "is_false")]
     notes_are_cut: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     video_link: Option<String>,
-    /// How it repeats, in words.
+    /// Human-readable recurrence summary.
     #[serde(skip_serializing_if = "Option::is_none")]
     repeats: Option<String>,
-    /// When the first of a repeating event was.
+    /// Start date of the repeating series.
     #[serde(skip_serializing_if = "Option::is_none")]
     repeats_since: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
     tentative: bool,
     show_as: ShowAs,
-    /// When Daze alerts the user.
+    /// Active alert schedules for this event.
     alerts: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     organizer: Option<PersonOut>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     guests: Vec<GuestOut>,
-    /// There are more guests than are listed.
+    /// True if additional guests were omitted.
     #[serde(skip_serializing_if = "is_false")]
     guests_are_cut: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -521,7 +524,7 @@ impl From<Availability> for ShowAs {
     }
 }
 
-/// Untrusted text.
+/// Person details (untrusted content).
 #[derive(Serialize, JsonSchema)]
 #[schemars(inline)]
 struct PersonOut {
@@ -541,7 +544,7 @@ struct GuestOut {
     is_you: bool,
     #[serde(skip_serializing_if = "is_false")]
     is_optional: bool,
-    /// A room or equipment.
+    /// True if this guest is a room or resource.
     #[serde(skip_serializing_if = "is_false")]
     is_room: bool,
 }
@@ -549,7 +552,7 @@ struct GuestOut {
 #[derive(Serialize, JsonSchema)]
 #[schemars(inline)]
 struct AttachmentOut {
-    /// Untrusted text.
+    /// Attachment title (untrusted content).
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
     url: String,
@@ -646,7 +649,7 @@ fn repeats(repeat: &Repeat, detail: &EventDetail) -> Option<String> {
         Repeat::Custom { summary, .. } => return Some(summary.clone()),
         Repeat::Rule(rule) => rule,
     };
-    // What "the third Tuesday" means comes from where the series starts.
+    // Ordinal rules like "third Tuesday" depend on the series start date.
     let start = match detail.series_start.as_ref()? {
         SeriesStart::AllDay(date) => EventTime::AllDay {
             start: *date,
@@ -687,7 +690,7 @@ fn alert(alert: &AlertSpec) -> String {
     }
 }
 
-/// How an event looks right after it was saved. `known` are keys it may have.
+/// Fetches the saved event, trying `known` occurrence keys before falling back to a window scan.
 pub(super) fn saved(
     reach: &Reach<'_>,
     clock: Clock,
@@ -700,7 +703,7 @@ pub(super) fn saved(
             return Ok(answer(reach, clock, calendar, &detail));
         }
     }
-    // The rule may place it on another day than the one that was asked for.
+    // A recurrence rule may place the first occurrence on a different date than the requested start.
     let ahead = near.checked_add((24 * 400).hours()).unwrap_or(near);
     let calendars: Vec<_> = reach.calendars.iter().map(|one| one.id.clone()).collect();
     let window = around(Window::new(near, ahead));
@@ -709,15 +712,15 @@ pub(super) fn saved(
     let first = items.into_iter().min_by_key(|item| item.start);
     let first = first.ok_or_else(|| {
         ToolError::from(
-            "It was saved, but it couldn't be read back. List or search to find it. Don't save \
-             it again.",
+            "The event was saved, but could not be read back. List or search events to locate it \
+             instead of saving again.",
         )
     })?;
     let (calendar, detail) = reach.detail(&first.event_id, &first.key)?;
     Ok(answer(reach, clock, calendar, &detail))
 }
 
-/// The time of an occurrence as the engine names it.
+/// Computes the engine occurrence key for `time`.
 pub(super) fn own_key(time: &EventTime, clock: &Clock) -> Option<OccurrenceKey> {
     Some(match time {
         EventTime::AllDay { start, .. } => OccurrenceKey::Date(*start),

@@ -14,7 +14,7 @@ Daze is a native calendar for macOS and iPhone, with a Rust core and an end-to-e
 | Minimum OS | macOS 27 and iOS 27 |
 | License | GPL-3.0-or-later, app and server |
 | Calendars | Google, iCloud, local, link (ICS) |
-| Reminders | Apple Reminders through EventKit. Google Tasks is out of scope because its API can't read or write a due time |
+| Reminders | Apple Reminders via EventKit. Google Tasks is out of scope because its API does not support due times |
 | Google access | Single External OAuth project, published; requires Google verification before public release |
 | Server | Single hosted server; self-hosting is out of scope |
 | Users | Single user initially, with all server tables keyed by account |
@@ -71,13 +71,13 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 
 **Reminders**
 
-- Reminders are separate from events. Daze stores and syncs none of their content; iCloud keeps them in step across devices.
-- Lists from every account in EventKit are shown. Visibility, the default list, and showing completed reminders are per-device settings.
-- A reminder without a time is a date and is never converted between time zones. One with a time may have a time zone or float.
-- Overdue reminders are also shown on today.
-- Completing a repeating reminder advances it to its next date. Only the current instance is shown.
-- The system sends reminder notifications. Daze keeps an alarm at the due time, moves it with the due time, and leaves other alarms alone.
-- Links added in the Reminders app are not readable through EventKit, and the Reminders app doesn't show links added by Daze.
+- Reminders are separate from events. Daze does not store or sync reminder content; iCloud synchronizes them across devices.
+- Lists from all EventKit accounts are shown. List visibility, the default list, and whether completed reminders are shown are per-device settings.
+- A date-only reminder is never converted between time zones. A timed reminder may specify a time zone or float.
+- Overdue reminders are also displayed on today.
+- Completing a repeating reminder advances it to its next due date; only the current instance is shown.
+- The OS delivers reminder notifications. Daze maintains an alarm at the due time, updates it when the due time changes, and preserves all other alarms.
+- Links added in Apple Reminders are not readable through EventKit, and Apple Reminders does not display links added by Daze.
 
 **Edits to repeating events** offer three scopes: this event, this and following, or all events.
 
@@ -85,26 +85,26 @@ Offline edits queue in an outbox and are replayed in order once the device recon
 
 ## Mirroring
 
-A mirroring rule copies events one way from a source calendar to a destination calendar and keeps the copies up to date, so that time taken in one shows as busy in the other.
+A mirroring rule performs one-way replication of events from a source calendar to a destination calendar so busy time from one calendar appears on another.
 
-- Any calendar can be a source. Local and writable Google calendars can be destinations. iCloud calendars cannot: EventKit has no reliable place for a mark and does not report when a sync has finished.
-- There is one rule per pair of calendars, and a rule's calendars cannot change. It covers the past 2 weeks and 1 to 52 weeks ahead (8 by default). Older copies stay as history.
-- Copies are titled "Busy" unless the rule says otherwise. Location and notes are optional. Guests, call links, attachments, and colors are never copied, and declined and canceled events are skipped.
-- Series are copied as series. Times are copied as wall-clock time plus a time zone.
-- Copies never alert, are never mirrored onward, cannot be edited in Daze, and are hidden while their source calendar is visible unless the user chooses to show them.
-- Every copy's ID is derived from the rule's random ID and sealed with an HMAC, so all devices make the same copy, nobody else can forge one, and it reveals nothing about the source.
-- A rule runs only if both calendars are present, permitted, and recently refreshed. Otherwise it waits and shows why, and deletes nothing.
-- Rules sync between devices as encrypted records. A rule from another device with an iCloud source waits until the user confirms the calendar on this device.
-- Turning a rule off leaves its copies. Deleting it either deletes them or keeps them as ordinary events.
+- Any calendar can be a source. Local and writable Google calendars can be destinations. iCloud calendars cannot be destinations because EventKit lacks a reliable metadata marker and does not report sync completion.
+- At most one rule may exist per ordered calendar pair, and a rule's source and destination cannot be changed after creation. Each rule covers the past 2 weeks and 1 to 52 weeks ahead (default: 8 weeks); older copies are preserved as history.
+- Copies default to the title "Busy" unless configured otherwise in the rule. Location and notes are optional. Guests, call links, attachments, and colors are never copied; declined and canceled events are skipped.
+- Recurring series are copied as series. Event times are copied as wall-clock time plus time zone.
+- Copies never trigger alerts, are never re-mirrored, are read-only in Daze, and are hidden while their source calendar is visible unless the user enables showing copies.
+- Each copy's ID is derived from the rule's random ID and authenticated with an HMAC, ensuring deterministic IDs across devices, preventing forgery, and revealing no source metadata.
+- A rule executes only when both calendars are present, authorized, and recently refreshed. Otherwise it pauses, reports the reason, and deletes nothing.
+- Rules sync between devices as encrypted records. A synced rule with an iCloud source remains paused until the user confirms the matching calendar on the local device.
+- Disabling a rule leaves existing copies intact. Deleting a rule either deletes its copies or converts them into ordinary events.
 
 ## Video calls
 
-Daze finds the join link in an event's location, URL, or notes, names the service, and opens the call in the service's app when it is installed, otherwise in the browser. Google's own conference data takes precedence over links found in text. Links to boards, notes, and chat servers count only as an event's location or URL.
+Daze extracts join links from an event's location, URL, or notes, identifies the service, and opens the call in the native app if installed or in the browser otherwise. Google's structured conference data takes precedence over links parsed from text. Links to whiteboards, documents, and chat servers are treated only as regular location or URL links.
 
-- Join is offered on the event card, in menus and the menu bar, in lists from 10 minutes before the start until the end, and on alerts.
-- Pushed alerts carry the link in their encrypted payload, but only where there would otherwise be padding, so an alert's size does not reveal which events have calls. An alert with no room for the link offers Join only if its location contains one.
-- App links are built only from a recognized link, with a fixed list of schemes, because event text can come from anyone.
-- Whether calls open in their app is set per device.
+- Join is offered on the event card, in menus and the menu bar, in event lists from 10 minutes before the start until the end, and on alerts.
+- Pushed alerts include the link in their encrypted payload only when it fits within existing padding, so ciphertext size does not reveal whether an event has a call. When the link does not fit, Join is offered only if the alert's location contains a recognized link.
+- Native app links are constructed only from recognized join URLs using an allowlisted set of schemes, since event text is untrusted input.
+- Whether calls open in native apps is a per-device setting.
 
 ## Device database
 
@@ -162,25 +162,25 @@ An alert whose trigger time had already passed when Daze first computed it never
 
 ## Menu bar
 
-On the Mac, a menu bar item shows an icon, the day, both, or a short date, and optionally the next event with the time left. It can be turned off; alerts keep working without it.
+On macOS, a menu bar item displays an icon, the day number, both, or a short date, and optionally the next event with time remaining. Disabling the menu bar item does not affect alert delivery.
 
-- The next event skips all-day, declined, canceled, and free events. Its title is shortened and can be hidden.
-- From 10 minutes before an event with a call until it ends, the item shows a video icon and the panel offers Join.
-- The panel lists 1, 2, 3, or 7 days. Calendars can be left out of it; new ones are included.
-- The panel also lists reminders that are overdue or due today, unless that is turned off.
-- These settings stay on the Mac.
+- The next-event indicator skips all-day, declined, canceled, and free events. Event titles are truncated and can be hidden.
+- From 10 minutes before an event with a call until it ends, the menu bar item displays a video icon and the popover offers Join.
+- The popover lists 1, 2, 3, or 7 days. Individual calendars can be excluded; newly added calendars are included by default.
+- The popover also lists overdue and due-today reminders unless disabled.
+- Menu bar settings are stored per device.
 
 ## Assistants
 
-On the Mac, Daze can offer its calendars to assistants through the Model Context Protocol. It is off by default, and nothing listens while it is off.
+On macOS, Daze can expose calendars to AI assistants via the Model Context Protocol (MCP). It is disabled by default, and no socket listens while disabled.
 
-- The server runs inside the app and listens on 127.0.0.1 only. Clients start the `daze-mcp` helper inside Daze.app, which connects to the app and starts it in the background if needed.
-- Each assistant has its own key, stored in the Keychain and revocable on its own. Both sides prove they know it, the app first, and it is never sent.
-- An assistant can view, or view and edit. The app checks this on every call.
-- The user chooses which calendars assistants see. New calendars are visible by default. While a hidden iCloud calendar is missing, unrecognized iCloud calendars stay hidden until the user decides.
-- Assistants see only the reminder lists the user turns on, and can list, search, add, and complete reminders in them. A new list, or one that returns under a new ID, stays hidden.
-- Guests are emailed only when the call asks for it. iCloud always tells guests, so a change that would reach them is refused without that.
-- Daze keeps the last 50 requests on the device: time, assistant, tool, and outcome, never event content. Nothing about assistants syncs.
+- The server runs in-process and listens on `127.0.0.1` only. Clients launch the `daze-mcp` helper bundled inside `Daze.app`, which connects to Daze and launches it in the background if needed.
+- Each assistant has its own Keychain-stored key that can be revoked individually. Both sides perform mutual challenge-response authentication (app first) without transmitting the key.
+- Each assistant is granted either read-only or read-write access, enforced on every tool call.
+- The user controls which calendars are exposed; new calendars are visible by default. While a hidden iCloud calendar is missing, unrecognized iCloud calendars remain hidden until the user decides.
+- Assistants access only explicitly enabled reminder lists and can list, search, add, and complete reminders in them. New lists, or lists returning under a new ID, remain hidden by default.
+- Guests are emailed only when explicitly requested by the tool call. Because iCloud always notifies guests on updates, edits that would notify guests are rejected unless emailing guests is requested.
+- Daze retains the last 50 requests locally (timestamp, assistant, tool, and outcome—never event content). Assistant configuration and logs do not sync.
 
 ## Encryption, pairing, and recovery
 
@@ -211,7 +211,7 @@ Pairing codes expire after five minutes and are single-use.
 
 ### Recovery and removal
 
-- Setup displays the recovery key once, with a button to copy it, and never tests the user on it.
+- Setup displays the recovery key once with a copy button and does not require a verification quiz.
 - Losing all devices and the recovery key permanently loses synced rules, settings, and local calendars. Google and iCloud events are unaffected.
 - Removing a device rotates the account key and re-encrypts all stored records.
 

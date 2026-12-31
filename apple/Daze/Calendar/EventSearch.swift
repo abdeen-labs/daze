@@ -61,7 +61,7 @@ struct EventSearch: View {
                 try $0.searchEvents(query: words, nowMs: now, limit: 40)
             }
             guard !Task.isCancelled, let events else { return }
-            // Without reminders the events are still worth showing.
+            // Show matching events even if reminder search fails.
             let reminders = try? await model.engine.runReminders {
                 try $0.searchReminders(query: words, limit: 20)
             }

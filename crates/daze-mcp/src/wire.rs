@@ -1,19 +1,20 @@
-//! How the helper and the app prove to each other that they hold the same token, before any
-//! protocol message passes. Everything is one line of ASCII text:
+//! Mutual token-authentication handshake between the `daze-mcp` helper and Daze.
+//! Each step is a single ASCII line exchanged before MCP traffic begins:
 //!
 //! ```text
-//! helper: DAZE-MCP/1 <client ID> <helper's nonce>
-//! app:    <app's nonce> <app's proof>
-//! helper: <helper's proof>
+//! helper: DAZE-MCP/1 <client ID> <helper nonce>
+//! app:    <app nonce> <app proof>
+//! helper: <helper proof>
 //! app:    READY
 //! ```
 //!
-//! A proof is an HMAC-SHA256 under the token's secret over both nonces, the client ID, the port
-//! and who is speaking. The secret itself is never sent, and the app has to prove itself first,
-//! so a program that sits on the port learns a client ID and a random number. The port is part
-//! of the proof so that such a program can't pass the exchange on to Daze on another port.
+//! Each proof is an HMAC-SHA256 keyed by the token secret over both nonces, the client ID, the
+//! port, and the speaker role. The secret is never transmitted, and the app must prove possession
+//! first so an unrelated process bound to the port only sees the client ID and a random nonce.
+//! Binding the port into the MAC prevents cross-port relay attacks.
 //!
-//! Anything that doesn't begin like this gets no answer, which includes a browser's request.
+//! Connections that do not start with the protocol prefix are closed silently (including HTTP
+//! requests from browsers).
 
 use std::fmt;
 use std::time::Duration;
@@ -23,19 +24,19 @@ use sha2::Sha256;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::timeout;
 
-/// The variables that a client's configuration sets for the helper.
+/// Environment variables configured by the MCP client for the helper.
 pub const TOKEN_VARIABLE: &str = "DAZE_MCP_TOKEN";
 pub const PORT_VARIABLE: &str = "DAZE_MCP_PORT";
 
-/// The port unless the user chose another one. Below the range that systems hand out on their own.
+/// Default loopback port, below the OS ephemeral port range.
 pub const DEFAULT_PORT: u16 = 47_653;
 
-/// How long the whole exchange may take.
+/// Total timeout for the handshake.
 pub const GREETING_TIME: Duration = Duration::from_secs(5);
 
 const GREETING: &str = "DAZE-MCP/1";
 const READY: &str = "READY";
-/// Longer than any line of the exchange.
+/// Maximum line length accepted during the handshake.
 const MAX_LINE: usize = 256;
 
 const TOKEN_PREFIX: &str = "daze_";
@@ -45,22 +46,22 @@ const NONCE_BYTES: usize = 32;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WireError {
-    /// The other side closed the connection. For the helper: Daze doesn't know this token.
-    #[error("the connection was closed")]
+    /// Peer closed the connection (for the helper, Daze did not recognize the token).
+    #[error("connection closed")]
     Closed,
-    #[error("the other side didn't answer in time")]
+    #[error("handshake timed out")]
     TimedOut,
-    #[error("the other side doesn't speak this protocol")]
+    #[error("unexpected protocol response")]
     NotDaze,
-    #[error("the other side doesn't hold the token")]
+    #[error("authentication failed")]
     WrongProof,
-    #[error("no random numbers: {0}")]
+    #[error("random number generation failed: {0}")]
     Random(getrandom::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
 
-/// Names a client. It isn't a secret.
+/// Public identifier for an assistant client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientId(String);
 
@@ -75,7 +76,7 @@ impl ClientId {
     }
 }
 
-/// What a client holds: its ID and a secret that only it and Daze know.
+/// Client credentials: a public ID paired with a shared secret.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Token {
     pub id: ClientId,
@@ -96,7 +97,7 @@ impl Token {
         })
     }
 
-    /// The text that goes into the client's configuration.
+    /// Formats the token for client configuration.
     pub fn text(&self) -> String {
         format!("{TOKEN_PREFIX}{}_{}", self.id.0, to_hex(&self.secret))
     }
@@ -127,7 +128,7 @@ impl Exchange<'_> {
     fn mac(&self, speaker: Speaker) -> Hmac<Sha256> {
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.token.secret)
             .expect("HMAC takes a key of any length");
-        // Every part has a fixed length, so two exchanges can't run together into one text.
+        // All inputs have fixed lengths, preventing framing ambiguity.
         mac.update(match speaker {
             Speaker::App => b"daze-mcp/1 app   ",
             Speaker::Helper => b"daze-mcp/1 helper",
@@ -143,7 +144,7 @@ impl Exchange<'_> {
         to_hex(&self.mac(speaker).finalize().into_bytes())
     }
 
-    /// Compares in constant time.
+    /// Verifies the proof in constant time.
     fn check(&self, speaker: Speaker, proof: &str) -> Result<(), WireError> {
         let proof: [u8; 32] = from_hex(proof).ok_or(WireError::NotDaze)?;
         self.mac(speaker)
@@ -152,7 +153,7 @@ impl Exchange<'_> {
     }
 }
 
-/// The helper's side. `port` is the one it connected to.
+/// Runs the helper side of the handshake for a connection to `port`.
 pub async fn greet<S>(stream: &mut S, token: &Token, port: u16) -> Result<(), WireError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -184,8 +185,7 @@ where
     .await
 }
 
-/// The app's side. `find` gives the token of a client that is still allowed in. An unknown
-/// client gets no answer.
+/// Runs the app side of the handshake. Unknown clients are closed without a response.
 pub async fn admit<S>(
     stream: &mut S,
     port: u16,
@@ -195,7 +195,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     in_time(async {
-        // Checked before the rest of the line arrives, so that other protocols end here.
+        // Validate the prefix before reading the rest of the line so non-Daze protocols fail fast.
         let mut start = [0; GREETING.len() + 1];
         stream.read_exact(&mut start).await.map_err(closed)?;
         if start[..GREETING.len()] != *GREETING.as_bytes() || start[GREETING.len()] != b' ' {
@@ -233,7 +233,7 @@ async fn send(stream: &mut (impl AsyncWrite + Unpin), line: &str) -> Result<(), 
     Ok(stream.flush().await?)
 }
 
-/// Reads one line a byte at a time, so that nothing after it is taken from the stream.
+/// Reads one line byte-by-byte so trailing MCP bytes remain buffered in the stream.
 async fn receive(stream: &mut (impl AsyncRead + Unpin)) -> Result<String, WireError> {
     let mut line = Vec::new();
     loop {
@@ -264,7 +264,7 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Only the exact length, and only lowercase, so that one value has one spelling.
+/// Parses an exact-length lowercase hex string so every value has a canonical encoding.
 fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
     let digit = |byte: u8| match byte {
         b'0'..=b'9' => Some(byte - b'0'),

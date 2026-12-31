@@ -2,7 +2,7 @@
     import DazeFFI
     import Foundation
 
-    /// Made-up assistants. Nothing listens and nothing can connect.
+    /// In-memory sample MCP assistants (does not start a local server).
     nonisolated struct SampleAssistants {
         var view = AssistantsView(
             isEnabled: false, status: .off, port: 47653, assistants: [], hiddenCalendarIds: [],

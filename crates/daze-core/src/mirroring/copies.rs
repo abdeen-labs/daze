@@ -1,4 +1,4 @@
-//! What a rule makes of a source event.
+//! Derives desired destination copies from source events.
 
 use std::collections::BTreeMap;
 
@@ -14,35 +14,35 @@ use crate::model::{
 };
 use crate::recur;
 
-/// An event of the source calendar.
+/// A source calendar event with its overrides.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
-    /// A single event or a whole series.
+    /// Standalone event or recurring master series.
     pub event: Event,
     pub overrides: Vec<Event>,
-    /// The span in which the exclusions and overrides are known. `None` is all of them. EventKit
-    /// has to be read a span at a time.
+    /// Window over which exclusions and overrides are known, or `None` if complete (EventKit is
+    /// read by window).
     pub known: Option<Window>,
 }
 
-/// An event as the destination should have it.
+/// Desired destination event derived from a source event.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Copy {
     pub mark: Mirror,
-    /// Everything but the IDs.
+    /// Event payload without destination-assigned IDs.
     pub event: Event,
-    /// False for one just outside of the rule's window. It is kept up to date if it is there, but
-    /// not made, so that two devices whose clocks or zones differ don't undo each other's work.
+    /// False when the event falls only in the outer retention buffer; existing copies are updated
+    /// but new ones are not created, preventing clock/zone drift across devices from oscillating.
     pub is_due: bool,
     pub known: Option<Window>,
 }
 
-/// The spans a rule looks at.
+/// Active and retention time windows for a mirroring rule.
 #[derive(Debug, Clone, Copy)]
 pub struct Reach {
-    /// Events in this window are copied.
+    /// Events overlapping this window are created and updated.
     pub due: Window,
-    /// Copies of events in this wider one are kept.
+    /// Existing copies overlapping this wider window are retained.
     pub kept: Window,
 }
 
@@ -64,7 +64,7 @@ fn qualifies(rule: &MirroringRule, event: &Event) -> bool {
         )
 }
 
-/// A blank event with everything the rule copies. What isn't named here is never copied.
+/// Constructs a fresh event containing only the fields enabled by `rule`.
 fn content(rule: &MirroringRule, destination: &CalendarId, source: &Event, mark: Mirror) -> Event {
     let options = &rule.options;
     let title = match &options.title {
@@ -81,7 +81,7 @@ fn content(rule: &MirroringRule, destination: &CalendarId, source: &Event, mark:
         copy.notes.clone_from(&source.notes);
     }
     copy.availability = source.availability;
-    // A copy that says something is as private as what it says.
+    // Preserve source privacy when any identifying detail is copied.
     if !says_nothing {
         copy.visibility = match source.visibility {
             Visibility::Confidential => Visibility::Private,
@@ -94,8 +94,8 @@ fn content(rule: &MirroringRule, destination: &CalendarId, source: &Event, mark:
     copy
 }
 
-/// The copies of one source event: usually one, and one more for each occurrence that differs.
-/// Those outside of `reach` are left out.
+/// Produces the desired copies for a source event (typically one, plus one per modified
+/// occurrence). Events outside `reach` are omitted.
 pub fn copies_of(
     rule: &MirroringRule,
     destination: &CalendarId,
@@ -105,8 +105,7 @@ pub fn copies_of(
 ) -> Result<Vec<Copy>> {
     let event = &source.event;
     let mut copies = Vec::new();
-    // An occurrence can still have a mark that was taken off its series, and counts as the series
-    // does.
+    // Skip canceled events and existing copies (including overrides whose series was unmarked).
     if event.is_cancelled() || event.mirror.is_some() {
         return Ok(copies);
     }
@@ -126,13 +125,13 @@ pub fn copies_of(
         Ok(())
     };
     let Some(recurrence) = &event.recurrence else {
-        // An occurrence whose series isn't here is named the way it would be with it.
+        // Preserve the occurrence key for orphan overrides so their marker matches the series form.
         let key = event.override_of.as_ref().map(|of| &of.key);
         add_single(event, key)?;
         return Ok(copies);
     };
 
-    // A feed can hold several versions of one changed occurrence.
+    // ICS feeds may include multiple sequence versions of the same override; keep the latest.
     let mut overrides: BTreeMap<&OccurrenceKey, &Event> = BTreeMap::new();
     for row in &source.overrides {
         if let Some(of) = &row.override_of
@@ -150,7 +149,7 @@ pub fn copies_of(
     };
     for (key, row) in overrides {
         if is_copied && is_like_series(rule, destination, event, row, key, zone)? {
-            // Only something changed that isn't copied.
+            // Only unmirrored fields changed; keep the occurrence in the series.
             recurrence.excluded_dates.retain(|other| other != key);
             continue;
         }
@@ -160,7 +159,7 @@ pub fn copies_of(
     recurrence.excluded_dates.sort();
     recurrence.excluded_dates.dedup();
     series.recurrence = Some(recurrence);
-    // One without a single occurrence left isn't a series anymore.
+    // Skip a series if no occurrences remain within the retention window.
     if is_copied && !recur::expand(&series, &[], reach.kept, zone)?.is_empty() {
         copies.push(Copy {
             is_due: !recur::expand(&series, &[], reach.due, zone)?.is_empty(),
@@ -172,7 +171,7 @@ pub fn copies_of(
     Ok(copies)
 }
 
-/// Whether the copy of a changed occurrence would be the same as what the series has there.
+/// Returns whether mirroring `row` produces the same event as the parent series at `key`.
 fn is_like_series(
     rule: &MirroringRule,
     destination: &CalendarId,
@@ -184,7 +183,7 @@ fn is_like_series(
     if !qualifies(rule, row) {
         return Ok(false);
     }
-    // An override can name an occurrence that the rule doesn't have.
+    // An override can reference a recurrence date not generated by the series rule.
     let Ok(time) = recur::occurrence_time(series, &[], key, zone) else {
         return Ok(false);
     };
@@ -206,8 +205,8 @@ pub(super) fn span(time: &EventTime, zone: &TimeZone) -> Result<(Timestamp, Time
     Ok((start, time.end_instant(zone)?.max(start)))
 }
 
-/// Gives a time without a zone the zone `name`, for a destination that needs one. The repeat rule
-/// is changed to match.
+/// Assigns `name` to floating times for destinations that require a time zone, updating
+/// recurrence rules and dates to match.
 pub fn anchor(event: &mut Event, name: &str) -> Result<()> {
     let EventTime::Timed {
         start,
@@ -253,7 +252,8 @@ pub fn anchor(event: &mut Event, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// The end of a rule has to be in UTC when the event has a zone (RFC 5545, 3.3.10).
+/// Converts floating or date-only UNTIL values to UTC as required by RFC 5545 §3.3.10 for zoned
+/// events.
 fn with_utc_end(rule: &str, zone: &TimeZone) -> Result<String> {
     let parts = rule.split(';').map(|part| {
         let Some(until) = part
@@ -265,7 +265,7 @@ fn with_utc_end(rule: &str, zone: &TimeZone) -> Result<String> {
         };
         let civil = match until.parse::<OccurrenceKey>() {
             Ok(OccurrenceKey::Floating(civil)) => civil,
-            // The whole of its last day.
+            // Include the entire final day.
             Ok(OccurrenceKey::Date(date)) => Date::at(date, 23, 59, 59, 0),
             _ => return Ok(part.to_string()),
         };

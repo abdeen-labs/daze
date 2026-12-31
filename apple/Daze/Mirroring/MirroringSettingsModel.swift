@@ -1,13 +1,13 @@
 import DazeFFI
 import Foundation
 
-/// The mirroring page's state.
+/// State for the mirroring settings pane.
 @Observable
 final class MirroringSettingsModel {
-    /// Nil until the rules have loaded.
+    /// Nil before the initial load completes.
     let rules = OptimisticValue<[MirroringRuleView]?>(nil)
     let showsCopies = OptimisticValue(false)
-    /// The IDs of the calendars that can receive copies.
+    /// Calendar IDs eligible to act as mirroring destinations.
     private(set) var destinations: [String] = []
 
     @ObservationIgnored private let commands: SettingsCommands
@@ -16,8 +16,8 @@ final class MirroringSettingsModel {
         self.commands = commands
     }
 
-    /// Loads now, and again every half a minute until the task is canceled: a run that changes
-    /// nothing isn't reported.
+    /// Loads immediately and refreshes every 30 seconds until canceled, since no-op mirroring runs
+    /// do not emit notifications.
     func keepLoading() async {
         while !Task.isCancelled {
             await load()
@@ -57,7 +57,7 @@ final class MirroringSettingsModel {
         }
     }
 
-    /// The user says that the calendar the rule waits for is the one it copies from.
+    /// Confirms the candidate calendar as the source calendar for a rule synced from another device.
     func confirm(calendarID: String, ruleID: String) async {
         await commands.perform(.changeMirroring) {
             try $0.confirmMirroringSource(ruleId: ruleID, calendarId: calendarID)

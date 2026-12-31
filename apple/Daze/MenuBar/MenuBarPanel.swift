@@ -79,7 +79,7 @@
             }
         }
 
-        /// Taller lists scroll, which leaves room on the screen for the rows around them.
+        /// Maximum scroll view height, leaving vertical headroom for the panel chrome.
         private static var mostListHeight: CGFloat {
             max(300, (NSScreen.main?.visibleFrame.height ?? 0) - 320)
         }
@@ -127,7 +127,7 @@
 
     // MARK: - Events
 
-    /// The call that can be joined now, with a button to join it.
+    /// Banner row for an active or upcoming joinable call.
     private struct MenuBarJoinRow: View {
         @Environment(AppModel.self) private var model
 
@@ -271,7 +271,8 @@
         }
     }
 
-    /// Reminders that are overdue or due today. One that was just checked stays until it is saved.
+    /// Overdue and due-today reminders. Recently toggled items remain visible until their
+    /// completion commits.
     private struct MenuBarReminders: View {
         @Environment(AppModel.self) private var model
 
@@ -304,7 +305,7 @@
         let entry: ReminderEntry
         let open: () -> Void
 
-        /// Centers the checkbox on the calendar dots of the rows above it.
+        /// Horizontal inset aligning checkboxes with calendar dots in event rows.
         private static let checkInset = 14.0
 
         var body: some View {
@@ -326,7 +327,7 @@
                 }
             }
             .buttonStyle(MenuBarRowStyle(inset: 28))
-            // Beside the row's button and not in it, so that each gets its own clicks.
+            // Overlaid outside the row button so checkbox and row taps are handled independently.
             .overlay(alignment: .leading) {
                 Button {
                     model.reminders.toggle(entry.reminder)
@@ -411,7 +412,7 @@
             HStack(alignment: .firstTextBaseline) {
                 line(icon) { Text(text) }
                 Spacer(minLength: 4)
-                Button("Change") {
+                Button("Open Settings") {
                     if let url = Self.settingsURL { openURL(url) }
                 }
                 .buttonStyle(.dazeSmall)
@@ -440,7 +441,7 @@
             return String(localized: "\(name) at \(time)", comment: "Next alert Friday at 9:00 AM")
         }
 
-        /// Daze's page in the Notifications settings.
+        /// System Settings deep link for Daze's notification settings.
         private static let settingsURL = Bundle.main.bundleIdentifier.flatMap {
             URL(
                 string:
@@ -448,7 +449,7 @@
         }
     }
 
-    // MARK: - Commands and pieces
+    // MARK: - Commands and helpers
 
     private struct MenuBarCommands: View {
         let openSettings: () -> Void
@@ -466,7 +467,7 @@
                 command("Menu bar settings", nil, action: openMenuBarSettings)
                 command("Quit Daze", "⌘Q") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
-                    .help("Alerts pause until Daze is reopened")
+                    .help("Alerts stop until Daze is reopened")
             }
         }
 

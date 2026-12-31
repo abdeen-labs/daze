@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Rules that copy events from one calendar to another.
+/// Settings pane for managing calendar mirroring rules.
 struct MirroringSettingsView: View {
     @Environment(AppModel.self) private var app
     @State private var model: MirroringSettingsModel
@@ -26,7 +26,7 @@ struct MirroringSettingsView: View {
                     ) {
                         LabelWithNote(
                             "Show mirrored copies",
-                            note: "When off, copies are hidden while the calendar they come from is visible.")
+                            note: "When off, copies are hidden while the source calendar is visible.")
                     }
                 }
             }
@@ -48,17 +48,15 @@ private struct RulesSection: View {
     let rules: [MirroringRuleView]
     let calendars: [CalendarView]
     let model: MirroringSettingsModel
-    /// Opens a rule, or a new one when it is nil.
+    /// Opens the editor for an existing rule, or a new rule when nil.
     let edit: (MirroringRuleView?) -> Void
 
     var body: some View {
         Section {
-            Text(
-                "A rule copies events from one calendar to another and keeps the copies up to date, so time taken in one shows as busy in the other."
-            )
-            .foregroundStyle(.dazeMuted)
-            .fixedSize(horizontal: false, vertical: true)
-            if !rules.isEmpty {
+            if rules.isEmpty {
+                Text("No mirroring rules.")
+                    .foregroundStyle(.dazeMuted)
+            } else {
                 VStack(spacing: 0) {
                     ForEach(rules, id: \.id) { rule in
                         MirroringRow(
@@ -83,7 +81,7 @@ private struct RulesSection: View {
             }
             CommandButton("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Copies you keep become ordinary events that you can change.")
+            Text("Kept copies become regular editable events.")
         }
     }
 }
@@ -160,7 +158,7 @@ private struct MirroringStatusLine: View {
     let rule: MirroringRuleView
 
     var body: some View {
-        // The time since the last run goes stale by itself.
+        // Refresh relative timestamps every minute.
         TimelineView(.everyMinute) { timeline in
             let status = MirroringWording(locale: locale).status(
                 of: rule, now: max(timeline.date, .now))
@@ -176,7 +174,7 @@ private struct MirroringStatusLine: View {
     }
 }
 
-/// Asks whether an iCloud calendar is the one that a rule from another device copies from.
+/// Prompts the user to confirm a candidate iCloud source calendar for a synced rule.
 private struct MirroringConfirmation: View {
     let rule: MirroringRuleView
     let candidate: MirroringCandidateView

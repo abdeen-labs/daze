@@ -1,8 +1,7 @@
 import DazeFFI
 import Foundation
 
-/// Remaining events for today and early events of the following days displayed in the menu bar
-/// panel.
+/// Remaining events for today and upcoming events for following days shown in the menu bar panel.
 nonisolated struct MenuBarAgenda: Equatable, Sendable {
     /// Events starting on a day after today.
     struct LaterDay: Equatable, Sendable {
@@ -43,7 +42,7 @@ nonisolated struct MenuBarAgenda: Equatable, Sendable {
     }
 
     #if os(macOS)
-        /// Overdue reminders, the oldest first, and then those due today that aren't completed.
+        /// Incomplete reminders that are overdue (oldest first) or due today.
         @MainActor static func reminders(in model: AppModel) -> [ReminderEntry] {
             guard model.menuBar.options.showsReminders else { return [] }
             return AgendaReminders.dated(on: model.clock.today, in: model)
@@ -71,6 +70,8 @@ nonisolated struct MenuBarAgenda: Equatable, Sendable {
             ? context.time(ms: occurrence.endMs)
             : context.format(
                 context.day(atMs: occurrence.endMs), context.style.weekday(.abbreviated))
-        return String(localized: "Until \(end)", comment: "An event in progress ends then.")
+        return String(
+            localized: "Until \(end)",
+            comment: "End time of an in-progress event, e.g. Until 10:00 AM")
     }
 }

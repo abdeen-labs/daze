@@ -1,15 +1,15 @@
 import SwiftUI
 
-/// Week rows that scroll up and down without end, for the month view of both platforms. It
-/// draws only the rows near the screen.
+/// Continuous vertical week scroller shared by macOS and iOS month views.
+/// Renders only rows within a small buffer around the viewport.
 struct WeekScroller<Row: View>: View {
-    /// The first day of the top row. Changing it scrolls there.
+    /// First day of the top visible row; updating it scrolls to that week.
     let top: Day
-    /// Changing it lines the top row up again after the user stopped between two weeks.
+    /// Incrementing this re-aligns the scroll offset to `top` after a partial scroll.
     let requests: Int
-    /// Called with the new top row while the user scrolls.
+    /// Invoked with the new top row start day during user scrolling.
     let onScroll: (Day) -> Void
-    /// The row of the week that starts on a day, at a height.
+    /// Builds the row view for a week given its start day and row height.
     @ViewBuilder let row: (Day, CGFloat) -> Row
 
     var body: some View {
@@ -19,7 +19,7 @@ struct WeekScroller<Row: View>: View {
                 WeekRows(
                     top: top, requests: requests, rowHeight: rowHeight, onScroll: onScroll,
                     row: row)
-                    // Rows start on another weekday once the user changes the first one.
+                    // Rebuild when the user's first-day-of-week preference changes.
                     .id(top.weekday)
             }
         }
@@ -35,10 +35,10 @@ private struct WeekRows<Row: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var column: WeekColumn
     @State private var scroll: ScrollPosition
-    /// What is on screen, at which size.
+    /// Current top week and row height tracked from scroll geometry.
     @State private var place: Place
     @State private var drawn: Range<Day>
-    /// Set while the view scrolls by itself, so the weeks it passes don't count as the user's.
+    /// Non-nil during programmatic scrolls so intermediate weeks are not reported as user scrolls.
     @State private var destination: Day?
 
     private let top: Day
@@ -74,7 +74,7 @@ private struct WeekRows<Row: View>: View {
             }
         }
         .restingOnWeeks(rowHeight: rowHeight)
-        // The week to open on is in the middle. A Mac ignores an offset set before the first layout.
+        // Initial anchor is centered because macOS ignores programmatic offsets set before first layout.
         .defaultScrollAnchor(.center, for: .initialOffset)
         .scrollPosition($scroll)
         .scrollIndicators(.never)
@@ -88,7 +88,7 @@ private struct WeekRows<Row: View>: View {
         }
         .onScrollPhaseChange { _, phase in
             switch phase {
-            // The user takes over.
+            // Cancel programmatic scroll tracking when user interaction begins.
             case .tracking, .interacting: destination = nil
             case .idle:
                 if destination == nil, !column.hasRoom(around: place.week) { jump(to: place.week) }
@@ -107,7 +107,7 @@ private struct WeekRows<Row: View>: View {
 
     private func moved(to new: Place) {
         guard new.rowHeight == place.rowHeight else {
-            // The window changed its size, which must not change the week at the top.
+            // Preserve the top week when viewport height changes.
             place.rowHeight = new.rowHeight
             scroll.scrollTo(y: column.offset(of: destination ?? place.week, rowHeight: new.rowHeight))
             return
@@ -121,7 +121,7 @@ private struct WeekRows<Row: View>: View {
         if place.week != top { onScroll(place.week) }
     }
 
-    /// Slides to a week nearby, and jumps to one farther away.
+    /// Animates to nearby weeks (within 8 weeks) and jumps directly to distant ones.
     private func go(to week: Day) {
         let weeks = abs(place.week.distance(to: week)) / 7
         guard weeks <= 8, !reduceMotion, column.hasRoom(around: week) else { return jump(to: week) }
@@ -142,8 +142,8 @@ private struct WeekRows<Row: View>: View {
 }
 
 private extension View {
-    /// On iPhone, a swipe comes to rest with a whole week at the top. A Mac applies this to
-    /// every notch of a mouse wheel, and pulls small scrolls back to where they began.
+    /// Snaps scroll rest positions to week boundaries on iOS. Disabled on macOS because
+    /// scroll-target snapping intercepts each mouse-wheel notch and reverts small scrolls.
     @ViewBuilder func restingOnWeeks(rowHeight: CGFloat) -> some View {
         #if os(macOS)
             self

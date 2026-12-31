@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// Which assistants can use the calendars, what they may see, and what they did.
+    /// Settings pane for managing MCP assistants, calendar/reminder visibility, activity, and port.
     struct AssistantsSettingsView: View {
         @Environment(AppModel.self) private var model
         @State private var assistants: AssistantsModel
@@ -43,7 +43,7 @@
         }
     }
 
-    // MARK: - On and off
+    // MARK: - Enable toggle
 
     private struct AccessSection: View {
         let model: AssistantsModel
@@ -56,7 +56,7 @@
                         set: { on in Task { await model.setEnabled(on) } })
                 ) {
                     LabelWithNote(
-                        "Let assistants use Daze",
+                        "Enable assistants",
                         note: "For Claude and other apps that support the Model Context Protocol.")
                 }
                 .disabled(model.state == nil)
@@ -67,13 +67,13 @@
                 if let state = model.state { ListeningProblem(state: state, model: model) }
             } footer: {
                 Text(
-                    "An assistant you connect can read event titles, times, places, guests, and notes. What it reads goes to the service behind it, such as Anthropic for Claude. Daze doesn’t send it anywhere itself."
+                    "Connected assistants can read event titles, times, locations, guests, and notes, and may send that data to their AI provider."
                 )
             }
         }
     }
 
-    /// Why assistants can't connect although they are turned on.
+    /// Displays server startup or port-binding errors when assistants are enabled.
     private struct ListeningProblem: View {
         let state: AssistantsView
         let model: AssistantsModel
@@ -86,11 +86,11 @@
                     VStack(alignment: .leading, spacing: Theme.Space.xs) {
                         SettingsWarning(
                             message: Text(
-                                "Another program is using port \(Self.plain(state.port)), so assistants can’t connect."
+                                "Port \(Self.plain(state.port)) is in use by another app."
                             ))
                         if !state.assistants.isEmpty {
                             FormNote(
-                                "If you change the port, also change DAZE_MCP_PORT in the settings of the assistants below."
+                                "Changing the port requires updating DAZE_MCP_PORT in each assistant’s configuration."
                             )
                         }
                     }
@@ -104,7 +104,7 @@
                 }
             case .failed:
                 TextWithActions {
-                    SettingsWarning(message: Text("Daze couldn’t start listening for assistants."))
+                    SettingsWarning(message: Text("Couldn’t start the assistant server."))
                 } actions: {
                     Button("Try again") { Task { await model.tryAgain() } }
                         .buttonStyle(.dazeSmall)
@@ -114,7 +114,7 @@
             }
         }
 
-        /// Port numbers have no thousands separator.
+        /// Formats port numbers without locale grouping separators.
         private static func plain(_ port: UInt16) -> String { String(port) }
     }
 
@@ -141,7 +141,7 @@
             } footer: {
                 if !assistants.isEmpty {
                     Text(
-                        "A change applies right away, but some assistants only notice it after a restart."
+                        "Changes take effect immediately; some assistants require a restart."
                     )
                 }
             }
@@ -151,9 +151,7 @@
                 }
                 CommandButton("Cancel", role: .cancel) {}
             } message: { _ in
-                Text(
-                    "It loses access to your calendars right away. You can then delete Daze from its own settings."
-                )
+                Text("Revokes access immediately.")
             }
         }
     }
@@ -211,7 +209,7 @@
                 if !undecided.isEmpty {
                     SettingsWarning(
                         message: Text(
-                            "An iCloud calendar you hid here is gone, and one of the calendars marked below could be the same one under a new name. They stay hidden until you decide."
+                            "A previously hidden iCloud calendar is missing. Unrecognized iCloud calendars remain hidden until confirmed below."
                         ))
                 }
                 ForEach(calendars, id: \.id) { calendar in
@@ -224,9 +222,9 @@
                     }
                 }
             } header: {
-                Text("Calendars assistants can see")
+                Text("Visible calendars")
             } footer: {
-                Text("Calendars you add later are visible to assistants until you turn them off here.")
+                Text("New calendars are visible by default.")
             }
         }
     }
@@ -271,7 +269,7 @@
             TextWithActions {
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     CalendarName(calendar: calendar)
-                    FormNote("Hidden until you decide")
+                    FormNote("Hidden until confirmed")
                 }
             } actions: {
                 Button("Keep hidden") { decide(hidden: true) }
@@ -311,10 +309,10 @@
                     SharedListRow(list: list, isShared: shared.contains(list.id), model: model)
                 }
             } header: {
-                Text("Reminder lists assistants can see")
+                Text("Visible reminder lists")
             } footer: {
                 Text(
-                    "Assistants see only the lists you turn on. One that can edit can also add reminders and complete them."
+                    "Only enabled lists are visible. Assistants with edit access can add and complete reminders."
                 )
             }
         }
@@ -358,7 +356,7 @@
     // MARK: - Activity
 
     private struct ActivitySection: View {
-        /// Enough to see what is going on now.
+        /// Number of recent activity entries shown when collapsed.
         private static let few = 6
 
         @State private var showsAll = false
@@ -368,7 +366,7 @@
 
         var body: some View {
             Section {
-                // Two calls can be alike in everything, so only the place tells them apart.
+                // Identical consecutive calls have no unique ID, so key by index.
                 ForEach(
                     Array(calls.prefix(showsAll ? calls.count : Self.few).enumerated()),
                     id: \.offset
@@ -385,7 +383,7 @@
             } header: {
                 Text("Recent activity")
             } footer: {
-                Text("Daze keeps the last 50 requests on this Mac, without anything about the events or reminders.")
+                Text("Stores the last 50 requests locally without event or reminder content.")
             }
         }
     }
@@ -428,7 +426,7 @@
                         .accessibilityLabel("Change port")
                 } label: {
                     Text("Port \(String(port))")
-                    FormNote("Assistants connect only from this Mac.")
+                    FormNote("Local connections only.")
                 }
             }
             .centerCard(isPresented: $isChanging) {
@@ -466,7 +464,7 @@
                     .fieldSurface("Port", isInvalid: port == nil)
                     .onSubmit { if let port { change(port) } }
                 FormNote(
-                    "A number from 1024 to 65535. Assistants you already added need the new number as DAZE_MCP_PORT in their own settings."
+                    "1024–65535. Update DAZE_MCP_PORT in existing assistant configurations."
                 )
                 HStack(spacing: Theme.Space.s) {
                     Spacer()

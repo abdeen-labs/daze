@@ -7,8 +7,8 @@
         /// Abbreviated fallback title used when horizontal space is constrained.
         let shortTitle: String
         let days: Range<Day>
-        /// Days whose months the title has room for, so that the buttons after it stay in place
-        /// while the month scrolls.
+        /// Representative days whose month names determine the minimum title width so adjacent
+        /// toolbar buttons do not shift while scrolling.
         var months: [Day] = []
         let context: DateContext
 

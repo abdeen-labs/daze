@@ -26,7 +26,7 @@
                         .padding(.bottom, Theme.Space.l)
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    // One opened from the search may be far down.
+                    // Scroll to reminders opened from search, which may be below the fold.
                     .onChange(of: model.reminders.openDetail) { _, detail in
                         if let detail, detail.anchor == .agenda { proxy.scrollTo(detail.entryID) }
                     }
@@ -87,7 +87,7 @@
             }
         }
 
-        /// A day without events can still have reminders.
+        /// Shows the due reminder count when today has no remaining events.
         private func status(_ status: AgendaStatus, in context: DateContext) -> Text {
             let count = model.reminders.today.count
             guard count > 0, status == .nothing || status == .nothingElse else {

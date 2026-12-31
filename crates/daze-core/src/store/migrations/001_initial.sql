@@ -137,7 +137,7 @@ CREATE TABLE known_alerts (
     PRIMARY KEY (calendar_id, alert, fire_at)
 ) STRICT, WITHOUT ROWID;
 
--- How far ahead a calendar's alerts were last worked out, and in which zone.
+-- How far ahead a calendar's alerts were last computed, and in which time zone.
 CREATE TABLE known_alert_spans (
     calendar_id TEXT PRIMARY KEY NOT NULL REFERENCES calendars (id) ON DELETE CASCADE,
     -- Unix microseconds.
@@ -278,7 +278,7 @@ BEGIN
     ON CONFLICT (kind, key) DO NOTHING;
 END;
 
--- Rules that copy events from one calendar to another. They sync, so they leave marks.
+-- One-way mirroring rules. Synced across devices via sync_marks.
 CREATE TABLE mirroring_rules (
     id TEXT PRIMARY KEY NOT NULL,
     json TEXT NOT NULL
@@ -303,9 +303,9 @@ BEGIN
     ON CONFLICT (kind, key) DO NOTHING;
 END;
 
--- Everything below stays on this device.
+-- Device-local mirroring state (not synced).
 
--- What the rules last wrote. `rule` and `source` are the two parts of a copy's mark.
+-- Per-copy reconciliation memory keyed by the marker's rule and source hashes.
 CREATE TABLE mirroring_copies (
     rule TEXT NOT NULL,
     source TEXT NOT NULL,
@@ -313,26 +313,25 @@ CREATE TABLE mirroring_copies (
     PRIMARY KEY (rule, source)
 ) STRICT, WITHOUT ROWID;
 
--- Event IDs that Google won't take again, because an event that had one was deleted.
+-- Deleted Google event IDs that cannot be reused.
 CREATE TABLE mirroring_spent (
     calendar_id TEXT NOT NULL REFERENCES calendars (id) ON DELETE CASCADE,
     uid TEXT NOT NULL,
     PRIMARY KEY (calendar_id, uid)
 ) STRICT, WITHOUT ROWID;
 
--- Rules deleted on this device, for copies that another device was still making.
+-- Tombstones for rules deleted locally, used to clean up late copies from other devices.
 CREATE TABLE mirroring_ended (
-    -- The whole ID, which tells its copies from events that only claim to be.
+    -- Full rule ID, required to verify copy seals.
     rule TEXT PRIMARY KEY NOT NULL,
     calendar_id TEXT NOT NULL REFERENCES calendars (id) ON DELETE CASCADE,
-    -- The user kept the copies as ordinary events.
+    -- Non-zero if the user kept copies as regular events.
     keeps INTEGER NOT NULL,
     -- Unix microseconds.
     ended_at INTEGER NOT NULL
 ) STRICT;
 
--- The source calendars that the user chose or confirmed on this device. For one in iCloud, which
--- other devices know by its name, nothing else says that it is the calendar the rule means.
+-- Source calendars chosen or confirmed on this device (required for iCloud calendars synced by name).
 CREATE TABLE mirroring_confirmed (
     rule TEXT PRIMARY KEY NOT NULL,
     calendar_id TEXT NOT NULL REFERENCES calendars (id) ON DELETE CASCADE

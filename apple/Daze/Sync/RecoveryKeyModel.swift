@@ -1,20 +1,20 @@
 import DazeFFI
 import Foundation
 
-/// Makes a new recovery key and shows it, so that the user can save it.
+/// Generates and displays a new recovery key once so the user can save it.
 ///
-/// Nothing stores the key, and it does nothing until it is passed to the engine.
+/// The key is kept in memory only and does not take effect until submitted to the engine.
 @Observable
 final class RecoveryKeyModel {
     enum Phase: Equatable {
         case loading
-        /// The key, as groups of four characters.
+        /// Displaying the key as groups of four characters.
         case showing([String])
         case failed(String)
     }
 
     private(set) var phase = Phase.loading
-    /// The key on screen, for the step that puts it in force.
+    /// Generated recovery key ready to be activated by the caller.
     private(set) var key: RecoveryKey?
 
     @ObservationIgnored private let draft: () async throws -> RecoveryKey

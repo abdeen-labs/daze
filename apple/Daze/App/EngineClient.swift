@@ -13,7 +13,7 @@ import os
 ///
 /// Do everything that belongs together in one closure. Take values in and out of it, never
 /// the engine itself. `runAsync` is for the few methods that touch the network; other
-/// calls go ahead while one waits. `runReminders` is for every call about reminders.
+/// calls go ahead while one waits. `runReminders` handles reminder operations on a dedicated queue.
 ///
 /// Most callers should use `AppModel.perform`, which also surfaces errors to the user.
 actor EngineClient {
@@ -47,9 +47,8 @@ actor EngineClient {
         }
     }
 
-    /// Reminders may have to wait for EventKit to hand them all over. They have a thread of their
-    /// own, because waiting here would hold up the calendar, and waiting on one of the few
-    /// threads that Swift's tasks share could stop all of them.
+    /// Runs a reminder operation on a dedicated serial queue so blocking EventKit calls neither
+    /// stall calendar queries nor exhaust Swift's cooperative thread pool.
     func runReminders<T: Sendable>(
         _ work: @escaping @Sendable (Engine) throws -> T
     ) async throws -> T {

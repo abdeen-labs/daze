@@ -2,7 +2,7 @@ import DazeFFI
 import SwiftUI
 
 #if os(macOS)
-    /// Settings view listing the iCloud and Google accounts and sync issues.
+    /// Settings view listing iCloud and Google accounts and sync issues.
     struct AccountsSettingsView: View {
         fileprivate enum Page: Hashable {
             case problems
@@ -142,7 +142,7 @@ import SwiftUI
 
 #endif
 
-/// Adds a Google account, or iCloud as long as it isn't connected.
+/// Button or menu to add a Google account (or iCloud when not yet connected).
 struct AddAccountButton: View {
     let google: GoogleAccounts
     let iCloud: ICloudConnection
@@ -198,7 +198,7 @@ enum SignInWording {
         "Google sign-in isn’t configured in this build."
 }
 
-/// Shown on the accounts page until there is an account.
+/// Empty state shown before any account is connected.
 struct FirstAccountView: View {
     let google: GoogleAccounts
     let iCloud: ICloudConnection
@@ -228,7 +228,7 @@ struct FirstAccountView: View {
     }
 
     private static let invitation: LocalizedStringResource =
-        "See and edit the calendars of your accounts in Daze."
+        "Connect an account to view and edit your calendars in Daze."
 }
 
 /// Status banner displayed while a Google sign-in is in progress or failed.

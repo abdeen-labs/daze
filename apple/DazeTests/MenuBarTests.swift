@@ -44,7 +44,7 @@
             #expect(title(at: at(10, 50), events) == "Second")
             #expect(title(at: at(11, 59), events) == "Second")
             #expect(title(at: at(12), events) == nil)
-            // Of two events in progress, the one that started last.
+            // When multiple events are in progress, select the one that started most recently.
             #expect(title(at: at(10, 30), [event("Long", at(8), minutes: 300)] + events) == "First")
         }
 
@@ -97,8 +97,8 @@
                 short(String(repeating: "👩‍👩‍👧", count: 11)) == String(repeating: "👩‍👩‍👧", count: 9) + "…")
         }
 
-        /// The item sleeps from one change to the next, so between two changes it has to look the
-        /// same.
+        /// The menu bar item sleeps until `nextChange`, so the rendered label must remain constant
+        /// between wakes.
         @Test(arguments: MenuBarOptions.Lead.allCases)
         func nothingChangesBetweenWakes(lead: MenuBarOptions.Lead) {
             var options = MenuBarOptions()
@@ -129,7 +129,7 @@
             }
             // The last event has ended.
             #expect(now == at(13, 30))
-            // About once a minute at most.
+            // Wakes at most roughly once per minute.
             #expect(wakes < 9 * 60)
         }
 
@@ -140,7 +140,7 @@
                 MenuBarNextEvent.nextChange(
                     in: events, nowMs: now, options: options, context: context)
             }
-            // Only the call matters while the next event is off.
+            // When the next-event display is off, only call-window transitions trigger wakes.
             #expect(next(at(9)) == at(13, 50))
             #expect(next(at(15)) == nil)
             options.showsNextEvent = true
@@ -246,14 +246,14 @@
             #expect(await model.wait { _ in Set(ids()) == Set(all) })
             #expect(ids().prefix(2) == ["expenses", "passport"])
 
-            // It stays for a moment, so a wrong click can be taken back.
+            // Completion is delayed briefly to allow undoing accidental clicks.
             let first = try #require(MenuBarAgenda.reminders(in: model).first?.reminder)
             model.reminders.toggle(first)
             #expect(ids().first == "expenses")
             await model.reminders.flush()
             #expect(await model.wait { _ in ids().first == "passport" })
 
-            // One that was completed earlier today has nothing left to do, even if they show.
+            // Reminders completed earlier today are excluded from the popover even when showing completed reminders is enabled.
             try await model.engine.run { try $0.setShowsCompletedReminders(shows: true) }
             #expect(await model.wait { $0.reminders.overview.today.contains { $0.isCompleted } })
             #expect(!ids().contains("package"))
@@ -297,8 +297,8 @@
 
     @MainActor
     struct MainWindowOpenerTests {
-        /// The app these tests run in has neither a window nor a menu bar item, like a login
-        /// launch with the item turned off.
+        /// The test host runs with neither a window nor a menu bar item, matching a login launch
+        /// with the menu bar disabled.
         @Test func theWindowCanOpenWithoutAMenuBarItem() throws {
             #expect(MainWindowOpener.window?.isVisible != true)
             #expect(try #require(AppDelegate.current).mainWindow.canOpen)
@@ -311,7 +311,7 @@
             #expect(opener.isRequested && !opener.canOpen)
             opener.adopt { openings += 1 }
             #expect(openings == 1)
-            // Adopting again must not bring the window back.
+            // Re-registering the opener must not re-open the window.
             opener.adopt { openings += 1 }
             #expect(openings == 1)
             opener.open()

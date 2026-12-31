@@ -4,8 +4,8 @@ import Foundation
 
 @testable import Daze
 
-/// Stands in for EventKit's reminders. As there, a change to a reminder counts only once it is
-/// saved and committed, and `discard()` takes it back.
+/// In-memory EventKit reminder store fake. Changes take effect only after `save` and `commit`,
+/// and `discard()` rolls them back.
 nonisolated final class FakeReminderStore: ReminderStore, @unchecked Sendable {
     var access: SystemAccess
     /// Access level returned when permission is requested.
@@ -16,7 +16,7 @@ nonisolated final class FakeReminderStore: ReminderStore, @unchecked Sendable {
     private(set) var items: [FakeReminder] = []
     /// Thrown when a reminder is saved.
     var failure: (any Error)?
-    /// Whether a search calls back, and with an answer.
+    /// Controls how `fetch` completes (succeeds, returns `nil`, or never invokes the callback).
     var fetching = Fetching.works
     enum Fetching { case works, fails, hangs }
 
@@ -32,7 +32,7 @@ nonisolated final class FakeReminderStore: ReminderStore, @unchecked Sendable {
         (changes, notice) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
-    /// Adds a reminder that another app made.
+    /// Inserts a reminder simulating an external change.
     func add(_ reminder: FakeReminder) {
         reminder.saved = reminder.fields
         items.append(reminder)
@@ -121,12 +121,12 @@ nonisolated final class FakeReminder: StoreReminder {
 
     let localID: String
     var fields = Fields()
-    /// What the store has, and what a search finds.
+    /// Committed state visible to queries.
     var saved = Fields()
 
     init(_ localID: String) { self.localID = localID }
 
-    /// Due on a day in January 2027, at a time in New York or only on the day.
+    /// Creates a reminder due on the given day in January 2027, optionally at `hour` in America/New_York.
     init(
         _ localID: String, _ name: String, in list: FakeReminderList, day: Int? = nil,
         hour: Int? = nil

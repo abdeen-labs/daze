@@ -1,4 +1,4 @@
-//! What each client may do, and which calendars assistants may see.
+//! Access control, calendar hiding, and resource-limit tests.
 
 use daze_core::engine::CalendarPatch;
 use daze_core::recur::EditScope;
@@ -33,7 +33,7 @@ fn a_client_that_may_view_can_change_nothing() {
         assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
     }
     let id = viewer.id_on("2027-01-05", "Dentist");
-    // It knows the names anyway.
+    // Calling mutating tools directly by name is still rejected.
     for (tool, arguments) in [
         (
             "create_event",
@@ -43,7 +43,7 @@ fn a_client_that_may_view_can_change_nothing() {
         ("delete_event", json!({"id": id})),
     ] {
         let refusal = viewer.call(tool, arguments).unwrap_err();
-        assert!(refusal.contains("only view"), "{refusal}");
+        assert!(refusal.contains("only has view access"), "{refusal}");
     }
     assert_eq!(viewer.list("2027-01-01", "2027-01-31").len(), 1);
     let detail = viewer.ok("get_event", json!({"id": id}));
@@ -90,7 +90,7 @@ fn a_hidden_calendar_cannot_be_reached_in_any_way() {
         .unwrap();
     daze.add("Lunch", timed("2027-01-05T12:00", "2027-01-05T13:00"));
     let mut client = daze.client(Access::Edit);
-    // The assistant saw it before the user hid it.
+    // Capture the event ID before the calendar is hidden.
     let id = client.id_on("2027-01-05", "Secret");
     let lunch = client.id_on("2027-01-05", "Lunch");
     daze.assistants.set_calendar_hidden(&private, true).unwrap();
@@ -100,7 +100,7 @@ fn a_hidden_calendar_cannot_be_reached_in_any_way() {
     assert_eq!(client.list("2027-01-01", "2027-01-31").len(), 1);
     let found = client.ok("search_events", json!({"query": "secret"}));
     assert_eq!(found["events"], json!([]));
-    // Not even that the user is busy.
+    // Hidden events must not leak through free-time calculations either.
     let day = json!({"first_date": "2027-01-05"});
     let free = client.ok("find_free_time", day);
     assert_eq!(free["free"][0]["end"], "2027-01-05T12:00");
@@ -130,7 +130,10 @@ fn a_hidden_calendar_cannot_be_reached_in_any_way() {
         ("update_event", json!({"id": lunch, "calendar_id": place})),
     ] {
         let refusal = client.call(tool, arguments).unwrap_err();
-        assert!(refusal.starts_with("There is no"), "{tool}: {refusal}");
+        assert!(
+            refusal.starts_with("No ") && refusal.contains("found"),
+            "{tool}: {refusal}"
+        );
         assert!(!refusal.contains("Secret") && !refusal.contains("Private"));
     }
     let kept = daze.find("2027-01-05T09:00");
@@ -154,11 +157,11 @@ fn a_hidden_default_calendar_is_not_written_to() {
         "create_event",
         json!({"title": "New", "first_date": "2027-01-05"}),
     );
-    assert!(refusal.unwrap_err().contains("isn't shared"));
+    assert!(refusal.unwrap_err().contains("is not shared"));
     assert!(daze.show("2027-01-01", "2027-02-01").is_empty());
 }
 
-/// Calendars the user has turned off in Daze are left out, but aren't secret.
+/// Calendars toggled off in Daze are omitted by default, but remain accessible by explicit ID.
 #[test]
 fn calendars_not_shown_in_daze_are_used_only_by_name() {
     let daze = Daze::new();
@@ -249,7 +252,7 @@ fn a_message_that_is_too_long_ends_only_that_connection() {
     let query = "a".repeat(2 * 1024 * 1024);
     let sent = json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
         "params": {"name": "search_events", "arguments": {"query": query}}});
-    // Whether it can all be written depends on when the app stops reading.
+    // Write may fail mid-flight if the server closes the connection early.
     let _ = client.send(&sent);
     if let Some(answer) = client.receive() {
         assert!(answer.get("error").is_some(), "{answer}");
@@ -262,11 +265,11 @@ fn a_message_that_is_too_long_ends_only_that_connection() {
     );
 }
 
-/// iCloud calendars with an event in each, and what an assistant sees of them.
+/// Helper managing fake iCloud calendars with one marker event per calendar.
 struct ICloud {
     daze: Daze,
     system: std::sync::Arc<FakeSystem>,
-    /// The identifiers of calendars that have had their event.
+    /// Calendar IDs that already have their marker event inserted.
     added: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
@@ -284,7 +287,7 @@ impl ICloud {
         this
     }
 
-    /// The system has these calendars from now on, by identifier and name.
+    /// Replaces the system calendar list with `(id, name)` pairs.
     fn replace(&self, names: &[(&str, &str)]) {
         let calendars = names.iter().map(|(id, name)| system_calendar(id, name));
         self.system.contents().calendars = Some(calendars.collect());
@@ -310,7 +313,7 @@ impl ICloud {
             .unwrap();
     }
 
-    /// The iCloud calendars that an assistant is told about and gets events from.
+    /// Returns the sorted names of iCloud calendars visible to assistants and verifies their events match.
     fn seen(&self) -> Vec<String> {
         let mut client = self.daze.client(Access::View);
         let listed = client.ok("list_calendars", json!({}));
@@ -330,7 +333,7 @@ impl ICloud {
         overview.undecided_calendars.len()
     }
 
-    /// Long enough for Daze to forget calendars that are missing.
+    /// Advances time past the retention threshold so Daze purges missing calendars.
     fn wait(&self) {
         self.daze.engine.system_calendars_changed().unwrap();
         self.daze.pass(jiff::SignedDuration::from_hours(8 * 24));
@@ -345,7 +348,7 @@ fn a_hidden_icloud_calendar_stays_hidden_under_a_new_identifier() {
     assert_eq!(icloud.seen(), ["Home"]);
     icloud.replace(&[("a", "Home")]);
     icloud.wait();
-    // Its row is gone, so it comes back as a calendar that Daze has never seen.
+    // Row was purged, so it reappears as a new calendar with a different system ID.
     icloud.replace(&[("a", "Home"), ("c", "Private"), ("d", "Garden")]);
     assert_eq!(icloud.seen(), ["Garden", "Home"]);
     assert_eq!(icloud.undecided(), 0);
@@ -357,7 +360,7 @@ fn a_hidden_icloud_calendar_stays_hidden_under_a_new_identifier() {
 fn unknown_icloud_calendars_wait_for_the_user_while_a_hidden_one_is_missing() {
     let icloud = ICloud::new(&[("a", "Home"), ("b", "Private")]);
     icloud.hide("Private", true);
-    // Renamed and with a new identifier at once, there is no way to tell which one it is.
+    // Both renamed and re-identified, so Daze cannot tell which new calendar was Private.
     icloud.replace(&[("a", "Home"), ("c", "Diary"), ("d", "Garden")]);
     assert_eq!(icloud.seen(), ["Home"]);
     assert_eq!(icloud.undecided(), 2);
@@ -367,12 +370,12 @@ fn unknown_icloud_calendars_wait_for_the_user_while_a_hidden_one_is_missing() {
     icloud.hide("Diary", true);
     assert_eq!(icloud.seen(), ["Garden", "Home"]);
     assert_eq!(icloud.undecided(), 0);
-    // Also after everything was away, as without access to calendars.
+    // Still holds after a temporary loss of all calendars (e.g., revoked OS permission).
     icloud.replace(&[]);
     assert!(icloud.seen().is_empty());
     icloud.replace(&[("a", "Home"), ("c", "Diary"), ("d", "Garden")]);
     assert_eq!(icloud.seen(), ["Garden", "Home"]);
-    // Calendars of other sources can't be the missing one.
+    // Non-iCloud calendars are unaffected by missing iCloud calendars.
     let shop = icloud.daze.calendar_named("Shop");
     let listed = icloud
         .daze
@@ -387,7 +390,7 @@ fn a_new_icloud_calendar_is_shared_while_no_hidden_one_is_missing() {
     icloud.hide("Private", true);
     icloud.replace(&[("a", "Home"), ("b", "Private"), ("c", "Garden")]);
     assert_eq!(icloud.seen(), ["Garden", "Home"]);
-    // Hiding is about the calendar and not its name.
+    // Hiding tracks the calendar identity, not just its name.
     icloud.replace(&[("a", "Home"), ("b", "Diary"), ("c", "Garden")]);
     assert_eq!(icloud.seen(), ["Garden", "Home"]);
 }

@@ -38,7 +38,7 @@ struct AppModelTests {
         let top = model.visibleDays.lowerBound
         model.go(to: Day(year: 2027, month: 1, day: 29))
         model.moveSelectedDay(by: 8)
-        // The first week of February shows below January already.
+        // The first week of February is already visible in January's 6-week grid.
         #expect(model.selectedDay == Day(year: 2027, month: 2, day: 6))
         #expect(model.visibleDays.lowerBound == top)
         model.moveSelectedDay(by: 1)
@@ -58,7 +58,7 @@ struct AppModelTests {
         for week in 2...20 {
             let loaded = model.loadedDays
             model.scrollMonth(to: top + 7 * week)
-            // Whatever scrolls into view was asked for before.
+            // Newly visible days were already preloaded.
             #expect(loaded.contains(model.visibleDays.lowerBound))
             #expect(loaded.contains(model.visibleDays.upperBound - 1))
         }
@@ -66,7 +66,7 @@ struct AppModelTests {
         #expect(await model.wait { model in
             model.occurrences.contains { $0.days(in: model.clock.context).overlaps(model.visibleDays) }
         })
-        // A new event goes on a day the user sees, not where they came from.
+        // New events target a visible day rather than an off-screen prior selection.
         #expect(model.selectedDay == nil)
         #expect(model.visibleDays.contains(model.focusedDay))
         model.goToToday()

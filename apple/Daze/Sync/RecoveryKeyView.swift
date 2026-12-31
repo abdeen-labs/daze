@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// Shows a new recovery key with a button to copy it.
+/// Displays a new recovery key with a copy button.
 struct RecoveryKeyView: View {
     let model: RecoveryKeyModel
 
@@ -16,7 +16,7 @@ struct RecoveryKeyView: View {
         case .showing(let groups):
             VStack(alignment: .leading, spacing: Theme.Space.l) {
                 Text(
-                    "Save this key somewhere safe, such as your password manager. If you lose all your devices, it’s the only way back into your account. Daze can’t show it again."
+                    "Save this recovery key somewhere safe. It’s only shown once and is required to recover your account if you lose all devices."
                 )
                 .foregroundStyle(.dazeMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -27,8 +27,8 @@ struct RecoveryKeyView: View {
     }
 }
 
-/// Numbered recovery key groups. Not selectable, because the copy button keeps the key off the
-/// user's other devices and out of clipboard managers.
+/// Numbered recovery key groups. Non-selectable so copying goes through `CopySecretButton`, which
+/// marks the pasteboard concealed and local-only.
 private struct RecoveryKeyGrid: View {
     @ScaledMetric(relativeTo: .title2) private var groupWidth: CGFloat = 96
 

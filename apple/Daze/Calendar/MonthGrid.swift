@@ -1,6 +1,6 @@
 import Foundation
 
-/// The dates a small calendar of one month shows: whole weeks, as many as the month needs.
+/// Full-week date grid for a single-month picker calendar.
 nonisolated struct MonthGrid: Equatable, Sendable {
     /// The month's own days.
     let month: Range<Day>

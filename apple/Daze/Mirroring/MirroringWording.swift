@@ -1,20 +1,20 @@
 import DazeFFI
 import Foundation
 
-/// What the settings say about a mirroring rule.
+/// User-facing strings for mirroring rule status and source confirmation.
 nonisolated struct MirroringWording {
-    /// How a rule is doing, in a sentence.
+    /// Formatted status line for a mirroring rule.
     struct Status: Equatable {
         let text: String
-        /// Whether the user can or should do something about it.
+        /// True when the status represents a warning or actionable problem.
         var isWarning = false
     }
 
-    /// What to weigh before saying that a calendar is the one a rule copies from.
+    /// Details and warnings displayed when confirming a candidate source calendar.
     struct Question: Equatable {
-        /// What the system says about the calendar.
+        /// Calendar metadata summary (account name, read-only, subscribed).
         let facts: String?
-        /// What saying yes does, and why to look twice.
+        /// Explanation of what confirming this calendar will do.
         let purpose: String
         let warnings: [String]
     }
@@ -29,10 +29,11 @@ nonisolated struct MirroringWording {
     static func route(from source: String, to destination: String) -> String {
         String(
             localized: "\(source) to \(destination)",
-            comment: "A mirroring rule: the calendar it copies from and the one it copies to.")
+            comment: "Mirroring rule route from source calendar to destination calendar.")
     }
 
-    /// The system doesn't say whether a calendar was shared or by whom, so neither does this.
+    /// Builds confirmation copy for a candidate source calendar. EventKit does not expose sharing
+    /// metadata, so shared-calendar origin is omitted.
     static func question(
         about candidate: MirroringCandidateView, for rule: MirroringRuleView
     ) -> Question {
@@ -57,14 +58,14 @@ nonisolated struct MirroringWording {
             facts: facts.isEmpty ? nil : facts.joined(separator: ", "),
             purpose: String(
                 localized:
-                    "“\(title(of: rule))” will copy events from this calendar to “\(rule.destination.name)”. A calendar someone shared with you can have the same name, so check that it’s the right one."
+                    "“\(title(of: rule))” will copy events from this calendar to “\(rule.destination.name)”."
             ),
             warnings: warnings)
     }
 
     func status(of rule: MirroringRuleView, now: Date) -> Status {
         guard rule.enabled else {
-            return Status(text: String(localized: "Off. Copies made so far aren’t updated."))
+            return Status(text: String(localized: "Off. Existing copies aren’t updated."))
         }
         let status = rule.status
         if let waiting = status.waiting { return Self.status(waiting: waiting) }
@@ -81,7 +82,7 @@ nonisolated struct MirroringWording {
         guard let last = status.lastRunMs else {
             return Status(text: String(localized: "Not updated yet"))
         }
-        // The style would say "in 0 seconds" for one that just ended.
+        // Relative formatting renders "in 0 seconds" for timestamps less than a minute old.
         guard now.timeIntervalSince(Date(ms: last)) >= 60 else {
             return Status(text: String(localized: "Updated just now"))
         }
@@ -95,7 +96,7 @@ nonisolated struct MirroringWording {
         switch waiting {
         case .missing(let calendar):
             Status(
-                text: String(localized: "Waiting for “\(calendar)”, which isn’t on this device."))
+                text: String(localized: "Waiting for “\(calendar)” (not on this device)."))
         case .stale(let calendar):
             Status(text: String(localized: "Waiting for “\(calendar)” to refresh."))
         case .noAccess(let calendar):
@@ -110,11 +111,11 @@ nonisolated struct MirroringWording {
                 isWarning: true)
         case .failed(let calendar):
             Status(
-                text: String(localized: "Waiting for “\(calendar)”, which couldn’t be refreshed."),
+                text: String(localized: "Waiting for “\(calendar)” (refresh failed)."),
                 isWarning: true)
         case .readOnly(let calendar):
             Status(
-                text: String(localized: "“\(calendar)” doesn’t accept events anymore."),
+                text: String(localized: "“\(calendar)” is read-only."),
                 isWarning: true)
         case .duplicate:
             Status(
@@ -124,7 +125,7 @@ nonisolated struct MirroringWording {
             Status(
                 text: String(
                     localized:
-                        "This rule was added on another device. Is “\(calendar)” the calendar it copies from?"
+                        "Added on another device. Confirm “\(calendar)” as the source calendar."
                 ),
                 isWarning: true)
         }

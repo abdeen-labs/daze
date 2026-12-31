@@ -2,8 +2,8 @@
     import DazeFFI
     import SwiftUI
 
-    /// Adds an assistant and then shows how to connect it. Daze never changes another app's
-    /// settings, so the user copies the text.
+    /// Sheet for registering an MCP assistant and displaying its generated client configuration.
+    /// Daze does not modify external app config files directly.
     struct AddAssistantSheet: View {
         @Environment(\.dismiss) private var dismiss
         @State private var model: AddAssistantModel
@@ -34,7 +34,7 @@
             }
             .padding(Theme.Space.xxl)
             .frame(width: 560)
-            // The text can't be shown again, so a stray click must not close it.
+            // Prevent accidental dismissal while submitting or while the one-time token is shown.
             .interactiveDismissDisabled(model.isWorking || model.setup != nil)
         }
     }
@@ -57,7 +57,7 @@
                 case .other: Text("Other")
                 }
             }
-            LabeledTextField("Name", text: $model.name, prompt: Text("The assistant’s name"))
+            LabeledTextField("Name", text: $model.name, prompt: Text("Assistant name"))
                 .onSubmit(submit)
             VStack(spacing: Theme.Space.m) {
                 AccessTile(
@@ -67,7 +67,7 @@
                 AccessTile(
                     title: AssistantWording.name(of: .edit),
                     detail:
-                        "Also creates, changes, and deletes events in calendars you can edit, including shared ones.",
+                        "Also creates, edits, and deletes events in writable calendars, including shared ones.",
                     isChosen: model.access == .edit
                 ) { model.access = .edit }
             }
@@ -78,9 +78,9 @@
         private func message(for obstacle: AddAssistantModel.Obstacle) -> LocalizedStringKey {
             switch obstacle {
             case .temporaryPlace:
-                "macOS is running Daze from a temporary place. Move Daze to the Applications folder, open it from there, and try again."
+                "Daze is running from a temporary location. Move Daze to Applications, reopen it, and try again."
             case .noHelper:
-                "This copy of Daze is missing the part that assistants connect to. Install Daze again."
+                "This build is missing the assistant helper. Reinstall Daze."
             }
         }
     }
@@ -121,7 +121,7 @@
                     )
                     SecretText(text: setup.configFile, name: "Configuration")
                     ExistingServers(entry: setup.configEntry)
-                    Step(3, "Save the file, quit Claude, and open it again.")
+                    Step(3, "Save the file and restart Claude.")
                 case .claudeCode:
                     Step(1, "Run this command in Terminal:")
                     SecretText(text: setup.claudeCodeCommand, name: "Command")
@@ -135,7 +135,7 @@
             }
             SettingsWarning(
                 message: Text(
-                    "This text contains a key to your calendars. Don’t share it. Daze can’t show it again, but you can remove the assistant and add it again."
+                    "Contains your access token. Keep it private — it’s only shown once."
                 ))
         }
     }
@@ -160,14 +160,14 @@
         }
     }
 
-    /// For a file that must not be replaced as a whole.
+    /// Copy control for merging only the `daze` entry into an existing MCP config file.
     private struct ExistingServers: View {
         let entry: String
 
         var body: some View {
             TextWithActions {
                 FormNote(
-                    "If the file already has other content, keep it. Add “mcpServers” from this configuration next to it, or if that’s there too, add only Daze’s entry inside."
+                    "If the file already has content, merge the “daze” entry into its “mcpServers” object."
                 )
             } actions: {
                 CopySecretButton("Copy entry", text: entry, kind: .secondary)

@@ -19,8 +19,7 @@
                 model = AssistantsModel(commands: commands)
             }
 
-            /// Turns assistants on, on a port that nothing uses. The usual one may belong to the
-            /// Daze that runs on this Mac.
+            /// Enables assistants on an unused port to avoid conflicting with a running Daze instance.
             func listen() async throws -> UInt16 {
                 for _ in 0..<20 {
                     await model.setPort(.random(in: 20_000...45_000))
@@ -31,7 +30,7 @@
             }
         }
 
-        /// An app bundle with nothing but a helper in it.
+        /// Creates a minimal app bundle containing only the `daze-mcp` helper.
         private static func makeApp(in folder: URL = .temporaryDirectory) throws -> URL {
             let app = folder.appending(path: "\(UUID().uuidString)/Da ze.app")
             let helpers = app.appending(path: "Contents/Helpers")
@@ -124,7 +123,7 @@
             #expect(adding.name == "Work laptop")
         }
 
-        /// The steps would contain a path that stops working.
+        /// Translocated or missing app bundles would produce invalid setup paths.
         @Test func aCopyOfTheAppThatCannotServeAddsNothing() async throws {
             let folder = URL.temporaryDirectory.appending(path: "AppTranslocation")
             let moved = try Self.makeApp(in: folder)

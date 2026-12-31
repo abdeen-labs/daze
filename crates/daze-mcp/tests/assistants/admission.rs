@@ -1,4 +1,4 @@
-//! Who gets in, and what the others learn.
+//! Handshake authentication, rejection, and connection-lifecycle tests.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -19,7 +19,7 @@ fn plain(port: u16) -> TcpStream {
     stream
 }
 
-/// Everything the app says before it closes the connection. A reset also ends it.
+/// Sends `bytes` and reads everything the server writes before closing or resetting.
 fn answer_to(port: u16, bytes: &[u8]) -> Vec<u8> {
     let mut stream = plain(port);
     let _ = stream.write_all(bytes);
@@ -32,8 +32,7 @@ fn answer_to(port: u16, bytes: &[u8]) -> Vec<u8> {
 fn a_token_that_daze_did_not_make_gets_nowhere() {
     let daze = Daze::new();
     let (_, right) = daze.assistants.add_client("Test", Access::View).unwrap();
-    // The right client with another secret. The app proves itself, and the helper sees that it
-    // can't be talking to the Daze this token is from.
+    // Valid client ID with a modified secret: the server's proof fails verification on the helper.
     let end = right.len() - 1;
     let last = if right.ends_with('0') { "1" } else { "0" };
     let forged = format!("{}{last}", &right[..end]);
@@ -41,7 +40,7 @@ fn a_token_that_daze_did_not_make_gets_nowhere() {
         daze.greet(&forged, daze.port),
         Err(WireError::WrongProof)
     ));
-    // A client that Daze doesn't know at all.
+    // Unrecognized client ID.
     let unknown = Token::generate().unwrap().text();
     assert!(matches!(
         daze.greet(&unknown, daze.port),
@@ -51,7 +50,7 @@ fn a_token_that_daze_did_not_make_gets_nowhere() {
     assert!(daze.greet(&right, daze.port).is_ok());
 }
 
-/// Reads what a helper sends to whoever listens on the port, which is not Daze.
+/// Verifies that a relay process on another port cannot extract the secret or hijack the session.
 #[test]
 fn a_program_on_the_port_learns_nothing_it_can_use() {
     let daze = Daze::new();
@@ -61,7 +60,7 @@ fn a_program_on_the_port_learns_nothing_it_can_use() {
     let port = squatter.local_addr().unwrap().port();
     let real = daze.port;
 
-    // It passes everything on to Daze, hoping to end up with the connection.
+    // Relay traffic to the real Daze port to attempt a cross-port relay attack.
     let relay = std::thread::spawn(move || {
         let (mut helper, _) = squatter.accept().unwrap();
         let mut app = plain(real);
@@ -83,7 +82,10 @@ fn a_program_on_the_port_learns_nothing_it_can_use() {
     let (greeting, rest) = relay.join().unwrap();
     assert!(greeting.starts_with("DAZE-MCP/1 "));
     assert!(!greeting.contains(&secret));
-    assert!(rest.is_empty(), "the helper went on");
+    assert!(
+        rest.is_empty(),
+        "helper sent additional bytes after invalid proof"
+    );
 }
 
 #[test]
@@ -92,7 +94,7 @@ fn a_recorded_exchange_cannot_be_played_again() {
     let (_, token) = daze.assistants.add_client("Test", Access::View).unwrap();
     let token = Token::parse(&token).unwrap();
     let port = daze.port;
-    // A helper greets through a tap that keeps what it sends.
+    // Record the helper's handshake bytes via a local proxy.
     let tap = TcpListener::bind("127.0.0.1:0").unwrap();
     let tapped = tap.local_addr().unwrap().port();
     let recorder = std::thread::spawn(move || {
@@ -116,14 +118,14 @@ fn a_recorded_exchange_cannot_be_played_again() {
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", tapped))
             .await
             .unwrap();
-        // The tap is on another port, and the proofs are about the port of the app.
+        // Proofs bind to the app's port rather than the proxy's port.
         wire::greet(&mut stream, &token, port).await.unwrap();
     });
     let recorded = recorder.join().unwrap();
     assert_eq!(recorded.iter().filter(|byte| **byte == b'\n').count(), 2);
 
     let answer = String::from_utf8(answer_to(port, &recorded)).unwrap();
-    // The app proves itself to anyone who names a client, but doesn't let this one in.
+    // Server sends its challenge line for a known client ID but rejects the replayed proof.
     assert_eq!(answer.lines().count(), 1);
     assert!(!answer.contains("READY"));
 }
@@ -137,7 +139,7 @@ fn a_browser_gets_no_answer() {
         daze.port
     );
     assert!(answer_to(daze.port, request.as_bytes()).is_empty());
-    // Even one that manages to put the right words into its first line.
+    // Even if the protocol prefix appears inside an HTTP request line.
     assert!(answer_to(daze.port, b"GET /DAZE-MCP/1 HTTP/1.1\r\n\r\n").is_empty());
 }
 
@@ -148,7 +150,10 @@ fn a_greeting_without_an_end_is_cut_off() {
     endless.extend(vec![b'a'; 100_000]);
     let begun = Instant::now();
     assert!(answer_to(daze.port, &endless).is_empty());
-    assert!(begun.elapsed() < wire::GREETING_TIME, "it waited for more");
+    assert!(
+        begun.elapsed() < wire::GREETING_TIME,
+        "server did not cut off oversized greeting"
+    );
 }
 
 #[test]
@@ -167,7 +172,7 @@ fn strangers_that_say_nothing_are_closed_and_do_not_pile_up() {
         .iter_mut()
         .filter_map(|stream| (!closed_at_once(stream)).then_some(()));
     assert_eq!(left.count(), 8);
-    // They have to say something within the time for greetings, and then there is room again.
+    // Idle connections time out after GREETING_TIME and release their slots.
     std::thread::sleep(wire::GREETING_TIME + Duration::from_secs(2));
     let (_, token) = daze.assistants.add_client("Test", Access::View).unwrap();
     assert!(daze.greet(&token, daze.port).is_ok());
@@ -189,7 +194,7 @@ fn a_removed_client_is_disconnected_and_stays_out() {
     ));
     let key = format!("assistant-token/{}", one.id);
     assert!(daze.secrets.get(&key).unwrap().is_none());
-    // The other one doesn't notice.
+    // Other connected clients remain unaffected.
     assert!(!other.tools().is_empty());
 }
 
@@ -201,7 +206,7 @@ fn nothing_listens_while_it_is_off() {
     assert!(client.receive().is_none());
     assert!(TcpStream::connect(("127.0.0.1", daze.port)).is_err());
     assert_eq!(daze.assistants.overview().unwrap().status, Status::Off);
-    // Switching it on and off quickly doesn't leave it in its own way.
+    // Rapidly toggling enabled/disabled releases the port cleanly each time.
     for _ in 0..5 {
         daze.assistants.set_enabled(true).unwrap();
         assert_eq!(
@@ -211,7 +216,7 @@ fn nothing_listens_while_it_is_off() {
         daze.assistants.set_enabled(false).unwrap();
     }
 
-    // The next launch leaves it off, and one after turning it on again doesn't.
+    // Reopening persists the enabled flag across launches.
     let reopen = || {
         let secrets = daze.secrets.clone() as std::sync::Arc<dyn SecretStore>;
         let assistants = daze_mcp::Assistants::open(daze.engine.clone(), secrets).unwrap();
@@ -220,7 +225,7 @@ fn nothing_listens_while_it_is_off() {
     };
     assert_eq!(reopen(), Status::Off);
     daze.assistants.set_enabled(true).unwrap();
-    // The first one still has the port, which also shows that it wants to listen.
+    // The original instance still holds the port, confirming the reopened instance attempted to bind.
     assert_eq!(reopen(), Status::PortTaken);
 }
 
@@ -248,7 +253,7 @@ fn a_taken_port_is_reported_and_can_be_tried_again_or_changed() {
     assert!(daze.greet(&token, port).is_ok());
 }
 
-/// Everything the user can look at later, and everything on disk.
+/// Verifies that the token secret never appears in database files or overview output.
 #[test]
 fn a_token_is_only_in_the_secret_store() {
     let folder = std::env::temp_dir().join(format!("daze-mcp-{}", std::process::id()));

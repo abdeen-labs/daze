@@ -150,7 +150,7 @@ fn enqueue(store: &Store, edits: Vec<NewEdit>) -> Vec<OutboxId> {
     store.commit(&batch).unwrap()
 }
 
-/// Stores the changes and queues an edit about them, as an offline edit does.
+/// Applies event changes and enqueues a matching outbox edit in one batch.
 fn commit_edit(store: &Store, changes: &Changes, calendar: &CalendarId) -> Result<(), Error> {
     let batch = Batch {
         changes: vec![(calendar.clone(), changes.clone())],
@@ -160,7 +160,7 @@ fn commit_edit(store: &Store, changes: &Changes, calendar: &CalendarId) -> Resul
     store.commit(&batch).map(drop)
 }
 
-/// The queued edits of the calendars that these tests use.
+/// Returns queued outbox edits for the test calendars "a" and "b".
 fn queued(store: &Store) -> Vec<QueuedEdit> {
     store.queued_edits(&["a".into(), "b".into()]).unwrap()
 }
@@ -1017,7 +1017,7 @@ fn a_damaged_row_is_skipped_in_lists_and_named_when_asked_for() {
     let defaults = store.alert_defaults().unwrap();
     assert_eq!(defaults.timed, [AlertSpec::Before { minutes: 10 }]);
 
-    // A damaged edit keeps its place, so that nothing overtakes it.
+    // A damaged edit stays in place so later edits cannot overtake it.
     let edits: Vec<_> = queued(&store)
         .into_iter()
         .map(|edit| (edit.id, edit.payload))
@@ -1224,7 +1224,7 @@ fn the_outbox_returns_edits_in_the_order_they_were_made() {
     let only_b = store.queued_edits(&["b".into()]).unwrap();
     assert_eq!(order(&only_b), [sent[1]]);
 
-    // A failure is remembered and doesn't lose its place in line.
+    // Recorded failures preserve queue order.
     let mut failed = queued(&store).remove(0);
     failed.attempts = 2;
     failed.last_error = Some("timed out".to_string());
@@ -1238,7 +1238,7 @@ fn the_outbox_returns_edits_in_the_order_they_were_made() {
     assert_eq!(order(&queued(&store)), sent);
     assert_eq!(queued(&store)[0], failed);
 
-    // Numbers aren't reused even when the newest entry is gone.
+    // Outbox IDs are never reused even after the latest entry is completed.
     let complete = Batch {
         complete: vec![sent[0], sent[2]],
         ..Batch::default()

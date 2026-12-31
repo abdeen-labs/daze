@@ -1,4 +1,4 @@
-//! Mirroring rules that write to Google, on one device and on several.
+//! Integration tests for Google Calendar mirroring (single- and multi-device).
 
 use daze_core::engine::{MirroringDraft, MirroringStatus, MirroringWait, ProblemItem};
 use daze_core::mirroring::mark_in;
@@ -17,7 +17,7 @@ const WORK: &str = "work@group.calendar.google.com";
 const THIS: EditScope = EditScope::ThisEvent;
 const ALL: EditScope = EditScope::AllEvents;
 
-/// Google's "Work" is the source and the primary calendar the destination.
+/// Sets up Google "Work" as source and the primary calendar as destination.
 fn mirroring() -> Signed {
     let signed = signed_in();
     signed
@@ -50,7 +50,7 @@ fn status(bench: &Bench) -> MirroringStatus {
     bench.engine.mirroring_rules().unwrap().remove(0).status
 }
 
-/// The copies that Google has and that weren't deleted.
+/// Returns active mirrored copies stored on the fake Google server.
 fn copies(fake: &Fake, calendar: &str) -> Vec<Value> {
     let mut events = fake.events(calendar);
     events.retain(|event| {
@@ -70,7 +70,7 @@ fn id_of(resource: &Value) -> String {
     resource["id"].as_str().unwrap().to_string()
 }
 
-/// Runs the rules on both sides of a sync until nothing is sent. Fails if that never happens.
+/// Runs mirroring and sync in a loop until no more writes are sent.
 fn settle(signed: &Signed) {
     for _ in 0..6 {
         mirror(signed);
@@ -80,7 +80,7 @@ fn settle(signed: &Signed) {
             return;
         }
     }
-    panic!("the rules never came to rest");
+    panic!("mirroring did not converge");
 }
 
 #[test]
@@ -192,7 +192,7 @@ fn a_series_and_its_exceptions_are_copied_without_any_exceptions() {
     assert_eq!(all.len(), 2);
     assert!(all.iter().all(|one| one["recurringEventId"].is_null()));
 
-    // Put back in place, the occurrence belongs to the series again.
+    // Restoring the exception merges it back into the series copy.
     signed
         .fake
         .put(WORK, exception("standup", "2027-01-18", json!({})));
@@ -236,7 +236,7 @@ fn a_copy_deleted_on_google_comes_back_under_another_id() {
     let first = id_of(&only_copy(&signed.fake));
     signed.fake.remove(ME, &first);
     settle(&signed);
-    // Another device may have had a reason.
+    // Wait through the patience window in case another device deleted it.
     assert!(copies(&signed.fake, ME).is_empty());
     later(&signed, 11);
     settle(&signed);
@@ -253,7 +253,7 @@ fn an_id_that_was_used_and_deleted_before_is_skipped() {
     let first = id_of(&only_copy(&signed.fake));
     signed.fake.remove(ME, &first);
 
-    // A new device learns only from the answer that the ID can't be used.
+    // A fresh device discovers the spent ID from Google's conflict response.
     let folder = Folder::new();
     let phone = second_device(&signed, &folder);
     wait(phone.engine.run_mirroring()).unwrap();
@@ -264,7 +264,7 @@ fn an_id_that_was_used_and_deleted_before_is_skipped() {
     assert!(phone.engine.sync_problems().unwrap().is_empty());
 }
 
-/// Another device with the same account and the same rule.
+/// Creates a second device sharing the same account and mirroring rule.
 fn second_device(signed: &Signed, folder: &Folder) -> Bench {
     let store = daze_core::store::Store::open(folder.database()).unwrap();
     let rule = signed.engine.mirroring_rules().unwrap().remove(0).rule;
@@ -297,7 +297,7 @@ fn two_devices_make_one_copy() {
     signed.fake.put(WORK, weekly("standup", "Standup"));
     signed.sync();
     sync(&phone);
-    // Neither has seen what the other wrote.
+    // Both devices mirror before seeing each other's writes.
     mirror(&signed);
     mirror(&phone);
     assert_eq!(copies(&signed.fake, ME).len(), 2);
@@ -335,7 +335,7 @@ fn a_device_that_is_behind_does_not_undo_the_work_of_another() {
         .put(WORK, event("source2", "Lunch", "2027-01-07T12:00"));
     settle(&signed);
     signed.fake.take_seen();
-    // The phone has read the destination again, but not the source.
+    // Phone synced the destination before syncing the source.
     let destination = CalendarId::for_provider(&phone.engine.accounts().unwrap()[0].id, ME);
     wait(phone.engine.refresh_calendar(&destination)).unwrap();
     mirror(&phone);
@@ -359,7 +359,7 @@ fn an_event_that_both_devices_make_at_once_ends_up_with_the_newer_content() {
         .fake
         .put(WORK, event("source1", "Dentist", "2027-01-06T11:00"));
     sync(&phone);
-    // The computer is a step behind and comes first.
+    // Desktop has stale source data and writes first.
     mirror(&signed);
     mirror(&phone);
     mirror(&phone);
@@ -385,7 +385,7 @@ fn a_change_made_to_a_copy_on_google_is_undone() {
     assert_eq!((id_of(&copy), &copy["summary"]), (id, &json!("Busy")));
     assert_eq!(copy["location"], Value::Null);
 
-    // One moved occurrence is undone by making the series again.
+    // Modifying a single occurrence triggers series recreation.
     let id = id_of(&copy);
     let start = json!({ "start": { "dateTime": "2027-01-12T15:00:00-05:00" },
                         "end": { "dateTime": "2027-01-12T16:00:00-05:00" } });
@@ -425,7 +425,7 @@ fn a_refused_copy_is_the_rules_problem_and_is_not_sent_again() {
     }
     assert_eq!(lines(&signed.writes()), [""; 0]);
 
-    // A new version of the source is a new try.
+    // Updating the source event clears the refusal and retries.
     signed
         .fake
         .put(WORK, event("source1", "Dentist", "2027-01-05T10:00"));
@@ -457,7 +457,7 @@ fn a_refused_change_leaves_what_google_has() {
     assert_eq!(status(&signed).refused, 1);
     assert!(signed.problems().is_empty());
 
-    // Saving the rule tries again.
+    // Re-saving the rule clears rejections and retries.
     let rule = signed.engine.mirroring_rules().unwrap().remove(0).rule;
     let same = MirroringDraft {
         id: Some(rule.id),
@@ -613,13 +613,13 @@ fn an_event_under_a_forged_mark_is_neither_hidden_nor_touched() {
     signed.engine.set_shows_mirrored_copies(false).unwrap();
     signed.fake.put(WORK, event("source1", "Dentist", TUESDAY));
     settle(&signed);
-    // Someone who can write to the calendar takes the mark of a copy for an event of theirs.
+    // Forged event reusing a copy marker under a different ID.
     let mut forged = only_copy(&signed.fake);
     let id = format!("{}1", id_of(&forged));
     forged["id"] = json!(id);
     forged["summary"] = json!("Fire drill");
     signed.fake.put(ME, forged);
-    // Someone who saw the copy invites the user under the next ID that a copy would get.
+    // External invitation reusing the next copy UID generation.
     let rule = signed.engine.mirroring_rules().unwrap().remove(0).rule.id;
     let mark = mark_in(&id).unwrap();
     let next = daze_core::mirroring::uid(&rule, &mark, 1);
@@ -650,7 +650,7 @@ fn copies_that_turn_up_after_the_rule_was_deleted_go_too() {
     let phone = second_device(&signed, &folder);
     let rule = signed.engine.mirroring_rules().unwrap().remove(0).rule.id;
     signed.engine.delete_mirroring_rule(&rule, false).unwrap();
-    // The phone hasn't heard of it.
+    // Phone has not received the rule deletion yet.
     signed.fake.put(WORK, event("source1", "Dentist", TUESDAY));
     sync(&phone);
     mirror(&phone);

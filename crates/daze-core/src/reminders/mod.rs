@@ -1,17 +1,17 @@
-//! Reminders from the system (Apple Reminders), of every account on the device.
+//! System reminders (Apple Reminders) across all accounts on the device.
 //!
-//! Daze keeps none of them: iCloud already syncs them between devices, and the system shows
-//! their notifications. This module gives [`SystemReminderStore`]'s raw fields a meaning and
-//! turns an edit into the fewest field changes, so whatever the system doesn't show to apps
-//! (subtasks, tags, flags, pictures) and what Daze doesn't show (places, a start date) stays.
+//! Daze does not store reminders locally: iCloud handles sync and the OS handles notifications.
+//! This module interprets [`SystemReminderStore`] fields and converts edits into minimal field
+//! diffs so unsupported or hidden system fields (subtasks, tags, flags, attachments, locations,
+//! start dates) are preserved.
 //!
-//! What the system does by itself:
+//! System behavior:
 //!
-//! - A repeating reminder exists once, as its current instance. Completing it moves that same
-//!   reminder to its next date and leaves a completed copy with another identifier. There are no
-//!   future instances to show.
-//! - A due time alone notifies nobody. The Reminders app gives a reminder an alarm at its due
-//!   time, and so does Daze; see [`edit`].
+//! - A repeating reminder exists as a single current instance. Completing it advances that
+//!   reminder to the next due date under the same identifier and creates a completed copy with a
+//!   new identifier. Future instances are not materialized.
+//! - A due time alone does not trigger a notification. Apple Reminders attaches an alarm at the
+//!   due time, and Daze mirrors that behavior; see [`edit`].
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -33,7 +33,7 @@ mod edit;
 use due::Due;
 pub use due::{Device, ReminderDue};
 
-/// Completed reminders older than this aren't shown, because there can be years of them.
+/// Cutoff age for fetching completed reminders to avoid loading years of history.
 const COMPLETED_FOR: SignedDuration = SignedDuration::from_hours(366 * 24);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,12 +41,12 @@ pub struct ReminderList {
     pub id: String,
     pub title: String,
     pub color: String,
-    /// Lists of one account can exchange reminders.
+    /// Reminders can only move between lists within the same account.
     pub account_id: String,
     pub account: String,
     pub can_edit: bool,
     pub is_visible: bool,
-    /// New reminders go here.
+    /// Default destination for new reminders.
     pub is_default: bool,
 }
 
@@ -77,7 +77,7 @@ impl ReminderPriority {
         }
     }
 
-    /// High first.
+    /// Sort rank with highest priority first.
     fn rank(self) -> u8 {
         match self {
             Self::High => 0,
@@ -88,21 +88,21 @@ impl ReminderPriority {
     }
 }
 
-/// A reminder as the calendar shows it.
+/// Reminder summary for display in the calendar UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReminderItem {
     pub id: String,
-    /// Which instance of a repeating reminder this is. Actions take it along, so that one
-    /// meant for an instance that is over doesn't hit the next.
+    /// Identifies the current instance of a repeating reminder so actions targeting a completed
+    /// instance do not apply to the next one.
     pub key: String,
     pub list_id: String,
     pub title: String,
-    /// The color of its list.
+    /// Hex color of the containing list.
     pub color: String,
     pub due: Option<ReminderDue>,
-    /// The instant of a due time.
+    /// Resolved timestamp for a timed due date.
     pub due_at: Option<Timestamp>,
-    /// It is late from here on. `None` when it is completed or has no due date.
+    /// Timestamp when the reminder becomes overdue, or `None` if completed or undated.
     pub overdue_from: Option<Timestamp>,
     pub is_completed: bool,
     pub repeats: bool,
@@ -110,13 +110,13 @@ pub struct ReminderItem {
     pub can_edit: bool,
 }
 
-/// What the calendar shows about today and beyond dates.
+/// Grouped reminders for the overview panel.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ReminderOverview {
-    /// Open ones from before today, the oldest first.
+    /// Incomplete reminders due before today, oldest first.
     pub overdue: Vec<ReminderItem>,
     pub today: Vec<ReminderItem>,
-    /// Open ones without a due date.
+    /// Incomplete reminders without a due date.
     pub undated: Vec<ReminderItem>,
 }
 
@@ -124,30 +124,30 @@ pub struct ReminderOverview {
 pub struct ReminderDetail {
     pub item: ReminderItem,
     pub notes: Option<String>,
-    /// Only a web address, which is safe to open.
+    /// Validated `http`/`https` URL safe to open.
     pub url: Option<String>,
     pub repeat: Repeat,
     pub completed_at: Option<Timestamp>,
 }
 
-/// The fields the editor offers.
+/// Editable fields for creating or updating a reminder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReminderDraft {
     /// `None` for a new reminder.
     pub id: Option<String>,
-    /// The instance this is about; see [`ReminderItem::key`].
+    /// Target instance key; see [`ReminderItem::key`].
     pub key: String,
     pub list_id: String,
     pub title: String,
     pub notes: Option<String>,
     pub url: Option<String>,
     pub due: Option<ReminderDue>,
-    /// [`Repeat::Custom`] keeps the rule there is.
+    /// [`Repeat::Custom`] preserves the existing recurrence rule unchanged.
     pub repeat: Repeat,
     pub priority: ReminderPriority,
 }
 
-/// The user's choices about lists on this device.
+/// Per-device list visibility and default preferences.
 #[derive(Debug, Clone, Default)]
 pub struct ListChoices {
     pub hidden: Vec<String>,
@@ -155,13 +155,13 @@ pub struct ListChoices {
     pub shows_completed: bool,
 }
 
-/// What was last read. Reading the calendar must not wait for the system each time.
+/// Cached reminder state to avoid querying EventKit on every calendar read.
 #[derive(Default)]
 struct Snapshot {
     lists: Vec<SystemReminderList>,
     default_list: Option<String>,
     open: Vec<SystemReminder>,
-    /// Only read when they are shown.
+    /// Loaded lazily only when completed reminders are shown.
     completed: Option<Vec<SystemReminder>>,
 }
 
@@ -169,7 +169,7 @@ struct Snapshot {
 pub struct Reminders {
     system: Mutex<Option<Arc<dyn SystemReminderStore>>>,
     snapshot: Mutex<Option<Snapshot>>,
-    /// Held from reading a reminder until its change is saved.
+    /// Serializes read-modify-write reminder mutations.
     changing: Mutex<()>,
 }
 
@@ -183,12 +183,12 @@ impl Reminders {
         self.forget();
     }
 
-    /// Call when the system's reminders may have changed.
+    /// Invalidates the cached snapshot after external reminder changes.
     pub fn forget(&self) {
         *lock(&self.snapshot) = None;
     }
 
-    /// The store, if the user lets Daze use it.
+    /// Returns the system store if full reminder access is granted.
     fn system(&self) -> Option<Arc<dyn SystemReminderStore>> {
         let system = lock(&self.system).clone();
         system.filter(|system| system.access() == SystemAccess::Full)
@@ -199,8 +199,8 @@ impl Reminders {
             .ok_or_else(|| Error::ReadOnly("no access to reminders".to_string()))
     }
 
-    /// Works on the last snapshot, or on a new one if there is none. Without access there are
-    /// no lists and no reminders.
+    /// Runs `work` against the cached snapshot, loading it if needed. Returns empty state without
+    /// access.
     fn with_snapshot<T>(
         &self,
         shows_completed: bool,
@@ -232,7 +232,7 @@ impl Reminders {
         self.with_snapshot(false, now, |snapshot| shown_lists(snapshot, choices))
     }
 
-    /// Every reminder the user wants to see, as the calendar shows it.
+    /// Returns visible reminders matching `includes`, sorted for display.
     fn items(
         &self,
         choices: &ListChoices,
@@ -259,7 +259,7 @@ impl Reminders {
         Ok(items)
     }
 
-    /// Those that are due from `first` until before `end`, on this device's calendar.
+    /// Returns reminders due within `[first, end)` in the device's time zone.
     pub fn due_between(
         &self,
         first: Date,
@@ -296,7 +296,7 @@ impl Reminders {
         Ok(overview)
     }
 
-    /// Finds every word in the title or the notes. Open reminders come first.
+    /// Matches reminders containing all query words in title or notes, with open reminders first.
     pub fn search(
         &self,
         query: &str,
@@ -317,9 +317,9 @@ impl Reminders {
         Ok(found)
     }
 
-    // ----- One reminder -----
+    // ----- Single reminder -----
 
-    /// Reads it from the system, not from the snapshot.
+    /// Fetches a single reminder directly from the system store rather than the cached snapshot.
     fn find(&self, id: &str) -> Result<(SystemReminder, SystemReminderList)> {
         let missing = || Error::NotFound(format!("reminder {id}"));
         let system = self.system().ok_or_else(missing)?;
@@ -329,8 +329,8 @@ impl Reminders {
         Ok((reminder, list.ok_or_else(missing)?))
     }
 
-    /// The same for changing it. A repeating reminder that has moved on since it was shown
-    /// under `key` counts as gone.
+    /// Fetches a reminder for mutation, failing if a repeating reminder has already advanced past
+    /// `key`.
     fn find_instance(&self, id: &str, key: &str) -> Result<(SystemReminder, SystemReminderList)> {
         let (reminder, list) = self.find(id)?;
         if !reminder.rules.is_empty() && key_of(&reminder) != key {
@@ -363,7 +363,7 @@ impl Reminders {
             id: None,
             key: String::new(),
             list_id: list
-                .ok_or_else(|| Error::NotFound("no list accepts reminders".to_string()))?
+                .ok_or_else(|| Error::NotFound("no writable reminder list available".to_string()))?
                 .id,
             title: String::new(),
             notes: None,
@@ -389,9 +389,8 @@ impl Reminders {
         })
     }
 
-    /// Saves what differs between `original`, the draft the editor started from, and `draft`.
-    /// A field that was changed elsewhere in the meantime and not in the editor keeps that
-    /// change. Returns the reminder's identifier.
+    /// Persists only fields that changed between `original` and `draft`, preserving concurrent
+    /// external edits to untouched fields. Returns the saved reminder ID.
     pub fn save(
         &self,
         draft: &ReminderDraft,
@@ -413,7 +412,9 @@ impl Reminders {
                 (Some(id.clone()), Some((current, list, original)))
             }
             (Some(_), None) => {
-                return Err(Error::InvalidData("a draft without its original".into()));
+                return Err(Error::InvalidData(
+                    "reminder draft is missing its original".into(),
+                ));
             }
         };
         let lists = system.lists()?;
@@ -424,7 +425,7 @@ impl Reminders {
         self.apply(&*system, id, changes)
     }
 
-    /// Moves a reminder to another date or time, and with it the alarm at its due time.
+    /// Moves a reminder to a new due date or time along with its due-time alarm.
     pub fn reschedule(&self, id: &str, key: &str, due: ReminderDue, device: &Device) -> Result<()> {
         let _changing = lock(&self.changing);
         let system = self.writable()?;
@@ -438,9 +439,8 @@ impl Reminders {
             .map(|_| ())
     }
 
-    /// Checks a reminder off, or takes that back. Completing an instance of a repeating
-    /// reminder that is completed already, on another device perhaps, does nothing: the
-    /// reminder with this identifier is the next instance by then.
+    /// Marks a reminder complete or incomplete. No-op if a repeating reminder has already advanced
+    /// past `key` (for example, completed on another device).
     pub fn set_completed(&self, id: &str, key: &str, is_completed: bool) -> Result<()> {
         let _changing = lock(&self.changing);
         let system = self.writable()?;
@@ -455,7 +455,7 @@ impl Reminders {
             .map(|_| ())
     }
 
-    /// Deletes a reminder, with all that would follow if it repeats.
+    /// Deletes a reminder and any future occurrences if it repeats.
     pub fn delete(&self, id: &str) -> Result<()> {
         let _changing = lock(&self.changing);
         let system = self.writable()?;
@@ -489,7 +489,7 @@ fn shown_lists(snapshot: &Snapshot, choices: &ListChoices) -> Vec<ReminderList> 
     let editable = || snapshot.lists.iter().filter(|list| list.allows_changes);
     let visible = || editable().filter(|list| !choices.hidden.contains(&list.id));
     let is = |id: &Option<String>, list: &SystemReminderList| id.as_ref() == Some(&list.id);
-    // Unless the user chose a hidden list, a new reminder should be there to see.
+    // Prefer a visible writable list as default unless the user explicitly selected a hidden one.
     let default = editable()
         .find(|list| is(&choices.default, list))
         .or_else(|| visible().find(|list| is(&snapshot.default_list, list)))
@@ -538,7 +538,7 @@ fn safe_url(reminder: &SystemReminder) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The system only ever uses the first rule.
+/// EventKit evaluates only the first recurrence rule.
 fn repeat_of(reminder: &SystemReminder, device: &Device) -> Repeat {
     let (Some(rule), Some(due)) = (reminder.rules.first(), due_of(reminder)) else {
         return Repeat::None;
@@ -548,7 +548,7 @@ fn repeat_of(reminder: &SystemReminder, device: &Device) -> Repeat {
     };
     let rules = match rrule_from_system(rule, &start, &device.zone) {
         Ok(rule) => vec![rule],
-        // Still shown as repeating, without words for the rule.
+        // Keep showing as repeating with a custom rule if conversion fails.
         Err(_) => vec![],
     };
     let recurrence = Recurrence {
@@ -581,8 +581,7 @@ fn item(reminder: &SystemReminder, list: &SystemReminderList, device: &Device) -
     }
 }
 
-/// By date, with those that have no time before the others, then the most important first.
-/// Reminders without a date come last.
+/// Sorts by due date (date-only before timed), then highest priority, title, and ID; undated last.
 fn order(item: &ReminderItem) -> impl Ord + use<> {
     (
         item.due.is_none(),
@@ -593,7 +592,7 @@ fn order(item: &ReminderItem) -> impl Ord + use<> {
     )
 }
 
-/// An error about one field of the editor.
+/// Builds a field-specific validation error.
 fn refused(field: DraftField, message: &str) -> Error {
     Error::InvalidDraft {
         field,

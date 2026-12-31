@@ -2,13 +2,13 @@
     import DazeFFI
     import Foundation
 
-    /// The assistants page's state. The engine doesn't report what assistants do, so the page
-    /// asks again while it is open.
+    /// State for the assistants settings pane. Polls the engine while open because assistant
+    /// activity is not pushed.
     @Observable
     final class AssistantsModel {
-        /// Nil until it has loaded.
+        /// Nil before the initial load completes.
         private(set) var state: AssistantsView?
-        /// Whether the last attempt to load failed.
+        /// True if the most recent load failed.
         private(set) var isUnreadable = false
         let isEnabled = OptimisticValue(false)
 
@@ -18,7 +18,7 @@
             self.commands = commands
         }
 
-        /// Loads again every two seconds until the task is canceled.
+        /// Polls assistant state every 2 seconds until canceled.
         func keepLoading() async {
             while !Task.isCancelled {
                 await load()
@@ -26,7 +26,7 @@
             }
         }
 
-        /// Shows a failure in the page and not as a notice, which would come back every time.
+        /// Surfaces load failures inline rather than as a repeating notice banner.
         func load() async {
             do {
                 let loaded = try await commands.engine.run { try $0.assistants() }
@@ -44,7 +44,7 @@
             }
         }
 
-        /// Tries to listen again after another program had the port.
+        /// Retries binding the assistant listener after a port conflict or startup error.
         func tryAgain() async {
             await change { try $0.startAssistants() }
         }
@@ -81,12 +81,12 @@
             await change { try $0.clearAssistantActivity() }
         }
 
-        /// The port to offer when another program uses the current one.
+        /// Returns the next candidate port when the current port is in use.
         nonisolated static func port(after port: UInt16) -> UInt16 {
             port < .max ? port + 1 : 49_152
         }
 
-        /// A port as typed, or nil if it can't be one. The system keeps those below 1024.
+        /// Parses a user-entered port number, rejecting privileged ports below 1024.
         nonisolated static func port(from text: String) -> UInt16? {
             UInt16(text.trimmingCharacters(in: .whitespaces)).flatMap { $0 >= 1024 ? $0 : nil }
         }
@@ -101,7 +101,8 @@
         }
     }
 
-    /// The sheet that adds an assistant: first what it is, then how to connect it.
+    /// State for `AddAssistantSheet`: collects assistant details, then displays the one-time
+    /// connection setup.
     @Observable
     final class AddAssistantModel {
         enum Kind: CaseIterable, Hashable {
@@ -121,19 +122,18 @@
         }
         var name = Kind.claudeDesktop.name { didSet { failure = nil } }
         var access = AssistantAccess.view
-        /// How to connect the added assistant. It holds a key that Daze can't show again, so it
-        /// is only ever here and goes away with the sheet.
+        /// One-time connection payload containing the access token; discarded when the sheet closes.
         private(set) var setup: NewAssistantView?
         private(set) var isWorking = false
         private(set) var failure: String?
-        /// Why nothing can be connected to this copy of the app.
+        /// Blocking environment condition preventing assistant setup in this app bundle.
         let obstacle: Obstacle?
 
         @ObservationIgnored private let engine: EngineClient
         @ObservationIgnored private let helper: URL
 
         enum Obstacle {
-            /// macOS runs a downloaded app from a temporary place until it is moved.
+            /// App is running under macOS App Translocation from a temporary path.
             case temporaryPlace
             case noHelper
         }

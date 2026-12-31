@@ -22,7 +22,7 @@
                     $0, in: row, own: model.editedOccurrenceID, lastLane: Self.mostLines - 1,
                     context: model.clock.context)
             }
-            // A reminder dragged up from the grid needs a line to land on.
+            // Reserve a lane when dragging a timed reminder up into the all-day section.
             let dropped = session.reminderDrag?.shown.minute == nil && session.reminder != nil ? 1 : 0
             let lines = max(
                 min(row.laneCount, Self.mostLines), edited.map { $0.lane + 1 } ?? 0, dropped)

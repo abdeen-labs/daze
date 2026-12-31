@@ -201,7 +201,7 @@ struct EventActions: View {
             let app = InstalledCallApp.name(for: conference, settings: .shared)
             let place =
                 app.map { String(localized: "Opens in \($0)", comment: "The name of an app.") }
-                ?? String(localized: "Opens in the browser")
+                ?? String(localized: "Opens in browser")
             return place + "\n" + conference.url
         }
     #endif

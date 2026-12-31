@@ -258,21 +258,23 @@ impl SyncRecord for CalendarPreferences {
     }
 }
 
-/// Rule that copies events from one calendar to another. The copies are never synced as such: each
-/// device makes the same ones, and those in a [`LocalCalendar`] are [`LocalEvent`]s.
+/// Rule that mirrors events from one calendar to another. Mirrored copies are not synced as
+/// separate record types; each device generates deterministic copies (stored as [`LocalEvent`]s
+/// when the destination is a [`LocalCalendar`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirroringRuleRecord {
     pub id: MirroringRuleId,
-    /// `None` is derived from the calendars.
+    /// Custom rule name; `None` derives the display name from the source and destination calendars.
     pub name: Option<String>,
     pub enabled: bool,
-    /// Stable calendar key. An iCloud calendar's can be forged by whoever shares one, so a device
-    /// waits for proof before it reads events from it (see `daze_core::engine::MirroringWait`).
+    /// Stable calendar key. iCloud keys can collide with shared calendars, so receiving devices
+    /// require user confirmation before reading events (see `daze_core::engine::MirroringWait`).
     pub source: String,
-    /// Stable calendar key of a local or Google calendar.
+    /// Stable calendar key of a local or Google destination calendar.
     pub destination: String,
-    /// To name a calendar on devices that don't have it.
+    /// Display name fallback for devices that do not have the source calendar.
     pub source_name: String,
+    /// Display name fallback for devices that do not have the destination calendar.
     pub destination_name: String,
     #[serde(flatten)]
     pub options: MirroringOptions,

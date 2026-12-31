@@ -9,7 +9,7 @@ use super::{MirrorNote, Store, from_json, from_micros, mirroring, skip_damaged, 
 use crate::error::Result;
 use crate::model::{Calendar, CalendarId, Changes, Event, EventId};
 
-/// An outbox entry's number. Later entries have higher ones, and none is ever reused.
+/// Monotonically increasing outbox entry identifier; IDs are never reused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OutboxId(pub i64);
 
@@ -80,7 +80,7 @@ pub struct Batch {
     pub enqueue: Vec<NewEdit>,
     /// `None` removes the setting.
     pub settings: Vec<(CalendarId, String, Option<Value>)>,
-    /// What became of the copies of mirroring rules.
+    /// Mirroring outcomes recorded alongside this batch.
     pub mirrored: Vec<MirrorNote>,
 }
 

@@ -302,8 +302,8 @@ async fn a_snooze_can_be_taken_back_elsewhere() {
     assert_eq!(opened(&phone, &pushes[0]).send_at, NOW + 600);
 }
 
-/// Whether the alerts are the same is decided by what was sealed, so a link that has no room
-/// must not look like a difference each time.
+/// Deduplication compares sealed payloads, so an omitted call link must not trigger repeated
+/// uploads.
 #[tokio::test]
 async fn an_alert_whose_call_does_not_fit_is_uploaded_once() {
     let server = Server::start().await;

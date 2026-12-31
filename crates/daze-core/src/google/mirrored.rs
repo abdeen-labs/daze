@@ -1,8 +1,8 @@
-//! Copies made by mirroring rules, on their way to Google.
+//! Outbox integration for mirrored event copies sent to Google Calendar.
 //!
-//! They go through the outbox like any edit, with its order, backoff and quota handling. What
-//! differs is that nobody is asked about them: on a conflict the rule wins, an edit of a copy that
-//! is gone is dropped, and a refusal is noted for the rule ([`MirrorNote`]).
+//! Copies go through the standard outbox for ordering, backoff, and quota handling, but never
+//! prompt the user: on conflict the rule wins, edits to deleted copies are dropped, and
+//! rejections are recorded for the rule ([`MirrorNote`]).
 
 use std::collections::HashSet;
 
@@ -18,7 +18,7 @@ use crate::model::{Calendar, CalendarId, Event, EventId, Mirror, MirroringRuleId
 use crate::provider::WriteContext;
 use crate::store::{MirrorNote, OutboxId};
 
-/// The first `uid` that Google may still take for a copy.
+/// Returns the first unused `uid` generation available for a copy in Google Calendar.
 fn free_uid(
     google: &GoogleProvider,
     calendar: &CalendarId,
@@ -38,8 +38,7 @@ fn free_uid(
 }
 
 impl GoogleProvider {
-    /// Stores and queues what a mirroring rule decided, all or nothing. The caller holds the
-    /// editing lock.
+    /// Persists and queues planned copy actions atomically. Caller must hold the editing lock.
     pub(crate) fn write_copies(
         &self,
         calendar: &Calendar,
@@ -51,7 +50,7 @@ impl GoogleProvider {
         let context = WriteContext {
             device_zone: zone,
             now,
-            // Copies have no guests, and the source's have nothing to do with them.
+            // Copies have no attendees; source attendees must not be notified.
             notify_guests: false,
         };
         let id = &calendar.id;
@@ -62,9 +61,9 @@ impl GoogleProvider {
                 Action::Create(event) => {
                     self.create(&mut writer, (id, rule), event, &mut spent)?;
                 }
-                // Undoing single occurrences on Google takes several requests, some of which
-                // depend on IDs that aren't documented. A new series takes two. A copy that the rule
-                // lets go of stays what it is, changed occurrences included.
+                // Removing single-occurrence overrides in Google requires multiple requests
+                // relying on undocumented IDs, whereas recreating the series takes two. A copy
+                // released by a deleted rule is left untouched, including any modified occurrences.
                 Action::Update { before, after }
                     if after.mirror.is_some() && before.has_strays(&after) =>
                 {
@@ -98,7 +97,7 @@ impl GoogleProvider {
         spent: &mut HashSet<String>,
     ) -> Result<()> {
         let Some(mark) = event.mirror.clone() else {
-            return Err(Error::Other("a copy without a mark can't be made".into()));
+            return Err(Error::Other("mirrored copy requires a marker".into()));
         };
         let uid = free_uid(self, calendar, rule, &mark, spent)?;
         event.id = EventId::for_provider(calendar, &uid);
@@ -109,7 +108,7 @@ impl GoogleProvider {
         writer.write_copy(event)
     }
 
-    /// How many copies wait to be sent to a calendar.
+    /// Returns the number of queued copy writes for `calendar`.
     pub(crate) fn unsent_copies(&self, calendar: &CalendarId) -> Result<usize> {
         let queue = Queue::load(self)?;
         let entries = queue
@@ -119,7 +118,7 @@ impl GoogleProvider {
         Ok(entries.count())
     }
 
-    /// Google's IDs of the events in a calendar that have unsent edits.
+    /// Returns Google event IDs in `calendar` that have unsent edits in the outbox.
     pub(crate) fn unsent_events(&self, calendar: &CalendarId) -> Result<HashSet<String>> {
         let queue = Queue::load(self)?;
         let entries = queue.entries.iter();
@@ -129,7 +128,7 @@ impl GoogleProvider {
             .collect())
     }
 
-    /// Takes back what Google refused of a copy, so that it shows what Google has, and notes it.
+    /// Reverts a rejected copy edit back to server state and records the rejection.
     pub(super) fn give_up_copy(
         &self,
         mut queue: Queue,
@@ -146,7 +145,7 @@ impl GoogleProvider {
         let chain = queue.take_chain(&key, &google_id);
         let server = Some(chain.server()).filter(|server| server["id"].is_string());
         queue.write_row(self, &calendar, server.as_ref(), &google_id)?;
-        // One that Google refused to make was never there, so its ID is still good.
+        // An event Google rejected on creation was never created, so its ID was not consumed.
         queue.batch.mirrored.clear();
         let reason = error.sentence().to_string();
         queue.batch.mirrored.push(MirrorNote::Refused(mark, reason));

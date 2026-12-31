@@ -605,7 +605,7 @@ fn shown(field: Field, value: &Value, colors: &event::Palette) -> ConflictText {
             }
             .to_string(),
         ),
-        // Edits of copies never ask the user anything.
+        // Copy conflicts resolve automatically without prompting the user.
         Field::Mirror => text(String::new()),
     }
 }

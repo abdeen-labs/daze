@@ -1,61 +1,62 @@
-//! Mirroring rules: copying the events of one calendar into another and keeping the copies up to
-//! date, so that time taken in the one shows in the other.
+//! One-way calendar mirroring: copying events from a source calendar to a destination calendar
+//! and keeping the copies synchronized so busy time in one calendar appears in another.
 //!
-//! Not to be confused with `mirror.rs` in `daze-app`, which turns database rows into encrypted
-//! sync records and back. This module only makes events. The rules themselves sync that way.
+//! Distinct from `mirror.rs` in `daze-app`, which handles encrypted sync serialization of
+//! database rows. This module generates mirrored event copies; the rules themselves sync via
+//! that layer.
 //!
-//! - [`copies`] works out what a rule makes of a source event.
-//! - [`plan`] compares that with the copies that are there and decides what to write.
-//! - The engine (`engine/mirroring.rs`) reads both calendars, applies the plan and says why a
-//!   rule waits. The Google provider (`google/mirrored.rs`) sends the writes.
+//! - [`copies`] derives the desired destination events from a source event.
+//! - [`plan`] reconciles desired copies against existing destination events.
+//! - `engine/mirroring.rs` reads calendars, applies plans, and reports wait states.
+//! - `google/mirrored.rs` writes copy changes through the Google outbox.
 //!
-//! # What marks a copy
+//! # Copy markers
 //!
-//! Every copy carries a [`Mirror`]: a hash of the rule's random ID, and a hash of what the source
-//! event is called, keyed with that ID. The two together also make the copy's `uid`, which starts
-//! with [`PREFIX`]. Two devices that make the same copy therefore give it the same ID.
+//! Every copy carries a [`Mirror`]: a hash of the rule's random ID and a keyed hash of the
+//! source event identifier. Together they also form the copy's deterministic `uid` starting
+//! with [`PREFIX`], so multiple devices generate identical IDs for the same copy.
 //!
-//! The rule's ID is the secret behind this. It is in the database and in encrypted sync records,
-//! never in a calendar or a log. So nobody else can test a guess about the source, or make a `uid`
-//! that passes for one of a copy: each ends in a seal made with the ID.
+//! The rule ID acts as the secret key: it is stored locally and in encrypted sync records,
+//! never written to a calendar or log. External observers cannot probe source UIDs or forge a
+//! valid copy `uid`, because each `uid` ends with an HMAC seal computed from the rule ID.
 //!
-//! # A mark is a claim
+//! # Trust model
 //!
-//! Whoever sends an invitation or publishes a feed chooses its `uid`, and whoever can write to a
-//! calendar can put anything on its events. Copies are hidden, never alert and can't be edited, so
-//! an event only counts as one if a rule on this device sealed its `uid` ([`is_copy_of`]) and it is
-//! in the calendar that the rule copies to. Any other event with a mark is an ordinary event. That
-//! includes a copy on a device that doesn't have its rule yet, or no longer. It still has an empty
-//! list of alerts of its own.
+//! Meeting organizers and feed publishers control event `uid`s, and anyone with write access
+//! to a calendar can attach arbitrary metadata. Because copies are hidden, silenced, and
+//! read-only, an event is treated as a copy only if a local rule verifies its `uid` seal
+//! ([`is_copy_of`]) and the event resides in that rule's destination calendar. Any other event
+//! bearing a marker is treated as a regular event (including copies on a device that does not
+//! have the rule yet or deleted it), though it still keeps its empty alert list.
 //!
-//! The one thing a mark does without proof is to keep an event from being copied, so that two rules
-//! can point at each other even when each is known to a different device only. A sender can use
-//! that to keep an invitation from showing as busy elsewhere, and nothing else.
+//! The only effect an unverified marker has is preventing an event from being mirrored again,
+//! which stops loops between mutually mirroring rules even when each rule is only known to a
+//! different device. At worst, an external sender can suppress mirroring of their own invite.
 //!
-//! # Series
+//! # Recurring series
 //!
-//! A series becomes one series. An occurrence that was deleted, moved or changed is left out of
-//! that copy with an exclusion date, and what became of it is a copy of its own. The other way,
-//! changed occurrences inside the copy, needs several requests to Google for one series. Those
-//! can fail halfway, and Google drops them whenever the series moves.
+//! A recurring source series is mirrored as a single recurring series. Deleted, moved, or
+//! modified occurrences are excluded from the series via EXDATEs and mirrored as standalone
+//! copies. Mirroring per-occurrence overrides inside Google requires multiple requests that
+//! can partially fail, and Google discards overrides whenever the series moves.
 //!
-//! # Which calendars
+//! # Supported destinations
 //!
-//! Any calendar can be a source. An iCloud calendar can't be a destination:
+//! Any calendar can be a source, but iCloud calendars cannot be destinations:
 //!
-//! - EventKit has no field for a mark. The one that comes close, the link, is shown to the user
-//!   and open to change, and nothing says that iCloud returns it unchanged.
-//! - EventKit doesn't say when it last synced, so a copy that another device made and that hasn't
-//!   arrived can't be told from one that isn't there. Two devices would both make it.
-//! - Other devices know an iCloud calendar only by its name and color. A calendar that someone
-//!   shared under the same name would receive the copies.
+//! - EventKit has no hidden metadata field for a marker; URLs are user-visible, editable, and
+//!   not guaranteed to round-trip unchanged through iCloud.
+//! - EventKit does not expose last-sync timestamps, so an in-flight copy created by another
+//!   device cannot be distinguished from a missing one, causing duplicate creation.
+//! - Cross-device sync identifies iCloud calendars only by name and color, so a shared
+//!   calendar with a matching name could erroneously receive copies.
 //!
-//! # Several devices
+//! # Multi-device convergence
 //!
-//! Every device runs the rules, and one can be behind with either calendar. A device acts at once
-//! when what it wants has changed since it last looked. If it is the destination that changed, or
-//! holds a copy this device knows nothing about, another device may know better: it waits
-//! ([`plan::Settings::patience`]), and longer each time.
+//! Every device runs mirroring rules independently and may lag on either calendar. A device
+//! writes immediately when its desired state changes locally. When the destination changes
+//! unexpectedly or contains an unfamiliar copy, the device defers reverting it for
+//! [`plan::Settings::patience`] with exponential backoff so fresher devices can converge.
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
@@ -67,13 +68,13 @@ use crate::model::{
 pub mod copies;
 pub mod plan;
 
-/// What the `uid` of every copy starts with.
+/// Prefix for all mirrored copy `uid`s.
 pub const PREFIX: &str = "mirrored";
 const RULE_LENGTH: usize = 16;
 const SOURCE_LENGTH: usize = 26;
 const SEAL_LENGTH: usize = 26;
 
-/// "Characters used in base32hex encoding", which is what Google allows in an event's ID.
+/// Encodes bytes using base32hex (`0-9`, `a-v`), the alphabet Google Calendar allows in event IDs.
 /// https://developers.google.com/workspace/calendar/api/v3/reference/events/insert
 fn base32hex(bytes: &[u8], length: usize) -> String {
     let bit = |at: usize| bytes[at / 8] >> (7 - at % 8) & 1;
@@ -85,26 +86,26 @@ fn base32hex(bytes: &[u8], length: usize) -> String {
         .collect()
 }
 
-/// The part of the mark that all copies of a rule share.
+/// Returns the rule-identifying portion of a copy marker.
 pub fn rule_tag(rule: &MirroringRuleId) -> String {
     let mut hash = Sha256::new_with_prefix(b"daze mirroring rule v1\0");
     hash.update(rule.as_str());
     base32hex(&hash.finalize(), RULE_LENGTH)
 }
 
-/// A hash that only a device with the rule can make. `purpose` keeps the kinds apart.
+/// Computes a domain-separated HMAC-SHA256 digest encoded as base32hex.
 fn keyed(rule: &MirroringRuleId, purpose: &str, text: &str, length: usize) -> String {
-    // An HMAC takes a key of any length.
+    // HMAC accepts keys of any length.
     let mut hash = Hmac::<Sha256>::new_from_slice(rule.as_str().as_bytes())
         .unwrap_or_else(|_| unreachable!("HMAC takes any key"));
     hash.update(format!("daze mirroring {purpose} v1\0{text}").as_bytes());
     base32hex(&hash.finalize().into_bytes(), length)
 }
 
-/// The mark of the copy of an event, or of one occurrence that differs from its series.
+/// Builds the marker for a mirrored copy of an event or a single modified occurrence.
 pub fn mark(rule: &MirroringRuleId, uid: &str, occurrence: Option<&OccurrenceKey>) -> Mirror {
     let occurrence = occurrence.map(OccurrenceKey::to_string).unwrap_or_default();
-    // An occurrence key never holds a colon, so no two pairs run together.
+    // Occurrence keys never contain ':', so `(occurrence, uid)` pairs are unambiguous.
     let source = format!("{occurrence}:{uid}");
     Mirror {
         rule: rule_tag(rule),
@@ -117,13 +118,13 @@ fn seal(rule: &MirroringRuleId, mark: &Mirror, generation: &str) -> String {
     keyed(rule, "seal", &text, SEAL_LENGTH)
 }
 
-/// What the `uid`s of a rule's copies start with.
+/// Returns the `uid` prefix shared by all copies of a rule.
 pub fn uid_prefix(rule_tag: &str) -> String {
     format!("{PREFIX}{rule_tag}")
 }
 
-/// The `uid` of a copy. Google doesn't take an ID again after the event that had it was deleted,
-/// so each has as many as it needs, counted by `generation`.
+/// Generates a deterministic copy `uid`. Because Google rejects previously deleted event IDs,
+/// `generation` increments to find an unused ID.
 pub fn uid(rule: &MirroringRuleId, mark: &Mirror, generation: u32) -> String {
     let mut digits = Vec::new();
     let mut rest = generation;
@@ -141,9 +142,9 @@ pub fn uid(rule: &MirroringRuleId, mark: &Mirror, generation: u32) -> String {
     format!("{PREFIX}{}{}{generation}{seal}", mark.rule, mark.source)
 }
 
-/// The mark, seal and generation in a `uid` that looks like one of a copy.
+/// Parses `(marker, seal, generation)` from a copy-formatted `uid`.
 fn parts(uid: &str) -> Option<(Mirror, &str, &str)> {
-    // Google's feeds add "@google.com".
+    // Google feeds append "@google.com".
     let name = uid.split('@').next()?;
     let tags = name.strip_prefix(PREFIX)?;
     let is_valid = tags
@@ -151,7 +152,7 @@ fn parts(uid: &str) -> Option<(Mirror, &str, &str)> {
         .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'v'));
     let (rule, rest) = tags.split_at_checked(RULE_LENGTH).filter(|_| is_valid)?;
     let (source, rest) = rest.split_at_checked(SOURCE_LENGTH)?;
-    // The seal comes last, so that sorting by ID puts the first generation first.
+    // Place the seal last so lexicographical sorting orders lower generations first.
     let (generation, seal) = rest.split_at_checked(rest.len().checked_sub(SEAL_LENGTH)?)?;
     let mark = Mirror {
         rule: rule.to_string(),
@@ -160,15 +161,15 @@ fn parts(uid: &str) -> Option<(Mirror, &str, &str)> {
     (!generation.is_empty()).then_some((mark, seal, generation))
 }
 
-/// The mark that a `uid` claims to have been made from. Only [`is_copy_of`] says whether it was.
+/// Extracts the claimed marker from a `uid`. Use [`is_copy_of`] to verify authenticity.
 pub fn mark_in(uid: &str) -> Option<Mirror> {
     parts(uid).map(|(mark, _, _)| mark)
 }
 
-/// Whether the rule made this event, or the series it belongs to. The caller checks that it is in
-/// the rule's calendar.
+/// Returns whether `event` was created by `rule`. Caller must verify it is in the rule's
+/// destination calendar.
 ///
-/// An invitation never is, even under the `uid` of a copy that its sender could see.
+/// Invitations are never treated as copies even if the sender reuses a known copy `uid`.
 pub fn is_copy_of(rule: &MirroringRuleId, event: &Event) -> bool {
     let is_invitation = event
         .attendees
@@ -180,9 +181,9 @@ pub fn is_copy_of(rule: &MirroringRuleId, event: &Event) -> bool {
         })
 }
 
-/// Whether the calendar that a rule has as its source on this device can be relied on to be that
-/// source. Other devices know an iCloud calendar only by what it is called, which anyone who
-/// shares one picks, so the user has to have chosen or confirmed it here.
+/// Returns whether `source` is verified as the rule's intended source calendar.
+/// Cross-device sync identifies iCloud calendars only by name, so iCloud sources must be chosen
+/// or explicitly confirmed on this device.
 pub fn is_certain_source(source: &Calendar, confirmed: Option<&CalendarId>) -> bool {
     source.source != SourceKind::ICloud || confirmed == Some(&source.id)
 }
@@ -208,7 +209,7 @@ mod tests {
             assert_eq!(mark_in(&format!("{uid}@google.com")).as_ref(), Some(mark));
             assert!(uid.starts_with(&uid_prefix(&rule_tag(&rule))));
             assert!(!uid.contains("dentist") && !uid.contains("3f0c7f3e"));
-            // What Google takes as an ID.
+            // Valid Google Calendar event ID constraints.
             assert!((5..=1024).contains(&uid.len()));
             assert!(uid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'v')));
         }
@@ -232,7 +233,7 @@ mod tests {
         let genuine = uid(&rule, &real, 0);
         assert!(is_copy(genuine.clone()));
         assert!(is_copy(uid(&rule, &real, 40)));
-        // The mark can be read off any copy. It is no use for another event.
+        // Reading a marker from an existing copy cannot forge a valid seal for another event.
         assert!(!is_copy(uid(&other, &real, 0)));
         assert!(!is_copy(format!("{genuine}0")));
         let mut another = real.clone();

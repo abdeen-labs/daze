@@ -1,8 +1,7 @@
 #if os(macOS)
     import SwiftUI
 
-    /// Menu bar item with the panel of upcoming events, shown and filled according to
-    /// `MenuBarOptions`.
+    /// Menu bar extra and popover configured by `MenuBarOptions`.
     struct MenuBarItem: Scene {
         let model: AppModel
         let mainWindow: MainWindowOpener
@@ -10,8 +9,8 @@
         @State private var status = MenuBarStatus()
 
         var body: some Scene {
-            // Dragging the item out of the menu bar writes false here. Without `isInserted`, that
-            // would quit the app.
+            // Command-dragging the item out of the menu bar sets `isInserted` to false instead of
+            // quitting the app.
             MenuBarExtra(isInserted: isInserted) {
                 MenuBarPanel(status: status, mainWindow: mainWindow)
                     .environment(model)
@@ -22,14 +21,14 @@
             .menuBarExtraStyle(.window)
         }
 
-        /// Unit tests run inside the app and keep the item out of the menu bar.
+        /// Suppresses the menu bar item when running inside the unit test host.
         private var isInserted: Binding<Bool> {
             guard !AppDelegate.isHostingTests else { return .constant(false) }
             return Bindable(model.menuBar).options.isShown
         }
     }
 
-    /// The item itself. SwiftUI keeps this view alive while the item is out of the menu bar.
+    /// Menu bar label view. SwiftUI keeps this view alive even when `isInserted` is false.
     private struct MenuBarGlyph: View {
         @Environment(AppModel.self) private var model
 

@@ -12,12 +12,11 @@
 //! reference), placing nearly all alerts in the same bucket. Smaller buckets save little space
 //! while leaking short vs. long titles.
 //!
-//! A call link never moves an alert into a larger bucket: it is included only if it fits in
-//! what would otherwise be padding. The size of an alert therefore says nothing about whether
-//! its event has a call, and a server can't tell meetings from other events by it. The cost is
-//! that an alert that nearly fills its bucket loses its link. In a typical alert, about 140
-//! bytes are free for one, and up to 350 with a short title and no location. Links to Zoom and
-//! Google Meet take 30 to 90 bytes, and the longest common ones, to Teams, about 250.
+//! A call link never promotes an alert to a larger bucket; it is encoded only if it fits
+//! within the remaining padding space. Payload size therefore does not leak whether an event
+//! has a video call, at the cost of omitting the link when an alert nearly fills its bucket.
+//! Typical alerts leave ~140 bytes free (up to ~350 with a short title and no location),
+//! enough for Zoom/Google Meet links (30–90 bytes) and most Microsoft Teams links (~250 bytes).
 //!
 //! # Plaintext layout
 //!
@@ -36,7 +35,7 @@
 //! | 6 | event `uid`, UTF-8 |
 //! | 7 | occurrence key, UTF-8 |
 //! | 8 | timing: `1` + minutes `u32`; `2` + days before `u32` + minute of day `u16`; or `3` + snoozed-until `i64` |
-//! | 9 | link to the event's call, UTF-8; never shortened, omitted when it doesn't fit |
+//! | 9 | conference call URL, UTF-8; never truncated, omitted if it does not fit |
 //!
 //! Exactly one of tags 3 and 4 is present. Tags 5 through 8 appear together or not at all.
 
@@ -63,7 +62,7 @@ const LOCATION_RESERVE: usize = 256;
 const MAX_CALENDAR_KEY_LEN: usize = 256;
 const MAX_UID_LEN: usize = 1024;
 const MAX_OCCURRENCE_LEN: usize = 32;
-/// Longer than any known join link, so a longer one is something else.
+/// Upper bound on conference URL length; exceeds all known join link formats.
 const MAX_CALL_LEN: usize = 512;
 const ELLIPSIS: &str = "…";
 
@@ -78,8 +77,8 @@ pub struct AlertPayload {
     /// Omitted on encode if any component exceeds its length cap; the alert still displays, and
     /// a rotation drops it until its calendar next publishes.
     pub event: Option<EventRef>,
-    /// Link to the event's call, as it came from the event, so validate it before opening it.
-    /// Omitted on encode if it is too long or would need a larger bucket.
+    /// Raw conference URL from the event (validate before opening). Omitted on encode if it
+    /// exceeds `MAX_CALL_LEN` or would require a larger padding bucket.
     pub call: Option<String>,
 }
 

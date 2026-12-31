@@ -1,21 +1,22 @@
-//! The text that connects a client. Daze never changes another app's files: the user copies this.
+//! Generates MCP client configuration snippets for the user to copy.
+//! Daze never modifies external application config files directly.
 
 use serde_json::json;
 
 use crate::wire::{PORT_VARIABLE, TOKEN_VARIABLE};
 
-/// How a client is told about Daze. Each text contains the token.
+/// Configuration snippets containing the client token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setup {
-    /// A whole configuration file, as Claude Desktop and many others take it.
+    /// Complete JSON configuration file (e.g., for Claude Desktop).
     pub config_file: String,
-    /// Only Daze's entry, for a file that lists other servers already.
+    /// Single server entry to paste into an existing `mcpServers` object.
     pub config_entry: String,
-    /// The command that adds Daze to Claude Code, for a POSIX shell.
+    /// POSIX shell command to register Daze in Claude Code.
     pub claude_code_command: String,
 }
 
-/// `helper` is the full path of the helper inside Daze.app.
+/// Builds configuration snippets for the helper binary at `helper`.
 pub fn setup(helper: &str, token: &str, port: u16) -> Setup {
     let port = port.to_string();
     let server = json!({
@@ -24,7 +25,7 @@ pub fn setup(helper: &str, token: &str, port: u16) -> Setup {
     });
     let pretty = |value| format!("{value:#}");
     let entry = pretty(json!({ "daze": server }));
-    // Without the outer braces, to paste between others.
+    // Strip outer braces so the entry can be pasted into an existing object.
     let entry: Vec<&str> = entry
         .lines()
         .filter(|line| line.starts_with(' '))
@@ -33,8 +34,7 @@ pub fn setup(helper: &str, token: &str, port: u16) -> Setup {
     Setup {
         config_file: pretty(json!({ "mcpServers": { "daze": server } })),
         config_entry: entry.join("\n"),
-        // An option has to stand between the last `--env` and the name, which is otherwise read
-        // as another variable.
+        // Place a flag between the last `--env` and `daze` so `--env` does not consume the server name.
         claude_code_command: format!(
             "claude mcp add --scope user --env {TOKEN_VARIABLE}={token} --env \
              {PORT_VARIABLE}={port} --transport stdio daze -- {}",
@@ -62,7 +62,7 @@ mod tests {
         let entry: serde_json::Value = serde_json::from_str(&entry).unwrap();
         assert_eq!(entry["daze"], file["mcpServers"]["daze"]);
 
-        // What a shell makes of the command.
+        // Verify how a POSIX shell parses the generated command.
         let script = setup
             .claude_code_command
             .replace("claude ", "printf '%s\\n' ");

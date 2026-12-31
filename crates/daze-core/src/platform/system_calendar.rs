@@ -61,8 +61,8 @@ pub struct SystemCalendar {
     /// replace it.
     pub id: String,
     pub title: String,
-    /// The title of the account it is in. A calendar that someone shares with the user is in the
-    /// user's account too, and the store has no field for who owns it.
+    /// Owning account title. Shared calendars also appear under the user's account because
+    /// EventKit does not expose the calendar owner.
     pub account: String,
     /// `#RRGGBB`.
     pub color: String,

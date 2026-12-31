@@ -1,15 +1,15 @@
-//! Links that open a call in the service's own app.
+//! Builds native-app deep links for calling services.
 //!
-//! A service whose app opens its web links by itself needs none of these. The others get one
-//! only where the scheme and its parameters are known, and only from parts of the web link
-//! that were checked and encoded again, since the web link comes from other people's text.
+//! Services whose native apps handle universal web links directly do not need custom schemes.
+//! For other services, deep links are constructed only when the scheme and parameters are known,
+//! using validated and re-encoded URL components.
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use url::Url;
 
 use super::services;
 
-/// Everything but the characters RFC 3986 calls unreserved.
+/// Characters outside the RFC 3986 unreserved set.
 const RESERVED: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'.')
@@ -23,7 +23,7 @@ pub enum AppPlatform {
 }
 
 impl AppPlatform {
-    /// The platform this library was built for.
+    /// Target platform for this build.
     pub const CURRENT: Self = if cfg!(target_os = "ios") {
         Self::Phone
     } else {
@@ -54,7 +54,7 @@ impl AppLink {
     }
 }
 
-/// The link that opens a call in the service's app, when there is one to build.
+/// Returns the native-app deep link for `address` on `platform`, if one applies.
 pub fn app_link(address: &str, platform: AppPlatform) -> Option<String> {
     let url = Url::parse(address).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -69,13 +69,13 @@ pub fn app_link(address: &str, platform: AppPlatform) -> Option<String> {
         (AppLink::Signal, AppPlatform::Mac) => signal(&url),
         (AppLink::Jitsi, AppPlatform::Mac) => jitsi(&url),
         (AppLink::Tuple, AppPlatform::Mac) => tuple(&url),
-        // On the iPhone these apps open their web links, or don't exist.
+        // On iOS these apps either handle universal web links directly or have no native app.
         (AppLink::Signal | AppLink::Jitsi | AppLink::Tuple, AppPlatform::Phone) => None,
     }
 }
 
-/// Only a numbered meeting: Zoom's scheme can't join a personal room by name, and a webinar
-/// or a registrant's link carries a token that it doesn't take.
+/// Handles numeric Zoom meetings only; Zoom's URL scheme does not support personal room names or
+/// webinar/registrant tokens.
 fn zoom(url: &Url, scheme: &str) -> Option<String> {
     let host = url.host_str()?;
     let host = if host.ends_with("zoomgov.com") {
@@ -101,8 +101,8 @@ fn zoom(url: &Url, scheme: &str) -> Option<String> {
     Some(link)
 }
 
-/// Teams opens its own web links under its scheme. Whether it does for the government clouds
-/// and its newer host isn't known, so those keep the web link.
+/// Rewrites consumer and commercial Teams URLs to the `msteams` scheme. Government clouds and
+/// newer hosts stay as web links because scheme support is unverified.
 fn teams(url: &Url) -> Option<String> {
     let host = url
         .host_str()
@@ -137,9 +137,9 @@ fn signal(url: &Url) -> Option<String> {
         .then(|| format!("sgnl://signal.link/call/#key={key}"))
 }
 
-/// The fragment of a Jitsi link can change the app's settings for the call, so it is left out.
+/// Strips fragments because Jitsi applies fragment parameters to app settings.
 fn jitsi(url: &Url) -> Option<String> {
-    // A room that needs a token can only be joined with it, and the scheme's isn't documented.
+    // JWT-protected rooms require the token, and passing it via custom scheme is undocumented.
     if parameter(url, "jwt").is_some() {
         return None;
     }

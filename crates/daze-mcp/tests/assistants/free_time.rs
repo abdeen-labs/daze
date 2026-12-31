@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::engine_support::{all_day, timed};
 use super::{Client, Daze, text};
 
-/// Free spans as `start-end`, without the day if there is only one.
+/// Formats returned free slots as `<start> <end-time>`.
 fn free(client: &mut Client, arguments: Value) -> Vec<String> {
     let answer = client.ok("find_free_time", arguments);
     let slots = answer["free"].as_array().unwrap();
@@ -19,7 +19,7 @@ fn free(client: &mut Client, arguments: Value) -> Vec<String> {
 #[test]
 fn gaps_lie_between_events_within_working_hours() {
     let daze = Daze::new();
-    // Overlapping, touching, and one that ends inside another.
+    // Overlapping, adjacent, and nested busy intervals.
     for (start, end) in [
         ("08:00", "09:30"),
         ("11:00", "12:00"),
@@ -61,7 +61,7 @@ fn free_events_do_not_block_and_busy_days_do() {
     let week = json!({"first_date": "2027-01-04", "last_date": "2027-01-10"});
     let answer = client.ok("find_free_time", week.clone());
     assert_eq!(answer["blocked_dates"], json!(["2027-01-06", "2027-01-07"]));
-    // The 9th and 10th are a weekend.
+    // January 9 and 10 are weekend days.
     assert_eq!(
         free(&mut client, week),
         [
@@ -140,7 +140,7 @@ fn a_long_answer_says_where_to_go_on() {
     let mut days = json!({"first_date": "2027-01-04", "last_date": "2027-01-15",
         "day_start": "00:00", "day_end": "24:00"});
     let first = client.ok("find_free_time", days.clone());
-    // Whole days only, so that nothing is lost between two answers.
+    // Full days only so pagination never splits a day between responses.
     assert_eq!(first["free"].as_array().unwrap().len(), 5 * 24);
     days["first_date"] = first["continue_from"].clone();
     let second = client.ok("find_free_time", days);

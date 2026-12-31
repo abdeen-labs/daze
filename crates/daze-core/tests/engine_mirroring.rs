@@ -1,4 +1,4 @@
-//! Mirroring rules between the calendars of one device.
+//! Integration tests for local mirroring rules.
 
 mod engine_support;
 
@@ -20,7 +20,7 @@ const THIS: EditScope = EditScope::ThisEvent;
 const FOLLOWING: EditScope = EditScope::ThisAndFollowing;
 const ALL: EditScope = EditScope::AllEvents;
 
-/// "Work" is the source and "Shared" the destination, both on this device.
+/// Test fixture with local "Work" (source) and "Shared" (destination) calendars.
 struct Two {
     bench: Bench,
     work: CalendarId,
@@ -62,7 +62,7 @@ impl Two {
         }
     }
 
-    /// With a rule and its copies in sight.
+    /// Creates a fixture with an active rule and mirrored copies visible.
     fn mirroring(options: MirroringOptions) -> Self {
         let two = Self::new();
         two.engine.set_shows_mirrored_copies(true).unwrap();
@@ -102,7 +102,7 @@ impl Two {
         self.engine.update_calendar(&self.work, &patch).unwrap();
     }
 
-    /// Runs the rules, and again to see that nothing is left to write.
+    /// Runs mirroring twice and asserts the second run is a no-op.
     fn mirror(&self) {
         mirror(&self.bench);
     }
@@ -121,7 +121,7 @@ impl Two {
         self.engine.save_event(&draft, ALL).unwrap()
     }
 
-    /// The occurrence in a calendar that starts at a time in New York.
+    /// Finds the single occurrence in `calendar` starting at `start` (America/New_York).
     fn at(&self, calendar: &CalendarId, start: &str) -> (EventId, OccurrenceKey) {
         let mut found = self.show("2027-01-01", "2027-06-01");
         found.retain(|one| {
@@ -161,7 +161,7 @@ fn mirror(bench: &Bench) {
     wait(bench.engine.run_mirroring()).unwrap();
     recorder.take();
     wait(bench.engine.run_mirroring()).unwrap();
-    assert_eq!(recorder.take(), [], "a second run changed something");
+    assert_eq!(recorder.take(), [], "second mirroring run was not a no-op");
 }
 
 fn in_calendar(bench: &Bench, calendar: &CalendarId, from: &str, to: &str) -> Vec<String> {
@@ -441,7 +441,7 @@ fn copies_never_alert() {
     assert!(pending.iter().all(|alert| alert.calendar_id == two.work));
 }
 
-/// The copy that a device with the rule makes of an event.
+/// Builds a sealed mirrored copy for `source` under `rule`.
 fn copy_of(rule: &MirroringRuleId, destination: &CalendarId, source: &str) -> Event {
     let mut copy = Event::new(
         destination.clone(),
@@ -466,7 +466,7 @@ fn an_event_that_claims_to_be_a_copy_is_shown_and_alerts() {
             all_day: Vec::new(),
         })
         .unwrap();
-    // The sender saw a copy, or made up an ID that looks like one.
+    // External sender reusing a copy UID or forging a copy-shaped UID.
     let seen = copy_of(&rule, &two.shared, "dentist").uid;
     let made_up = format!("mirrored{}", "0".repeat(70));
     let feed: String = [&seen, &made_up]
@@ -517,7 +517,7 @@ fn copies_count_as_copies_once_their_rule_is_here_and_only_in_its_calendar() {
         options: MirroringOptions::default(),
     };
     let store = Store::open(&path).unwrap();
-    // The mark of a real copy with a seal that the rule didn't make.
+    // Copy marker paired with a seal signed by a different rule.
     let mut forged = copy_of(&rule.id, &shared, "dentist");
     let seal = copy_of(&"another-rule".into(), &shared, "dentist").uid;
     let own = forged.uid.len() - 26;
@@ -542,7 +542,7 @@ fn copies_count_as_copies_once_their_rule_is_here_and_only_in_its_calendar() {
     let mut both = shown(&shared);
     both.sort_unstable();
     assert_eq!(both, [false, true]);
-    // The rule has nothing to copy, and only what it made is its to delete.
+    // With no source events, the rule only deletes its own verified copy.
     wait(bench.engine.run_mirroring()).unwrap();
     bench.pass(SignedDuration::from_mins(11));
     wait(bench.engine.run_mirroring()).unwrap();
@@ -573,7 +573,7 @@ fn copies_show_only_without_their_source() {
     assert_eq!(two.january().len(), 4);
     two.engine.set_shows_mirrored_copies(false).unwrap();
     assert_eq!(two.january(), [""; 0]);
-    // Without the rule there's no telling where a copy came from.
+    // After deleting the rule, kept copies are treated as regular events.
     two.engine.delete_mirroring_rule(&rule, true).unwrap();
     assert_eq!(two.january().len(), 4);
 }
@@ -709,7 +709,7 @@ fn a_rule_waits_while_its_link_fails_and_leaves_the_copies() {
     assert_eq!(shown(), [""; 0]);
 }
 
-/// "Work" in iCloud is the source, and the calendar on this device the destination.
+/// Configures iCloud "Work" as source and the local calendar as destination.
 fn from_icloud(system: &FakeSystem, bench: &Bench) -> CalendarId {
     system.add(repeating(
         system_event("work", "standup", "Standup", TUESDAY, "2027-01-05T10:00"),
@@ -825,7 +825,7 @@ fn a_rule_from_another_device_does_not_trust_the_name_of_an_icloud_calendar() {
     let mut rule = bench.engine.mirroring_rules().unwrap().remove(0).rule;
     bench.engine.delete_mirroring_rule(&rule.id, false).unwrap();
     let work = rule.source.id.clone().unwrap();
-    // As sync stores it.
+    // Simulate a rule synced from another device.
     rule.id = "from-another-device".into();
     rule.source.name = "Work on the Mac".into();
     let store = Store::open(&path).unwrap();
@@ -850,10 +850,10 @@ fn a_rule_from_another_device_does_not_trust_the_name_of_an_icloud_calendar() {
     let shown = || in_calendar(&bench, &home, "2027-01-01", "2027-02-01").len();
     assert_eq!(shown(), 0);
 
-    // Anyone can put an event that was copied before in a calendar of theirs.
+    // Pre-existing copy should stay untouched while source is unconfirmed.
     let copy = copy_of(&rule.id, &home, "dentist");
     store.upsert_event(&copy).unwrap();
-    // Changing the rule here says nothing about the calendar either.
+    // Editing rule options does not implicitly confirm the source calendar.
     let changed = MirroringDraft {
         id: Some(rule.id.clone()),
         ..draft(&CalendarId::from("ignored"), &home)
@@ -863,7 +863,7 @@ fn a_rule_from_another_device_does_not_trust_the_name_of_an_icloud_calendar() {
     assert!(waiting().is_some());
     assert_eq!(shown(), 1);
 
-    // Until then the calendar says nothing about the copies either, so they stay in sight.
+    // Until confirmed, existing copies remain visible.
     bench.engine.set_shows_mirrored_copies(false).unwrap();
     assert_eq!(shown(), 1);
     let mut found = bench.show("2027-01-05", "2027-01-06");
@@ -877,7 +877,7 @@ fn a_rule_from_another_device_does_not_trust_the_name_of_an_icloud_calendar() {
         (None, "Work on the Mac")
     );
 
-    // The rule may have found another calendar since the user was asked.
+    // Confirming a different calendar ID must fail.
     let confirm = |id| bench.engine.confirm_mirroring_source(&rule.id, id);
     assert!(confirm(&home).is_err());
     let recorder = bench.listen();
@@ -904,7 +904,7 @@ fn a_rule_with_an_unconfirmed_source_does_not_stand_in_the_way_of_another() {
     let mut rule = bench.engine.mirroring_rules().unwrap().remove(0).rule;
     bench.engine.delete_mirroring_rule(&rule.id, false).unwrap();
     let work = rule.source.id.clone().unwrap();
-    // It comes first, and only seems to be about the same calendars.
+    // Sorts earlier by ID, but its source is still unconfirmed.
     rule.id = "0".into();
     let store = Store::open(&path).unwrap();
     store.upsert_mirroring_rule(&rule).unwrap();
@@ -968,13 +968,16 @@ fn rules_run_by_themselves_after_a_change() {
     two.add("Dentist", timed(TUESDAY, "2027-01-05T10:00"));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while two.january().is_empty() {
-        assert!(std::time::Instant::now() < deadline, "no copy was made");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for mirrored copy"
+        );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let recorder = two.listen();
     recorder.take();
     std::thread::sleep(std::time::Duration::from_secs(4));
-    assert_eq!(recorder.take(), [], "the rule set itself off");
+    assert_eq!(recorder.take(), [], "mirroring loop re-triggered itself");
 }
 
 #[test]
@@ -1030,13 +1033,13 @@ fn the_question_about_a_calendar_tells_what_its_name_does_not() {
     assert!(candidate.is_subscribed && !candidate.calendar.capabilities.edit_events);
     assert_eq!(candidate.namesake, None);
 
-    // Someone else's calendar has the name that the rule knows this one by.
+    // Another iCloud calendar matches the rule's stored source name.
     let candidate = ask("second", &own, "Work").unwrap();
     assert_eq!(candidate.calendar.name, "Job");
     assert!(!candidate.is_subscribed && candidate.calendar.capabilities.edit_events);
     assert_eq!(candidate.namesake.as_deref(), Some("Work "));
 
-    // One that was confirmed raises no question.
+    // Confirmed sources no longer report a candidate.
     let second = "second".into();
     bench
         .engine

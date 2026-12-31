@@ -2,27 +2,26 @@ import CoreGraphics
 import DazeFFI
 import Foundation
 
-/// Places timed reminders in a day column. They have no length, so they take no width from the
-/// events: a reminder lies over an event's body, or beside its title, and reminders at about
-/// the same time stack downward.
+/// Lays out timed reminders inside day columns without reducing event widths.
+/// Reminders occupy horizontal gaps beside event titles or overlay event bodies, stacking
+/// vertically when timestamps collide.
 nonisolated enum ReminderStacks {
-    /// The part of a day's width that a reminder can take without covering an event's title,
-    /// as fractions of the width.
+    /// Normalized horizontal span (`0...1`) available for a reminder without covering event titles.
     struct Gap: Equatable, Sendable {
         var start: CGFloat = 0
         var end: CGFloat = 1
-        /// It lies over the body of an event, whose edge should stay in sight.
+        /// True when the span overlaps an event body, requiring a leading indent to keep its edge visible.
         var isOverEvent = false
 
         static let none = Gap(start: 0, end: 0, isOverEvent: true)
     }
 
     struct Placed: Equatable, Identifiable, Sendable {
-        /// One reminder, or the ones that a "3 more" button stands for.
+        /// Single reminder entry, or grouped entries collapsed into an overflow chip.
         var entries: [ReminderEntry]
         var isMore = false
         let day: Day
-        /// From the top of the grid.
+        /// Vertical offset from the top of the time grid.
         var y: CGFloat
         let height: CGFloat
         var gap = Gap()
@@ -37,12 +36,12 @@ nonisolated enum ReminderStacks {
         }
     }
 
-    /// The part of an event block that has its title, from its top.
+    /// Height from the top of an event block reserved for its title.
     static let titleBand: CGFloat = 2 * Theme.Event.textLine + Theme.Event.inset.height
-    /// How many rows a reminder may be pushed below its time before it goes behind "more".
+    /// Maximum row offset a stacked reminder can shift below its due time before collapsing into "more".
     private static let mostRows: CGFloat = 2
 
-    /// `blocks` are the event blocks on screen, which stay where they are.
+    /// Computes reminder placements over existing event `blocks` without moving events.
     static func place(
         _ entries: [ReminderEntry], over blocks: [OverlapLayout.Placed],
         in geometry: TimeGridGeometry, height: CGFloat = Theme.Reminder.gridChip
@@ -70,7 +69,7 @@ nonisolated enum ReminderStacks {
         var end: CGFloat = 0
         for entry in entries.sorted(by: precedes) {
             let y = min(geometry.y(minute: entry.minute ?? 0), bottom - height)
-            // The first of a new stack always fits.
+            // Collapse into the previous chip once stacking would exceed `mostRows`.
             if let last = placed.indices.last, end - y > mostRows * row {
                 placed[last].entries.append(entry)
                 placed[last].isMore = true
@@ -79,7 +78,7 @@ nonisolated enum ReminderStacks {
             placed.append(Placed(entry, y: max(y, end), height: height))
             end = max(y, end) + row
         }
-        // A stack late in the evening grows upward instead of past midnight.
+        // Clamp late-evening stacks upward so they do not extend past midnight.
         var limit = bottom
         for index in placed.indices.reversed() where placed[index].y + height > limit {
             placed[index].y = max(0, limit - height)
@@ -93,7 +92,7 @@ nonisolated enum ReminderStacks {
         return first != second ? first < second : a.reminder.id < b.reminder.id
     }
 
-    /// The widest part of the day without a title in `range`.
+    /// Returns the widest horizontal gap in `range` that does not overlap an event title band.
     private static func gap(
         in range: Range<CGFloat>, among blocks: [(block: OverlapLayout.Placed, frame: CGRect)]
     ) -> Gap {
@@ -131,7 +130,7 @@ nonisolated extension TimeGridGeometry {
         let left = edge(index) + margin
         let width = max(0, edge(index + 1) - margin - left)
         let gap = placed.gap
-        // Without room for a few words beside the titles, it covers the end of them.
+        // If the gap is too narrow to be readable, right-align at 55% width over the title's trailing edge.
         guard (gap.end - gap.start) * width >= min(width, Theme.Reminder.leastWidth) else {
             return CGRect(
                 x: left + 0.45 * width, y: placed.y, width: 0.55 * width, height: placed.height)
@@ -142,7 +141,7 @@ nonisolated extension TimeGridGeometry {
             width: (gap.end - gap.start) * width - indent, height: placed.height)
     }
 
-    /// The reminders under a finger, the ones drawn on top if there are several.
+    /// Hit-tests placed reminders at `location`, preferring the topmost chip.
     func reminder(at location: CGPoint, among placed: [ReminderStacks.Placed])
         -> ReminderStacks.Placed?
     {

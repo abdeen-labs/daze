@@ -4,7 +4,7 @@ import Testing
 
 @testable import Daze
 
-/// What the scheduler assumes about alerts, checked against the real engine.
+/// Alert scheduler integration tests against the real engine.
 @MainActor
 struct RealEngineAlertTests {
     @Test func alertsArePendingUntilDelivered() throws {
@@ -17,14 +17,14 @@ struct RealEngineAlertTests {
         func pending(_ from: Date, _ to: Date, _ engine: DazeEngine) throws -> [AlertView] {
             try engine.pendingAlerts(fromMs: from.ms, toMs: to.ms, limit: 10)
         }
-        // The 10-minute alert is overdue, and is listed.
+        // The 10-minute alert is overdue and included in pending alerts.
         let all = try pending(now, now + 600, engine)
         #expect(all.map { (start.ms - $0.fireAtMs) / minute } == [10, 1])
-        // `to` is exclusive, and at `to = now + 1` only what is due comes back.
+        // `toMs` is exclusive; `now + 1` returns only alerts already due.
         #expect(try pending(now, Date(ms: now.ms + 1), engine).map(\.id) == [all[0].id])
         #expect(try pending(start - 60, Date(ms: start.ms - minute + 1), engine).count == 2)
         #expect(try pending(start - 60, start - 60, engine).map(\.id) == [all[0].id])
-        // Nothing is left once the event has ended.
+        // Expired alerts are excluded once the event has ended.
         #expect(try pending(start + 1800, start + 3600, engine).isEmpty)
 
         #expect(try engine.markAlertDelivered(alertId: all[0].id))
@@ -56,7 +56,7 @@ struct RealEngineAlertTests {
             await respond(.join, target)
         }
         #expect(joined == [link])
-        // The other has no call any more, so the event opens instead.
+        // Events without a call fall back to opening the event.
         #expect(opened.compactMap(\.?.alertID) == [dentist.id])
     }
 
@@ -68,20 +68,20 @@ struct RealEngineAlertTests {
         await bench.run(until: bench.at(9, 50))
         #expect(bench.titles == ["Dentist"])
 
-        // Snoozed past the end of the event, it still comes.
+        // A snoozed alert still fires even after the event ends.
         let target = try #require(await bench.center.displayed().first)
         await bench.scheduler.respond(.snooze(minutes: 60), to: target)
         await bench.scheduler.settle()
         await bench.run(until: bench.at(10, 50))
         #expect(bench.titles == ["Dentist", "Dentist"])
 
-        // A relaunch repeats nothing.
+        // Relaunching does not re-fire delivered alerts.
         let relaunched = AlertBench(engine: try database.open())
         relaunched.clock.jump(to: bench.at(10, 51))
         await relaunched.start()
         #expect(relaunched.center.posted.isEmpty)
 
-        // The event is deleted, so what is on screen goes, and a snooze has nothing to act on.
+        // Deleting the event withdraws its notification and causes subsequent snooze actions to fail.
         try bench.engine.deleteEvent(
             eventId: id, key: try bench.occurrence(id).key, scope: .allEvents)
         await bench.change()
@@ -110,7 +110,7 @@ struct RealEngineAlertTests {
         let client = EngineClient { engine }
         let bench = AlertBench(engine: engine, client: client)
         try bench.add("Floating", at: bench.at(12), floating: true)
-        // The engine still has New York, and the system has moved on.
+        // Engine still has New York while the system clock has changed to Los Angeles.
         let model = AppModel(
             engine: client,
             clock: SystemClock(now: bench.at(9), context: .test("America/Los_Angeles")),
@@ -120,7 +120,7 @@ struct RealEngineAlertTests {
         await bench.scheduler.settle()
         #expect(bench.clock.wakeAt == bench.at(11, 50))
 
-        // Something else keeps the engine from taking the new zone for a while.
+        // Block the engine actor temporarily to delay applying the new time zone.
         let (started, isBusy) = AsyncStream.makeStream(of: Void.self)
         let release = DispatchSemaphore(value: 0)
         let work = Task {

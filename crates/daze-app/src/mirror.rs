@@ -1,7 +1,7 @@
 //! Bidirectional mirroring between `daze-core` SQLite tables and `daze-sync` records.
 //!
-//! Not to be confused with `daze_core::mirroring`, which copies events between calendars. Its
-//! rules are among the rows mirrored here.
+//! Distinct from `daze_core::mirroring`, which copies events between calendars; mirroring rules
+//! are synced here alongside other SQLite rows.
 //!
 //! # Outbound
 //!
@@ -403,8 +403,7 @@ impl<'a> Mirror<'a> {
         };
         let key = |id: &Option<CalendarId>| id.as_ref().and_then(|id| self.keys.of(id).cloned());
         let mut rule = rule;
-        // An iCloud calendar that the user hasn't confirmed only looks like the source, and what it
-        // is called says nothing about the rule.
+        // Do not publish an unconfirmed iCloud calendar's ID or local title as the rule's source.
         if self.is_unconfirmed(&rule)? {
             rule.source.id = None;
             if let Some(stored) = &stored {
@@ -413,11 +412,12 @@ impl<'a> Mirror<'a> {
         }
         let known = stored.map(|stored| (stored.source, stored.destination));
         let (known_source, known_destination) = known.unzip();
-        // The calendars of a rule never change, so a missing one is still what the record says.
+        // Rule endpoints are immutable, so fall back to the synced record's keys if a calendar
+        // is not present locally.
         let source = key(&rule.source.id).or(known_source);
         let destination = key(&rule.destination.id).or(known_destination);
         let (Some(source), Some(destination)) = (source, destination) else {
-            log::warn!("a mirroring rule isn't shared: one of its calendars is gone");
+            log::warn!("skipping mirroring rule sync: source or destination calendar is missing");
             return Ok(());
         };
         self.put(&MirroringRuleRecord {
@@ -432,7 +432,8 @@ impl<'a> Mirror<'a> {
         })
     }
 
-    /// Whether a rule's source is an iCloud calendar that was only found by its key.
+    /// Returns true if the rule's source is an iCloud calendar matched only by key and not yet
+    /// confirmed by the user.
     fn is_unconfirmed(&self, rule: &MirroringRule) -> Result<bool> {
         let source = rule.source.id.as_ref();
         let source = source.and_then(|id| self.keys.calendar(id));
@@ -443,8 +444,8 @@ impl<'a> Mirror<'a> {
         Ok(!is_certain_source(source, confirmed.as_ref()))
     }
 
-    /// Passes on the new key of an iCloud calendar that events are copied from. Only a device
-    /// where the user chose or confirmed it may, since any calendar can get any name.
+    /// Propagates updated sync keys for renamed iCloud source calendars. Only runs on devices
+    /// where the source was created or explicitly confirmed, since calendar names are not unique.
     fn rename_mirroring_sources(&self) -> Result<()> {
         for rule in self.tx.mirroring_rules()? {
             let Some(id) = &rule.source.id else { continue };
@@ -686,7 +687,7 @@ impl<'a> Mirror<'a> {
             MirroringRuleRecord::KIND => match change.decode::<MirroringRuleRecord>()? {
                 Some(rule) if rule.id.as_str() == key => self.apply_mirroring_rule(rule),
                 Some(_) => Err(Error::Damaged),
-                // The device where it was deleted takes care of its copies.
+                // The device that initiated deletion handles removing or detaching copies.
                 None => {
                     let id = MirroringRuleId(key.to_owned());
                     self.tx.delete_mirroring_rule(&id)?;
@@ -751,22 +752,23 @@ impl<'a> Mirror<'a> {
         Ok(())
     }
 
-    /// An end of the rule that isn't on this device has no ID, and the record keeps its key.
+    /// Applies a synced mirroring rule locally, leaving endpoint IDs as `None` if absent on this
+    /// device while preserving their keys in the sync record.
     fn apply_mirroring_rule(&mut self, record: MirroringRuleRecord) -> Result<()> {
         let rules = self.tx.mirroring_rules()?;
         let present = rules.into_iter().find(|rule| rule.id == record.id);
-        // What the user confirmed here stays, whichever calendar has that key by now.
+        // Prefer the locally confirmed source calendar regardless of current key collisions.
         let confirmed = self.tx.confirmed_mirroring_source(&record.id)?;
         let source = confirmed
             .filter(|id| self.keys.calendar(id).is_some())
             .or_else(|| self.keys.only(&record.source).map(|one| one.id.clone()));
-        // Of several calendars with this key, the rule may already know which.
+        // Preserve the previously bound source ID when multiple calendars share the same key.
         let source = source.or_else(|| {
             let id = present.and_then(|rule| rule.source.id)?;
             (self.keys.of(&id) == Some(&record.source)).then_some(id)
         });
         let destination = self.keys.only(&record.destination);
-        // Events are only ever written to a calendar that nobody else can pass off as another.
+        // Only bind destination calendars with a stable, non-spoofable identity.
         let destination = destination.filter(|one| keys::has_identity(one));
         let rule = MirroringRule {
             id: record.id,
@@ -787,7 +789,7 @@ impl<'a> Mirror<'a> {
         Ok(())
     }
 
-    /// Applies the rules that use a calendar whose key `is_new`.
+    /// Re-applies mirroring rules referencing any calendar key matching `is_new`.
     fn apply_mirroring_rules_with(&mut self, is_new: impl Fn(&str) -> bool) -> Result<()> {
         for rule in records::list::<MirroringRuleRecord>(&self.state)? {
             if is_new(&rule.source) || is_new(&rule.destination) {
@@ -993,7 +995,8 @@ const EVERYTHING: ChangeSet = ChangeSet {
     reminders: false,
 };
 
-/// Which events are copies, which are hidden and never alert, depends on the rules.
+/// Mirroring rules control copy visibility and alert suppression, so changes affect events
+/// and alerts as well as settings.
 const MIRRORING: ChangeSet = ChangeSet {
     settings: true,
     ..ChangeSet::EVENTS

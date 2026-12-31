@@ -4,7 +4,7 @@
     import SwiftUI
 
     nonisolated enum AssistantWording {
-        /// What a tool call did. New tools show their protocol name until they have words here.
+        /// Human-readable label for an MCP tool call; falls back to the raw protocol tool name.
         static func title(of call: AssistantActivityView) -> String {
             switch call.tool {
             case "list_calendars": String(localized: "Listed calendars")
@@ -15,15 +15,15 @@
             case "search_reminders": String(localized: "Searched reminders")
             case "create_reminder" where call.changed: String(localized: "Created a reminder")
             case "complete_reminder" where call.changed: String(localized: "Completed a reminder")
-            case "create_reminder": String(localized: "Tried to create a reminder")
-            case "complete_reminder": String(localized: "Tried to complete a reminder")
-            case "find_free_time": String(localized: "Looked for free time")
+            case "create_reminder": String(localized: "Create reminder")
+            case "complete_reminder": String(localized: "Complete reminder")
+            case "find_free_time": String(localized: "Checked free time")
             case "create_event" where call.changed: String(localized: "Created an event")
-            case "update_event" where call.changed: String(localized: "Changed an event")
+            case "update_event" where call.changed: String(localized: "Edited an event")
             case "delete_event" where call.changed: String(localized: "Deleted an event")
-            case "create_event": String(localized: "Tried to create an event")
-            case "update_event": String(localized: "Tried to change an event")
-            case "delete_event": String(localized: "Tried to delete an event")
+            case "create_event": String(localized: "Create event")
+            case "update_event": String(localized: "Edit event")
+            case "delete_event": String(localized: "Delete event")
             default: call.tool
             }
         }

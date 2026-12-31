@@ -1,4 +1,4 @@
-//! Comparing the copies a rule wants with those that are there. See [`plan`].
+//! Reconciles desired mirrored copies against existing destination events. See [`plan`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -12,44 +12,44 @@ use crate::error::Result;
 use crate::model::{Event, EventTime, OccurrenceKey, Recurrence, Zone};
 use crate::recur;
 
-/// How often the wait before undoing someone else's change can double.
+/// Maximum number of exponential backoff doublings before reverting external changes.
 const MOST_DOUBLINGS: u32 = 7;
-/// After this many tries in a row, a copy that never arrives is given time too.
+/// Consecutive quick retries before applying backoff to a copy that fails to appear.
 const MOST_QUICK_TRIES: u32 = 8;
 
-/// Stands for "no copy" where a copy's fingerprint would be.
+/// Sentinel fingerprint representing the absence of a copy.
 const NOTHING: &str = "none";
 
-/// A copy in the destination calendar.
+/// An existing mirrored copy in the destination calendar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Existing {
     pub event: Event,
-    /// Changes to single occurrences. A rule never makes any.
+    /// Single-occurrence overrides on the copy. Mirroring rules never create these.
     pub overrides: Vec<Event>,
-    /// A change to it is still on its way to the provider.
+    /// True when an edit to this copy is still pending in the outbox.
     pub is_unsent: bool,
 }
 
-/// What this device remembers about a copy between runs.
+/// Per-copy reconciliation state persisted between runs on this device.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Memory {
-    /// The fingerprint of what this device last wanted and wrote.
+    /// Fingerprint of the last desired state written by this device.
     pub wanted: Option<String>,
-    /// The fingerprint of what the destination made of it, which can be slightly different.
+    /// Fingerprint of the state observed back from the destination (which may normalize fields).
     pub seen: Option<String>,
-    /// Why the provider refused `wanted`. It isn't asked again for the same thing.
+    /// Provider rejection reason for `wanted`; suppresses repeated retries for the same state.
     pub problem: Option<String>,
-    /// Since when the destination differs although this device wants nothing new.
+    /// Timestamp when divergence from the destination was first observed without a local change.
     pub since: Option<Timestamp>,
-    /// How often this device has put that right.
+    /// Number of times this device has corrected external divergence.
     pub tries: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    /// The IDs are the destination's to choose.
+    /// Destination assigns event IDs.
     Create(Event),
-    /// `after` has the IDs of `before`.
+    /// `after` preserves the IDs from `before`.
     Update {
         before: Box<Existing>,
         after: Event,
@@ -60,40 +60,39 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     pub action: Action,
-    /// When it starts, to do the soonest first.
+    /// Start time used to prioritize soonest events first.
     at: Timestamp,
-    /// What to remember once this is done, by the source part of the mark.
+    /// Memory state to persist once applied, keyed by the source hash of the marker.
     memory: Option<(String, Memory)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plan {
     pub steps: Vec<Step>,
-    /// Memories that changed without a step. `None` forgets.
+    /// Memory updates that require no write step. `None` deletes the stored memory.
     pub memories: BTreeMap<String, Option<Memory>>,
-    /// When something that waits will be due.
+    /// Earliest timestamp when a deferred step becomes eligible to run.
     pub again_at: Option<Timestamp>,
-    /// What the provider refused, soonest first: the copy's title and the reason.
+    /// Provider rejections ordered soonest first.
     pub problems: Vec<String>,
 }
 
 pub struct Settings<'a> {
     pub now: Timestamp,
-    /// Copies that were over before this are history, and stay as they are.
+    /// Copies ending at or before this timestamp are treated as history and left unchanged.
     pub history_before: Timestamp,
     pub zone: &'a TimeZone,
-    /// Set for a destination that can't hold a time without a zone: the zone to use instead.
+    /// Fallback time zone for destinations that do not support floating times.
     pub anchor: Option<&'a str>,
-    /// How long to wait before undoing a change that another device may have made with good
-    /// reason.
+    /// Grace period before reverting a destination change that another device may have made.
     pub patience: SignedDuration,
-    /// The source shows no events at all, which can also mean that it is being read in again.
-    /// Copies are then only deleted after `patience`.
+    /// True when the source returned no events and may still be loading; deletions wait for
+    /// `patience`.
     pub is_doubtful: bool,
 }
 
 impl Plan {
-    /// Leaves only the first `most` steps, soonest first. Returns whether that left any out.
+    /// Keeps at most `most` steps, ordered soonest first. Returns whether any steps were truncated.
     pub fn limit(&mut self, most: usize) -> bool {
         self.steps.sort_by_key(|step| step.at);
         let is_over = self.steps.len() > most;
@@ -101,7 +100,7 @@ impl Plan {
         is_over
     }
 
-    /// Everything to remember once the steps are done.
+    /// Returns all memory updates to persist once the planned steps succeed.
     pub fn memories(&self) -> impl Iterator<Item = (&String, Option<&Memory>)> {
         let quiet = self.memories.iter().map(|(tag, one)| (tag, one.as_ref()));
         let steps = self.steps.iter().filter_map(|step| step.memory.as_ref());
@@ -109,7 +108,7 @@ impl Plan {
     }
 }
 
-/// What two copies have to agree on to count as the same.
+/// Canonical subset of event fields compared when fingerprinting copies.
 #[derive(Serialize)]
 struct Shape<'a> {
     title: &'a str,
@@ -134,7 +133,8 @@ fn text(text: &Option<String>) -> Option<&str> {
     text.as_deref().map(str::trim).filter(|it| !it.is_empty())
 }
 
-/// A fingerprint of a copy. `overrides` are those that count; see [`Existing::strays`].
+/// Computes a content fingerprint for a copy and its relevant `overrides` (see
+/// [`Existing::strays`]).
 fn fingerprint(event: &Event, overrides: &[&Event]) -> String {
     let recurrence = event.recurrence.clone().map(|mut recurrence| {
         for rules in [&mut recurrence.rules, &mut recurrence.exclusion_rules] {
@@ -184,7 +184,7 @@ fn fingerprint(event: &Event, overrides: &[&Event]) -> String {
             })
             .collect(),
     };
-    // It has no maps with keys that JSON can't write.
+    // Shape contains only JSON-serializable fields with string keys.
     let json = serde_json::to_vec(&shape).unwrap_or_default();
     let hash = Sha256::digest(json);
     hash[..16]
@@ -194,8 +194,8 @@ fn fingerprint(event: &Event, overrides: &[&Event]) -> String {
 }
 
 impl Existing {
-    /// The changed occurrences that make a difference. Google keeps a deleted one around even
-    /// when the series leaves it out anyway.
+    /// Returns non-redundant overrides. Google retains canceled overrides even when the series
+    /// excludes them.
     fn strays(&self, excluded: &[OccurrenceKey]) -> Vec<&Event> {
         let mut strays: Vec<&Event> = self
             .overrides
@@ -216,7 +216,7 @@ impl Existing {
 
     fn is_over(&self, before: Timestamp, zone: &TimeZone) -> bool {
         if self.event.is_series() {
-            // An error means a rule nobody can expand, which has no end that could be past.
+            // An unexpandable recurrence rule has no computable end, so do not treat it as historical.
             return recur::series_bounds(&self.event, &[], zone)
                 .is_ok_and(|bounds| bounds.end.is_some_and(|end| end <= before));
         }
@@ -235,8 +235,8 @@ impl Existing {
     }
 }
 
-/// The copies that nothing wants although they are series that aren't over. Their source may just
-/// have ended before the window, which should end the copy rather than delete it.
+/// Returns active existing series copies with no matching desired copy. Their source series may
+/// have ended before the mirroring window and should be truncated rather than deleted.
 pub fn series_without_source<'a>(
     copies: &[Copy],
     existing: &'a [Existing],
@@ -253,13 +253,12 @@ pub fn series_without_source<'a>(
         .collect()
 }
 
-/// The event as it should be: a copy with the IDs, and whatever else it doesn't decide, of the
-/// one that is there.
+/// Combines the desired copy content with existing IDs and preserved destination metadata.
 fn dressed(copy: &Copy, existing: Option<&Existing>, settings: &Settings<'_>) -> Result<Event> {
     let mut event = copy.event.clone();
     let old = existing.map(|existing| &existing.event);
     if let Some(name) = settings.anchor {
-        // Without this, two devices in different zones would move it back and forth.
+        // Preserve the existing named time zone so devices in different zones do not oscillate.
         let name = match old.map(|old| old.time.start_zone()) {
             Some(Zone::Named(old)) => old,
             _ => name,
@@ -269,7 +268,7 @@ fn dressed(copy: &Copy, existing: Option<&Existing>, settings: &Settings<'_>) ->
     if let (Some(known), Some(recurrence)) = (copy.known, &mut event.recurrence)
         && let Some(old) = old.and_then(|old| old.recurrence.as_ref())
     {
-        // What the source doesn't say stays as it was found out before.
+        // Retain exclusions outside the source's known read window.
         let is_outside = |key: &&OccurrenceKey| {
             let at = match key {
                 OccurrenceKey::Instant(at) => Ok(*at),
@@ -297,7 +296,7 @@ fn dressed(copy: &Copy, existing: Option<&Existing>, settings: &Settings<'_>) ->
             conference: old.conference.clone(),
             created_at: old.created_at,
             updated_at: old.updated_at,
-            // The user's own entry isn't a guest, and Google adds it by itself.
+            // Preserve the user's self-attendee entry, which Google adds automatically.
             attendees: old
                 .attendees
                 .iter()
@@ -310,10 +309,10 @@ fn dressed(copy: &Copy, existing: Option<&Existing>, settings: &Settings<'_>) ->
     Ok(event)
 }
 
-/// Decides what to write so that the destination has `copies` and no others of this rule.
+/// Computes the writes needed so the destination matches `copies` for this rule.
 ///
-/// `unread` are the source tags of events that are there but couldn't be read. Their copies are
-/// left alone. Running this again on the result, with the memories it asks for, does nothing.
+/// `unread` holds source hashes of source events that could not be read; their copies are left
+/// untouched. Re-running on the resulting state with the updated memories produces an empty plan.
 pub fn plan(
     copies: Vec<Copy>,
     unread: &HashSet<String>,
@@ -324,7 +323,7 @@ pub fn plan(
     let mut wanted: BTreeMap<String, Copy> = BTreeMap::new();
     for copy in copies {
         let tag = copy.mark.source.clone();
-        // Two events that share an identifier can't be told apart on other devices either.
+        // Duplicate source UIDs cannot be distinguished across devices; prefer the due entry.
         match wanted.get(&tag) {
             Some(other) if other.is_due || !copy.is_due => {}
             _ => {
@@ -334,7 +333,7 @@ pub fn plan(
     }
     let mut there: BTreeMap<String, Vec<Existing>> = BTreeMap::new();
     for one in existing {
-        // The mark can be lost, but the ID can't.
+        // Marker metadata can be stripped, but the deterministic UID cannot.
         if let Some(mark) = super::mark_in(&one.event.uid) {
             there.entry(mark.source).or_default().push(one);
         }
@@ -349,7 +348,7 @@ pub fn plan(
     let mut plan = Plan::default();
     for tag in tags {
         let mut found = there.remove(&tag).unwrap_or_default();
-        // Every device keeps the same one.
+        // Sort deterministically so every device keeps the same copy when duplicates exist.
         found.sort_by(|a, b| {
             (a.event.uid.len(), &a.event.uid).cmp(&(b.event.uid.len(), &b.event.uid))
         });
@@ -372,14 +371,14 @@ pub fn plan(
         };
         match one.decide(wanted.remove(&one.tag), current, &mut plan) {
             Ok(()) => {}
-            // What can't be worked out is as good as unread.
-            Err(error) => log::warn!("a mirrored event was left out: {error}"),
+            // Treat events that fail planning as unread.
+            Err(error) => log::warn!("skipped mirrored event: {error}"),
         }
     }
     plan
 }
 
-/// The decision about a single copy.
+/// Reconciliation context for a single copy.
 struct One<'a> {
     tag: String,
     before: Option<Memory>,
@@ -435,7 +434,7 @@ impl One<'_> {
                     if before.is_unsent {
                         return Ok(());
                     }
-                    // The provider's own way of putting what it was given.
+                    // Destination normalized the written event into a stable representation.
                     if memory.seen.is_none() || memory.seen.as_ref() == Some(&seen) {
                         self.remember(Some(settled), plan);
                         return Ok(());
@@ -467,8 +466,9 @@ impl One<'_> {
             plan.problems.push(problem.clone());
             return Ok(());
         }
-        // Nothing new here, so someone else changed the destination. A copy that never arrived is
-        // different: Google didn't take its ID, and the next one may work.
+        // Local desired state did not change, so another device or user modified the destination.
+        // Missing newly created copies are retried immediately because Google may have rejected a
+        // spent ID.
         let is_retry = matches!(action, Action::Create(_))
             && memory.seen.is_none()
             && memory.tries < MOST_QUICK_TRIES;
@@ -509,7 +509,8 @@ impl One<'_> {
     }
 }
 
-/// What to do with the copies of a rule that was deleted: remove them, or let go of them.
+/// Produces actions for all copies of a deleted rule: delete them or clear their mirror markers
+/// so they become regular events.
 pub fn ending(existing: Vec<Existing>, keep: bool) -> Vec<Action> {
     let actions = existing.into_iter().map(|before| {
         if keep {

@@ -26,7 +26,7 @@
             var assistants = SampleAssistants()
             var mirroring = SampleMirroring()
             var context: DateContext
-            /// The time tests and previews fixed, if any.
+            /// Fixed clock time used by tests and previews, if set.
             var now: Date?
             var nextID = 1
 
@@ -40,10 +40,9 @@
         private let listener = Mutex<(any EngineListener)?>(nil)
         let syncListener = Mutex<(any SyncStateListener)?>(nil)
 
-        /// `alertsSoon` adds events whose alerts are due from right away to a few minutes
-        /// after `today`. `withGoogle` adds two Google accounts with everything the app can
-        /// show about them, `withSync` a Daze account with a few devices, and `withReminders` a few
-        /// lists of reminders.
+        /// `alertsSoon` adds events with alerts due shortly after `today`. `withGoogle` adds two
+        /// sample Google accounts, `withSync` adds a sample sync account with multiple devices,
+        /// and `withReminders` adds sample reminder lists.
         init(
             empty: Bool = false, today fixedNow: Date? = nil, context: DateContext = .current,
             alertsSoon: Bool = false, withGoogle: Bool = false, withSync: Bool = false,

@@ -27,7 +27,7 @@ struct ReminderDragTests {
         #expect(
             drag(.init(day: day, minute: nil), from: .day(day), to: .day(day + 2))
                 == .init(day: day + 2, minute: nil))
-        // An overdue reminder with a time sits in today's all-day section.
+        // Overdue timed reminders appear in today's all-day section and keep their time when dragged across days.
         #expect(
             drag(.init(day: day - 3, minute: 540), from: .day(day), to: .day(day + 1))
                 == .init(day: day + 1, minute: 540))
@@ -57,7 +57,7 @@ struct ReminderDragTests {
     @Test func droppingItWhereItWasChangesNothing() {
         let point = GridPoint(day: day, minute: 550)
         #expect(drag(.init(day: day, minute: 540), from: .time(point), to: .time(point)) == nil)
-        // It is overdue. Letting go on today must not count as moving it there.
+        // Dropping an overdue reminder back on today is a no-op.
         #expect(drag(.init(day: day - 3, minute: nil), from: .day(day), to: .day(day)) == nil)
     }
 }
@@ -107,20 +107,20 @@ struct ReminderStacksTests {
     }
 
     @Test func itLeavesTheTitleOfAnEventReadable() throws {
-        // Two events side by side, of which the second starts later.
+        // Two adjacent events where the second starts later.
         let blocks = [block(540...720, column: 0, of: 2), block(600...720, column: 1, of: 2)]
         let beside = try #require(place([540], over: blocks).first)
         let first = geometry.frame(of: blocks[0])
         #expect(geometry.frame(of: beside).minX >= first.maxX)
 
-        // Over the body of a long event there is no title to cover.
+        // Below an event's header, the reminder can overlap most of the event's body.
         let long = block(540...900)
         let over = geometry.frame(of: try #require(place([780], over: [long]).first))
         let body = geometry.frame(of: long)
         #expect(over.minX > body.minX)
         #expect(over.width > 0.8 * body.width)
 
-        // At the start of an event as wide as the day, it leaves the first words.
+        // At the start of a full-width event, offset the reminder so the event title remains legible.
         let atStart = geometry.frame(of: try #require(place([540], over: [long]).first))
         #expect(atStart.minX > body.minX + 0.3 * body.width)
     }
@@ -135,7 +135,7 @@ struct ReminderStacksTests {
     }
 }
 
-/// Dragging against the sample engine, from the gesture to the saved due date.
+/// End-to-end reminder drag tests against `SampleEngine`.
 @MainActor
 struct ReminderDragSessionTests {
     private func started() async -> (AppModel, GridDragSession) {

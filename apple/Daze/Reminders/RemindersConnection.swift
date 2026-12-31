@@ -1,8 +1,8 @@
 import DazeFFI
 import Foundation
 
-/// Tracks authorization for reminders and requests access when initiated by the user. It is
-/// separate from the one for calendars.
+/// Tracks Reminders authorization state and initiates user-triggered access requests,
+/// independent of Calendar authorization.
 @Observable
 final class RemindersConnection {
     enum State: Equatable, Sendable {
@@ -23,8 +23,7 @@ final class RemindersConnection {
     @ObservationIgnored private var engine: EngineClient?
     @ObservationIgnored private var watching: Task<Void, Never>?
 
-    /// Without a bridge the state stays as it is given, which is how sample data counts as
-    /// connected.
+    /// With a nil bridge, `state` stays fixed at the initial value (used for previews and tests).
     init(bridge: SystemReminderBridge?, state: State = .unavailable) {
         self.bridge = bridge
         self.state = state
@@ -65,7 +64,7 @@ final class RemindersConnection {
     private func changed() async {
         guard let bridge else { return }
         state = Self.state(of: bridge)
-        // The engine then reads the reminders again, or drops them.
+        // Notify the engine to reload reminders or clear them if access was revoked.
         _ = try? await engine?.runReminders { $0.systemRemindersChanged() }
     }
 

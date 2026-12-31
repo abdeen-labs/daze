@@ -1,26 +1,26 @@
 import DazeFFI
 import Foundation
 
-/// The system's reminders as the calendar shows them, and the commands that change them.
+/// Observable reminder state and mutations backed by the Rust engine.
 ///
-/// The engine is the source of truth, as for events: a command calls it, and `AppModel` calls
-/// `reload(_:)` once the engine reports the change.
+/// The engine is the source of truth: mutations invoke engine commands and `AppModel`
+/// calls `reload(_:)` when the engine notifies of changes.
 @Observable
 final class ReminderModel {
-    /// Where the open card is anchored.
+    /// Anchor identifying where a reminder detail card is presented.
     struct Detail: Equatable {
         var entryID: ReminderEntry.ID
         var anchor: DetailPresentation.Anchor
     }
 
-    /// A checkbox that was clicked and isn't saved yet.
+    /// Pending completion toggle that has not yet persisted.
     private struct Tick {
         let isCompleted: Bool
-        /// Nil once saving started. The tick then stays until the reload shows the result.
+        /// Nil once saving begins; the optimistic entry remains until reload confirms the state.
         var delay: Task<Void, Never>?
     }
 
-    /// One instance of a reminder. A repeating one keeps its ID when it moves on.
+    /// Unique occurrence of a reminder; repeating reminders keep the same ID across occurrences.
     private struct Instance: Hashable {
         let id: String
         let key: String
@@ -33,29 +33,29 @@ final class ReminderModel {
 
     let connection: RemindersConnection
 
-    /// Due in the days on screen.
+    /// Reminders due within the currently loaded date range.
     private(set) var due: [ReminderView] = []
-    /// Overdue, due today, and undated, whatever is on screen.
+    /// Overdue, today's, and undated reminders, independent of the visible date range.
     private(set) var overview = ReminderOverview(overdue: [], today: [], undated: [])
     private(set) var lists: [ReminderListView] = []
     /// Incremented whenever reminders, their lists, or their settings may have changed.
     private(set) var revision = 0
 
-    /// The entry the keyboard acts on.
+    /// Currently keyboard-selected reminder entry.
     var selectedID: ReminderEntry.ID?
     var openDetail: Detail?
-    /// The reminder in the card on iPhone.
+    /// Reminder currently displayed in the iOS bottom sheet.
     var openCard: ReminderView?
     /// Non-nil while the reminder editor is open.
     var form: ReminderForm?
     var asksToDiscard = false
-    /// The reminder the user is asked about before it is deleted.
+    /// Reminder awaiting delete confirmation.
     var toDelete: ReminderView?
-    /// Whether the agenda lists reminders without a due date.
+    /// Whether undated reminders are expanded in the agenda.
     var showsUndated: Bool { didSet { defaults.set(showsUndated, forKey: Self.undatedKey) } }
 
     @ObservationIgnored var onFailure: (UserNotice) -> Void = { _ in }
-    /// How long a click on a checkbox can be taken back before it is saved.
+    /// Delay before committing a completion toggle, giving the user time to undo.
     @ObservationIgnored private let patience: Duration
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let engine: EngineClient
@@ -84,14 +84,14 @@ final class ReminderModel {
         var lists: [ReminderListView]
     }
 
-    /// Reads what shows in `days`.
+    /// Loads reminders due in `days`, along with the overview and list metadata.
     func reload(_ days: Range<Day>) async {
         loads += 1
         let load = loads
         let (first, end) = (days.lowerBound.localDate, days.upperBound.localDate)
         do {
             let loaded = try await engine.runReminders { try Self.load(first, end, from: $0) }
-            // A later call has newer data, or other days.
+            // Discard stale results if a newer reload started.
             guard load == loads else { return }
             hasFailed = false
             let before = Set(everything.map(\.id))
@@ -102,7 +102,7 @@ final class ReminderModel {
             keepSelection(before)
         } catch {
             guard load == loads, !hasFailed else { return }
-            // Said once, not on every change in the system.
+            // Surface load errors once until a reload succeeds.
             hasFailed = true
             onFailure(UserNotice(error, during: .loadReminders))
         }
@@ -127,7 +127,7 @@ final class ReminderModel {
         due + overview.overdue + overview.today + overview.undated
     }
 
-    /// Drops the ticks whose result has arrived.
+    /// Clears optimistic completion entries once reloaded data matches the saved state.
     private func settleTicks() {
         guard !ticks.isEmpty else { return }
         let shown = Dictionary(
@@ -137,7 +137,7 @@ final class ReminderModel {
         }
     }
 
-    /// Lets go of what is gone. `before` are the reminders that were loaded until now.
+    /// Clears selection and open details for reminders that are no longer loaded. `before` holds previously loaded IDs.
     private func keepSelection(_ before: Set<String>) {
         let all = everything
         let shown = Set(
@@ -148,27 +148,27 @@ final class ReminderModel {
             })
         if let selectedID, !shown.contains(selectedID) { self.selectedID = nil }
         if let openDetail, !shown.contains(openDetail.entryID) { self.openDetail = nil }
-        // One opened from the search needn't be loaded.
+        // Preserve a card opened from search if it was never part of the loaded set.
         if let card = openCard, before.contains(card.id) {
             openCard = all.first { $0.id == card.id && ($0.key == card.key || !card.repeats) }
         }
     }
 
-    /// Whether this exact state of a reminder is what the calendar shows.
+    /// Returns true if this exact `ReminderView` snapshot is currently loaded.
     func isLoaded(_ reminder: ReminderView) -> Bool { everything.contains(reminder) }
 
     // MARK: Reading
 
-    /// What shows in `days`, which must be loaded.
+    /// Returns calendar entries for `days` using the currently loaded reminders.
     func entries(in days: Range<Day>, today: Day) -> [ReminderEntry] {
         ReminderEntry.entries(due: due, overdue: overview.overdue, in: days, today: today)
     }
 
-    /// Open reminders that are overdue or due today, the oldest first. For the menu bar and
-    /// the agenda. A reminder that was just checked stays until it is saved.
+    /// Incomplete overdue and today reminders, oldest first, for the menu bar and agenda.
+    /// Recently checked reminders remain visible until their completion delay commits.
     var today: [ReminderView] { overview.overdue + overview.today.filter { !$0.isCompleted } }
 
-    /// An entry on screen or in the agenda, which shows today and what has no date.
+    /// Looks up a reminder entry by ID across loaded days, today, undated, and overdue sets.
     func entry(id: ReminderEntry.ID, today: Day) -> ReminderEntry? {
         let all = due + overview.today + overview.undated
         return all.map { ReminderEntry($0, on: $0.due?.day ?? today) }.first { $0.id == id }
@@ -178,7 +178,7 @@ final class ReminderModel {
 
     func list(id: String) -> ReminderListView? { lists.first { $0.id == id } }
 
-    /// Whether the checkbox shows a check, which it does as soon as it is clicked.
+    /// Returns the effective completion state, including unpersisted optimistic toggles.
     func isCompleted(_ reminder: ReminderView) -> Bool {
         ticks[Instance(reminder)]?.isCompleted ?? reminder.isCompleted
     }
@@ -189,13 +189,13 @@ final class ReminderModel {
 
     // MARK: Checking off
 
-    /// Checks a reminder off, or takes that back. A check is saved after a moment, so a slip
-    /// costs nothing: once saved, a repeating reminder has moved to its next date.
+    /// Toggles completion state. Completions wait for `patience` before committing so an
+    /// accidental click can be undone before a repeating reminder advances to its next occurrence.
     func toggle(_ reminder: ReminderView) {
         guard reminder.canEdit else { return }
         let instance = Instance(reminder)
         if let tick = ticks[instance] {
-            // While it is being saved, there is nothing to take back yet.
+            // Ignore taps while a save is already in flight.
             guard let delay = tick.delay else { return }
             delay.cancel()
             ticks[instance] = nil
@@ -216,7 +216,7 @@ final class ReminderModel {
             })
     }
 
-    /// Saves what was checked a moment ago. Call before the app may stop running.
+    /// Immediately commits all pending completion toggles (e.g., before app termination).
     func flush() async {
         for (instance, tick) in ticks where tick.delay != nil {
             tick.delay?.cancel()
@@ -237,7 +237,7 @@ final class ReminderModel {
             ticks[instance] = nil
             return
         }
-        // The reload that follows takes the tick away. In case it never comes:
+        // Normally cleared by the subsequent reload; fall back to a timeout if no reload arrives.
         Task {
             try? await Task.sleep(for: .seconds(2))
             if let tick = ticks[instance], tick.delay == nil { ticks[instance] = nil }

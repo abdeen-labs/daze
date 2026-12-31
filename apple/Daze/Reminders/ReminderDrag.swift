@@ -1,27 +1,27 @@
 import DazeFFI
 import Foundation
 
-/// A drag of a reminder in the day and week views. It can go from the all-day section to the
-/// time grid and back, which gives it a time or takes it away.
+/// Tracks a reminder drag across the all-day section and time grid,
+/// adding or clearing a due time when crossing between them.
 nonisolated struct ReminderDrag: Equatable, Sendable {
     enum Place: Equatable, Sendable {
         case day(Day)
         case time(GridPoint)
     }
 
-    /// The due date it has.
+    /// Current persisted due date of the reminder.
     let due: ReminderDueView
     var from: Place
     var to: Place
 
     var startedInAllDay: Bool { if case .day = from { true } else { false } }
 
-    /// The due date it would get if the drag ended now. Nil when it stays as it is.
+    /// Proposed due date if dropped now, or nil if unchanged.
     var target: ReminderDueView? {
         let target: ReminderDueView
         switch (from, to) {
         case (.day(let start), .day(let day)):
-            // An overdue reminder is in today's section, but its date is an earlier one.
+            // An overdue reminder appears in today's all-day section while keeping its original due date.
             guard day != start else { return nil }
             target = ReminderDueView(day: day, minute: due.minute)
         case (.time, .day(let day)):
@@ -39,10 +39,10 @@ nonisolated struct ReminderDrag: Equatable, Sendable {
         return target == due ? nil : target
     }
 
-    /// Where to draw it now.
+    /// Visual preview position for the dragged reminder.
     var shown: (day: Day, minute: Int?) {
         switch to {
-        // Not `target`'s time: this is where the pointer is, and it's the all-day section.
+        // Always render in the all-day section while the pointer is over it, ignoring `target`'s time.
         case .day(let day): (day, nil)
         case .time: ((target ?? due).day, (target ?? due).minute)
         }

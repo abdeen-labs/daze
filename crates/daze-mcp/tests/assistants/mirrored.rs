@@ -7,8 +7,7 @@ use serde_json::json;
 use super::engine_support::timed;
 use super::{Daze, runtime, starts, text};
 
-/// A copy that Daze hides isn't counted beside its original, and stands in for it where the
-/// original can't be seen.
+/// Mirrored copies are suppressed alongside their originals and shown when the original is hidden.
 #[test]
 fn a_mirrored_copy_is_left_out_beside_its_original() {
     let daze = Daze::new();
@@ -25,7 +24,7 @@ fn a_mirrored_copy_is_left_out_beside_its_original() {
     daze.engine.save_mirroring_rule(&rule).unwrap();
     daze.add("Dentist", timed("2027-01-05T10:00", "2027-01-05T11:00"));
     runtime().block_on(daze.engine.run_mirroring()).unwrap();
-    // Until the rule runs again, the copy is still where the original was.
+    // Before mirroring reruns, the copy remains at the original time.
     let mut moved = daze.draft("Dentist", timed("2027-01-05T14:00", "2027-01-05T15:00"));
     let found = daze.find("2027-01-05T10:00");
     moved.event_id = Some(found.event_id);

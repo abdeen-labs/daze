@@ -18,8 +18,8 @@ pub struct AlertContent {
     pub time: AlertTime,
     /// `None` if an event identifier exceeded the payload size limit.
     pub event: Option<AlertedEvent>,
-    /// Link to the event's call. Untrusted, like the rest of the event. `None` if the alert had
-    /// no room for it, so `None` doesn't mean that the event has no call.
+    /// Conference link from the event (untrusted input; validate before opening). `None` if
+    /// omitted due to payload size limits, so `None` does not imply the event has no call.
     pub call: Option<String>,
 }
 

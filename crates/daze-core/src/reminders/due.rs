@@ -1,4 +1,4 @@
-//! When a reminder is due.
+//! Reminder due date and time-zone conversion.
 
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
@@ -8,10 +8,10 @@ use crate::error::{Error, Result};
 use crate::model::{EventTime, OccurrenceKey, Zone, to_civil, to_instant};
 use crate::platform::SystemDue;
 
-/// A due date on the clock of this device, to the minute.
+/// Due date or local date-time in the device's time zone, to minute precision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReminderDue {
-    /// A date without a time. It is that date wherever the device is.
+    /// Date-only due value; represents the same calendar date in any time zone.
     Date(Date),
     At(DateTime),
 }
@@ -25,7 +25,7 @@ impl ReminderDue {
     }
 }
 
-/// A due date as the reminder has it, in its own zone.
+/// Due date stored with its own time zone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Due {
     Date(Date),
@@ -33,8 +33,8 @@ pub(super) enum Due {
 }
 
 impl Due {
-    /// `None` for components that aren't a date. A zone this device doesn't know counts as no
-    /// zone, so the reminder at least shows at the time it says.
+    /// Parses `SystemDue`, returning `None` for invalid dates. Unknown time zones fall back to
+    /// floating so the reminder still displays at its stored wall time.
     pub fn read(due: &SystemDue) -> Option<Self> {
         let small = |value: i32| i8::try_from(value).ok();
         let year = i16::try_from(due.year).ok()?;
@@ -74,9 +74,9 @@ impl Due {
         }
     }
 
-    /// The due date the user chose. A timed reminder keeps the kind of time it had: one with
-    /// another zone stays in that zone, and one without a zone stays without. A new time is in
-    /// the device's zone, because iCloud shows times without one shifted in the browser.
+    /// Resolves a user-selected due value while preserving an existing timed reminder's zone kind
+    /// (named stays named, floating stays floating). Newly timed reminders use the device zone
+    /// because iCloud web shifts floating times.
     pub fn chosen(due: ReminderDue, before: Option<&Due>, device: &Device) -> Result<Self> {
         let at = match due {
             ReminderDue::Date(date) => return Ok(Due::Date(date)),
@@ -95,7 +95,7 @@ impl Due {
         })
     }
 
-    /// In its own zone.
+    /// Calendar date in the reminder's own time zone.
     pub fn date(&self) -> Date {
         match self {
             Due::Date(date) => *date,
@@ -103,7 +103,7 @@ impl Due {
         }
     }
 
-    /// The instant of a time, or `None` for a date.
+    /// Resolved instant for timed reminders, or `None` for date-only reminders.
     pub fn instant(&self, device_zone: &TimeZone) -> Option<Timestamp> {
         match self {
             Due::Date(_) => None,
@@ -111,7 +111,7 @@ impl Due {
         }
     }
 
-    /// On the clock of this device.
+    /// Converts the due value to the device's local clock.
     pub fn here(&self, device_zone: &TimeZone) -> ReminderDue {
         match (self, self.instant(device_zone)) {
             (Due::Date(date), _) => ReminderDue::Date(*date),
@@ -120,7 +120,7 @@ impl Due {
         }
     }
 
-    /// From when on the reminder is late: a date only once it is over.
+    /// Timestamp when the reminder becomes overdue (start of the next day for date-only).
     pub fn overdue_from(&self, device_zone: &TimeZone) -> Option<Timestamp> {
         match self {
             Due::Date(date) => {
@@ -131,7 +131,7 @@ impl Due {
         }
     }
 
-    /// Tells the instances of a repeating reminder apart.
+    /// Stable key distinguishing instances of a repeating reminder.
     pub fn key(&self) -> String {
         let floating = |at: &DateTime| OccurrenceKey::Floating(*at);
         match self {
@@ -148,7 +148,7 @@ impl Due {
         matches!(self, Due::At(_, Zone::Floating))
     }
 
-    /// As the time of an event, which is what repeat rules are read and written against.
+    /// Converts to [`EventTime`] for recurrence rule conversion.
     pub fn as_event_time(&self) -> Result<EventTime> {
         Ok(match self {
             Due::Date(date) => EventTime::AllDay {
@@ -167,10 +167,10 @@ impl Due {
     }
 }
 
-/// Where this device is.
+/// Device time zone context.
 #[derive(Clone)]
 pub struct Device {
     pub zone: TimeZone,
-    /// Its IANA name.
+    /// IANA time zone name.
     pub name: String,
 }

@@ -486,7 +486,7 @@ impl Engine {
             while let Some(result) = refreshes.join_next().await {
                 refreshed += u32::from(result.unwrap_or(false));
             }
-            // Waited for, because on the iPhone the app may not run for long after this.
+            // Await completion because iOS may suspend the app shortly after background refresh.
             if let Err(error) = core.mirror().await {
                 log::warn!("mirroring failed: {}", kind(&error));
             }

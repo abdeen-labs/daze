@@ -2,8 +2,7 @@ import DazeFFI
 import SwiftUI
 
 extension OccurrenceView {
-    /// Whether to offer the call where only calls about to start or under way have a button.
-    /// An all-day event has no time to join at.
+    /// Returns true if the event is a timed, non-declined conference within the joinable window.
     func isJoinable(nowMs: Int64) -> Bool {
         hasConference && allDay == nil && treatment != .declined
             && CallWindow.isJoinable(startMs: startMs, endMs: endMs, nowMs: nowMs)
@@ -11,15 +10,15 @@ extension OccurrenceView {
 }
 
 extension AppModel {
-    /// Opens the event's call. The link is loaded now, since lists only know that there is one.
+    /// Loads event details to retrieve the conference link and joins the call.
     func join(_ occurrence: OccurrenceView) async {
         let (id, key) = (occurrence.eventId, occurrence.key)
         let detail = await perform(.joinCall) { try $0.eventDetail(eventId: id, key: key) }
         if let conference = detail?.conference { openCall(conference) }
     }
 
-    /// The event whose call "Join call" opens: the selected one, or else the call closest to
-    /// starting among those that can be joined now, or else today's next one.
+    /// Target event for the "Join call" action: the selected conference, otherwise the closest
+    /// joinable call, or today's next upcoming call.
     var eventToJoin: OccurrenceView? {
         if let selected = selectedOccurrence, selected.hasConference { return selected }
         return Self.eventToJoin(from: todaysOccurrences, nowMs: clock.now().ms)
@@ -35,7 +34,7 @@ extension AppModel {
     }
 }
 
-/// Small button for a call that can be joined, in a list of events.
+/// Compact button to join an active or upcoming call from an event list.
 struct JoinCallButton: View {
     @Environment(AppModel.self) private var model
 
@@ -50,7 +49,7 @@ struct JoinCallButton: View {
     }
 }
 
-/// "Calls" in General settings.
+/// Calls section in General settings.
 struct CallSettingsSection: View {
     @Bindable var settings: CallSettings
     #if os(macOS)
@@ -59,11 +58,7 @@ struct CallSettingsSection: View {
 
     var body: some View {
         Section("Calls") {
-            Toggle(isOn: $settings.opensApps) {
-                LabelWithNote(
-                    "Open calls in their app when installed",
-                    note: "Calls open in the browser otherwise.")
-            }
+            Toggle("Open calls in native apps when installed", isOn: $settings.opensApps)
             #if os(macOS)
                 ForEach(apps) { app in
                     let opensApp = settings.opensApp(for: app.id)
@@ -76,7 +71,7 @@ struct CallSettingsSection: View {
                     ) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: app.service)
-                            FormNote(opensApp ? "Opens in \(app.app)" : "Opens in the browser")
+                            FormNote(opensApp ? "Opens in \(app.app)" : "Opens in browser")
                         }
                     }
                 }

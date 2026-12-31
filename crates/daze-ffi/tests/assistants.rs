@@ -1,4 +1,4 @@
-//! Assistants through the exported interface, across a restart of the app.
+//! Integration tests for assistant FFI persistence across engine restarts.
 
 use std::collections::HashMap;
 use std::net::{TcpListener, TcpStream};
@@ -43,7 +43,7 @@ fn assistants_are_there_again_after_a_restart() {
     daze.start_assistants().unwrap();
     assert_eq!(daze.assistants().unwrap().status, AssistantStatus::Off);
 
-    // Closed again at once, so that the engine can have the port.
+    // Bind an ephemeral port and release it immediately so the engine can claim it.
     let port = {
         let socket = TcpListener::bind("127.0.0.1:0").unwrap();
         socket.local_addr().unwrap().port()

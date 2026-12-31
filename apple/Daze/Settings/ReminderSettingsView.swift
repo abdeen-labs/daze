@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// The reminder settings that the engine keeps on this device.
+/// Reminder settings persisted by the engine on this device.
 @Observable
 final class ReminderSettingsModel {
     /// Nil until the settings have loaded.
@@ -86,7 +86,7 @@ struct ReminderSettingsView: View {
     private func form(_ current: ReminderSettings) -> some View {
         Form {
             if current.lists.isEmpty {
-                Section { Text("There are no reminder lists on this device.") }
+                Section { Text("No reminder lists on this device.") }
             }
             ForEach(ReminderListGroup.groups(of: current.lists)) { group in
                 Section(group.title.isEmpty ? String(localized: "Lists") : group.title) {
@@ -117,7 +117,7 @@ struct ReminderSettingsView: View {
                     })
             }
             Section {
-                FormNote("Alerts for reminders come from the Reminders app.")
+                FormNote("Reminder notifications are managed by the Reminders app.")
             }
         }
         .formStyle(.daze)
@@ -127,7 +127,7 @@ struct ReminderSettingsView: View {
         if !lists.isEmpty {
             let current = lists.first(where: \.isDefault)
             FormPicker(
-                "List for new reminders",
+                "Default list",
                 selection: Binding {
                     current?.id
                 } set: { id in
@@ -155,7 +155,7 @@ struct ReminderSettingsView: View {
     }
 }
 
-/// Offers to connect reminders, or says why that isn't possible.
+/// Displays the Reminders connection status and prompt when disconnected.
 private struct RemindersStatusView: View {
     @Environment(\.openURL) private var openURL
 
@@ -167,8 +167,8 @@ private struct RemindersStatusView: View {
             EmptyView()
         case .notAsked:
             EmptyPage(
-                "Reminders in your calendar", icon: .done,
-                message: Text("See what is due next to your events, and check it off in Daze or in the Reminders app.")
+                "Reminders aren’t connected", icon: .done,
+                message: Text("Connect Apple Reminders to view and complete reminders in Daze.")
             ) {
                 Button("Connect reminders") { Task { await connection.connect() } }
                     .buttonStyle(.dazePrimary)
@@ -176,8 +176,8 @@ private struct RemindersStatusView: View {
             }
         case .denied:
             EmptyPage(
-                "Daze can’t read your reminders", icon: .done,
-                message: Text("You can allow access under Privacy & Security.")
+                "Daze doesn’t have access to Reminders", icon: .done,
+                message: Text("Allow access in Privacy & Security.")
             ) {
                 Button("Open privacy settings") {
                     if let url = Self.privacySettings { openURL(url) }
@@ -193,7 +193,7 @@ private struct RemindersStatusView: View {
         }
     }
 
-    /// The reminders page of the privacy settings on macOS, or Daze's own page on iOS.
+    /// Deep link to Reminders privacy settings on macOS, or Daze's app settings on iOS.
     private static var privacySettings: URL? {
         #if os(macOS)
             URL(

@@ -22,8 +22,8 @@ use crate::push::{OutgoingPush, PushError, PushFuture, PushKind, Pusher, Reason}
 const PRODUCTION: &str = "https://api.push.apple.com";
 const DEVELOPMENT: &str = "https://api.sandbox.push.apple.com";
 
-/// What the bundle ID of a debug build ends in (`apple/Config/BundleID.xcconfig`). Those are the
-/// builds with development tokens.
+/// Bundle ID suffix for debug builds (`apple/Config/BundleID.xcconfig`), which use APNs
+/// development tokens.
 const DEBUG_SUFFIX: &str = ".debug";
 
 /// APNs rejects tokens older than 1 hour and throttles refreshes more frequent than 20 minutes.
@@ -40,7 +40,7 @@ pub struct ApnsConfig {
     pub key_pem: String,
     pub key_id: String,
     pub team_id: String,
-    /// The app's bundle ID. Debug builds add [`DEBUG_SUFFIX`].
+    /// Release bundle ID. Development pushes append [`DEBUG_SUFFIX`].
     pub topic: String,
 }
 

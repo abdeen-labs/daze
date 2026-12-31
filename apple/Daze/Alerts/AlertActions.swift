@@ -19,7 +19,7 @@ nonisolated extension AlertCategory {
             action(.snooze(minutes: 60), String(localized: "Snooze 1 hour")),
         ]
         let untilStart = action(.snoozeUntilStart, String(localized: "Snooze until start"))
-        // iOS lets an app open another only while it is in front.
+        // iOS requires the app to be foregrounded to open an external call URL.
         #if os(iOS)
             let join = action(.join, String(localized: "Join"), options: .foreground)
         #else

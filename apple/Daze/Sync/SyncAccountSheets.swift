@@ -89,7 +89,7 @@ extension String {
 
 // MARK: - Creating
 
-/// Creates a sync account after naming this device and showing its recovery key.
+/// Creates a sync account after naming this device and presenting a new recovery key.
 struct CreateAccountSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
@@ -158,18 +158,18 @@ struct CreateAccountSheet: View {
     }
 }
 
-/// Action buttons for multi-step sheets that end by showing a new recovery key.
+/// Action buttons for multi-step sheets that include a recovery key step.
 struct KeyStepActions: View {
     /// Nil before the recovery key step.
     let key: RecoveryKeyModel?
     let first: LocalizedStringKey
-    /// Action label while the key is shown.
+    /// Confirm button label on the recovery key step.
     let last: LocalizedStringKey
     var isWorking = false
     var canBegin = true
     let cancel: () -> Void
     let begin: () -> Void
-    /// Gets the key the user has seen.
+    /// Called with the generated recovery key when the user proceeds.
     let finish: (RecoveryKey) -> Void
 
     var body: some View {

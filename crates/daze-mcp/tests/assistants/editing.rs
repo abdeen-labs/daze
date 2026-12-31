@@ -33,7 +33,7 @@ fn a_new_event_gets_the_users_defaults() {
     assert_eq!(event["calendar_id"], daze.personal().as_str());
     let saved = daze.find("2027-01-05T09:00");
     assert_eq!(saved.title, "Dentist");
-    // Nothing of its own, so that a change of the user's rules still applies to it.
+    // Inherits default alert rules rather than hardcoding explicit alerts.
     let detail = daze.engine.event_detail(&saved.event_id, &saved.key);
     assert_eq!(detail.unwrap().event.alerts, EventAlerts::Inherit);
 }
@@ -47,13 +47,13 @@ fn a_new_event_is_in_the_zone_it_was_asked_for_in() {
     let made = client.ok("create_event", call);
     assert_eq!(made["event"]["start"], "2027-01-05T15:00");
     let mut events = client.list("2027-01-05", "2027-01-05");
-    // Berlin changes its clocks two weeks after New York, and the call follows Berlin.
+    // Berlin enters DST two weeks after New York, and the event follows Berlin's rules.
     events.extend(client.list("2027-03-16", "2027-03-16"));
     assert_eq!(
         starts(&events),
         ["2027-01-05T09:00 Call", "2027-03-16T10:00 Call"]
     );
-    // An offset is taken at its word.
+    // Explicit UTC offsets are converted to the active time zone.
     let offset = json!({"title": "Offset", "start": "2027-01-06T15:00:00+01:00"});
     let made = client.ok("create_event", offset);
     assert_eq!(made["event"]["start"], "2027-01-06T09:00");
@@ -69,23 +69,23 @@ fn an_all_day_event_covers_its_last_day() {
     assert_eq!(client.list("2027-01-07", "2027-01-07").len(), 1);
     assert!(client.list("2027-01-08", "2027-01-08").is_empty());
 
-    // Moving it keeps its length.
+    // Moving preserves duration.
     let moved = json!({"id": made["event"]["id"], "first_date": "2027-02-01"});
     let moved = client.ok("update_event", moved);
     assert_eq!(moved["event"]["first_date"], "2027-02-01");
     assert_eq!(moved["event"]["last_date"], "2027-02-03");
-    // It becomes an event with a time.
+    // Convert to a timed event.
     let timed = json!({"id": moved["event"]["id"], "start": "2027-02-01T10:00"});
     let timed = client.ok("update_event", timed);
     assert_eq!(timed["event"]["end"], "2027-02-01T11:00");
-    // And back.
+    // Convert back to an all-day event.
     let back = json!({"id": timed["event"]["id"], "first_date": "2027-02-02"});
     let back = client.ok("update_event", back);
     assert_eq!(back["event"]["last_date"], "2027-02-02");
     assert_eq!(client.list("2027-01-01", "2027-03-01").len(), 1);
 }
 
-/// The first time a rule gives can be on another day than the one asked for.
+/// A recurrence rule may place its first occurrence on a later date than the requested start.
 #[test]
 fn a_rule_that_starts_later_is_read_back() {
     let daze = Daze::new();
@@ -131,10 +131,10 @@ fn a_change_touches_only_what_was_given() {
     let id = changed["event"]["id"].clone();
     let nothing = json!({"id": id, "title": "Review"});
     let refusal = client.call("update_event", nothing).unwrap_err();
-    assert!(refusal.starts_with("Nothing would change"), "{refusal}");
+    assert!(refusal.starts_with("No changes to apply"), "{refusal}");
 }
 
-/// The user is in New York and the event is kept on Berlin's clock.
+/// User is in New York while the event's native time zone is Berlin.
 #[test]
 fn a_new_time_is_in_the_users_zone_and_the_event_keeps_its_own() {
     let daze = Daze::new();
@@ -149,7 +149,7 @@ fn a_new_time_is_in_the_users_zone_and_the_event_keeps_its_own() {
     assert_eq!(moved["event"]["start"], "2027-01-05T10:00");
     assert_eq!(moved["event"]["end"], "2027-01-05T11:00");
     assert_eq!(moved["event"]["event_time_zone"], "Europe/Berlin");
-    // A zone that is given is where the event moves to.
+    // Passing an explicit time_zone moves the event to that time zone.
     let id = &moved["event"]["id"];
     let there = json!({"id": id, "start": "2027-01-05T09:00", "time_zone": "Asia/Tokyo"});
     let there = client.ok("update_event", there);
@@ -188,7 +188,7 @@ fn a_repeating_event_is_changed_only_as_far_as_was_asked() {
             "2027-02-01T09:00 Sync"
         ]
     );
-    // The moved one still answers to its ID.
+    // The moved occurrence remains addressable by its returned ID.
     client.ok(
         "delete_event",
         json!({"id": one["event"]["id"], "scope": "this_event"}),
@@ -237,7 +237,7 @@ fn mistakes_are_explained_and_change_nothing() {
         (
             "create_event",
             new(json!({"start": "2027-01-05"})),
-            "needs a time",
+            "requires a time",
         ),
         (
             "create_event",
@@ -247,7 +247,7 @@ fn mistakes_are_explained_and_change_nothing() {
         (
             "create_event",
             new(json!({"start": "2027-01-05T22:00", "end": "2027-01-05T01:00"})),
-            "before the start",
+            "before start",
         ),
         (
             "create_event",
@@ -260,7 +260,7 @@ fn mistakes_are_explained_and_change_nothing() {
             new(json!({"start": "2027-01-05T09:00", "repeat": {"frequency": "hourly"}})),
             "daily",
         ),
-        // A local calendar can't invite anyone.
+        // Local calendars do not support guests.
         (
             "create_event",
             new(json!({"start": "2027-01-05T09:00", "guests": [{"email": "a@example.com"}]})),
@@ -269,14 +269,18 @@ fn mistakes_are_explained_and_change_nothing() {
         (
             "update_event",
             json!({"id": "nonsense", "title": "x"}),
-            "isn't an event ID",
+            "Invalid event ID",
         ),
         (
             "update_event",
             json!({"id": id, "time_zone": "UTC"}),
             "time_zone",
         ),
-        ("delete_event", json!({"id": "gone@20270105"}), "no event"),
+        (
+            "delete_event",
+            json!({"id": "gone@20270105"}),
+            "No event found",
+        ),
     ] {
         let refusal = client.call(tool, arguments.clone()).unwrap_err();
         assert!(refusal.contains(hint), "{arguments}: {refusal}");
@@ -286,7 +290,7 @@ fn mistakes_are_explained_and_change_nothing() {
 
 const ME: &str = "me@example.com";
 
-/// A Daze with a Google account whose requests go to a stand-in on this machine.
+/// Daze test instance connected to a local fake Google Calendar server.
 struct Google {
     daze: Daze,
     fake: Arc<Fake>,
@@ -327,7 +331,7 @@ impl Google {
         wait(self.daze.engine.refresh_account(&self.account)).unwrap();
     }
 
-    /// The changes that Google got since the last time.
+    /// Returns non-GET requests received by the fake Google server since the last drain.
     fn writes(&self) -> Vec<Seen> {
         self.send();
         let mut seen = self.fake.take_seen();
@@ -405,7 +409,7 @@ fn adding_a_guest_keeps_the_others_and_what_daze_does_not_show() {
     };
     let everyone = ["ada@example.com", "bo@example.com", ME, "room@example.com"];
     assert_eq!(guests(&stored), everyone);
-    // Ada had accepted, and the room had too.
+    // Existing attendees keep their RSVP status.
     let ada = |event: &Value| {
         let guests = event["attendees"].as_array().unwrap();
         let ada = guests.iter().find(|one| one["email"] == "ada@example.com");
@@ -423,7 +427,7 @@ fn adding_a_guest_keeps_the_others_and_what_daze_does_not_show() {
     assert!(client.call("update_event", stranger).is_err());
 }
 
-/// Changes to a series and moves take several requests. None of them may email anyone.
+/// Series edits and cross-calendar moves issue multiple requests; none should notify guests.
 #[test]
 fn every_request_of_a_wider_change_leaves_guests_alone() {
     let mut weekly = meeting();
@@ -495,7 +499,7 @@ fn icloud(events: Vec<SystemEvent>) -> (Daze, Arc<FakeSystem>) {
     (Daze::on(bench), system)
 }
 
-/// The changes an assistant can make to a series as a whole.
+/// Series-wide mutations that affect multiple occurrences.
 fn wide_changes(daze: &Daze, id: &str) -> Vec<(&'static str, Value)> {
     let calendars = daze.engine.calendars().unwrap();
     let work = calendars.iter().find(|one| one.name == "Work").unwrap();
@@ -525,7 +529,7 @@ fn refuse_all(client: &mut Client, system: &FakeSystem, changes: Vec<(&'static s
     assert!(system.take_edits().is_empty() && system.take_removals().is_empty());
 }
 
-/// iCloud emails the guests itself, whatever Daze wants.
+/// iCloud always emails guests on change, so edits require explicit confirmation.
 #[test]
 fn icloud_events_with_guests_need_a_yes_first() {
     let mut dinner = system_event(
@@ -536,7 +540,7 @@ fn icloud_events_with_guests_need_a_yes_first() {
         "2027-01-05T19:00",
     );
     dinner.attendees = vec![guest("ada", false)];
-    // The organizer of an invitation isn't always on its list.
+    // An invitation organizer is not always included in the attendee list.
     let mut party = system_event("home", "z", "Party", "2027-01-07T18:00", "2027-01-07T19:00");
     party.attendees = vec![guest("me", true)];
     party.organizer = Some(person("bo"));
@@ -577,7 +581,7 @@ fn guests_of_another_occurrence_count_for_a_wider_change() {
         weekly("a", "Yoga", "2027-01-05T18:00"),
         weekly("b", "Choir", "2027-01-05T20:00"),
     ]);
-    // Years ahead, long after what any view of the calendar shows.
+    // Detached occurrence years in the future, well outside any normal query window.
     system.detach("a", "2031-02-04T18:00", |event| {
         event.attendees = vec![guest("ada", false)];
     });
@@ -588,7 +592,7 @@ fn guests_of_another_occurrence_count_for_a_wider_change() {
     client.ok("update_event", one);
     assert_eq!(system.take_edits().len(), 1);
 
-    // A series without any can be changed without asking.
+    // A series with no guests can be modified without confirmation.
     let choir = client.id_on("2027-01-12", "Choir");
     let all = json!({"id": choir, "scope": "all_events", "title": "Singing"});
     client.ok("update_event", all);

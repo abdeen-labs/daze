@@ -1,9 +1,9 @@
-//! Turning an edit into changes of single fields.
+//! Converts reminder draft edits into minimal per-field changes.
 //!
-//! The alarm at the due time belongs to the due date: the Reminders app shows no separate
-//! control for it. So it moves with the due time and goes when the time does. Every other alarm
-//! is the user's own and is left alone, and so is its absence: a timed reminder without an alarm
-//! at its due time was made silent on purpose.
+//! The due-time alarm is implicitly tied to the due date (the Reminders app has no separate
+//! control for it), so it moves with the due time and is removed when the time is cleared.
+//! Other alarms are user-managed and left untouched, and a timed reminder without a due-time
+//! alarm is preserved as silent.
 
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -30,12 +30,12 @@ pub(super) fn changes(
 
     if original.is_none_or(|original| original.list_id != draft.list_id) {
         let list = lists.iter().find(|list| list.id == draft.list_id);
-        let list = list.ok_or_else(|| refused(DraftField::Calendar, "no such list"))?;
+        let list = list.ok_or_else(|| refused(DraftField::Calendar, "list not found"))?;
         if !list.allows_changes {
             return Err(refused(DraftField::Calendar, "this list is read-only"));
         }
         if current.is_some_and(|(_, from, _)| from.account_id != list.account_id) {
-            let message = "a reminder can't move to a list of another account";
+            let message = "cannot move a reminder to a list in another account";
             return Err(refused(DraftField::Calendar, message));
         }
         changes.push(Change::List(list.id.clone()));
@@ -43,7 +43,7 @@ pub(super) fn changes(
     if original.is_none_or(|original| original.title != draft.title) {
         let title = draft.title.trim();
         if title.is_empty() {
-            return Err(refused(DraftField::General, "a reminder needs a title"));
+            return Err(refused(DraftField::General, "reminder title is required"));
         }
         changes.push(Change::Title(title.to_string()));
     }
@@ -64,8 +64,8 @@ pub(super) fn changes(
         changes.push(Change::Priority(draft.priority.write()));
     }
 
-    // The rule goes first when it is removed and last when it is set, because the system
-    // refuses a repeating reminder without a due date.
+    // Remove the recurrence rule before clearing the due date, and set it after adding one,
+    // because EventKit rejects repeating reminders without a due date.
     let is_repeat_new = original.map_or(draft.repeat != Repeat::None, |original| {
         !original.repeat.is_same(&draft.repeat)
     });
@@ -91,7 +91,7 @@ pub(super) fn changes(
         && let (Repeat::Rule(repeat), Some((reminder, ..))) = (&draft.repeat, current)
         && let [old] = &reminder.rules[..]
         && before.date() != due.date()
-        // One that can't follow, because it ends before the new date, stays as it is.
+        // Leave the rule unchanged if it cannot adapt (e.g., it ends before the new due date).
         && let Ok(new) = rule(&Repeat::Rule(following(repeat, before.date())), due, &device.zone)
     {
         let new = SystemRule {
@@ -105,8 +105,8 @@ pub(super) fn changes(
     Ok(changes)
 }
 
-/// The rule as it applies to a new date. "Every week" on a Tuesday means Wednesdays once the
-/// date is a Wednesday, so a weekday that is only the date's own is dropped.
+/// Adapts a repeat rule to a new due date. A single weekday matching the old date is cleared so a
+/// weekly reminder follows the new weekday.
 fn following(rule: &RepeatRule, date: Date) -> RepeatRule {
     let mut rule = rule.clone();
     if let [weekday] = rule.weekdays[..]
@@ -133,7 +133,7 @@ fn rule(repeat: &Repeat, due: &Due, device_zone: &TimeZone) -> Result<SystemRule
     let rule = match repeat {
         Repeat::Rule(rule) => repeat_rule_to_rrule(rule, &start, device_zone),
         Repeat::None | Repeat::Custom { .. } => {
-            let message = "a custom rule can only be kept";
+            let message = "custom repeat rules cannot be edited; keep or replace the rule";
             return Err(refused(DraftField::Repeat, message));
         }
     };
@@ -141,7 +141,7 @@ fn rule(repeat: &Repeat, due: &Due, device_zone: &TimeZone) -> Result<SystemRule
         .map_err(|error| error.about(DraftField::Repeat))
 }
 
-/// Moves the due date, and the alarm at the due time with it.
+/// Updates the due date and moves the matching due-time alarm along with it.
 pub(super) fn due_changes(
     before: Option<&Due>,
     due: Option<ReminderDue>,
@@ -157,7 +157,7 @@ pub(super) fn due_changes(
     let new = due.as_ref().and_then(|due| due.instant(&device.zone));
     let old_alarm = old.and_then(|old| alarm_at(old, alarms));
     changes.extend(old_alarm.map(Change::RemoveAlarm));
-    // Alerts that were taken off a timed reminder stay off.
+    // Keep a timed reminder silent if its due-time alarm was previously removed.
     let wants_alarm = old.is_none() || old_alarm.is_some();
     if let Some(new) = new.filter(|_| wants_alarm)
         && alarm_at(new, alarms).is_none_or(|there| Some(there) == old_alarm)
@@ -167,7 +167,7 @@ pub(super) fn due_changes(
     Ok(changes)
 }
 
-/// The alarm at this time. Other apps may have set it to the second, so the minute counts.
+/// Finds the alarm matching `due` within a 60-second tolerance, since other apps may include seconds.
 fn alarm_at(due: Timestamp, alarms: &[Timestamp]) -> Option<Timestamp> {
     let distance = |alarm: &Timestamp| (alarm.as_second() - due.as_second()).abs();
     let near = alarms.iter().filter(|alarm| distance(alarm) < 60);

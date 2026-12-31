@@ -1,26 +1,25 @@
-//! Lets assistants that speak the Model Context Protocol read the user's calendars and, if the
-//! user allows it, change them. It is off until the user turns it on.
+//! Exposes the user's calendars and reminders over the Model Context Protocol (MCP).
+//! Disabled by default until enabled by the user.
 //!
-//! An MCP client starts a program and talks to it over standard input and output. That program
-//! is the small `daze-mcp` helper inside Daze.app. It connects to the running app over the
-//! loopback interface, proves that it holds a token ([`wire`]), and passes lines through. All
-//! the work happens here, in the app, through [`Engine`](daze_core::Engine): so capabilities,
-//! validation and the outbox apply as they do in the app, and macOS's calendar permission stays
-//! with Daze.
+//! An MCP client spawns the `daze-mcp` helper inside `Daze.app` and communicates over stdio.
+//! The helper connects to the running app over loopback, authenticates with a per-client token
+//! ([`wire`]), and forwards protocol lines. All operations execute in the app through
+//! [`Engine`](daze_core::Engine) so capabilities, validation, and the outbox behave identically
+//! to the UI, and macOS calendar permissions remain owned by Daze.
 //!
-//! - `wire`: the exchange that lets a helper in;
-//! - `book`: which clients there are, what each may do, hidden calendars and recent activity;
-//! - `server`: listens, and runs one MCP session for each connection;
-//! - `session`: the MCP side of a connection;
-//! - `tools`: what an assistant can do;
-//! - `setup`: the text that the user copies into a client's configuration.
+//! - `wire`: mutual token authentication handshake
+//! - `book`: client registry, access levels, hidden calendars, and activity log
+//! - `server`: loopback TCP listener and per-connection MCP session lifecycle
+//! - `session`: MCP `ServerHandler` implementation
+//! - `tools`: MCP tool definitions and handlers
+//! - `setup`: configuration snippets copied into MCP clients
 //!
-//! Any program on the Mac can reach the port, so every client has a token of its own that can be
-//! revoked alone. Tokens are kept in the [`SecretStore`](daze_core::platform::SecretStore).
+//! Because any local process can reach the loopback port, each client receives a dedicated
+//! revocable token stored in [`SecretStore`](daze_core::platform::SecretStore).
 //!
-//! **Adding tools:** put them in a module of [`tools`] with a `TOOLS` list, and add that list to
-//! `tools::all`. A tool gets a [`tools::Reach`], which holds only the calendars that assistants
-//! may see. It must not get calendars or events any other way.
+//! **Adding tools:** define them in a `TOOLS` slice under [`tools`] and register the slice in
+//! `tools::all`. Tools receive a [`tools::Reach`] scoped to shared calendars and reminder lists
+//! and must not access calendars or events directly.
 
 #![forbid(unsafe_code)]
 
@@ -41,9 +40,9 @@ pub enum Error {
     Engine(#[from] daze_core::Error),
     #[error(transparent)]
     Wire(#[from] wire::WireError),
-    #[error("no such assistant")]
+    #[error("assistant not found")]
     UnknownClient,
-    #[error("an assistant needs a name")]
+    #[error("assistant name is required")]
     NoName,
     #[error("too many assistants")]
     TooManyClients,

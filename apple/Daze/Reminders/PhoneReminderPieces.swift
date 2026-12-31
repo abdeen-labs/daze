@@ -28,7 +28,7 @@
             model.reminders.openCard = reminder
         }
 
-        /// Goes to the day a reminder is due and opens it.
+        /// Navigates to the reminder's due date (if any) and opens its detail sheet.
         func show(_ reminder: ReminderView) {
             if let day = reminder.due?.day { go(to: day) }
             open(reminder)

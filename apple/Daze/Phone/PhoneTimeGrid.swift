@@ -273,8 +273,8 @@
             let metrics = WeekRowMetrics(
                 header: 0, line: line, spacing: Theme.Grid.barSpacing)
             // Reserve an extra lane while dragging an all-day event.
-            // For a reminder from this row the lane stays while it is over the grid. The grid
-            // would otherwise move under the finger.
+            // Keep the extra all-day lane while dragging an all-day reminder over the grid so the
+            // layout does not shift under the gesture.
             let isMoving = session.reminderDrag.map { $0.startedInAllDay || $0.shown.minute == nil }
             let room = lines + (session.dayDrag == nil && isMoving != true ? 0 : 1)
             WeekRowLayout(metrics: metrics, columns: columns) {
@@ -424,7 +424,7 @@
         private func hold(
             at location: CGPoint, among blocks: [GridBlock], _ reminders: [ReminderStacks.Placed]
         ) {
-            // Reminders lie on top of the events.
+            // Hit-test reminders first since they render above event blocks.
             if let placed = session.geometry.reminder(at: location, among: reminders) {
                 let entry = placed.entries[0]
                 guard !placed.isMore, placed.day != peekDay, entry.reminder.canEdit else { return }
@@ -455,7 +455,7 @@
 
         private func move(to location: CGPoint) {
             if grip?.reminder != nil, location.y < edges.scroll.visible.lowerBound {
-                // Over the all-day row, where a reminder can be dropped, so don't scroll.
+                // Pause edge auto-scrolling when dragging a reminder over the all-day drop zone.
                 edges.scroll.letGo()
             } else {
                 edges.scroll.move(to: location)

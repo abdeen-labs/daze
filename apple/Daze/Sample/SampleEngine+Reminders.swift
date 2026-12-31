@@ -2,7 +2,7 @@
     import DazeFFI
     import Foundation
 
-    /// Reminders in memory. Alarms aren't kept, because nothing in the app shows them.
+    /// In-memory sample reminders (alarms are omitted since the UI does not display them).
     nonisolated struct SampleReminders {
         struct Item {
             var id: String
@@ -20,8 +20,8 @@
                 repeats == .none ? "" : "\(day?.number ?? 0)/\(minute.map(String.init) ?? "")"
             }
 
-            /// Where a completed instance leaves a repeating reminder. Weekdays of a rule are
-            /// ignored; the samples have none.
+            /// Computes the next due day for a repeating sample reminder (ignores weekday
+            /// constraints).
             func nextDay() -> Day? {
                 guard case .rule(let rule) = repeats, let day else { return nil }
                 let count = Int(rule.interval)
@@ -84,7 +84,7 @@
                     day: today.firstOfMonth.adding(months: 1), repeats: rule(.monthly),
                     priority: .high),
                 Item(
-                    id: "bins", list: "shared", title: "Put the bins out", day: today + 2,
+                    id: "bins", list: "shared", title: "Take out the trash", day: today + 2,
                     minute: 19 * 60),
                 Item(
                     id: "library", list: "reminders", title: "Return library books",
@@ -110,7 +110,7 @@
                 priority: item.priority, canEdit: list?.canEdit ?? false)
         }
 
-        /// What shows, dates before times.
+        /// Visible reminders matching `isIncluded`, sorted by due day then time.
         func shown(in context: DateContext, _ isIncluded: (Item) -> Bool) -> [ReminderView] {
             let visible = Set(lists.filter(\.isVisible).map(\.id))
             return items.filter {
@@ -282,7 +282,7 @@
                     state.reminders.items[index].completedMs = isCompleted ? nowMs : nil
                     return
                 }
-                // As EventKit does it: this one moves on, and a copy stays behind.
+                // Mirror EventKit behavior: advance the repeating item and record a completed copy.
                 var copy = state.reminders.items[index]
                 copy.id = state.makeID("completed")
                 copy.repeats = .none

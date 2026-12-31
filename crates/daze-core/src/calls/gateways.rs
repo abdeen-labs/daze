@@ -1,4 +1,4 @@
-//! Links that mail gateways rewrite to pass through their own servers.
+//! Unwraps conference URLs rewritten by email security gateways.
 
 use base64::Engine as _;
 use base64::engine::DecodePaddingMode;
@@ -6,11 +6,11 @@ use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use percent_encoding::percent_decode_str;
 use url::Url;
 
-/// A message can pass through more than one gateway.
+/// Maximum nested gateway redirects to unwrap.
 const MAX_LAYERS: usize = 3;
 
-/// The address a gateway hid, or the URL itself when it isn't a gateway's. Only a web address
-/// ever replaces the URL.
+/// Extracts the underlying HTTP(S) URL from mail-gateway wrappers, returning `url` unchanged if
+/// unrecognized.
 pub(super) fn unwrap(mut url: Url) -> Url {
     for _ in 0..MAX_LAYERS {
         let inner = hidden_address(&url)
@@ -33,9 +33,9 @@ fn hidden_address(url: &Url) -> Option<String> {
     };
     match host {
         "www.google.com" if url.path() == "/url" => parameter("q"),
-        // Barracuda.
+        // Barracuda link protection.
         "linkprotect.cudasvc.com" if url.path() == "/url" => parameter("a"),
-        // Cisco puts the encoded address last in the path.
+        // Cisco Secure Email appends the percent-encoded target as the final path segment.
         "secure-web.cisco.com" => {
             decode_percent(url.path_segments()?.next_back()?).filter(|text| text.contains("://"))
         }
@@ -64,9 +64,8 @@ fn decode_percent(text: &str) -> Option<String> {
         .map(|text| text.into_owned())
 }
 
-/// Version 3 writes `/v3/__<address>__;<characters>!…`, with the characters that its filter
-/// replaced in base64. In the address, `*` stands for the next of them, and `**` with a length
-/// letter for a run.
+/// Decodes Proofpoint v3 URLs (`/v3/__<address>__;<base64>!...`), where `*` substitutes one
+/// decoded character and `**<len>` substitutes a run of characters.
 fn proofpoint_v3(wrapped: &str) -> Option<String> {
     const LENGTHS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     const URL_SAFE: GeneralPurpose = GeneralPurpose::new(

@@ -4,13 +4,13 @@ import Foundation
 nonisolated enum RepeatChoice: Hashable, Sendable {
     case never
     case preset(RepeatPreset)
-    /// The rule in `RepeatState.rule`.
+    /// Uses the custom rule stored in `RepeatState.rule`.
     case custom
-    /// The saved rule, which the form can't show.
+    /// Preserves an existing rule that the editor UI cannot represent.
     case keep
 }
 
-/// What the repeat fields of a form hold.
+/// Editable recurrence state shared by event and reminder forms.
 nonisolated struct RepeatState: Equatable {
     var choice: RepeatChoice
     var rule: RepeatRuleView
@@ -30,18 +30,18 @@ nonisolated struct RepeatState: Equatable {
     }
 }
 
-/// A form that `RepeatFields` can edit: the one for events and the one for reminders.
+/// Form model interface consumed by `RepeatFields` for both events and reminders.
 protocol RepeatEditing: AnyObject, Observable {
     var repeats: RepeatState { get set }
-    /// The date the rule starts from.
+    /// Anchor date for the recurrence rule.
     var startDay: Day { get }
     var context: DateContext { get }
-    /// What was saved before, which an untouched rule is returned as.
+    /// Previously persisted recurrence, returned unchanged if the user does not edit it.
     var savedRepeat: RepeatView { get }
     var originalRepeat: RepeatState { get }
     var originalStartDay: Day { get }
     var repeatProblem: String? { get }
-    /// What a repeat that ends after a number of times counts.
+    /// Unit label for count-based end conditions (e.g., "time"/"times" or "event"/"events").
     func countName(_ count: Int) -> LocalizedStringResource
 }
 
@@ -50,7 +50,7 @@ extension RepeatEditing {
         get { repeats.choice }
         set {
             guard newValue != repeats.choice else { return }
-            // Custom starts from whatever was chosen before it.
+            // Seed custom editing with the previously selected preset rule.
             if newValue == .custom, case .preset(let preset) = repeats.choice {
                 repeats.rule = preset.rule()
             }
@@ -58,14 +58,13 @@ extension RepeatEditing {
         }
     }
 
-    /// It came with a rule the form can't show. This says it in words, or gives the
-    /// rule itself when there are none.
+    /// Display description for an uneditable existing rule, falling back to the raw rule text.
     var keptRule: String? {
         guard case .custom(let text, let summary) = savedRepeat else { return nil }
         return RepeatView.isWorded(summary) ? summary : text
     }
 
-    /// The rule as chosen, or nil when there is none or it is kept as it is.
+    /// Normalized recurrence rule for the current selection, or nil if none or unchanged.
     var rule: RepeatRuleView? {
         var rule: RepeatRuleView
         switch repeats.choice {
@@ -97,13 +96,13 @@ extension RepeatEditing {
         return chosen.isEmpty ? weekday == WeekdayView(of: startDay) : chosen.contains(weekday)
     }
 
-    /// Adds or removes a weekday. The last one stays, because a weekly rule needs one.
+    /// Toggles a weekday in the weekly rule, keeping at least one weekday selected.
     func setRepeats(_ on: Bool, on weekday: WeekdayView) {
         var chosen = WeekdayView.all.filter(repeats(on:))
         chosen.removeAll { $0 == weekday }
         if on { chosen.append(weekday) }
         guard !chosen.isEmpty else { return }
-        // Only the start's own weekday is stored as none, so that it follows the start.
+        // Leave weekdays empty when only the start day's weekday is selected so it tracks date changes.
         chosen = WeekdayView.all.filter(chosen.contains)
         repeats.rule.weekdays = chosen == [WeekdayView(of: startDay)] ? [] : chosen
     }
@@ -113,7 +112,7 @@ extension RepeatEditing {
         set { repeats.end = newValue }
     }
 
-    /// A last date to suggest: a sensible number of repeats from the start.
+    /// Default end date suggested when switching to an "until date" end condition.
     var suggestedLastDay: Day {
         let frequency = rule?.frequency ?? .weekly
         let months =

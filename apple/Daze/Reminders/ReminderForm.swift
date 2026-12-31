@@ -1,22 +1,21 @@
 import DazeFFI
 import Foundation
 
-/// State of the reminder editor.
+/// Editable form state for creating or updating a reminder.
 ///
-/// `draft` is what gets saved. Fields that weren't changed are returned as they came, so the
-/// engine writes only the others.
+/// Unchanged fields are preserved verbatim in `draft` so the engine only writes modified fields.
 @Observable
 final class ReminderForm: RepeatEditing, Identifiable {
     enum Field: Hashable, Sendable {
         case due, repeats, link
-        /// Shown at the top, for an error that isn't about one field.
+        /// Form-level error banner not tied to a specific field.
         case form
     }
 
     let original: ReminderDraft
     let context: DateContext
     private let today: Day
-    /// The lists it can be in. A reminder can't move to a list of another account.
+    /// Editable target lists. Existing reminders cannot move across accounts.
     let lists: [ReminderListView]
     let originalRepeat: RepeatState
     let originalStartDay: Day
@@ -27,7 +26,7 @@ final class ReminderForm: RepeatEditing, Identifiable {
     var listID: String
     var priority: ReminderPriorityView
     private(set) var day: Day?
-    /// Minutes after midnight. Nil for a date without a time.
+    /// Minutes after midnight, or nil for date-only reminders.
     private(set) var minute: Int?
     var repeats: RepeatState
 
@@ -62,7 +61,7 @@ final class ReminderForm: RepeatEditing, Identifiable {
 
     // MARK: Due date
 
-    /// A reminder without a date has no time and doesn't repeat.
+    /// Clearing the due date also clears the due time and recurrence.
     func setDay(_ day: Day?) {
         self.day = day
         guard day == nil else { return }
@@ -111,13 +110,13 @@ final class ReminderForm: RepeatEditing, Identifiable {
 
     var isChanged: Bool { draft != original }
 
-    /// The Reminders app has no reminders without a title either.
+    /// Matches Apple Reminders, which requires a non-empty title.
     var canSave: Bool {
         !isSaving && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func problem(in field: Field) -> String? {
-        // A failed save stays on show until the form changes.
+        // Keep the save error visible until the draft changes.
         if let failure, failure.field == field, failure.draft == draft { return failure.message }
         return localProblem(in: field)
     }
@@ -138,7 +137,7 @@ final class ReminderForm: RepeatEditing, Identifiable {
         }
     }
 
-    /// Checks the form before a save. Returns the first field that needs attention.
+    /// Validates the form before saving; returns the first invalid field, if any.
     func checkForSaving() -> Field? {
         showsProblems = true
         return [Field.repeats, .link].first { localProblem(in: $0) != nil }
@@ -149,7 +148,7 @@ final class ReminderForm: RepeatEditing, Identifiable {
         failure = nil
     }
 
-    /// Ends a save that failed and puts the error next to the field it is about.
+    /// Records a save failure and attaches the error message to the relevant field.
     func saveFailed(_ error: any Error) {
         isSaving = false
         var field = Field.form

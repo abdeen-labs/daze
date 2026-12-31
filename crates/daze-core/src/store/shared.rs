@@ -194,7 +194,7 @@ impl StoreTransaction<'_> {
         mirroring::delete_rule(self.conn(), id)
     }
 
-    /// The source calendar that the user chose or confirmed for a rule on this device.
+    /// Returns the source calendar chosen or confirmed for `rule` on this device.
     pub fn confirmed_mirroring_source(&self, rule: &MirroringRuleId) -> Result<Option<CalendarId>> {
         mirroring::confirmed_source(self.conn(), &crate::mirroring::rule_tag(rule))
     }

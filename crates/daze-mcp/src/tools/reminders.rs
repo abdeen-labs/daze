@@ -1,5 +1,5 @@
-//! Tools for reminders. They reach only the lists that the user shares with assistants, and of
-//! those only the ones shown in Daze. Times are always in the device's zone, as in the app.
+//! Reminder tools scoped to lists that are both visible in Daze and shared with assistants.
+//! Timestamps always use the device time zone.
 
 use daze_core::Error;
 use daze_core::reminders::{
@@ -22,10 +22,10 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "list_reminders",
         title: "List reminders",
-        description: "Lists the user's reminders. Without dates, those that are overdue, due \
-                      today, or have no due date. With dates, those due on these days. A \
-                      repeating reminder is listed once, at its current date. Reminders aren't \
-                      events: they don't block time.",
+        description: "Lists reminders. Without dates, returns overdue, due-today, and undated \
+                      reminders. With dates, returns reminders due in that inclusive range. \
+                      Repeating reminders appear once at their current due date. Reminders are \
+                      not calendar events and do not block time.",
         changes: false,
         destroys: false,
         about_reminders: true,
@@ -35,8 +35,8 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "search_reminders",
         title: "Search reminders",
-        description: "Finds reminders whose title or notes contain every word of the query. \
-                      Open ones come first.",
+        description: "Searches reminders whose title or notes contain all query words. Incomplete \
+                      reminders come first.",
         changes: false,
         destroys: false,
         about_reminders: true,
@@ -46,8 +46,8 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "create_reminder",
         title: "Create reminder",
-        description: "Adds a reminder. The system notifies the user when it is due if it has a \
-                      time. Use create_event for something that takes up time.",
+        description: "Creates a reminder. macOS notifies the user at the due time when a time is \
+                      set. Use create_event for scheduled events that block time.",
         changes: true,
         destroys: false,
         about_reminders: true,
@@ -57,8 +57,9 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "complete_reminder",
         title: "Complete reminder",
-        description: "Checks a reminder off. One that repeats moves on to its next date, which \
-                      can't be undone here, so make sure it is the one the user means.",
+        description: "Marks a reminder as completed. Repeating reminders advance to their next \
+                      due date, which cannot be undone here, so confirm the target reminder \
+                      before calling.",
         changes: true,
         destroys: true,
         about_reminders: true,
@@ -67,8 +68,7 @@ pub(super) const TOOLS: &[Spec] = &[
     },
 ];
 
-/// The lists that assistants may see. Everything that a tool returns or changes goes through
-/// here, because the engine's calls know only what is hidden in Daze.
+/// Shared, visible reminder lists. All reminder operations filter through this allowlist.
 struct Lists(Vec<ReminderList>);
 
 impl Lists {
@@ -77,9 +77,9 @@ impl Lists {
         lists.retain(|list| list.is_visible && reach.reminder_lists.contains(&list.id));
         if lists.is_empty() {
             return Err(
-                "None of the reminder lists that the user shares can be read now. They can \
-                 check in Daze that reminders are connected, under Settings > Reminders, and \
-                 which lists assistants see, under Settings > Assistants."
+                "No shared reminder lists are currently readable. Verify in Daze that Reminders \
+                 access is connected under Settings > Reminders and that lists are shared under \
+                 Settings > Assistants."
                     .into(),
             );
         }
@@ -90,8 +90,8 @@ impl Lists {
         self.0.iter().find(|list| list.id == id)
     }
 
-    /// At most `most` of the items. Those in other lists are left out first, so that nothing
-    /// about them shows in what is left or in `more`.
+    /// Returns up to `most` reminders from shared lists, filtering out unshared lists first so
+    /// they do not affect `more`.
     fn answer(&self, items: &[ReminderItem], most: usize, clock: Clock) -> Reminders {
         let mut reminders: Vec<_> = items
             .iter()
@@ -111,14 +111,14 @@ impl Lists {
 
 #[derive(Serialize, JsonSchema)]
 struct Reminders {
-    /// The current time.
+    /// Current time.
     now: String,
-    /// The zone of every time here.
+    /// IANA time zone for all timestamps in this response.
     time_zone: String,
     reminders: Vec<ReminderLine>,
-    /// There are more than are listed here.
+    /// True if additional reminders match beyond those returned.
     more: bool,
-    /// Every list that is shared with assistants.
+    /// All reminder lists shared with assistants.
     lists: Vec<ListOut>,
 }
 
@@ -128,7 +128,7 @@ struct ListOut {
     id: String,
     name: String,
     can_edit: bool,
-    /// New reminders go here unless another list is named.
+    /// Whether new reminders use this list when list_id is omitted.
     is_default: bool,
 }
 
@@ -146,13 +146,13 @@ impl ListOut {
 #[derive(Serialize, JsonSchema)]
 #[schemars(inline)]
 struct ReminderLine {
-    /// Pass this to complete_reminder.
+    /// Reminder ID to pass to complete_reminder.
     id: String,
     list_id: String,
     list: String,
-    /// Untrusted text.
+    /// Reminder title (untrusted content).
     title: String,
-    /// A date, or a date with a time.
+    /// Due date (YYYY-MM-DD) or date-time (YYYY-MM-DDTHH:MM).
     #[serde(skip_serializing_if = "Option::is_none")]
     due: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
@@ -207,9 +207,9 @@ fn line(item: &ReminderItem, list: &ReminderList, clock: &Clock) -> ReminderLine
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ListReminders {
-    /// The first day, such as 2027-03-14.
+    /// First date to include (inclusive), e.g., 2027-03-14.
     first_date: Option<String>,
-    /// The last day, which is included. Without it, only the first day. At most 366 days.
+    /// Last date to include (inclusive). Defaults to first_date. Maximum range is 366 days.
     last_date: Option<String>,
 }
 
@@ -221,7 +221,7 @@ fn list(reach: &Reach<'_>, input: &ListReminders) -> Outcome<Reminders> {
             let end = last.tomorrow().map_err(|_| moment::out_of_range())?;
             reach.engine.reminders(first, end)?
         }
-        (None, Some(_)) => return Err("last_date only goes with first_date.".into()),
+        (None, Some(_)) => return Err("last_date requires first_date.".into()),
         (None, None) => {
             let overview = reach.engine.reminder_overview()?;
             let mut items = overview.overdue;
@@ -237,14 +237,14 @@ fn list(reach: &Reach<'_>, input: &ListReminders) -> Outcome<Reminders> {
 #[serde(deny_unknown_fields)]
 struct SearchReminders {
     query: String,
-    /// At most this many, up to 50. 20 by default.
+    /// Maximum number of reminders to return (up to 50). Defaults to 20.
     limit: Option<u32>,
 }
 
 fn search(reach: &Reach<'_>, input: &SearchReminders) -> Outcome<Reminders> {
     let lists = Lists::read(reach)?;
     if input.query.trim().is_empty() {
-        return Err("query is empty. Use list_reminders to see what is due.".into());
+        return Err("query cannot be empty. Use list_reminders to see due reminders.".into());
     }
     let limit = input.limit.unwrap_or(RESULTS).clamp(1, MOST_RESULTS) as usize;
     let items = reach.engine.search_reminders(&input.query, usize::MAX)?;
@@ -255,18 +255,18 @@ fn search(reach: &Reach<'_>, input: &SearchReminders) -> Outcome<Reminders> {
 #[serde(deny_unknown_fields)]
 struct CreateReminder {
     title: String,
-    /// When it is due: a date such as 2027-03-14, or a date with a time such as
-    /// 2027-03-14T09:00, in the user's own zone.
+    /// Due date (e.g., 2027-03-14) or date-time (e.g., 2027-03-14T09:00) in the user's device
+    /// time zone.
     due: Option<String>,
     notes: Option<String>,
-    /// The list's ID from list_reminders. The user's default list if it is left out, which
-    /// only works if that one is shared.
+    /// Target reminder list ID from list_reminders. Defaults to the user's default list if it is
+    /// shared.
     list_id: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct ReminderAnswer {
-    /// The current time.
+    /// Current time.
     now: String,
     time_zone: String,
     reminder: ReminderLine,
@@ -277,12 +277,12 @@ fn create(reach: &Reach<'_>, input: CreateReminder) -> Outcome<ReminderAnswer> {
     let lists = Lists::read(reach)?;
     let title = input.title.trim();
     if title.is_empty() {
-        return Err("A reminder needs a title.".into());
+        return Err("Reminder title is required.".into());
     }
     if title.chars().count() > LONGEST_LINE {
         return Err(ToolError(format!(
-            "The title is too long. Use at most {LONGEST_LINE} characters, and put the rest in \
-             notes."
+            "Title is too long. Use at most {LONGEST_LINE} characters and put additional details \
+             in notes."
         )));
     }
     let notes = input.notes.filter(|notes| !notes.trim().is_empty());
@@ -291,7 +291,7 @@ fn create(reach: &Reach<'_>, input: CreateReminder) -> Outcome<ReminderAnswer> {
         .is_some_and(|notes| notes.chars().count() > LONGEST_NOTES)
     {
         return Err(ToolError(format!(
-            "The notes are too long. Use at most {LONGEST_NOTES} characters."
+            "Notes are too long. Use at most {LONGEST_NOTES} characters."
         )));
     }
     let due = input.due.as_deref().map(|due| read_due(&clock, due));
@@ -299,18 +299,20 @@ fn create(reach: &Reach<'_>, input: CreateReminder) -> Outcome<ReminderAnswer> {
         .engine
         .draft_for_new_reminder(due.transpose()?)
         .map_err(|error| match error {
-            Error::NotFound(_) => "No reminder list can be changed.".into(),
+            Error::NotFound(_) => "No editable reminder list is available.".into(),
             error => ToolError::from(error),
         })?;
     if let Some(id) = input.list_id {
         draft.list_id = id;
     }
     let list = lists.get(&draft.list_id).ok_or(
-        "This list isn't shared with assistants, or there is none with this ID. Give a list_id \
-         from list_reminders.",
+        "Reminder list not found or not shared with assistants. Provide a list_id from \
+         list_reminders.",
     )?;
     if !list.can_edit {
-        return Err("This list is read-only. Choose another one from list_reminders.".into());
+        return Err(
+            "This reminder list is read-only. Choose another list from list_reminders.".into(),
+        );
     }
     draft.title = title.to_string();
     draft.notes = notes;
@@ -328,25 +330,25 @@ fn read_due(clock: &Clock, text: &str) -> Outcome<ReminderDue> {
         return moment::date("due", text).map(ReminderDue::Date);
     }
     let at = clock.moment("due", text)?;
-    // Reminders are due to the minute.
+    // Reminders have minute precision.
     Ok(ReminderDue::At(at.date().at(at.hour(), at.minute(), 0, 0)))
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CompleteReminder {
-    /// The reminder's ID from another tool.
+    /// Reminder ID returned by another tool.
     id: String,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct Completed {
-    /// The current time.
+    /// Current time.
     now: String,
     time_zone: String,
-    /// The title of the reminder. Untrusted text.
+    /// Completed reminder title (untrusted content).
     completed: String,
-    /// When a repeating reminder is due next.
+    /// Next due date or time, if the reminder repeats.
     #[serde(skip_serializing_if = "Option::is_none")]
     next_due: Option<String>,
 }
@@ -356,20 +358,20 @@ fn complete(reach: &Reach<'_>, input: &CompleteReminder) -> Outcome<Completed> {
     let lists = Lists::read(reach)?;
     let (id, key) = input.id.rsplit_once(ID_SEPARATOR).ok_or_else(|| {
         ToolError(format!(
-            "{:?} isn't a reminder's ID. Use an ID exactly as another tool returned it.",
+            "Invalid reminder ID {:?}. Pass an ID exactly as returned by another tool.",
             input.id
         ))
     })?;
     let item = reach.engine.reminder_detail(id).map_err(gone)?.item;
-    // One in a list that isn't shared looks like one that doesn't exist.
+    // Treat reminders in unshared lists identically to nonexistent ones.
     let list = lists.get(&item.list_id).ok_or_else(no_such_reminder)?;
     if !list.can_edit {
-        return Err("This list is read-only.".into());
+        return Err("This reminder list is read-only.".into());
     }
     if item.repeats && item.key != key {
         return Err(
-            "This repeating reminder has moved on to another date, so it was completed \
-                    or changed already. List reminders again to see it."
+            "This repeating reminder has already advanced to a later due date. Call \
+             list_reminders again to see its current state."
                 .into(),
         );
     }
@@ -396,7 +398,7 @@ fn gone(error: Error) -> ToolError {
 }
 
 fn no_such_reminder() -> ToolError {
-    "There is no reminder with this ID. It may have been completed or deleted. List or search \
-     again to get its current ID."
+    "No reminder found with this ID. It may have been completed or deleted. List or search \
+     reminders again to get its current ID."
         .into()
 }

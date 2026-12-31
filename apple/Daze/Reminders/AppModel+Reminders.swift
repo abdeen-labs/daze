@@ -1,9 +1,9 @@
 import DazeFFI
 import Foundation
 
-/// Selecting, opening, and changing reminders in the calendar.
+/// Reminder selection, presentation, and editing actions on `AppModel`.
 extension AppModel {
-    /// What shows in the loaded days.
+    /// Reminder entries visible within `loadedDays`.
     var reminderEntries: [ReminderEntry] {
         reminders.entries(in: loadedDays, today: clock.today)
     }
@@ -18,8 +18,7 @@ extension AppModel {
         selectedDay = entry.day
     }
 
-    /// A click on a reminder's title. It works as for events: one click opens the card, two
-    /// open the editor.
+    /// Handles clicks on a reminder: single click toggles the detail card; double click opens the editor.
     func click(_ entry: ReminderEntry, count: Int, anchor: DetailPresentation.Anchor) {
         pendingClick?.cancel()
         select(entry)
@@ -44,7 +43,7 @@ extension AppModel {
         reminders.openDetail = ReminderModel.Detail(entryID: entry.id, anchor: anchor)
     }
 
-    /// Opens the card of the selected reminder where the current view shows it.
+    /// Opens the detail card for the selected reminder at its anchor in the current view.
     func openSelectedReminder() {
         guard let entry = selectedReminder else { return }
         let anchor: DetailPresentation.Anchor =
@@ -58,7 +57,7 @@ extension AppModel {
         open(entry, at: anchor)
     }
 
-    /// As `openInListIfHidden(in:showing:)` does for events.
+    /// Opens the day's overflow list if the active reminder detail is hidden behind "+N more".
     func openReminderInListIfHidden(in row: WeekLayout, showing fitted: WeekLayout.Fitted) {
         guard let detail = reminders.openDetail, detail.anchor == .chip(week: row.start),
             !fitted.segments.contains(where: { $0.id == detail.entryID }),
@@ -75,7 +74,7 @@ extension AppModel {
         }
     }
 
-    /// Shows a reminder that was found elsewhere, such as by the search.
+    /// Navigates to and opens a reminder selected from outside the grid (e.g., search).
     func show(_ reminder: ReminderView) {
         guard let day = reminder.due?.day else {
             closePopovers()
@@ -86,7 +85,7 @@ extension AppModel {
         }
         go(to: day)
         let entry = ReminderEntry(reminder, on: day)
-        // Canceled by a click, or by turning to other days.
+        // Canceled if the user clicks elsewhere or navigates to other days.
         pendingClick = Task {
             await reminders.reload(loadedDays)
             guard !Task.isCancelled, reminders.isLoaded(reminder) else { return }
@@ -97,7 +96,7 @@ extension AppModel {
 
     // MARK: Changing
 
-    /// Opens the editor for a new reminder, on the selected day unless told otherwise.
+    /// Opens the editor for a new reminder, defaulting to the selected or focused day.
     func createReminder(on day: Day? = nil) {
         let day = day ?? selectedDay ?? (visibleDays.contains(clock.today) ? clock.today : focusedDay)
         closePopovers()
@@ -111,7 +110,7 @@ extension AppModel {
         Task { await reminders.edit(reminder, at: clock) }
     }
 
-    /// Asks first, because there is no way back.
+    /// Prompts for confirmation before deleting a reminder.
     func delete(_ reminder: ReminderView) {
         guard reminder.canEdit else { return }
         closePopovers()
@@ -125,17 +124,17 @@ extension AppModel {
         case reminder(ReminderEntry)
     }
 
-    /// Selects the next event or reminder on screen, starting from the selected day. Returns
-    /// false at the end, so the focus can move on to the next control.
+    /// Moves selection to the next or previous visible event or reminder. Returns false at the
+    /// boundary so keyboard focus can advance to the next control.
     func selectNextOccurrence(backward: Bool) -> Bool {
         let context = clock.context
-        // The month has more loaded than it shows.
+        // Month view preloads weeks beyond `visibleDays`.
         var items = occurrences.filter { $0.days(in: context).overlaps(visibleDays) }
             .map { (item: Item.event($0), place: LayoutItem($0, in: context)) }
         let entries = reminderEntries.filter { visibleDays.contains($0.day) }
         if !entries.isEmpty {
             items += entries.map { (.reminder($0), LayoutItem($0, in: context)) }
-            // Events are in order already, and stay before a reminder at the same time.
+            // Events are already sorted; stable-sort keeps events ahead of reminders at the same timestamp.
             items = items.enumerated().sorted {
                 ($0.element.place.startMs, $0.offset) < ($1.element.place.startMs, $1.offset)
             }.map(\.element)

@@ -15,18 +15,18 @@ nonisolated enum SettingsDestination: Hashable, Sendable {
     case addCalendar
     /// Accounts page, optionally selecting the account with `id`.
     case accounts(id: String?)
-    /// The iCloud account of this device, on the accounts page.
+    /// Local iCloud account section on the accounts page.
     case iCloudAccount
     /// Rejected Google sync changes awaiting user resolution.
     case problems
     case alerts
-    /// Rules that copy events from one calendar to another.
+    /// Calendar mirroring rules.
     case mirroring
     /// Device sync settings.
     case sync
     case reminders
     #if os(macOS)
-        /// Assistants that can use the calendars.
+        /// Connected MCP assistants.
         case assistants
     #endif
 }

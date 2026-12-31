@@ -45,7 +45,7 @@ pub enum Field {
     Attachments,
     Details,
     Status,
-    /// What marks a copy that a mirroring rule made.
+    /// Marker identifying a mirrored copy.
     Mirror,
 }
 
@@ -123,8 +123,8 @@ pub struct Edit {
     pub notify: bool,
     /// What the event is called, to tell the user which one has a problem.
     pub title: String,
-    /// Set for a copy that a mirroring rule made. The rule settles what goes wrong with it, so
-    /// the user is never asked.
+    /// Marker for a mirrored copy. Copy conflicts and errors are handled by the mirroring rule
+    /// without prompting the user.
     pub mirror: Option<Mirror>,
 }
 

@@ -12,7 +12,7 @@ final class PhoneCalendar {
 
     let model: AppModel
     private(set) var position: PhonePosition
-    /// The first day of the top row in month view.
+    /// First day of the topmost visible week row in month view.
     private(set) var monthTop: Day
     /// Loaded day range for agenda view.
     private(set) var agendaDays: Range<Day>
@@ -69,8 +69,8 @@ final class PhoneCalendar {
         moved()
     }
 
-    /// Follows the month view to the week at its top. Another month selects today or the first of
-    /// its days on screen.
+    /// Updates month scroll position when the top visible week changes, selecting today or the
+    /// month's first visible day when crossing into a new month.
     func scrolled(to top: Day) {
         guard top != monthTop else { return }
         monthTop = top
@@ -124,7 +124,7 @@ final class PhoneCalendar {
         load()
     }
 
-    /// Starts the month or the list at the current day.
+    /// Aligns month or agenda scroll state to the current day.
     private func arrange() {
         switch position.mode {
         case .month: monthTop = MonthScroll.top(for: position.day, in: model.clock.context)
@@ -218,7 +218,7 @@ final class PhoneCalendar {
         }
     }
 
-    /// Closes the card of an event or a reminder.
+    /// Dismisses the active event or reminder detail card.
     func closeEvent() {
         model.openCard = nil
         model.reminders.openCard = nil

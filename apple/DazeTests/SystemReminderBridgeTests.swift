@@ -41,8 +41,8 @@ struct SystemReminderBridgeTests {
         #expect(undated.due == nil)
     }
 
-    /// EventKit raises an exception for a due date of any calendar but the Gregorian one, and
-    /// treats an hour of 0 as a time.
+    /// EventKit requires the Gregorian calendar for due dates and treats `hour = 0` as a timed
+    /// reminder.
     @Test func writesADateWithoutATimeAsJustThat() throws {
         let reminder = FakeReminder("a", "Call", in: list, day: 13, hour: 9)
         store.add(reminder)
@@ -69,8 +69,8 @@ struct SystemReminderBridgeTests {
         #expect(reminder.saved.due?.hour == 9)
     }
 
-    /// An alarm tied to a place has a date in EventKit too, and must neither be reported nor
-    /// removed as one for a time.
+    /// Location-based alarms can also carry an `absoluteDate` in EventKit and must neither be
+    /// reported nor removed as timed alarms.
     @Test func leavesAlarmsForAPlaceAlone() throws {
         let time = Date(ms: 1_800_000_000_000)
         let place = EKAlarm(absoluteDate: time)

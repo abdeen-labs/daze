@@ -183,9 +183,9 @@ impl app::SyncListener for Listener {
 
 // ----- Recovery key --------------------------------------------------------------------------
 
-/// Newly generated recovery key. Show `text` so that the user can save it, then pass the key to
-/// the call that puts it in force. Never log or persist the text, and copy it only when the user
-/// asks to.
+/// Newly generated recovery key. Display `text` for the user to save, then pass this key to
+/// the operation that activates it. Never log or persist the text, and copy to the clipboard
+/// only on explicit user action.
 #[derive(uniffi::Object)]
 pub struct RecoveryKey(Arc<s::RecoveryKeyDraft>);
 
@@ -550,8 +550,8 @@ pub struct PushedAlertView {
     pub location: Option<String>,
     pub time: PushedAlertTime,
     pub is_snooze: bool,
-    /// The event's call when the alert was made. A link too long for the alert is left out, so
-    /// `None` doesn't mean that the event has no call.
+    /// Conference link captured when the alert was scheduled. Omitted if it did not fit in the
+    /// encrypted payload budget, so `None` does not imply the event has no conference link.
     pub call: Option<ConferenceView>,
 }
 

@@ -1,4 +1,4 @@
-//! Tools that change events. All of them go through the calls that Daze's own editor uses.
+//! Mutating event tools backed by the same engine operations as Daze's editor.
 
 use daze_core::engine::{EventDetail, EventDraft, EventExtras, Guest, Repeat};
 use daze_core::model::{
@@ -19,10 +19,10 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "create_event",
         title: "Create event",
-        description: "Adds an event. Give start, and end if it isn't the user's usual length, \
-                      or give first_date for an all-day event. Returns the event as it was \
-                      saved. Guests are emailed only if notify_guests is true, but a guest who \
-                      uses Google Calendar can see the event there either way.",
+        description: "Creates an event. Provide start (and optionally end to override the default \
+                      duration), or provide first_date for an all-day event. Returns the saved \
+                      event. Guests are emailed only when notify_guests is true, though guests on \
+                      Google Calendar can still see the event on their calendar.",
         changes: true,
         destroys: false,
         about_reminders: false,
@@ -32,10 +32,10 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "update_event",
         title: "Update event",
-        description: "Changes the given fields of an event and leaves the rest as they are. A \
-                      new start without an end moves the event and keeps its length. A \
-                      repeating event needs a scope. Returns the event as it was saved, which \
-                      can have a new ID. Guests are emailed only if notify_guests is true.",
+        description: "Updates the specified fields of an event while preserving all other fields. \
+                      Changing start without end moves the event while keeping its duration. \
+                      Repeating events require a scope. Returns the saved event, which may have a \
+                      new ID. Guests are emailed only when notify_guests is true.",
         changes: true,
         destroys: true,
         about_reminders: false,
@@ -45,9 +45,9 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "delete_event",
         title: "Delete event",
-        description: "Deletes an event. This can't be undone here, so make sure it is the one \
-                      the user means. A repeating event needs a scope. Guests are emailed only \
-                      if notify_guests is true.",
+        description: "Deletes an event. This cannot be undone here, so confirm the target event \
+                      with the user. Repeating events require a scope. Guests are emailed only \
+                      when notify_guests is true.",
         changes: true,
         destroys: true,
         about_reminders: false,
@@ -56,16 +56,16 @@ pub(super) const TOOLS: &[Spec] = &[
     },
 ];
 
-/// Which of the events in a series to change.
+/// Which occurrences of a repeating series to modify.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 enum Scope {
-    /// Only the occurrence that the ID names.
+    /// Only the occurrence identified by `id`.
     ThisEvent,
-    /// That occurrence and every later one.
+    /// This occurrence and all subsequent occurrences.
     ThisAndFollowing,
-    /// The whole series, past occurrences too.
+    /// Every occurrence in the series, including past ones.
     AllEvents,
 }
 
@@ -83,18 +83,17 @@ impl From<Scope> for EditScope {
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 struct RepeatIn {
-    /// `never` makes a repeating event a single one.
+    /// Recurrence frequency. Use `never` to remove recurrence.
     frequency: FrequencyName,
-    /// Every this many days, weeks, months or years. 1 by default.
+    /// Repeat every N days, weeks, months, or years. Defaults to 1.
     interval: Option<u32>,
-    /// For weekly: the days it happens on. The day of the event by default.
+    /// For weekly recurrence: days of the week. Defaults to the event's weekday.
     weekdays: Option<Vec<WeekdayName>>,
-    /// For monthly: on the same date, which is the default, or on the same weekday of the
-    /// month, such as the second Tuesday.
+    /// For monthly recurrence: `same_date` (default) or `same_weekday` (e.g., second Tuesday).
     monthly: Option<MonthlyName>,
-    /// Stop after this many events in all.
+    /// Stop after this many total occurrences.
     count: Option<u32>,
-    /// The last day it can happen on, such as 2027-06-30. Not together with count.
+    /// Inclusive end date for the recurrence (e.g., 2027-06-30). Mutually exclusive with count.
     until: Option<String>,
 }
 
@@ -128,10 +127,10 @@ impl RepeatIn {
         };
         let weekdays = self.weekdays.unwrap_or_default();
         if !weekdays.is_empty() && frequency != Frequency::Weekly {
-            return Err("repeat.weekdays only goes with the frequency weekly.".into());
+            return Err("repeat.weekdays is only valid when repeat.frequency is weekly.".into());
         }
         if self.monthly.is_some() && frequency != Frequency::Monthly {
-            return Err("repeat.monthly only goes with the frequency monthly.".into());
+            return Err("repeat.monthly is only valid when repeat.frequency is monthly.".into());
         }
         Ok(Repeat::Rule(RepeatRule {
             frequency,
@@ -143,7 +142,7 @@ impl RepeatIn {
             },
             end: match (self.count, self.until) {
                 (Some(_), Some(_)) => {
-                    return Err("Give repeat.count or repeat.until, not both.".into());
+                    return Err("Specify either repeat.count or repeat.until, not both.".into());
                 }
                 (Some(count), None) => RepeatEnd::Count(count),
                 (None, Some(until)) => RepeatEnd::Until(moment::date("repeat.until", &until)?),
@@ -159,7 +158,7 @@ impl RepeatIn {
 struct GuestIn {
     email: String,
     name: Option<String>,
-    /// Whether they may miss it.
+    /// Whether attendance is optional.
     optional: Option<bool>,
 }
 
@@ -173,7 +172,7 @@ impl From<GuestIn> for Guest {
     }
 }
 
-/// When the event is to be, as an assistant puts it.
+/// Raw timing inputs supplied by a tool call.
 #[derive(Default)]
 struct NewTime {
     start: Option<String>,
@@ -194,8 +193,8 @@ impl NewTime {
     fn check(&self) -> Outcome<()> {
         if self.is_all_day() && self.is_timed() {
             return Err(
-                "Give start and end, or first_date and last_date for an all-day event, \
-                        not both."
+                "Specify either start/end for a timed event or first_date/last_date for an \
+                 all-day event, not both."
                     .into(),
             );
         }
@@ -207,34 +206,34 @@ impl NewTime {
 #[serde(deny_unknown_fields)]
 struct CreateEvent {
     title: String,
-    /// When it starts, such as 2027-03-14T09:00.
+    /// Start date-time, e.g., 2027-03-14T09:00.
     start: Option<String>,
-    /// When it ends. Without it, the event gets the user's usual length.
+    /// End date-time. Defaults to the user's configured default event duration.
     end: Option<String>,
-    /// The first day of an all-day event, such as 2027-03-14. Instead of start and end.
+    /// Start date for an all-day event, e.g., 2027-03-14. Mutually exclusive with start/end.
     first_date: Option<String>,
-    /// The last day that an all-day event covers. Without it, only the first day.
+    /// Inclusive end date for an all-day event. Defaults to first_date.
     last_date: Option<String>,
-    /// The IANA zone of start and end, in which the event also keeps its time. The user's own by
-    /// default.
+    /// IANA time zone for start and end (also stored on the event). Defaults to the user's device
+    /// time zone.
     time_zone: Option<String>,
-    /// The calendar's ID. The user's default calendar if it is left out.
+    /// Target calendar ID from list_calendars. Defaults to the user's default calendar.
     calendar_id: Option<String>,
     location: Option<String>,
     notes: Option<String>,
-    /// A web address that belongs to the event.
+    /// URL associated with the event.
     url: Option<String>,
     repeat: Option<RepeatIn>,
-    /// Alert the user this many minutes before the start: [10, 5] for two alerts, [] for none.
-    /// Without it, the user's own alert rules apply, which is usually right.
+    /// Alert offsets in minutes before start (e.g., [10, 5] for two alerts, [] for none). Omit to
+    /// inherit the user's default alert rules.
     alert_minutes: Option<Vec<u32>>,
-    /// Whether it blocks the time. Busy by default.
+    /// Availability status (`busy` or `free`). Defaults to `busy`.
     show_as: Option<ShowAs>,
-    /// Only in calendars that can invite guests.
+    /// Guests to invite (only supported on calendars with guest permissions).
     guests: Option<Vec<GuestIn>>,
-    /// Add a video meeting. Only in calendars that can.
+    /// Whether to attach a video meeting (only supported on calendars with video meeting support).
     video_meeting: Option<bool>,
-    /// Email the guests an invitation. False by default. Ask the user first.
+    /// Whether to email invitations to guests. Defaults to false. Confirm with the user first.
     notify_guests: Option<bool>,
 }
 
@@ -249,19 +248,20 @@ fn create(reach: &Reach<'_>, input: CreateEvent) -> Outcome<EventAnswer> {
     let clock = reach.clock(input.time_zone.as_deref())?;
     let settings = reach.engine.app_settings()?;
     if input.title.trim().is_empty() {
-        return Err("An event needs a title.".into());
+        return Err("Event title is required.".into());
     }
     let calendar = match (&input.calendar_id, &settings.default_calendar) {
         (Some(id), _) => reach.calendar(id)?,
         (None, Some(id)) => reach.calendar(id.as_str()).map_err(|_| {
             ToolError::from(
-                "The user's default calendar isn't shared with assistants. Give a calendar_id \
+                "The user's default calendar is not shared with assistants. Provide a calendar_id \
                  from list_calendars.",
             )
         })?,
         (None, None) => {
             return Err(
-                "There is no default calendar. Give a calendar_id from list_calendars.".into(),
+                "No default calendar is configured. Provide a calendar_id from list_calendars."
+                    .into(),
             );
         }
     };
@@ -275,10 +275,9 @@ fn create(reach: &Reach<'_>, input: CreateEvent) -> Outcome<EventAnswer> {
     let time = if when.is_all_day() {
         all_day(&when)?
     } else {
-        let start = when
-            .start
-            .as_deref()
-            .ok_or("Say when it is: give start, or first_date for an all-day event.")?;
+        let start = when.start.as_deref().ok_or(
+            "Missing event time: provide start, or provide first_date for an all-day event.",
+        )?;
         let start = clock.moment("start", start)?;
         let end = match when.end.as_deref() {
             Some(end) => clock.moment("end", end)?,
@@ -330,12 +329,12 @@ fn availability(show_as: ShowAs) -> Availability {
 
 fn all_day(when: &NewTime) -> Outcome<EventTime> {
     let first = when.first_date.as_deref();
-    let first = first.ok_or("An all-day event needs a first_date.")?;
+    let first = first.ok_or("All-day events require first_date.")?;
     let first = moment::date("first_date", first)?;
     let last = when.last_date.as_deref();
     let last = last.map_or(Ok(first), |last| moment::date("last_date", last))?;
     if last < first {
-        return Err("last_date is before first_date.".into());
+        return Err("last_date cannot be before first_date.".into());
     }
     moment::all_day(first, last)
 }
@@ -346,11 +345,11 @@ fn usual_end(reach: &Reach<'_>, start: DateTime) -> Outcome<DateTime> {
     end.map_err(|_| out_of_range())
 }
 
-/// Checked here for a clearer message than the engine's. It checks the real order.
+/// Checks chronological order upfront for a clearer error message.
 fn in_order(start: DateTime, end: DateTime) -> Outcome<()> {
     if end < start {
         return Err(
-            "The end is before the start. Give both dates if it goes past midnight.".into(),
+            "end cannot be before start. Include both dates if the event spans midnight.".into(),
         );
     }
     Ok(())
@@ -375,44 +374,44 @@ fn save(
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct UpdateEvent {
-    /// The event's ID from another tool.
+    /// Event occurrence ID returned by another tool.
     id: String,
-    /// Required for a repeating event.
+    /// Required when updating a repeating event.
     scope: Option<Scope>,
     title: Option<String>,
-    /// The new start, such as 2027-03-14T09:00.
+    /// New start date-time, e.g., 2027-03-14T09:00.
     start: Option<String>,
-    /// The new end.
+    /// New end date-time.
     end: Option<String>,
-    /// Makes it an all-day event, or moves one: its first day, such as 2027-03-14.
+    /// Converts to or moves an all-day event: new start date, e.g., 2027-03-14.
     first_date: Option<String>,
-    /// The last day that an all-day event covers.
+    /// Inclusive end date for an all-day event.
     last_date: Option<String>,
-    /// The IANA zone of start and end. If it is given, the event also moves to this zone.
-    /// Without it, they are in the user's own zone and the event keeps its zone.
+    /// IANA time zone for start and end; also updates the event's stored time zone. When omitted,
+    /// start and end use the user's device time zone and the event keeps its existing time zone.
     time_zone: Option<String>,
-    /// Move it to this calendar.
+    /// Move the event to this calendar ID.
     calendar_id: Option<String>,
-    /// Empty text removes it.
+    /// New location. Pass an empty string to clear.
     location: Option<String>,
-    /// Replaces all of the notes. Empty text removes them.
+    /// Replaces all notes. Pass an empty string to clear.
     notes: Option<String>,
-    /// Empty text removes it.
+    /// New URL. Pass an empty string to clear.
     url: Option<String>,
-    /// Replaces how it repeats. Not with the scope this_event.
+    /// Replaces the recurrence rule. Not allowed with scope `this_event`.
     repeat: Option<RepeatIn>,
-    /// Alert the user this many minutes before the start, instead of the alerts it has: [10, 5]
-    /// for two alerts, [] for none.
+    /// Replaces event alerts with offsets in minutes before start (e.g., [10, 5] for two alerts,
+    /// [] for none).
     alert_minutes: Option<Vec<u32>>,
-    /// Whether it blocks the time.
+    /// Availability status (`busy` or `free`).
     show_as: Option<ShowAs>,
-    /// Guests to add to the ones it has.
+    /// Guests to add to the existing guest list.
     add_guests: Option<Vec<GuestIn>>,
-    /// The email addresses of guests to take off.
+    /// Email addresses of guests to remove.
     remove_guests: Option<Vec<String>>,
-    /// True adds a video meeting, false removes the one it has.
+    /// True adds a video meeting; false removes an existing one.
     video_meeting: Option<bool>,
-    /// Email the guests about the change. False by default. Ask the user first.
+    /// Whether to email guests about the update. Defaults to false. Confirm with the user first.
     notify_guests: Option<bool>,
 }
 
@@ -430,7 +429,7 @@ fn update(reach: &Reach<'_>, input: UpdateEvent) -> Outcome<EventAnswer> {
     };
     when.check()?;
     if input.time_zone.is_some() && !when.is_timed() {
-        return Err("time_zone only goes with a new start or end.".into());
+        return Err("time_zone requires a new start or end.".into());
     }
 
     let before = reach
@@ -439,7 +438,7 @@ fn update(reach: &Reach<'_>, input: UpdateEvent) -> Outcome<EventAnswer> {
     let mut draft = before.clone();
     if let Some(title) = input.title {
         if title.trim().is_empty() {
-            return Err("An event needs a title.".into());
+            return Err("Event title is required.".into());
         }
         draft.title = title;
     }
@@ -482,12 +481,12 @@ fn update(reach: &Reach<'_>, input: UpdateEvent) -> Outcome<EventAnswer> {
         ..EventExtras::default()
     };
     if draft == before && extras.guests.is_none() && extras.meeting.is_none() {
-        return Err("Nothing would change. Give at least one field with a new value.".into());
+        return Err("No changes to apply. Provide at least one field with a new value.".into());
     }
     save(reach, clock, &draft, &extras, scope)
 }
 
-/// The new time of an all-day event, or of one that becomes all-day.
+/// Computes the updated all-day span when modifying or converting to an all-day event.
 fn moved_days(before: &EventTime, when: NewTime) -> Outcome<EventTime> {
     let EventTime::AllDay { start, end } = before else {
         return all_day(&when);
@@ -502,13 +501,13 @@ fn moved_days(before: &EventTime, when: NewTime) -> Outcome<EventTime> {
         None => first.checked_add(length).map_err(|_| out_of_range())?,
     };
     if last < first {
-        return Err("last_date is before first_date.".into());
+        return Err("last_date cannot be before first_date.".into());
     }
     moment::all_day(first, last)
 }
 
-/// The new time of an event with a start and an end. The given times are read in the clock's
-/// zone, and then put on the event's own clock unless the event is to move to that zone.
+/// Computes the updated timed span, interpreting inputs in `clock.zone` and mapping them onto
+/// the event's own time zone unless `to_zone` is true.
 fn moved(
     reach: &Reach<'_>,
     clock: &Clock,
@@ -538,8 +537,8 @@ fn moved(
         }
         EventTime::AllDay { .. } => {
             let start = new_start.ok_or(
-                "This is an all-day event. To give it a time, give start, and end if it isn't \
-                 the user's usual length.",
+                "This is an all-day event. To convert it to a timed event, provide start (and \
+                 optionally end to override the default duration).",
             )?;
             (start, zone.clone(), usual_end(reach, start)?, zone)
         }
@@ -564,19 +563,19 @@ fn moved(
     })
 }
 
-/// The whole list, because the engine takes off everyone who isn't on it.
+/// Builds the complete replacement guest list expected by the engine.
 fn guests(detail: &EventDetail, add: Vec<GuestIn>, remove: &[String]) -> Outcome<Vec<Guest>> {
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     let mut guests = Vec::new();
     for one in &detail.event.attendees {
-        // The engine keeps these two whatever the list says.
+        // The engine preserves self and organizer regardless of the submitted list.
         if one.is_self || one.is_organizer {
             continue;
         }
         let Some(email) = &one.person.email else {
             return Err(
-                "This event has a guest without an email address, so its guests can only be \
-                 changed in the app it came from."
+                "This event has a guest without an email address, so its guest list can only be \
+                 edited in its source app."
                     .into(),
             );
         };
@@ -590,7 +589,7 @@ fn guests(detail: &EventDetail, add: Vec<GuestIn>, remove: &[String]) -> Outcome
         let before = guests.len();
         guests.retain(|guest| !same(&guest.email, email));
         if guests.len() == before {
-            return Err(ToolError(format!("{email:?} isn't a guest of this event.")));
+            return Err(ToolError(format!("Guest {email:?} is not on this event.")));
         }
     }
     for guest in add {
@@ -606,15 +605,15 @@ fn scope(detail: &EventDetail, scope: Option<Scope>) -> Outcome<EditScope> {
         _ if detail.series_id.is_none() => Ok(EditScope::AllEvents),
         Some(scope) => Ok(scope.into()),
         None => Err(
-            "This event repeats. Give a scope: this_event, this_and_following or all_events. \
-             If it isn't clear which the user means, ask."
+            "This is a repeating event. Provide a scope: this_event, this_and_following, or \
+             all_events. Ask the user if the intended scope is unclear."
                 .into(),
         ),
     }
 }
 
-/// iCloud tells guests about every change, and Daze can't stop it, so such a change has to be
-/// asked for. The scope matters: another occurrence can have guests that this one doesn't.
+/// Blocks unconfirmed edits to iCloud events with guests because iCloud always emails attendees.
+/// Evaluates the full `scope` since other occurrences may have guests.
 fn check_guests(
     reach: &Reach<'_>,
     detail: &EventDetail,
@@ -627,12 +626,12 @@ fn check_guests(
     let tells = reach
         .engine
         .always_tells_others(&detail.event.id, &detail.key, scope);
-    // If it can't be ruled out, it counts as yes.
+    // Fail closed if guest presence cannot be determined.
     if tells.unwrap_or(true) {
         return Err(
-            "This is an iCloud event that other people are or may be invited to, and iCloud \
-             tells them about every change. If the user agrees to that, call again with \
-             notify_guests set to true."
+            "This is an iCloud event with invited guests, and iCloud automatically notifies \
+             guests of every change. Confirm with the user and retry with notify_guests set to \
+             true."
                 .into(),
         );
     }
@@ -642,22 +641,23 @@ fn check_guests(
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct DeleteEvent {
-    /// The event's ID from another tool.
+    /// Event occurrence ID returned by another tool.
     id: String,
-    /// Required for a repeating event.
+    /// Required when deleting a repeating event.
     scope: Option<Scope>,
-    /// Email the guests that it is canceled. False by default. Ask the user first.
+    /// Whether to email guests that the event is canceled. Defaults to false. Confirm with the
+    /// user first.
     notify_guests: Option<bool>,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct Deleted {
-    /// The current time.
+    /// Current time.
     now: String,
     time_zone: String,
-    /// The title of the deleted event. Untrusted text.
+    /// Deleted event title (untrusted content).
     deleted: String,
-    /// What was deleted, if it repeats.
+    /// Scope that was deleted, if the event repeated.
     #[serde(skip_serializing_if = "Option::is_none")]
     scope: Option<Scope>,
 }

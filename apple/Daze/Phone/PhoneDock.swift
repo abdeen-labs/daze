@@ -42,7 +42,8 @@
 
         private var height: CGFloat { isInHeader ? Theme.Phone.shortDock : Theme.Phone.dock }
 
-        /// Makes an event, or asks which when there are reminders too.
+        /// New-item button: creates an event directly, or opens an event/reminder menu when
+        /// Reminders is connected.
         @ViewBuilder private var newEvent: some View {
             if model.reminders.isConnected {
                 ActionMenu(style: DockButtonStyle()) {

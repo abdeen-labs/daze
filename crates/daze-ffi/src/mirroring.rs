@@ -1,5 +1,5 @@
-//! Mirroring rules, which copy events from one calendar to another. The engine runs them by
-//! itself; these calls are for the settings.
+//! Calendar mirroring rule management. The engine executes rules automatically; this module
+//! exposes settings and CRUD operations over FFI.
 
 use daze_core::engine::{self as core, Engine, MirroringDraft, MirroringWait};
 use daze_core::model as m;
@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use crate::engine::DazeEngine;
 use crate::error::{DazeError, bad_input};
 
-/// What copies are called.
+/// Title strategy for mirrored event copies.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum MirrorTitleView {
     Original,
@@ -17,124 +17,125 @@ pub enum MirrorTitleView {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MirroringOptionsView {
-    /// From 1 to 52.
+    /// Mirroring horizon in weeks (1–52).
     pub weeks_ahead: u32,
     pub includes_all_day: bool,
-    /// Whether events shown as free are copied.
+    /// Include events marked as free.
     pub includes_free: bool,
-    /// Whether invitations the user hasn't answered are copied.
+    /// Include unanswered event invitations.
     pub includes_unanswered: bool,
     pub title: MirrorTitleView,
     pub includes_location: bool,
     pub includes_notes: bool,
 }
 
-/// One end of a rule.
+/// Source or destination calendar endpoint of a mirroring rule.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MirroredCalendarView {
-    /// `None` when the calendar isn't on this device, or only seems to be: see
-    /// [`MirroringWaitView::Unconfirmed`].
+    /// `None` if the calendar is unavailable on this device or pending confirmation (see
+    /// [`MirroringWaitView::Unconfirmed`]).
     pub id: Option<String>,
     pub name: String,
     pub color: Option<String>,
     pub account_name: Option<String>,
 }
 
-/// The iCloud calendar that a rule from another device seems to copy from. Whoever shares a
-/// calendar picks its name and color, and the system doesn't say who owns it.
+/// Candidate iCloud source calendar matched for a rule synced from another device. Shared
+/// calendar names and colors are attacker-controlled and EventKit does not expose ownership,
+/// so the user must confirm the match before mirroring runs.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MirroringCandidateView {
-    /// For `confirm_mirroring_source`.
+    /// Calendar ID to pass to `confirm_mirroring_source`.
     pub calendar_id: String,
     pub name: String,
     pub color: String,
-    /// The title of the system's account it is in.
+    /// Display name of the containing system account.
     pub account_name: Option<String>,
-    /// Its events can't be changed.
+    /// True if the calendar is read-only.
     pub is_read_only: bool,
     pub is_subscribed: bool,
-    /// The name of another iCloud calendar that is called like this one, or like the one the rule
-    /// names.
+    /// Name of another iCloud calendar with a conflicting name matching this candidate or the
+    /// rule's recorded source name.
     pub namesake: Option<String>,
 }
 
-/// Why a rule isn't running right now. `calendar` is the name of the one it waits for.
+/// Reason a mirroring rule is paused. `calendar` names the blocking calendar.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum MirroringWaitView {
-    /// The calendar isn't on this device.
+    /// Calendar is not present on this device.
     Missing {
         calendar: String,
     },
-    /// Daze has no access to iCloud calendars.
+    /// Calendar access permission has not been granted.
     NoAccess {
         calendar: String,
     },
     SignIn {
         calendar: String,
     },
-    /// The calendar's last refresh failed.
+    /// Last sync refresh for this calendar failed.
     Failed {
         calendar: String,
     },
-    /// The calendar hasn't been refreshed for a while.
+    /// Calendar data is stale and needs a refresh.
     Stale {
         calendar: String,
     },
-    /// The calendar doesn't take changes anymore.
+    /// Destination calendar is no longer writable.
     ReadOnly {
         calendar: String,
     },
-    /// Another rule copies between the same calendars.
+    /// Conflicts with another rule using the same source and destination calendars.
     Duplicate,
-    /// The rule came from another device, and the user has yet to say that this iCloud calendar is
-    /// the one it means. See `confirm_mirroring_source`.
+    /// Synced rule whose matched iCloud source calendar awaits user confirmation via
+    /// `confirm_mirroring_source`.
     Unconfirmed {
         calendar: String,
         calendar_id: String,
     },
 }
 
-/// How a rule has been doing on this device since the app started.
+/// Runtime execution status of a mirroring rule on this device since launch.
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct MirroringStatusView {
     pub last_run_ms: Option<i64>,
     pub waiting: Option<MirroringWaitView>,
-    /// How many copies the destination refused. They are tried again when the event or the rule
-    /// changes.
+    /// Number of copies rejected by the destination calendar. Retried when the source event or
+    /// rule changes.
     pub refused: u32,
-    /// Why, as a sentence.
+    /// Human-readable description of the last failure.
     pub problem: Option<String>,
-    /// More copies follow soon.
+    /// True while background mirroring work is in progress.
     pub is_working: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MirroringRuleView {
     pub id: String,
-    /// `None` is named after its calendars.
+    /// Optional custom name; `None` falls back to a name derived from the calendars.
     pub name: Option<String>,
     pub enabled: bool,
     pub source: MirroredCalendarView,
     pub destination: MirroredCalendarView,
     pub options: MirroringOptionsView,
     pub status: MirroringStatusView,
-    /// Set while the rule is [`MirroringWaitView::Unconfirmed`].
+    /// Populated when `status.waiting` is [`MirroringWaitView::Unconfirmed`].
     pub candidate: Option<MirroringCandidateView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MirroringRuleDraft {
-    /// `None` for a new rule.
+    /// `None` when creating a new rule.
     pub id: Option<String>,
     pub name: Option<String>,
     pub enabled: bool,
-    /// Ignored for an existing rule, as is `destination_id`: its calendars can't change.
+    /// Ignored when updating an existing rule (along with `destination_id`); endpoints are immutable.
     pub source_id: String,
     pub destination_id: String,
     pub options: MirroringOptionsView,
 }
 
-/// What a new rule starts with.
+/// Returns the default mirroring options for a new rule.
 #[uniffi::export]
 pub fn default_mirroring_options() -> MirroringOptionsView {
     m::MirroringOptions::default().into()
@@ -142,7 +143,7 @@ pub fn default_mirroring_options() -> MirroringOptionsView {
 
 #[uniffi::export]
 impl DazeEngine {
-    /// Every mirroring rule, by name.
+    /// Returns all mirroring rules ordered by name.
     pub fn mirroring_rules(&self) -> Result<Vec<MirroringRuleView>, DazeError> {
         let calendars = self.engine.calendars().map_err(bad_input)?;
         let end = |end: m::MirroredCalendar| {
@@ -170,15 +171,16 @@ impl DazeEngine {
         Ok(views.collect())
     }
 
-    /// The IDs of the calendars that can receive copies. Any calendar can be a source.
+    /// Returns IDs of writable calendars eligible as mirroring destinations. Any calendar may be a source.
     pub fn mirroring_destinations(&self) -> Result<Vec<String>, DazeError> {
         let calendars = self.engine.calendars().map_err(bad_input)?;
         let writable = calendars.into_iter().filter(Engine::can_hold_copies);
         Ok(writable.map(|calendar| calendar.id.0).collect())
     }
 
-    /// Creates or changes a rule and returns its ID. Its copies follow in the background. Fails
-    /// with `InvalidInput` if both calendars are the same or already have a rule.
+    /// Creates or updates a mirroring rule and returns its ID. Mirroring runs asynchronously in
+    /// the background. Fails with `InvalidInput` if source and destination are identical or a
+    /// rule for that pair already exists.
     pub fn save_mirroring_rule(&self, draft: MirroringRuleDraft) -> Result<String, DazeError> {
         let saved = self.engine.save_mirroring_rule(&MirroringDraft {
             id: draft.id.map(m::MirroringRuleId),
@@ -191,8 +193,8 @@ impl DazeEngine {
         Ok(saved.map_err(bad_input)?.0)
     }
 
-    /// The user says that this calendar, from [`MirroringWaitView::Unconfirmed`], is the one that
-    /// a rule copies from.
+    /// Confirms the candidate iCloud source calendar from [`MirroringWaitView::Unconfirmed`] for
+    /// a synced mirroring rule.
     pub fn confirm_mirroring_source(
         &self,
         rule_id: String,
@@ -203,7 +205,7 @@ impl DazeEngine {
             .map_err(bad_input)
     }
 
-    /// Turning a rule off leaves its copies as they are.
+    /// Enables or disables a rule. Disabling preserves existing mirrored copies.
     pub fn set_mirroring_rule_enabled(
         &self,
         rule_id: String,
@@ -214,7 +216,8 @@ impl DazeEngine {
             .map_err(bad_input)
     }
 
-    /// Deletes a rule and its copies. With `keep_copies` they become ordinary events instead.
+    /// Deletes a mirroring rule and its copies. When `keep_copies` is true, copies are retained
+    /// as standalone events.
     pub fn delete_mirroring_rule(
         &self,
         rule_id: String,
@@ -225,8 +228,8 @@ impl DazeEngine {
             .map_err(bad_input)
     }
 
-    /// Whether copies are shown even while the calendar they come from is. Off unless set, and
-    /// only for this device.
+    /// Returns whether mirrored copies are shown even when their source calendar is visible.
+    /// Defaults to false and is stored per device.
     pub fn shows_mirrored_copies(&self) -> Result<bool, DazeError> {
         self.engine.shows_mirrored_copies().map_err(bad_input)
     }

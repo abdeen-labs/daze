@@ -34,7 +34,7 @@ final class AlertScheduler {
 
     /// Opens the event tapped in a notification, or activates the app for a summary notification.
     @ObservationIgnored var onOpen: (AlertTarget?) -> Void = { _ in }
-    /// Opens the call of an event whose notification the user answered with "Join".
+    /// Opens the video call for an event when the user chooses "Join" on a notification.
     @ObservationIgnored var onJoin: (ConferenceView) -> Void = { _ in }
 
     @ObservationIgnored private let engine: EngineClient
@@ -290,7 +290,7 @@ final class AlertScheduler {
         }
     }
 
-    /// The call can have changed since the notification appeared, so its link is read now.
+    /// Fetches the latest conference link from the engine in case it changed after the notification fired.
     private func join(_ target: AlertTarget) async {
         let detail = try? await engine.run {
             try $0.eventDetail(eventId: target.eventID, key: target.key)

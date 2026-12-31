@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// iCloud in the list of accounts.
+/// Account list row for iCloud.
 struct ICloudAccountRow: View {
     let connection: ICloudConnection
 
@@ -19,7 +19,7 @@ struct ICloudAccountRow: View {
     }
 }
 
-/// The iCloud account on the accounts page: its calendars, or why there are none.
+/// iCloud account detail view showing calendars or connection status.
 struct ICloudAccountView: View {
     @Environment(\.openURL) private var openURL
 
@@ -41,8 +41,8 @@ struct ICloudAccountView: View {
             }
         case .denied:
             EmptyPage(
-                "Daze can’t see your iCloud calendars", icon: .calendar,
-                message: Text("Allow full access to calendars in the privacy settings.")
+                "Daze doesn’t have access to iCloud calendars", icon: .calendar,
+                message: Text("Allow full calendar access in Privacy & Security.")
             ) {
                 Button("Open privacy settings") {
                     if let url = ICloudStatusView.privacySettings { openURL(url) }
@@ -56,7 +56,7 @@ struct ICloudAccountView: View {
         case .noAccount:
             EmptyPage(
                 "No iCloud calendars on \(DeviceWording.thisDevice)", icon: .calendar,
-                message: Text("Sign in to iCloud in the system settings and turn on Calendars there."))
+                message: Text("Sign in to iCloud in System Settings and enable Calendars."))
         }
     }
 }

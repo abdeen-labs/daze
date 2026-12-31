@@ -22,8 +22,7 @@ nonisolated enum EngineBootstrap {
         return EngineClient { try openEngine() }
     }
 
-    /// Where this launch keeps its preferences. Tests, previews, and sample data never change the
-    /// user's own.
+    /// UserDefaults suite for this launch; tests, previews, and sample data use an isolated suite.
     static var defaults: UserDefaults {
         #if DEBUG
             if isAutomated || UserDefaults.standard.bool(forKey: "DazeSampleData") {
@@ -43,7 +42,7 @@ nonisolated enum EngineBootstrap {
         return SystemCalendarBridge(store: EventKitStore())
     }()
 
-    /// EventKit reminder bridge, nil when `systemCalendars` is.
+    /// EventKit reminder bridge. Nil in tests and sample data so they never access user reminders.
     static let systemReminders: SystemReminderBridge? = {
         #if DEBUG
             if isAutomated || UserDefaults.standard.bool(forKey: "DazeSampleData") {
@@ -148,7 +147,7 @@ nonisolated enum EngineBootstrap {
             do {
                 try engine.startAssistants()
             } catch {
-                // The assistants page shows the state and can try again.
+                // Assistants settings surfaces the startup error and allows retrying.
                 logger.error("Assistants: \(String(reflecting: error), privacy: .private)")
             }
         #endif

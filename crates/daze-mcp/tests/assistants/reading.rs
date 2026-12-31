@@ -31,7 +31,7 @@ fn events_are_listed_by_day_with_the_time_and_zone_they_are_in() {
             "2027-01-06T03:00 Call"
         ]
     );
-    // The last day it covers, not the one after it.
+    // Inclusive end date, not exclusive.
     assert_eq!(events[0]["last_date"], "2027-01-07");
     assert!(events[0].get("end").is_none());
     assert_eq!(events[1]["end"], "2027-01-06T01:00");
@@ -74,7 +74,7 @@ fn pages_continue_where_the_last_one_ended() {
     daze.engine
         .save_event(&daily, EditScope::AllEvents)
         .unwrap();
-    // The same start and end on every one, so only their IDs tell them apart.
+    // Identical start and end times force tie-breaking by occurrence ID.
     for number in 0..5 {
         let title = format!("Same {number}");
         daze.add(&title, timed("2027-01-06T09:00", "2027-01-06T10:00"));
@@ -114,7 +114,7 @@ fn ranges_that_make_no_sense_are_explained() {
     for (range, hint) in [
         (json!({"first_date": "tomorrow"}), "2027-03-14"),
         (json!({"first_date": "2027-01-05T09:00"}), "without a time"),
-        (json!({"first_date": "2027-02-30"}), "isn't a date"),
+        (json!({"first_date": "2027-02-30"}), "Invalid date"),
         (
             json!({"first_date": "2027-01-05", "last_date": "2027-01-04"}),
             "before",
@@ -134,7 +134,7 @@ fn ranges_that_make_no_sense_are_explained() {
     client.ok("list_events", year);
 }
 
-/// The clocks in New York go forward on March 14, 2027.
+/// New York springs forward for DST on March 14, 2027.
 #[test]
 fn a_weekly_event_keeps_its_time_when_the_clocks_change() {
     let daze = Daze::new();
@@ -161,7 +161,7 @@ fn a_weekly_event_keeps_its_time_when_the_clocks_change() {
             "2027-03-22T13:00 Standup"
         ]
     );
-    // Each one is a different event to an assistant, and can be asked about by itself.
+    // Each occurrence has its own ID and can be fetched individually.
     let second = text(&here["events"][1]["id"]);
     let second = client.ok("get_event", json!({"id": second}));
     assert_eq!(second["event"]["start"], "2027-03-15T09:00");
@@ -208,7 +208,7 @@ fn long_text_is_cut_and_marked() {
     assert_eq!(event["event"]["notes_are_cut"], true);
 }
 
-/// The schemas are what a client checks results against.
+/// Verifies that tool responses conform to their declared output JSON schemas.
 #[test]
 fn results_hold_what_their_schemas_ask_for() {
     let daze = Daze::new();

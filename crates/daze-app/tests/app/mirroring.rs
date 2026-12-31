@@ -1,4 +1,4 @@
-//! Mirroring rules and their copies on two devices of one account.
+//! Multi-device sync tests for calendar mirroring rules and copies.
 
 use std::sync::Arc;
 
@@ -44,7 +44,7 @@ async fn mirror(device: &Device) {
     device.sync().await;
 }
 
-/// A Mac and a phone with a rule from "Personal" to "Shared", made on the Mac.
+/// Sets up a Mac and iPhone sharing a mirroring rule from "Personal" to "Shared".
 async fn pair(server: &Server) -> (Device, Device, CalendarId, CalendarId) {
     let (mac, phone) = server.mac_and_phone().await;
     let shared = mac.engine.create_local_calendar("Shared", "#336699");
@@ -68,7 +68,7 @@ async fn a_rule_made_on_one_device_runs_on_both_without_doubling() {
     mac.sync().await;
     phone.sync().await;
     let alerts = server.schedule().await;
-    // Both make the copy before either hears of the other's.
+    // Run mirroring on both devices concurrently before syncing so both create copies.
     mac.engine.run_mirroring().await.unwrap();
     phone.engine.run_mirroring().await.unwrap();
     for _ in 0..3 {
@@ -79,7 +79,7 @@ async fn a_rule_made_on_one_device_runs_on_both_without_doubling() {
     assert_eq!(copies.len(), 4);
     assert_eq!(copies[0], "2027-01-05T10:00 Busy");
     assert_eq!(shown_in(&phone, &shared), copies);
-    // At rest, a run leaves nothing to upload.
+    // Steady-state mirroring should produce no record uploads.
     for device in [&mac, &phone] {
         device.wire.requests.lock().unwrap().clear();
         mirror(device).await;
@@ -138,7 +138,7 @@ async fn a_rule_waits_on_a_device_without_its_calendar_and_keeps_it() {
     let server = Server::start().await;
     let (mac, phone) = server.mac_and_phone().await;
     let follow = |device: &Device| {
-        // A sync fetches it again to plan its alerts.
+        // Queue enough responses for repeated syncs and alert planning fetches.
         for _ in 0..50 {
             device.fetcher.feed(FEED);
         }
@@ -163,7 +163,7 @@ async fn a_rule_waits_on_a_device_without_its_calendar_and_keeps_it() {
     phone.engine.set_shows_mirrored_copies(true).unwrap();
     assert_eq!(shown_in(&phone, &personal), ["2027-01-05T10:00 Busy"]);
 
-    // Changing it there doesn't lose what the Mac needs.
+    // Updating the rule on a device missing the source calendar preserves the Mac's source key.
     let mut options = there.rule.options;
     options.title = MirrorTitle::Text("Away".into());
     let change = MirroringDraft {
@@ -221,7 +221,7 @@ async fn a_calendar_that_only_has_the_right_name_is_not_copied() {
         system_event(calendar, uid, "Meeting", TUESDAY, "2027-01-05T11:00")
     };
     on_mac.add(meeting("a-work", "real"));
-    // Someone shared a calendar with the same name with the phone.
+    // Simulate a shared calendar on the phone with the same name as the Mac's source.
     on_phone.add(meeting("b-work", "forged"));
     add_rule(&mac, &live(&mac), &personal);
     mirror(&mac).await;
@@ -236,7 +236,7 @@ async fn a_calendar_that_only_has_the_right_name_is_not_copied() {
     phone.engine.set_shows_mirrored_copies(true).unwrap();
     assert_eq!(shown_in(&phone, &personal), ["2027-01-05T10:00 Busy"]);
 
-    // Neither an event that both have nor a new name changes that, on either device.
+    // Adding a matching event or renaming the unconfirmed calendar must not auto-confirm it.
     on_phone.add(meeting("b-work", "real"));
     for calendar in on_phone.contents().calendars.iter_mut().flatten() {
         calendar.title = "Forged".into();
@@ -261,7 +261,7 @@ async fn a_calendar_that_only_has_the_right_name_is_not_copied() {
     assert_eq!(rule.rule.source.name, "Work");
     assert!(rules(&phone)[0].status.waiting.is_some());
 
-    // The user says it is the right one after all.
+    // Confirming the candidate source unblocks mirroring on the phone.
     phone
         .engine
         .confirm_mirroring_source(&rule.rule.id, &live(&phone))

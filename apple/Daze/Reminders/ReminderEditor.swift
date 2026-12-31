@@ -1,7 +1,7 @@
 import DazeFFI
 import SwiftUI
 
-/// The form for a new or existing reminder.
+/// Editor container for creating or updating a reminder.
 struct ReminderEditorForm: View {
     @Environment(AppModel.self) private var model
 
@@ -104,7 +104,7 @@ private struct ReminderFields: View {
         }
     }
 
-    /// The next whole hour today, or the morning of another day.
+    /// Defaults to the next whole hour for today, or 9:00 AM for other days.
     private var suggestedMinute: Int {
         let clock = model.clock
         guard form.day == clock.today else { return 9 * 60 }
@@ -129,7 +129,7 @@ private struct ReminderFields: View {
     }
 }
 
-/// Lists for a `ChoiceMenu`, under their accounts if there are several.
+/// Picker options for reminder lists, grouped by account when multiple accounts exist.
 struct ReminderListChoices: View {
     let lists: [ReminderListView]
 
@@ -151,7 +151,7 @@ struct ReminderListChoices: View {
     }
 }
 
-/// The lists of one account, in the engine's order.
+/// Reminder lists belonging to a single account, preserving engine order.
 nonisolated struct ReminderListGroup: Identifiable {
     let id: String
     let title: String
@@ -218,7 +218,7 @@ nonisolated struct ReminderListGroup: Identifiable {
         }
     }
 
-    /// Shows the reminder editor over the main window.
+    /// Modal overlay presenting the reminder editor on macOS.
     struct ReminderEditorLayer: View {
         @Environment(AppModel.self) private var model
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -252,7 +252,7 @@ nonisolated struct ReminderListGroup: Identifiable {
         }
     }
 #else
-    /// The full-screen editor. Keeps the last form while the sheet goes away.
+    /// iOS sheet presenting the reminder editor, retaining the last form during dismissal.
     struct ReminderEditorSheet: View {
         @Environment(AppModel.self) private var model
         @State private var kept: ReminderForm?
@@ -307,7 +307,7 @@ nonisolated struct ReminderListGroup: Identifiable {
 #endif
 
 extension View {
-    /// Asks before a reminder is deleted. Attach once, to the main window or screen.
+    /// Presents a confirmation dialog before deleting a reminder; attach once at the root view.
     func reminderDeletion(_ model: AppModel) -> some View {
         question(
             { Text("Delete “\($0.displayTitle)”?") },
@@ -323,7 +323,7 @@ extension View {
             CommandButton("Cancel", role: .cancel) {}
         } message: {
             $0.repeats
-                ? Text("It repeats, and every future date is deleted too. This can’t be undone.")
+                ? Text("Deletes all future occurrences. This can’t be undone.")
                 : Text("This can’t be undone.")
         }
     }

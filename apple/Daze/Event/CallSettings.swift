@@ -1,14 +1,14 @@
 import Foundation
 import Observation
 
-/// Where calls open on this device. It depends on the installed apps, so it doesn't sync.
+/// Per-device call opening preferences. Stored locally because available apps vary by device.
 @Observable
 final class CallSettings {
     static let shared = CallSettings()
 
-    /// Whether calls open in the service's app when it is installed.
+    /// Whether calls default to opening in native apps when installed.
     var opensApps: Bool { didSet { defaults.set(opensApps, forKey: Self.opensAppsKey) } }
-    /// Services that differ from `opensApps`, by service ID.
+    /// Per-service overrides of `opensApps`, keyed by service ID.
     private(set) var exceptions: [String: Bool] {
         didSet { defaults.set(exceptions, forKey: Self.exceptionsKey) }
     }
@@ -25,7 +25,7 @@ final class CallSettings {
         service.flatMap { exceptions[$0] } ?? opensApps
     }
 
-    /// Choosing what `opensApps` says removes the exception, so the service follows it again.
+    /// Setting a service to match `opensApps` clears its override so it tracks the default again.
     func setOpensApp(_ opensApp: Bool, for service: String) {
         exceptions[service] = opensApp == opensApps ? nil : opensApp
     }

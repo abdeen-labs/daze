@@ -2,8 +2,8 @@ import DazeFFI
 
 /// Moving the selection with the keyboard.
 extension AppModel {
-    /// Moves the selected day. A month scrolls no more than it takes to show it, and the other
-    /// views turn to the day or week it is in.
+    /// Moves the selected day, scrolling minimally in month view or navigating to the containing
+    /// period in day and week views.
     func moveSelectedDay(by days: Int) {
         guard let selectedDay else {
             closePopovers()

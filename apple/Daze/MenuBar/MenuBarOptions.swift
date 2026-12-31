@@ -2,9 +2,9 @@
     import Foundation
     import Observation
 
-    /// Everything the user can choose about the menu bar item and its panel.
+    /// User preferences for the menu bar item and popover panel.
     nonisolated struct MenuBarOptions: Equatable, Sendable {
-        /// What the item shows besides the next event.
+        /// Primary menu bar item display style.
         enum Look: String, CaseIterable, Sendable {
             case iconAndDay, icon, day, date
 
@@ -14,22 +14,24 @@
                 switch self {
                 case .iconAndDay: "Icon and day"
                 case .icon:
-                    LocalizedStringResource("Icon", comment: "What the menu bar item shows.")
+                    LocalizedStringResource("Icon", comment: "Menu bar display style: icon only")
                 case .day:
-                    LocalizedStringResource("Day", comment: "What the menu bar item shows: 30")
+                    LocalizedStringResource(
+                        "Day", comment: "Menu bar display style: day number, e.g. 30")
                 case .date:
-                    LocalizedStringResource("Date", comment: "What the menu bar item shows: Wed 30")
+                    LocalizedStringResource(
+                        "Date", comment: "Menu bar display style: weekday and day, e.g. Wed 30")
                 }
             }
         }
 
-        /// How long before its start an event appears in the menu bar.
+        /// Lead time before an event starts when it appears in the menu bar.
         enum Lead: Int, CaseIterable, Sendable {
             case quarterHour = 15
             case halfHour = 30
             case hour = 60
             case threeHours = 180
-            /// Any time on the day of the event.
+            /// Show events occurring at any time on the current day.
             case today = 0
         }
 
@@ -37,27 +39,27 @@
         var look = Look.iconAndDay
         var showsNextEvent = false
         var lead = Lead.halfHour
-        /// The most characters of a title the item shows, so it can't crowd out other items.
+        /// Maximum characters shown for an event title in the menu bar.
         var titleLimit = 20
         var hidesTitles = false
         var showsCallIcon = true
-        /// How many days the panel lists, starting today.
+        /// Number of days displayed in the popover panel, starting today.
         var days = 2
-        /// Calendars left out of the panel and the item. Kept as exclusions so that a calendar
-        /// added later shows up.
+        /// Calendar IDs excluded from the menu bar item and panel. Stored as exclusions so newly
+        /// added calendars appear by default.
         var hiddenCalendars: Set<String> = []
-        /// Whether the panel lists reminders that are overdue or due today.
+        /// Whether the popover panel includes overdue and due-today reminders.
         var showsReminders = true
 
         static let titleLimits = [10, 20, 30, 40]
         static let dayCounts = [1, 2, 3, 7]
     }
 
-    /// The menu bar options, saved on this Mac.
+    /// Persists `MenuBarOptions` in `UserDefaults`.
     @Observable
     final class MenuBarSettings {
         var options: MenuBarOptions {
-            // SwiftUI often writes the value it just read back through `isInserted`.
+            // Avoid redundant writes when SwiftUI writes back the unchanged value via `isInserted`.
             didSet { if options != oldValue { save() } }
         }
 
