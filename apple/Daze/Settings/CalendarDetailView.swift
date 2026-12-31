@@ -173,7 +173,7 @@ nonisolated enum ColorWording {
         switch source {
         case .google: "Also changes in Google Calendar."
         case .iCloud: "Also changes in Apple Calendar."
-        case .local, .link: nil
+        case .local, .link, .birthdays: nil
         }
     }
 }

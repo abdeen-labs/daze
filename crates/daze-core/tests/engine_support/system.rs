@@ -33,6 +33,7 @@ pub fn system_calendar(id: &str, title: &str) -> SystemCalendar {
         is_immutable: false,
         is_subscribed: false,
         supports_availability: true,
+        is_birthdays: false,
     }
 }
 
@@ -63,6 +64,7 @@ pub fn system_event(calendar: &str, id: &str, title: &str, start: &str, end: &st
         },
         external_id: Some(id.to_string()),
         is_detached: false,
+        is_birthday: false,
         title: title.to_string(),
         location: None,
         notes: None,
@@ -77,6 +79,30 @@ pub fn system_event(calendar: &str, id: &str, title: &str, start: &str, end: &st
         rules: vec![],
         created_at: None,
         modified_at: None,
+    }
+}
+
+/// The calendar of contacts' birthdays, as the system describes it.
+pub fn birthdays_calendar(id: &str) -> SystemCalendar {
+    SystemCalendar {
+        account: "Other".to_string(),
+        allows_changes: false,
+        is_immutable: true,
+        supports_availability: false,
+        is_birthdays: true,
+        ..system_calendar(id, "Birthdays")
+    }
+}
+
+/// One year's occurrence of a birthday, with an identifier that only this device uses.
+pub fn birthday(calendar: &str, id: &str, title: &str, date: &str) -> SystemEvent {
+    let (start, end) = (format!("{date}T00:00"), format!("{date}T23:59:59"));
+    SystemEvent {
+        is_birthday: true,
+        all_day: true,
+        time_zone: None,
+        availability: SystemAvailability::NotSupported,
+        ..system_event(calendar, id, title, &start, &end)
     }
 }
 

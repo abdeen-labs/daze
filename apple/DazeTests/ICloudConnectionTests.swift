@@ -77,6 +77,19 @@ struct ICloudConnectionTests {
         #expect(iCloudCalendars.isEmpty)
     }
 
+    @Test func showsBirthdaysWithoutAnICloudAccount() async {
+        let birthdays = FakeCalendar("birthdays", "Birthdays")
+        birthdays.hasBirthdays = true
+        store.accountList = [FakeAccount(.birthdays, "Other", [birthdays])]
+        store.eventList = [.hour("a", "Kate’s Birthday", in: birthdays, at: 9)]
+        await model.start()
+        await model.iCloud.connect()
+        #expect(model.iCloud.state == .noAccount)
+        #expect(await model.wait { $0.occurrences.map(\.title) == ["Kate’s Birthday"] })
+        #expect(model.occurrences.first?.canEdit == false)
+        #expect(iCloudCalendars.isEmpty)
+    }
+
     @Test func aChangeInAnotherAppAppears() async {
         store.access = .full
         let event = FakeEvent.hour("a", "Dentist", in: home, at: 9)

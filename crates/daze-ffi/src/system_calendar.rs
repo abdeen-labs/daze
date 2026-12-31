@@ -79,6 +79,8 @@ pub struct SystemCalendar {
     pub is_subscribed: bool,
     /// `supportedEventAvailabilities` has both busy and free.
     pub supports_availability: bool,
+    /// The one with contacts' birthdays: its `type` is `birthday`.
+    pub is_birthdays: bool,
 }
 
 /// Identifies a specific EventKit occurrence. To re-locate it, query `local_id` in the
@@ -100,6 +102,8 @@ pub struct SystemEvent {
     /// `calendarItemExternalIdentifier`.
     pub external_id: Option<String>,
     pub is_detached: bool,
+    /// It is in the calendar with contacts' birthdays.
+    pub is_birthday: bool,
     pub title: String,
     pub location: Option<String>,
     pub notes: Option<String>,
@@ -263,8 +267,8 @@ pub struct SystemRemoval {
 pub trait SystemCalendarStore: Send + Sync {
     fn access(&self) -> SystemAccess;
 
-    /// Returns event calendars from the iCloud account only, or `None` if no iCloud
-    /// account is configured on this device.
+    /// Returns event calendars from the iCloud account and the one with contacts' birthdays only,
+    /// or `None` if this device has neither.
     fn calendars(&self) -> Result<Option<Vec<SystemCalendar>>, SystemCalendarError>;
 
     /// Returns all occurrences in `calendar_ids` overlapping `[start_ms, end_ms]` in any
@@ -367,6 +371,7 @@ macro_rules! same_fields {
 same_fields! {
     SystemCalendar => core::SystemCalendar {
         id, title, account, color, allows_changes, is_immutable, is_subscribed, supports_availability,
+        is_birthdays,
     }
     SystemPerson => core::SystemPerson { name, url }
     SystemAttendee => core::SystemAttendee {
@@ -437,6 +442,7 @@ impl From<SystemEvent> for core::SystemEvent {
             reference: event.reference.into(),
             external_id: event.external_id,
             is_detached: event.is_detached,
+            is_birthday: event.is_birthday,
             title: event.title,
             location: event.location,
             notes: event.notes,

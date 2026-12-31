@@ -10,7 +10,7 @@ use jiff::{Timestamp, ToSpan};
 use super::events::item;
 use super::{Engine, OccurrenceItem};
 use crate::error::Result;
-use crate::model::{Attendee, Calendar, CalendarId, Event, EventId, SourceKind, Window};
+use crate::model::{Attendee, Calendar, CalendarId, Event, EventId, Window};
 use crate::store::EventText;
 
 const YEARS_BACK: i32 = 1;
@@ -87,10 +87,10 @@ impl Engine {
                 let is_copy = copies.is_copy(event, series);
                 let group = match &occurrence.series_id {
                     Some(series_id) if occurrence.is_override => {
-                        // iCloud returns the override's own text on its parent series record, so
+                        // A live source returns the override's own text on its parent series record, so
                         // `series` does not reflect whether the base series matches.
-                        let series_matches = calendar.source != SourceKind::ICloud
-                            && series.is_some_and(&mut matches);
+                        let series_matches =
+                            !calendar.source.is_live() && series.is_some_and(&mut matches);
                         if !series_matches {
                             changed.push(item(calendar, occurrence, event, is_copy));
                             return;

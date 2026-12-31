@@ -11,7 +11,7 @@ Daze is a native calendar for macOS and iPhone, with a Rust core and an end-to-e
 | Notification extension | `dev.abdeen.calendar.notifications` |
 | Minimum OS | macOS 27 and iOS 27 |
 | License | GPL-3.0-or-later, app and server |
-| Calendars | Google, iCloud, local, link (ICS) |
+| Calendars | Google, iCloud, local, link (ICS), and birthdays from Apple Contacts |
 | Reminders | Apple Reminders via EventKit. Google Tasks is out of scope because its API does not support due times |
 | Google access | Single External OAuth project |
 | Server | Single hosted server; self-hosting is out of scope |
@@ -51,6 +51,7 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 | --- | --- | --- | --- |
 | Google | Calendar API, OAuth with PKCE, token in Keychain | Change notices via the server, plus polling | Full |
 | iCloud | EventKit, full access | `EKEventStoreChanged` | Events and calendars; no sharing |
+| Birthdays | EventKit, full access | `EKEventStoreChanged` | None |
 | Local | SQLite | Immediate | Full |
 | Link | HTTPS fetch of the ICS file | Hourly | None |
 | Reminders | EventKit, full access to reminders | `EKEventStoreChanged` | Reminders; no subtasks, tags, flags, or images |
@@ -65,8 +66,15 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 **iCloud**
 
 - Treat EventKit as the source of truth and do not mirror it into SQLite.
-- Show only the iCloud account from EventKit so Google calendars added in System Settings do not appear twice.
+- Show only the iCloud account and the Birthdays calendar from EventKit so Google calendars added in System Settings do not appear twice.
 - Do not assume EventKit calendar IDs match between macOS and iPhone.
+
+**Birthdays**
+
+- Apple's Birthdays calendar holds the birthdays of the user's contacts. Daze reads it through calendar access without asking for Contacts, and shows it even without an iCloud account.
+- It is read-only: a birthday is changed in Contacts. The user can hide the calendar or change its default alerts like any other, but can't give one birthday alerts of its own.
+- Each device makes these events itself, so their IDs differ between devices. Daze recognizes a birthday by its title without the age, so it alerts once. Devices set to different languages title it differently and can both alert.
+- A birthday that Google Calendar also shows appears twice. The user decides which calendar to hide.
 
 **Reminders**
 
@@ -86,7 +94,7 @@ Offline edits queue in an outbox and are replayed in order once the device recon
 
 A mirroring rule performs one-way replication of events from a source calendar to a destination calendar so busy time from one calendar appears on another.
 
-- Any calendar can be a source. Local and writable Google calendars can be destinations. iCloud calendars cannot be destinations because EventKit lacks a reliable metadata marker and does not report sync completion.
+- Any calendar except Birthdays can be a source. Local and writable Google calendars can be destinations. iCloud calendars cannot be destinations because EventKit lacks a reliable metadata marker and does not report sync completion.
 - At most one rule may exist per ordered calendar pair, and a rule's source and destination cannot be changed after creation. Each rule covers the past 2 weeks and 1 to 52 weeks ahead (default: 8 weeks); older copies are preserved as history.
 - Copies default to the title "Busy" unless configured otherwise in the rule. Location and notes are optional. Guests, call links, attachments, and colors are never copied; declined and canceled events are skipped.
 - Recurring series are copied as series. Event times are copied as wall-clock time plus time zone.

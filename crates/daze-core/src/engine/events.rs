@@ -318,7 +318,7 @@ impl Core {
         for provider in self.providers() {
             let ids: Vec<CalendarId> = calendars
                 .iter()
-                .filter(|calendar| calendar.source == provider.source())
+                .filter(|calendar| provider.serves(calendar.source))
                 .map(|calendar| calendar.id.clone())
                 .collect();
             match provider.events() {

@@ -4,7 +4,7 @@ mod engine_support;
 
 use std::sync::Arc;
 
-use daze_core::engine::{CalendarPatch, OccurrenceItem, Repeat, SeriesStart};
+use daze_core::engine::{CalendarPatch, MirroringDraft, OccurrenceItem, Repeat, SeriesStart};
 use daze_core::model::*;
 use daze_core::platform::*;
 use daze_core::recur::EditScope;
@@ -1580,4 +1580,211 @@ fn an_icloud_event_alerts_only_from_when_it_first_appeared() {
     *system.access.lock().unwrap() = SystemAccess::Full;
     bench.engine.system_calendars_changed().unwrap();
     assert_eq!(alarms(), ["2027-01-04T08:50 Standup"]);
+}
+
+#[test]
+fn birthdays_are_shown_without_an_icloud_account_and_cannot_be_changed() {
+    let bench = Bench::new();
+    let system = FakeSystem::new(vec![birthdays_calendar("birthdays")]);
+    system.connect(&bench);
+    system.add(birthday(
+        "birthdays",
+        "kate",
+        "Kate Bell’s 49th Birthday",
+        "2027-01-20",
+    ));
+    let calendar = calendar_named(&bench, "Birthdays");
+    assert_eq!(calendar.source, SourceKind::Birthdays);
+    let shown = bench.find("2027-01-20T00:00");
+    assert_eq!(shown.title, "Kate Bell’s 49th Birthday");
+    assert!(shown.all_day.is_some() && !shown.can_edit);
+    let detail = bench
+        .engine
+        .event_detail(&shown.event_id, &shown.key)
+        .unwrap();
+    assert_eq!(detail.event.event_type, EventType::Birthday);
+
+    let read_only = |result: daze_core::Result<()>| {
+        assert!(matches!(result, Err(Error::ReadOnly(_))), "{result:?}");
+    };
+    let rename = CalendarPatch {
+        name: Some("Other".to_string()),
+        ..CalendarPatch::default()
+    };
+    read_only(
+        bench
+            .engine
+            .update_calendar(&calendar.id, &rename)
+            .map(|_| ()),
+    );
+    read_only(bench.engine.delete_calendar(&calendar.id));
+    let mirrored = MirroringDraft {
+        id: None,
+        name: None,
+        enabled: true,
+        source: calendar.id.clone(),
+        destination: bench.personal(),
+        options: MirroringOptions::default(),
+    };
+    let result = bench.engine.save_mirroring_rule(&mirrored);
+    assert!(matches!(result, Err(Error::InvalidData(_))), "{result:?}");
+    read_only(
+        bench
+            .engine
+            .delete_event(&shown.event_id, &shown.key, EditScope::AllEvents),
+    );
+    assert!(system.take_removals().is_empty());
+}
+
+#[test]
+fn signing_out_of_icloud_keeps_its_settings_although_birthdays_are_left() {
+    let (bench, system) = icloud_bench();
+    system.add(system_event(
+        "work",
+        "x",
+        "Review",
+        "2027-01-20T12:00",
+        "2027-01-20T13:00",
+    ));
+    let work = calendar_named(&bench, "Work").id;
+    let shown = bench.find("2027-01-20T12:00");
+    edit(&bench, &shown, EditScope::AllEvents, |draft| {
+        draft.alerts = Some(vec![]);
+    })
+    .unwrap();
+    let signed_in = system.contents().calendars.clone();
+    system.contents().calendars = Some(vec![birthdays_calendar("birthdays")]);
+    for _ in 0..3 {
+        bench.pass(SignedDuration::from_hours(5 * 24));
+        bench.engine.system_calendars_changed().unwrap();
+    }
+    assert_eq!(names(&bench), ["Personal", "Birthdays"]);
+
+    system.contents().calendars = signed_in;
+    bench.engine.system_calendars_changed().unwrap();
+    assert_eq!(calendar_named(&bench, "Work").id, work);
+    let detail = bench
+        .engine
+        .event_detail(&shown.event_id, &shown.key)
+        .unwrap();
+    assert_eq!(detail.custom_alerts, Some(vec![]));
+}
+
+/// The system names the calendar in the device's language.
+#[test]
+fn birthdays_keep_their_settings_under_another_name_and_never_mix_with_icloud() {
+    let bench = Bench::new();
+    let system = FakeSystem::new(vec![birthdays_calendar("birthdays")]);
+    system.connect(&bench);
+    let birthdays = calendar_named(&bench, "Birthdays").id;
+    let hide = CalendarPatch {
+        visible: Some(false),
+        ..CalendarPatch::default()
+    };
+    bench.engine.update_calendar(&birthdays, &hide).unwrap();
+    system.contents().calendars = Some(vec![
+        system_calendar("own", "Birthdays"),
+        SystemCalendar {
+            title: "Geburtstage".to_string(),
+            ..birthdays_calendar("another-id")
+        },
+    ]);
+    bench.engine.system_calendars_changed().unwrap();
+    let own = calendar_named(&bench, "Birthdays");
+    assert!(own.id != birthdays && own.visible);
+    let renamed = calendar_named(&bench, "Geburtstage");
+    assert_eq!((renamed.id, renamed.visible), (birthdays, false));
+}
+
+#[test]
+fn a_birthday_is_one_event_every_year_and_found_after_a_relaunch() {
+    let (bench, system) = icloud_bench();
+    let mut calendars = system.contents().calendars.clone().unwrap();
+    calendars.push(birthdays_calendar("birthdays"));
+    system.contents().calendars = Some(calendars);
+    let years = [
+        ("49th", "2027-01-20"),
+        ("50th", "2028-01-20"),
+        ("51st", "2029-01-20"),
+    ];
+    for (age, date) in years {
+        let title = format!("Kate Bell’s {age} Birthday");
+        system.add(birthday("birthdays", "kate", &title, date));
+    }
+    // Only there in a leap year.
+    system.add(birthday(
+        "birthdays",
+        "leap",
+        "Leap Day’s Birthday",
+        "2028-02-29",
+    ));
+    let first = bench.find("2027-01-20T00:00");
+    let second = bench.find("2028-01-20T00:00");
+    let leap = bench.find("2028-02-29T00:00");
+    assert_eq!(first.series_id, second.series_id);
+
+    // Forgets everything that was read, as a relaunch does.
+    bench.engine.system_calendars_changed().unwrap();
+    for shown in [&second, &leap] {
+        let detail = bench
+            .engine
+            .event_detail(&shown.event_id, &shown.key)
+            .unwrap();
+        assert_eq!(detail.event.title, shown.title);
+    }
+}
+
+#[test]
+fn a_birthday_alerts_once_on_devices_that_name_it_differently() {
+    let on = |id: &'static str| {
+        alert_ids([7; 32], move |system| {
+            system.contents().calendars = Some(vec![birthdays_calendar(id)]);
+            system.add(birthday(id, id, "Kate Bell’s 49th Birthday", "2027-01-10"));
+            system.add(birthday(
+                id,
+                "other",
+                "John Appleseed’s Birthday",
+                "2027-01-12",
+            ));
+        })
+    };
+    let mac = on("mac");
+    assert_eq!(mac.len(), 2);
+    assert_ne!(mac[0], mac[1]);
+    assert_eq!(mac, on("phone"));
+}
+
+/// Someone who shares a calendar chooses the identifiers in it.
+#[test]
+fn an_icloud_event_cannot_pass_for_a_birthday() {
+    let (bench, system) = icloud_bench();
+    let mut calendars = system.contents().calendars.clone().unwrap();
+    calendars.push(birthdays_calendar("birthdays"));
+    system.contents().calendars = Some(calendars);
+    system.add(birthday(
+        "birthdays",
+        "kate",
+        "Kate’s Birthday",
+        "2027-01-20",
+    ));
+    let own = bench.find("2027-01-20T00:00");
+    let uid = own.event_id.as_str().rsplit_once("birthday:").unwrap().1;
+    let id = format!("birthday:{uid}");
+    system.add(system_event(
+        "work",
+        &id,
+        "Party",
+        "2027-01-20T12:00",
+        "2027-01-20T13:00",
+    ));
+    let party = bench.find("2027-01-20T12:00");
+    assert!(!party.event_id.as_str().ends_with(&format!("0:{id}")));
+    let detail = bench
+        .engine
+        .event_detail(&party.event_id, &party.key)
+        .unwrap();
+    assert_eq!(
+        (detail.event.title.as_str(), detail.event.event_type),
+        ("Party", EventType::Default)
+    );
 }

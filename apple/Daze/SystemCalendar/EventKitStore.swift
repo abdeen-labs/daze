@@ -110,6 +110,7 @@ nonisolated extension EKCalendar: StoreCalendar {
     var allowsChanges: Bool { allowsContentModifications }
     var isFixed: Bool { isImmutable }
     var isFeed: Bool { isSubscribed }
+    var hasBirthdays: Bool { type == .birthday }
     var supportsFreeAndBusy: Bool { supportedEventAvailabilities.isSuperset(of: [.busy, .free]) }
 }
 

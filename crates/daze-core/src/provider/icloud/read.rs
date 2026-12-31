@@ -12,8 +12,8 @@ use crate::error::{Error, Result};
 use crate::mirroring::mark_in;
 use crate::model::{
     AllDaySpan, Attendee, Availability, CalendarId, Event, EventAlerts, EventStatus, EventTime,
-    Occurrence, OccurrenceKey, OverrideOf, Person, Recurrence, RsvpStatus, Zone, to_civil,
-    to_instant,
+    EventType, Occurrence, OccurrenceKey, OverrideOf, Person, Recurrence, RsvpStatus, Zone,
+    to_civil, to_instant,
 };
 use crate::platform::{SystemAvailability, SystemEvent, SystemEventRef, SystemPerson, SystemReply};
 use crate::provider::PlacedOccurrence;
@@ -82,8 +82,8 @@ impl Reader<'_> {
             zone.clone(),
             self.device_zone,
         );
-        let repeats = event.is_detached || !event.rules.is_empty();
-        let scheduled = if repeats {
+        let repeats = event.is_detached || event.is_birthday || !event.rules.is_empty();
+        let scheduled = if repeats && !event.is_birthday {
             at.occurrence_date
         } else {
             at.start
@@ -128,9 +128,13 @@ impl Reader<'_> {
             (false, false) => EventStatus::Confirmed,
         };
         row.availability = match event.availability {
+            _ if event.is_birthday => Availability::Free,
             SystemAvailability::Free => Availability::Free,
             _ => Availability::Busy,
         };
+        if event.is_birthday {
+            row.event_type = EventType::Birthday;
+        }
         row.organizer = event.organizer.as_ref().map(person);
         row.attendees = event
             .attendees
@@ -168,11 +172,16 @@ impl Reader<'_> {
             whole.id = series_name.id();
             whole.alerts = custom(of_series);
             whole.recurrence = Some(Recurrence {
-                rules: event
-                    .rules
-                    .iter()
-                    .map(|rule| rrule_from_system(rule, &row.time, self.device_zone))
-                    .collect::<Result<_>>()?,
+                rules: if event.is_birthday {
+                    // Whatever rule the store has for it, which can be one of another calendar
+                    // system. The occurrences come from the store all the same.
+                    vec!["FREQ=YEARLY".to_string()]
+                } else {
+                    let rules = event.rules.iter();
+                    rules
+                        .map(|rule| rrule_from_system(rule, &row.time, self.device_zone))
+                        .collect::<Result<_>>()?
+                },
                 ..Recurrence::default()
             });
             if event.is_detached {

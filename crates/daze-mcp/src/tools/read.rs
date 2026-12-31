@@ -119,6 +119,8 @@ enum Source {
     Google,
     #[serde(rename = "icloud")]
     ICloud,
+    /// Birthdays of the contacts on this device. Read-only.
+    Birthdays,
     /// Stored locally in Daze.
     Local,
     Link,
@@ -141,6 +143,7 @@ fn list_calendars(reach: &Reach<'_>, _: ListCalendars) -> Outcome<Calendars> {
             source: match calendar.source {
                 SourceKind::Google => Source::Google,
                 SourceKind::ICloud => Source::ICloud,
+                SourceKind::Birthdays => Source::Birthdays,
                 SourceKind::Local => Source::Local,
                 SourceKind::Link => Source::Link,
             },

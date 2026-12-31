@@ -37,6 +37,7 @@ impl System {
             },
             external_id: Some("external".to_string()),
             is_detached: false,
+            is_birthday: false,
             title: "Dentist".to_string(),
             location: Some("Main Street".to_string()),
             notes: None,
@@ -69,6 +70,7 @@ impl SystemCalendarStore for System {
             is_immutable: false,
             is_subscribed: false,
             supports_availability: true,
+            is_birthdays: false,
         }]))
     }
     fn occurrences(

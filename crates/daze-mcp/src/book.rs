@@ -98,7 +98,8 @@ impl Hidden {
     /// Checks whether a newly appeared calendar matches this hidden calendar under a new ID.
     fn may_be(&self, calendar: &Calendar) -> bool {
         self.source == calendar.source
-            && (self.name == calendar.name
+            && (self.source == SourceKind::Birthdays
+                || self.name == calendar.name
                 || (self.remote_id.is_some() && self.remote_id == calendar.remote_id))
     }
 }

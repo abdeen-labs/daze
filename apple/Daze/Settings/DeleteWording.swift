@@ -17,7 +17,8 @@ enum DeleteWording {
         -> LocalizedStringResource
     {
         switch calendar.source {
-        case .local:
+        // Birthdays can't be deleted.
+        case .local, .birthdays:
             "This calendar and all its events will be permanently deleted."
         case .link:
             "Removes the subscription from Daze. The remote calendar isn’t affected."

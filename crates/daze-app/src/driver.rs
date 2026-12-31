@@ -652,7 +652,7 @@ impl Planner<'_> {
                 Some(SourceKind::Google | SourceKind::Link) => {
                     core.engine.refresh_calendar(id).await?;
                 }
-                Some(SourceKind::ICloud) => only_own = true,
+                Some(SourceKind::ICloud | SourceKind::Birthdays) => only_own = true,
                 _ => {}
             }
         }

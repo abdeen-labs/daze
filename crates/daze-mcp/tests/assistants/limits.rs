@@ -1,11 +1,14 @@
 //! Access control, calendar hiding, and resource-limit tests.
 
 use daze_core::engine::CalendarPatch;
+use daze_core::platform::SystemCalendar;
 use daze_core::recur::EditScope;
 use daze_mcp::Access;
 use serde_json::{Value, json};
 
-use super::engine_support::system::{FakeSystem, system_calendar, system_event};
+use super::engine_support::system::{
+    FakeSystem, birthdays_calendar, system_calendar, system_event,
+};
 use super::engine_support::{Bench, FEED_URL, TOKEN, all_day, timed};
 use super::{Daze, text};
 
@@ -354,6 +357,37 @@ fn a_hidden_icloud_calendar_stays_hidden_under_a_new_identifier() {
     assert_eq!(icloud.undecided(), 0);
     icloud.hide("Private", false);
     assert_eq!(icloud.seen(), ["Garden", "Home", "Private"]);
+}
+
+/// The system names the calendar in the device's language.
+#[test]
+fn hidden_birthdays_stay_hidden_under_another_name_and_identifier() {
+    let icloud = ICloud::new(&[("a", "Home")]);
+    let set = |birthdays: Option<SystemCalendar>| {
+        let mut calendars = vec![system_calendar("a", "Home")];
+        calendars.extend(birthdays);
+        icloud.system.contents().calendars = Some(calendars);
+        icloud.daze.engine.system_calendars_changed().unwrap();
+    };
+    let listed = || {
+        let listed = icloud
+            .daze
+            .client(Access::View)
+            .ok("list_calendars", json!({}));
+        let mut listed = listed["calendars"].as_array().unwrap().clone();
+        listed.retain(|calendar| calendar["source"] == "birthdays");
+        names(&listed)
+    };
+    set(Some(birthdays_calendar("b")));
+    assert_eq!(listed(), ["Birthdays"]);
+    icloud.hide("Birthdays", true);
+    set(None);
+    icloud.wait();
+    set(Some(SystemCalendar {
+        title: "Geburtstage".to_string(),
+        ..birthdays_calendar("c")
+    }));
+    assert!(listed().is_empty());
 }
 
 #[test]

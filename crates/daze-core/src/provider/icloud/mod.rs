@@ -23,12 +23,18 @@
 //! Where new events go doesn't follow the name and color. That choice is by the local identifier
 //! ([`crate::store::DEFAULT_CALENDAR_HERE`]), and is void while no calendar has it.
 //!
+//! # Birthdays
+//!
+//! The device's calendar of contacts' birthdays is in the same store, but isn't part of iCloud:
+//! it is there without an account too. It has a source of its own, [`SourceKind::Birthdays`], and
+//! nothing in it can be changed.
+//!
 //! # When something is missing
 //!
 //! Without access, or without an iCloud account, there are no iCloud calendars, and nothing of
 //! Daze's is deleted: access may come back. A calendar or event that is missing while others
 //! are there may be in the middle of a sync, so Daze's data about it is kept for
-//! [`KEEP_MISSING`].
+//! [`KEEP_MISSING`]. The calendar of birthdays says nothing about the iCloud ones here.
 //!
 //! # Alarms
 //!
@@ -113,6 +119,8 @@ struct State {
     /// The device's zone when it was last asked for something.
     zone: Option<TimeZone>,
     last_sweep: Option<Timestamp>,
+    /// When the calendars were last read.
+    synced_at: Option<Timestamp>,
     /// Calendars and `uid`s that several events have been seen to share.
     shared: HashSet<(CalendarId, String)>,
 }
@@ -234,7 +242,8 @@ impl ICloudProvider {
         let mut next = all
             .last()
             .map_or(0, |last| last.sort_order.saturating_add(1));
-        all.retain(|row| row.source == SourceKind::ICloud);
+        all.retain(|row| row.source.is_live());
+        let has_icloud = calendars.iter().any(|calendar| !calendar.is_birthdays);
         let rows = match_rows(&calendars, all);
         let mut changed = false;
         let mut live = HashMap::new();
@@ -260,7 +269,7 @@ impl ICloudProvider {
                 None => {
                     let row = Calendar {
                         id: CalendarId::generate(),
-                        source: SourceKind::ICloud,
+                        source: source_of(&calendar),
                         account_id: None,
                         remote_id: Some(calendar.id.clone()),
                         name: calendar.title.clone(),
@@ -281,6 +290,9 @@ impl ICloudProvider {
             live.insert(id, calendar);
         }
         for row in rows.missing {
+            if row.source == SourceKind::ICloud && !has_icloud {
+                continue;
+            }
             let since: Option<Timestamp> = self.store.calendar_setting(&row.id, MISSING_SINCE)?;
             match since {
                 None => self
@@ -296,6 +308,7 @@ impl ICloudProvider {
             let mut state = self.state();
             changed |= state.calendars != live;
             state.calendars = live;
+            state.synced_at = Some(now);
         }
         self.sweep(now)?;
         Ok(changed)
@@ -346,15 +359,18 @@ impl ICloudProvider {
 
     /// Periodically checks whether live events with custom alerts have been deleted.
     fn sweep(&self, now: Timestamp) -> Result<()> {
-        {
+        let has_icloud = {
             let mut state = self.state();
             let is_due = |last: Timestamp| last.duration_until(now) >= SWEEP_EVERY;
             if state.calendars.is_empty() || !state.last_sweep.is_none_or(is_due) {
                 return Ok(());
             }
             state.last_sweep = Some(now);
-        }
-        for (uid, alerts) in self.alerts()?.iter() {
+            state.calendars.values().any(|one| !one.is_birthdays)
+        };
+        // Alerts are only ever set on iCloud events, which birthdays say nothing about.
+        let alerts = self.alerts()?;
+        for (uid, alerts) in alerts.iter().filter(|_| has_icloud) {
             let is_there = !self.find(uid)?.is_empty();
             let mut updated = alerts.clone();
             match alerts.missing_since {
@@ -463,11 +479,45 @@ impl ICloudProvider {
         let mut events = match Uid::parse(uid) {
             Uid::Local(id) => system.find_by_local_id(id)?.into_iter().collect(),
             Uid::External(id) => system.find_by_external_id(id)?,
+            Uid::Birthday(_) => return self.find_birthday(uid),
         };
         let state = self.state();
         let ids: HashSet<&str> = state.calendars.values().map(|c| c.id.as_str()).collect();
         events.retain(|event| ids.contains(event.reference.calendar_id.as_str()));
         Ok(events)
+    }
+
+    /// The next occurrence of every birthday with this `uid`. The store can't look one up by its
+    /// title, so this reads all of them.
+    fn find_birthday(&self, uid: &str) -> Result<Vec<SystemEvent>> {
+        let (ids, now) = {
+            let state = self.state();
+            let calendars = state.calendars.values();
+            let ids: Vec<String> = calendars
+                .filter(|calendar| calendar.is_birthdays)
+                .map(|calendar| calendar.id.clone())
+                .collect();
+            (ids, state.synced_at)
+        };
+        let Some(now) = now.filter(|_| !ids.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        let now = now.as_second();
+        let system = self.system()?;
+        // One of February 29 may only be there in leap years.
+        for years in [1, 5] {
+            let window = window(now - WEEK, now + years * 53 * WEEK)?;
+            let mut events = read_all(system.as_ref(), &ids, window)?;
+            events.retain(|event| uid_of(event) == uid);
+            if events.is_empty() {
+                continue;
+            }
+            events.sort_by_key(|event| event.reference.start);
+            let mut seen = HashSet::new();
+            events.retain(|event| seen.insert(event.reference.local_id.clone()));
+            return Ok(events);
+        }
+        Ok(Vec::new())
     }
 
     /// Every event a name could mean, whatever has been read so far: the first occurrence of
@@ -614,22 +664,7 @@ impl ICloudProvider {
             return Ok(Vec::new());
         };
         let ids: Vec<String> = calendars.keys().cloned().collect();
-        let mut events = Vec::new();
-        let (mut from, end) = (window.start.as_second(), window.end.as_second());
-        while from < end {
-            let to = end.min(from + LONGEST_SPAN);
-            let part = self::window(from, to)?;
-            events.extend(system.occurrences(&ids, part.start, part.end)?);
-            from = to;
-        }
-        // One that spans two of the parts is in both.
-        if window.end.as_second() - window.start.as_second() > LONGEST_SPAN {
-            let mut seen = HashSet::new();
-            events.retain(|event| {
-                let at = &event.reference;
-                seen.insert((at.local_id.clone(), at.occurrence_date))
-            });
-        }
+        let events = read_all(system.as_ref(), &ids, window)?;
 
         self.adopt_external_ids(&events)?;
         let mut namesakes: HashMap<(&str, String), BTreeSet<&str>> = HashMap::new();
@@ -910,6 +945,31 @@ fn window(from: i64, to: i64) -> Result<Window> {
     Ok(Window::new(at(from)?, at(to)?))
 }
 
+/// The occurrences in a window of any length.
+fn read_all(
+    system: &dyn SystemCalendarStore,
+    calendars: &[String],
+    window: Window,
+) -> Result<Vec<SystemEvent>> {
+    let mut events = Vec::new();
+    let (mut from, end) = (window.start.as_second(), window.end.as_second());
+    while from < end {
+        let to = end.min(from + LONGEST_SPAN);
+        let part = self::window(from, to)?;
+        events.extend(system.occurrences(calendars, part.start, part.end)?);
+        from = to;
+    }
+    // One that spans two of the parts is in both.
+    if window.end.as_second() - window.start.as_second() > LONGEST_SPAN {
+        let mut seen = HashSet::new();
+        events.retain(|event| {
+            let at = &event.reference;
+            seen.insert((at.local_id.clone(), at.occurrence_date))
+        });
+    }
+    Ok(events)
+}
+
 fn weeks_around(window: Window) -> Result<Window> {
     let from = window.start.as_second().clamp(EARLIEST, LATEST);
     let to = window.end.as_second().clamp(EARLIEST, LATEST);
@@ -919,7 +979,18 @@ fn weeks_around(window: Window) -> Result<Window> {
     )
 }
 
+fn source_of(calendar: &SystemCalendar) -> SourceKind {
+    if calendar.is_birthdays {
+        SourceKind::Birthdays
+    } else {
+        SourceKind::ICloud
+    }
+}
+
 fn capabilities(calendar: &SystemCalendar) -> Capabilities {
+    if calendar.is_birthdays {
+        return Capabilities::for_source(SourceKind::Birthdays);
+    }
     let all = Capabilities::for_source(SourceKind::ICloud);
     Capabilities {
         edit_events: calendar.allows_changes,
@@ -955,17 +1026,23 @@ fn match_rows(calendars: &[SystemCalendar], mut rows: Vec<Calendar>) -> Matches 
     let mut matched: Vec<Option<Calendar>> = calendars
         .iter()
         .map(|calendar| {
-            let same = |row: &Calendar| row.remote_id.as_deref() == Some(&calendar.id);
+            // There is one calendar of birthdays, whatever it is called now.
+            let same = |row: &Calendar| {
+                row.source == source_of(calendar)
+                    && (calendar.is_birthdays || row.remote_id.as_deref() == Some(&calendar.id))
+            };
             let position = rows.iter().position(same)?;
             Some(rows.remove(position))
         })
         .collect();
     for with_color in [true, false] {
         let same_calendar = |a: &SystemCalendar, b: &SystemCalendar| {
-            a.title == b.title && (!with_color || a.color == b.color)
+            !b.is_birthdays && a.title == b.title && (!with_color || a.color == b.color)
         };
         let same_row = |calendar: &SystemCalendar, row: &Calendar| {
-            calendar.title == row.name && (!with_color || calendar.color == row.color)
+            row.source == source_of(calendar)
+                && calendar.title == row.name
+                && (!with_color || calendar.color == row.color)
         };
         for (at, calendar) in calendars.iter().enumerate() {
             let is_only = calendars
@@ -992,6 +1069,10 @@ fn match_rows(calendars: &[SystemCalendar], mut rows: Vec<Calendar>) -> Matches 
 impl CalendarProvider for ICloudProvider {
     fn source(&self) -> SourceKind {
         SourceKind::ICloud
+    }
+
+    fn serves(&self, source: SourceKind) -> bool {
+        source.is_live()
     }
 
     fn capabilities(&self, calendar: &Calendar) -> Capabilities {

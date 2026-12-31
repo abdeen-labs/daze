@@ -595,3 +595,47 @@ async fn a_background_refresh_that_fails_publishes_the_next_time() {
     phone.app.refresh_everything().await.unwrap();
     assert_eq!(server.schedule().await, [at("2027-01-05T14:50:00Z")]);
 }
+
+/// Each device makes the events itself from its contacts, with identifiers of its own, and names
+/// the calendar in its language.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_birthday_on_two_devices_alerts_once_with_the_settings_of_either() {
+    let server = Server::start().await;
+    let make = |kind, id: &str, name: &str| {
+        let bench = Bench::new();
+        let system = FakeSystem::new(vec![SystemCalendar {
+            title: name.into(),
+            ..birthdays_calendar(id)
+        }]);
+        system.connect(&bench);
+        system.add(birthday(id, id, "Kate Bell’s 49th Birthday", "2027-01-05"));
+        (server.device(kind, bench), id_of_birthdays(name))
+    };
+    let (mac, on_mac) = make(ThisDevice::Mac, "a", "Birthdays");
+    mac.create_account(&server).await;
+    let (phone, on_phone) = make(ThisDevice::Iphone, "b", "Geburtstage");
+    phone.join(&mac).await;
+    let day_before = Some(AlertDefaults {
+        timed: vec![],
+        all_day: vec![on_day(1, 9 * 60)],
+    });
+    let id = on_mac(&mac);
+    mac.engine
+        .set_calendar_default_alerts(&id, day_before.clone())
+        .unwrap();
+    for device in [&mac, &phone, &mac, &phone] {
+        device.sync().await;
+    }
+    assert_eq!(phone.calendar(&on_phone(&phone)).default_alerts, day_before);
+    assert_eq!(server.schedule().await, [at("2027-01-04T14:00:00Z")]);
+
+    // The phone finds its own event for the alert that the Mac may have published.
+    let alert = phone.due("2027-01-05T00:00:00Z").remove(0);
+    let opened = phone.engine.event_detail(&alert.event_id, &alert.key);
+    assert_eq!(opened.unwrap().event.title, "Kate Bell’s 49th Birthday");
+}
+
+fn id_of_birthdays(name: &str) -> impl Fn(&Device) -> CalendarId + use<> {
+    let name = name.to_string();
+    move |device| id_of(device, &name, "#336699")
+}

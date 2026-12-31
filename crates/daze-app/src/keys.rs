@@ -4,6 +4,7 @@
 //! | --- | --- |
 //! | Local, Google | calendar ID (identical across all devices) |
 //! | Link | hash of the feed URL |
+//! | Birthdays | `birthdays`, as each device has at most one and names it in its language |
 //! | iCloud | `icloud:<title>` |
 //! | iCloud (duplicate title) | `icloud+color:<#RRGGBB>:<title>` |
 //!
@@ -161,6 +162,7 @@ pub(crate) fn has_identity(calendar: &Calendar) -> bool {
     matches!(calendar.source, SourceKind::Local | SourceKind::Google)
 }
 
+const BIRTHDAYS: &str = "birthdays";
 const WITH_COLOR: &str = "icloud+color:";
 
 fn note_shared_title(tx: &StoreTransaction, title: &str) -> daze_core::Result<()> {
@@ -185,6 +187,7 @@ fn stable_key(
     let id = &calendar.id;
     Ok(match calendar.source {
         SourceKind::Local | SourceKind::Google => Some(id.0.clone()),
+        SourceKind::Birthdays => Some(BIRTHDAYS.to_string()),
         SourceKind::ICloud => Some(match tx.state(space::TITLES, &calendar.name)? {
             None => format!("icloud:{}", calendar.name),
             // Place title last so arbitrary characters in the title cannot spoof key prefixes.

@@ -96,7 +96,9 @@ private struct CalendarsSection: View {
 
     var body: some View {
         Section {
-            CalendarPicker("Copy from", selection: $model.sourceID, calendars: calendars)
+            CalendarPicker(
+                "Copy from", selection: $model.sourceID,
+                calendars: calendars.filter { $0.source != .birthdays })
             CalendarPicker(
                 "Copy to", selection: $model.destinationID,
                 calendars: calendars.filter {

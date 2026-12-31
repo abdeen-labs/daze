@@ -15,6 +15,10 @@
 //!   `local_id` stands in (tagged `local:`) and migrates once the external ID appears.
 //! - **Detached occurrence suffix**: synced detached occurrences may carry an undocumented
 //!   `/RID=<num>` suffix, which is stripped because the occurrence key identifies the slot.
+//! - **Birthdays**: every device makes these events itself from its contacts, so their
+//!   identifiers aren't shared. The title stands in (tagged `birthday:`), without the age, which
+//!   is another one each year. Two contacts of the same name share a `uid`, and devices in
+//!   different languages don't agree on one.
 //! - **Untrusted values**: remote invitees/sharers can choose arbitrary external IDs, so
 //!   values colliding with internal prefixes are escaped with `external:`.
 //!
@@ -39,6 +43,8 @@ use crate::platform::SystemEvent;
 const PREFIX: &str = "icloud:";
 /// Marks a `uid` that is a local identifier.
 const LOCAL: &str = "local:";
+/// Marks one that is made from the title of a birthday.
+const BIRTHDAY: &str = "birthday:";
 /// Marks one that is an external identifier but starts like a mark.
 const EXTERNAL: &str = "external:";
 
@@ -108,12 +114,16 @@ pub(super) enum Uid<'a> {
     External(&'a str),
     /// Stands in for a missing external one.
     Local(&'a str),
+    /// A birthday's title without the age.
+    Birthday(&'a str),
 }
 
 impl<'a> Uid<'a> {
     pub fn parse(uid: &'a str) -> Self {
         if let Some(local) = uid.strip_prefix(LOCAL) {
             Uid::Local(local)
+        } else if let Some(title) = uid.strip_prefix(BIRTHDAY) {
+            Uid::Birthday(title)
         } else {
             Uid::External(uid.strip_prefix(EXTERNAL).unwrap_or(uid))
         }
@@ -124,7 +134,12 @@ impl std::fmt::Display for Uid<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Uid::Local(id) => write!(f, "{LOCAL}{id}"),
-            Uid::External(id) if id.starts_with(LOCAL) || id.starts_with(EXTERNAL) => {
+            Uid::Birthday(title) => write!(f, "{BIRTHDAY}{title}"),
+            Uid::External(id)
+                if [LOCAL, BIRTHDAY, EXTERNAL]
+                    .iter()
+                    .any(|mark| id.starts_with(mark)) =>
+            {
                 write!(f, "{EXTERNAL}{id}")
             }
             Uid::External(id) => f.write_str(id),
@@ -133,6 +148,9 @@ impl std::fmt::Display for Uid<'_> {
 }
 
 pub(super) fn uid_of(event: &SystemEvent) -> String {
+    if event.is_birthday {
+        return Uid::Birthday(&without_age(&event.title)).to_string();
+    }
     let external = event.external_id.as_deref().unwrap_or_default();
     let of_series = match external.rsplit_once("/RID=") {
         Some((series, number))
@@ -146,4 +164,18 @@ pub(super) fn uid_of(event: &SystemEvent) -> String {
         return Uid::Local(&event.reference.local_id).to_string();
     }
     Uid::External(of_series).to_string()
+}
+
+/// Leaves out every number with its ordinal ending, such as "48th" or "48.".
+fn without_age(title: &str) -> String {
+    let mut kept = String::with_capacity(title.len());
+    let mut is_number = false;
+    for c in title.chars() {
+        let is_ending = c.is_ascii_lowercase() || matches!(c, '.' | ':' | 'º' | 'ª' | '°');
+        is_number = c.is_numeric() || (is_number && is_ending);
+        if !is_number {
+            kept.push(c);
+        }
+    }
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }

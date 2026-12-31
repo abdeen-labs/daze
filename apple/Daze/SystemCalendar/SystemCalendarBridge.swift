@@ -1,7 +1,8 @@
 import DazeFFI
 import EventKit
 
-/// Bridges EventKit iCloud calendars to the Rust engine. Called on engine threads.
+/// Bridges EventKit's iCloud calendars and its calendar of birthdays to the Rust engine. Called on
+/// engine threads.
 nonisolated final class SystemCalendarBridge: SystemCalendarStore {
     let store: any EventStore
     private let turn = NSLock()
@@ -14,15 +15,20 @@ nonisolated final class SystemCalendarBridge: SystemCalendarStore {
 
     func calendars() throws -> [SystemCalendar]? {
         try call {
-            let accounts = iCloudAccounts
-            return accounts.isEmpty
-                ? nil : accounts.flatMap(\.eventCalendars).map { SystemCalendar($0) }
+            let calendars = shownCalendars
+            return calendars.isEmpty && iCloudAccounts.isEmpty
+                ? nil : calendars.map { SystemCalendar($0) }
         }
+    }
+
+    /// Birthdays are there without an account too, so `calendars()` doesn't tell.
+    func hasICloudAccount() throws -> Bool {
+        try call { !iCloudAccounts.isEmpty }
     }
 
     func occurrences(calendarIds: [String], startMs: Int64, endMs: Int64) throws -> [SystemEvent] {
         try call {
-            let calendars = iCloudCalendars.filter { calendarIds.contains($0.id) }
+            let calendars = shownCalendars.filter { calendarIds.contains($0.id) }
             guard !calendars.isEmpty else { return [] }
             return store.events(in: calendars, from: Date(ms: startMs), to: Date(ms: endMs))
                 .compactMap { SystemEvent($0) }
@@ -115,7 +121,11 @@ nonisolated final class SystemCalendarBridge: SystemCalendarStore {
 
     private var iCloudAccounts: [any StoreAccount] { store.accounts.filter(Self.isICloud) }
     private var iCloudCalendars: [any StoreCalendar] { iCloudAccounts.flatMap(\.eventCalendars) }
+    private var shownCalendars: [any StoreCalendar] {
+        iCloudCalendars + store.accounts.flatMap(\.eventCalendars).filter(\.hasBirthdays)
+    }
 
+    /// Only for changes, which birthdays don't take.
     private func calendar(_ id: String) throws -> any StoreCalendar {
         guard let calendar = iCloudCalendars.first(where: { $0.id == id }) else {
             throw SystemCalendarError.NotFound

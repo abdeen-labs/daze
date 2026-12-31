@@ -53,6 +53,8 @@ nonisolated struct CalendarGroup: Identifiable, Equatable, Sendable {
         case .link: String(localized: "Subscribed")
         case .google: calendar.accountName ?? String(localized: "Google")
         case .iCloud: String(localized: "iCloud")
+        // Its one calendar is already called "Birthdays".
+        case .birthdays: String(localized: "Contacts")
         }
     }
 }

@@ -58,6 +58,31 @@ nonisolated struct SystemCalendarBridgeTests {
         #expect(try bridge.calendars() == [])
     }
 
+    @Test func readsBirthdaysWithAndWithoutAnICloudAccountAndChangesNothingThere() throws {
+        let birthdays = FakeCalendar("birthdays", "Birthdays")
+        birthdays.hasBirthdays = true
+        let account = FakeAccount(.birthdays, "Other", [birthdays])
+        store.accountList.append(account)
+        store.eventList = [
+            .hour("a", "Mine", in: home, at: 9), .hour("b", "Kate’s Birthday", in: birthdays, at: 9),
+        ]
+        #expect(try bridge.calendars()?.map(\.isBirthdays) == [false, false, true])
+        let day = store.eventList[0].start.ms
+        let shown = try bridge.occurrences(
+            calendarIds: ["home", "birthdays"], startMs: day, endMs: day + 1)
+        #expect(shown.map(\.isBirthday) == [false, true])
+        #expect(throws: SystemCalendarError.NotFound) {
+            try bridge.updateCalendar(id: "birthdays", title: "Other", color: nil)
+        }
+
+        store.accountList = [account]
+        #expect(try bridge.calendars()?.map(\.id) == ["birthdays"])
+        #expect(try !bridge.hasICloudAccount())
+        #expect(throws: SystemCalendarError.NotFound) {
+            try bridge.createCalendar(title: "New", color: "#336699")
+        }
+    }
+
     @Test(arguments: [SystemAccess.notDetermined, .restricted, .denied, .writeOnly])
     func readsAndWritesNothingWithoutFullAccess(access: SystemAccess) {
         store.access = access

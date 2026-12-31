@@ -118,6 +118,7 @@ nonisolated final class FakeCalendar: StoreCalendar {
     var isFixed = false
     var isFeed = false
     var supportsFreeAndBusy = true
+    var hasBirthdays = false
 
     init(_ id: String, _ name: String) {
         self.id = id

@@ -15,6 +15,15 @@ pub enum SourceKind {
     Link,
     Google,
     ICloud,
+    /// The device's own read-only calendar of contacts' birthdays, read with the iCloud ones.
+    Birthdays,
+}
+
+impl SourceKind {
+    /// Whether its events are read live from the device's calendar store.
+    pub fn is_live(self) -> bool {
+        matches!(self, SourceKind::ICloud | SourceKind::Birthdays)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,6 +220,7 @@ impl Capabilities {
                 availability: true,
                 ..none
             },
+            SourceKind::Birthdays => none,
         }
     }
 }

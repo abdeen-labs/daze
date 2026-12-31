@@ -37,7 +37,8 @@
 //!   becomes one or more saves with EventKit's own spans; [`EditScope::AllEvents`] has none,
 //!   and `icloud/write.rs` says how it is done. `EKEventStoreChanged` becomes a change
 //!   notification with no refresh. Without access the source has no calendars
-//!   ([`CalendarProvider::is_available`]) and everything else works as before.
+//!   ([`CalendarProvider::is_available`]) and everything else works as before. It also serves
+//!   the device's calendar of birthdays, [`SourceKind::Birthdays`].
 
 use std::future::{Future, ready};
 use std::pin::Pin;
@@ -67,6 +68,11 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// A calendar source. See the module documentation for how each one fits.
 pub trait CalendarProvider: Send + Sync {
     fn source(&self) -> SourceKind;
+
+    /// Whether it provides the calendars of this source.
+    fn serves(&self, source: SourceKind) -> bool {
+        source == self.source()
+    }
 
     /// What this calendar supports. The engine refuses anything else before it gets here.
     fn capabilities(&self, calendar: &Calendar) -> Capabilities {

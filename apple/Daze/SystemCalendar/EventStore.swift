@@ -11,7 +11,7 @@ nonisolated protocol EventStore: Sendable {
     /// Starts fetching changes from the accounts' servers. `changes` reports what arrives.
     func fetch()
 
-    /// All accounts in the system calendar store, not only iCloud.
+    /// All accounts in the system calendar store, not only the ones Daze shows.
     var accounts: [any StoreAccount] { get }
     /// In no particular order.
     func events(in calendars: [any StoreCalendar], from start: Date, to end: Date) -> [any StoreEvent]
@@ -47,6 +47,8 @@ nonisolated protocol StoreCalendar: AnyObject {
     var isFixed: Bool { get }
     var isFeed: Bool { get }
     var supportsFreeAndBusy: Bool { get }
+    /// The calendar the system fills with contacts' birthdays.
+    var hasBirthdays: Bool { get }
 }
 
 /// Event fields exposed in EventKit's model.

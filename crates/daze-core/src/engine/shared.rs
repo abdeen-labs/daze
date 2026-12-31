@@ -14,7 +14,7 @@ use super::view::conference_url;
 use super::{ChangeSet, DueAlerts, Engine, lock};
 use crate::error::{Error, Result};
 use crate::google::channels::NoticeServer;
-use crate::model::{AllDaySpan, Calendar, CalendarId, EventId, OccurrenceKey, SourceKind, Window};
+use crate::model::{AllDaySpan, Calendar, CalendarId, EventId, OccurrenceKey, Window};
 use crate::provider::ICloudProvider;
 use crate::store::{OneOffAlert, StoreTransaction};
 
@@ -132,7 +132,7 @@ impl Engine {
     /// The row ID of the event with this `uid` in the calendar: of the series, if it repeats.
     /// Events that are read live always get one, whether or not they exist.
     pub fn event_with_uid(&self, calendar: &Calendar, uid: &str) -> Result<Option<EventId>> {
-        if calendar.source == SourceKind::ICloud {
+        if calendar.source.is_live() {
             return Ok(Some(ICloudProvider::event_id(&calendar.id, uid)));
         }
         let rows = self.core.store.events_by_uid(&calendar.id, uid)?;

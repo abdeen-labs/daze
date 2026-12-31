@@ -86,7 +86,7 @@ final class ICloudConnection {
         case .notDetermined: .notAsked
         case .restricted: .restricted
         case .denied, .writeOnly: .denied
-        case .full: (try? bridge.calendars()) == nil ? .noAccount : .connected
+        case .full: (try? bridge.hasICloudAccount()) == true ? .connected : .noAccount
         }
     }
 }

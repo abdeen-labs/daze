@@ -569,7 +569,7 @@ impl Core {
             SourceKind::Local => Ok(&self.local),
             SourceKind::Link => Ok(&self.link),
             SourceKind::Google => Ok(&self.google),
-            SourceKind::ICloud => Ok(&self.icloud),
+            SourceKind::ICloud | SourceKind::Birthdays => Ok(&self.icloud),
         }
     }
 
@@ -769,6 +769,6 @@ fn is_surely_own(calendar: &Calendar) -> bool {
     match calendar.source {
         SourceKind::Local => true,
         SourceKind::Google => calendar.google.as_ref().is_some_and(|it| it.primary),
-        SourceKind::ICloud | SourceKind::Link => false,
+        SourceKind::ICloud | SourceKind::Birthdays | SourceKind::Link => false,
     }
 }

@@ -238,10 +238,10 @@ impl<'a> Mirror<'a> {
         }
         self.rename_mirroring_sources()?;
         for key in &arrived {
-            // Upload custom iCloud settings accumulated while the key was ambiguous if no
+            // Upload custom settings of live calendars accumulated while the key was ambiguous if no
             // remote preference record exists yet.
             if let Some(calendar) = self.keys.only(key)
-                && calendar.source == SourceKind::ICloud
+                && calendar.source.is_live()
                 && (calendar.default_alerts.is_some() || !calendar.visible)
                 && !self.exists::<CalendarPreferences>(key)?
             {
@@ -619,7 +619,7 @@ impl<'a> Mirror<'a> {
                         }
                     }
                 }
-                SourceKind::Link | SourceKind::ICloud => {}
+                SourceKind::Link | SourceKind::ICloud | SourceKind::Birthdays => {}
             }
         }
         for rule in self.tx.alert_rules()? {

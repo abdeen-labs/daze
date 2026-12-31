@@ -48,7 +48,8 @@ nonisolated extension SystemCalendar {
         self.init(
             id: calendar.id, title: calendar.name, account: calendar.accountName, color: calendar.hex,
             allowsChanges: calendar.allowsChanges, isImmutable: calendar.isFixed,
-            isSubscribed: calendar.isFeed, supportsAvailability: calendar.supportsFreeAndBusy)
+            isSubscribed: calendar.isFeed, supportsAvailability: calendar.supportsFreeAndBusy,
+            isBirthdays: calendar.hasBirthdays)
     }
 }
 
@@ -61,8 +62,8 @@ nonisolated extension SystemEvent {
                 calendarId: calendar.id, localId: event.localID,
                 occurrenceMs: (event.scheduledStart ?? event.start).ms, startMs: event.start.ms,
                 endMs: event.end.ms),
-            externalId: event.externalID, isDetached: event.wasChangedAlone, title: event.name,
-            location: event.place, notes: event.text, url: event.link?.absoluteString,
+            externalId: event.externalID, isDetached: event.wasChangedAlone,
+            isBirthday: calendar.hasBirthdays, title: event.name, location: event.place, notes: event.text, url: event.link?.absoluteString,
             allDay: event.isAllDay, timeZone: event.zone?.identifier,
             availability: SystemAvailability(event.availability),
             isCanceled: event.status == .canceled, isTentative: event.status == .tentative,

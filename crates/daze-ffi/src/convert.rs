@@ -46,7 +46,7 @@ macro_rules! same_cases {
 pub(crate) use same_cases;
 
 same_cases! {
-    m::SourceKind => CalendarSource { Local, Link, Google, ICloud }
+    m::SourceKind => CalendarSource { Local, Link, Google, ICloud, Birthdays }
     m::EventStatus => EventStatusView { Confirmed, Tentative, Cancelled }
     m::RsvpStatus => RsvpView { NeedsAction, Accepted, Tentative, Declined }
     m::Frequency => FrequencyView { Daily, Weekly, Monthly, Yearly }

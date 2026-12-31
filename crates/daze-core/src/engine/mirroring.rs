@@ -333,6 +333,9 @@ impl Engine {
                 if source.id == destination.id {
                     return invalid("source and destination calendars must differ");
                 }
+                if source.source == SourceKind::Birthdays {
+                    return invalid("birthdays are never mirrored");
+                }
                 if !Self::can_hold_copies(&destination) {
                     return Err(Error::ReadOnly(format!(
                         "calendar {} can't receive mirrored events",
