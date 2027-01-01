@@ -7,6 +7,8 @@ preview before installation. Based on [Keep a Changelog](https://keepachangelog.
 
 <!-- Add entries here. At release, put the "## [x.y] - YYYY-MM-DD" heading below this comment. -->
 
+## [1.1] - 2027-01-01
+
 ### Changed
 
 - Notification actions now group snooze durations from shortest to longest, with Dismiss last.
