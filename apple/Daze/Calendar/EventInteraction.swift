@@ -35,6 +35,11 @@
                 .accessibilityActions {
                     if occurrence.canEdit {
                         Button("Edit") { model.edit(occurrence) }
+                        if occurrence.canCopyWithoutGuests {
+                            Button("Copy without guests") {
+                                model.copyWithoutGuests(occurrence)
+                            }
+                        }
                         Button("Delete") { model.delete(occurrence) }
                     }
                 }

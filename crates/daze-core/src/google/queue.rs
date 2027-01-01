@@ -14,9 +14,10 @@ use super::event::{self, Palette, Reader, merge};
 use super::{GoogleProvider, SYNC_TOKEN};
 use crate::error::{DraftField, Error, Result};
 use crate::model::{
-    AccountId, Calendar, CalendarId, Changes, Event, EventId, EventStatus, Mirror, OccurrenceKey,
-    OverrideOf, RsvpStatus, SourceKind,
+    AccountId, Attendee, Calendar, CalendarId, Changes, Event, EventId, EventStatus, Mirror,
+    OccurrenceKey, OverrideOf, RsvpStatus, SourceKind,
 };
+use crate::moving::Company;
 use crate::provider::stored::{plan_delete, plan_save};
 use crate::provider::{Located, SaveRequest, SaveTarget, WriteContext};
 use crate::recur::EditScope;
@@ -799,12 +800,46 @@ pub(super) fn rehomed(row: &Event, to: &CalendarId) -> Event {
     row
 }
 
+/// Changing the rest of a series creates a new one. When the series is someone else's
+/// invitation, the new one belongs to the user, and would invite all of the organizer's guests
+/// again. Only guests whom the user just added stay on it.
+fn keep_split_private(changes: &mut Changes, located: &Located) {
+    let Some(series) = &located.series else {
+        return;
+    };
+    if located.whole().company() != Company::Organizer {
+        return;
+    }
+    let stored = || std::iter::once(series).chain(&located.overrides);
+    let was_invited = |one: &Attendee| {
+        one.is_self
+            || one.is_organizer
+            || stored().flat_map(|row| &row.attendees).any(|other| {
+                let emails = (&one.person.email, &other.person.email);
+                matches!(emails, (Some(a), Some(b)) if a.eq_ignore_ascii_case(b))
+            })
+    };
+    let made: Vec<EventId> = (changes.upsert.iter())
+        .filter(|row| !row.is_override() && row.id != series.id)
+        .map(|row| row.id.clone())
+        .collect();
+    for row in &mut changes.upsert {
+        let root = (row.override_of.as_ref()).map_or(&row.id, |of| &of.series_id);
+        if !made.contains(root) {
+            continue;
+        }
+        row.attendees.retain(|one| !was_invited(one));
+        row.organizer = None;
+        row.raw = (row.raw.as_deref()).and_then(|raw| event::portable(raw, true));
+    }
+}
+
 pub(super) fn save(google: &GoogleProvider, request: &SaveRequest<'_>) -> Result<EventId> {
     let context = request.context;
     let mut event = request.event.clone();
     let device_zone = context.device_zone.iana_name().unwrap_or("UTC");
     event.time = event::anchored(&event.time, device_zone);
-    let plan = plan_save(&SaveRequest {
+    let mut plan = plan_save(&SaveRequest {
         event: &event,
         target: request
             .target
@@ -813,6 +848,9 @@ pub(super) fn save(google: &GoogleProvider, request: &SaveRequest<'_>) -> Result
         ..*request
     })?;
     let located = request.target.as_ref().map(|target| target.located);
+    if let Some(located) = located {
+        keep_split_private(&mut plan.changes, located);
+    }
     let mut writer = Writer::new(google, request.calendar, &context, located)?;
     writer.write(plan.changes)?;
     let mut saved = writer.id(&plan.saved);
@@ -1224,7 +1262,8 @@ impl GoogleProvider {
                     op: Op::Insert { body },
                     etag: None,
                     server: None,
-                    notify: true,
+                    // What the user chose for the edit that is being restored.
+                    notify: entry.edit.notify,
                     title,
                     mirror: None,
                 },

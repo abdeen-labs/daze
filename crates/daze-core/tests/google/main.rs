@@ -7,6 +7,7 @@ mod fake;
 
 mod calendars;
 mod conflicts;
+mod guests;
 mod mirroring;
 mod moving;
 mod outbox;

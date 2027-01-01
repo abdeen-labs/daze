@@ -14,6 +14,9 @@ nonisolated enum EventTreatment: Equatable, Sendable {
 }
 
 nonisolated extension OccurrenceView {
+    /// Whether the event has guests or is an invitation. An invitation can hide its guest list.
+    var canCopyWithoutGuests: Bool { canEdit && (hasGuests || rsvp != nil) }
+
     var treatment: EventTreatment {
         if status == .cancelled || rsvp == .declined { return .declined }
         if status == .tentative || rsvp == .tentative || rsvp == .needsAction { return .tentative }

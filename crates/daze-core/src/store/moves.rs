@@ -28,13 +28,18 @@ pub struct Departure {
     pub key: OccurrenceKey,
     /// When true, only occurrences at or after `key` are moving.
     pub only_following: bool,
+    /// When true, only the occurrence at `key` is leaving its series.
+    #[serde(default)]
+    pub only_this: bool,
     pub notify_guests: bool,
 }
 
 impl Departure {
     /// Returns whether the occurrence `(id, key)` is hidden by this pending departure.
     pub fn includes(&self, id: &EventId, key: &OccurrenceKey) -> bool {
-        self.event == *id && (!self.only_following || *key >= self.key)
+        self.event == *id
+            && (!self.only_following || *key >= self.key)
+            && (!self.only_this || *key == self.key)
     }
 }
 

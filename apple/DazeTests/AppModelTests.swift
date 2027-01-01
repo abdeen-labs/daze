@@ -171,7 +171,7 @@ struct AppModelTests {
     }
 
     @Test func aScopeIsAskedForOnlyWhenNeeded() async {
-        let prompter = EditScopePrompter()
+        let prompter = EditPrompter()
         #expect(await prompter.scope(for: .save, title: "", isRecurring: false) == .allEvents)
         #expect(await prompter.scope(for: .move, title: "", isRecurring: false) == .allEvents)
     }

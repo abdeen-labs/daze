@@ -83,7 +83,7 @@ struct RealEngineAlertTests {
 
         // Deleting the event withdraws its notification and causes subsequent snooze actions to fail.
         try bench.engine.deleteEvent(
-            eventId: id, key: try bench.occurrence(id).key, scope: .allEvents)
+            eventId: id, key: try bench.occurrence(id).key, scope: .allEvents, notifyGuests: false)
         await bench.change()
         #expect(await bench.center.displayed().isEmpty)
         await bench.scheduler.respond(.snooze(minutes: 5), to: target)
@@ -98,7 +98,7 @@ struct RealEngineAlertTests {
         #expect(bench.titles == ["Dentist"])
         try bench.engine.shiftOccurrence(
             eventId: id, key: try bench.occurrence(id).key, startDeltaMinutes: 120,
-            endDeltaMinutes: 120, scope: .allEvents)
+            endDeltaMinutes: 120, scope: .allEvents, notifyGuests: false)
         await bench.change()
         #expect(await bench.center.displayed().isEmpty)
         #expect(bench.clock.wakeAt == bench.at(11))

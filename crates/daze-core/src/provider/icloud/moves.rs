@@ -149,12 +149,13 @@ impl ICloudProvider {
         let name = EventName::parse(&id).ok_or_else(|| Error::NotFound(format!("event {id}")))?;
         let result = self
             .fit_occurrences(calendar, &name, arrival, zone)
-            .and_then(|()| {
-                self.store.add_move(&EventMove {
-                    from: arrival.from.clone(),
+            .and_then(|()| match arrival.from.clone() {
+                Some(from) => self.store.add_move(&EventMove {
+                    from,
                     calendar: calendar.id.clone(),
                     uid: name.uid.clone(),
-                })
+                }),
+                None => Ok(()),
             });
         if let Err(error) = result {
             // Roll back partial series creation; the original event is still intact.

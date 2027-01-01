@@ -289,7 +289,8 @@ impl DazeEngine {
 
     /// Moves or resizes an occurrence by wall-clock minute deltas (e.g., drag operations).
     /// Moves shift start and end equally; resizes shift one bound. All-day occurrences
-    /// shift in whole-day increments (multiples of 1440).
+    /// shift in whole-day increments (multiples of 1440). `notify_guests` emails guests; ask
+    /// the user first when `shift_notice` returns an optional notice.
     pub fn shift_occurrence(
         &self,
         event_id: String,
@@ -297,26 +298,35 @@ impl DazeEngine {
         start_delta_minutes: i64,
         end_delta_minutes: i64,
         scope: EditScope,
+        notify_guests: bool,
     ) -> Result<(), DazeError> {
         self.engine
-            .shift_occurrence(
+            .shift_occurrence_with(
                 &event_id.into(),
                 &self::key(&key)?,
-                start_delta_minutes,
-                end_delta_minutes,
+                (start_delta_minutes, end_delta_minutes),
                 scope.into(),
+                notify_guests,
             )
             .map_err(bad_input)
     }
 
+    /// Deletes an event. `notify_guests` emails guests, or the organizer of an invitation; ask
+    /// the user first when `delete_notice` returns an optional notice.
     pub fn delete_event(
         &self,
         event_id: String,
         key: String,
         scope: EditScope,
+        notify_guests: bool,
     ) -> Result<(), DazeError> {
         self.engine
-            .delete_event(&event_id.into(), &self::key(&key)?, scope.into())
+            .delete_event_with(
+                &event_id.into(),
+                &self::key(&key)?,
+                scope.into(),
+                notify_guests,
+            )
             .map_err(bad_input)
     }
 

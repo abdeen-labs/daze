@@ -37,8 +37,8 @@ struct TitleWithActions<Title: View, Actions: View>: View {
     }
 }
 
-/// Edit and delete controls for an event or reminder card, baseline-aligned with `font`. On iOS,
-/// Edit is a standalone button; on macOS, both actions live in the overflow menu.
+/// Edit, copy, and delete controls for an event or reminder card, baseline-aligned with `font`. On iOS,
+/// Edit is a standalone button; on macOS, all actions live in the overflow menu.
 struct CardActions<Style: ButtonStyle>: View {
     @ScaledMetric(relativeTo: .body) private var icon: CGFloat = 18
 
@@ -47,6 +47,8 @@ struct CardActions<Style: ButtonStyle>: View {
     let font: Font
     let style: Style
     let edit: () -> Void
+    /// Nil when the card has nobody to leave out.
+    var copyWithoutGuests: (() -> Void)?
     let delete: () -> Void
 
     var body: some View {
@@ -85,6 +87,9 @@ struct CardActions<Style: ButtonStyle>: View {
                 #if os(macOS)
                     CommandButton("Edit", icon: .pencil, action: edit)
                 #endif
+                if let copyWithoutGuests {
+                    CommandButton("Copy without guests", icon: .copy, action: copyWithoutGuests)
+                }
                 CommandButton("Delete", icon: .trash, role: .destructive, action: delete)
             }
             #if os(iOS)

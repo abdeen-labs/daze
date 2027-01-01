@@ -63,8 +63,9 @@ pub(crate) enum Company {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrival {
     pub whole: WholeEvent,
-    /// Source event or trailing series slice that this arrival replaces.
-    pub from: Departure,
+    /// What this arrival replaces: an event, the rest of a series, or one occurrence. `None`
+    /// when the original stays.
+    pub from: Option<Departure>,
     /// Mapping from source event IDs to destination event IDs so snoozed alerts can follow.
     pub renamed: Vec<(EventId, EventId)>,
 }
@@ -85,7 +86,7 @@ impl WholeEvent {
     }
 }
 
-fn company(event: &Event) -> Company {
+pub(crate) fn company(event: &Event) -> Company {
     let raw = event.raw.as_deref();
     let raw = raw.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
     let is_own = event.organizer.is_none()
@@ -146,17 +147,19 @@ fn keeps_type(event: &Event, to: &Calendar) -> bool {
 }
 
 /// Adapts `whole` for insertion into `to`. `zone` is the device time zone, used when the
-/// destination requires explicit time zones.
+/// destination requires explicit time zones. `invites` is whether the user's own guests come
+/// along; someone else's never do.
 pub(crate) fn prepare(
     whole: &WholeEvent,
-    from: Departure,
+    from: Option<Departure>,
     to: &Calendar,
     zone: &str,
     now: Timestamp,
+    invites: bool,
 ) -> Result<Arrival> {
     let company = whole.company();
     let needs_zone = to.source == SourceKind::Google;
-    let keeps_guests = company != Company::Organizer && to.capabilities.guests;
+    let keeps_guests = invites && company != Company::Organizer && to.capabilities.guests;
     let fit = |row: &Event| fitted(row, to, keeps_guests, now);
 
     let mut event = fit(&whole.event);

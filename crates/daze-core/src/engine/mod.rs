@@ -34,6 +34,7 @@ mod alerts;
 mod assistants;
 mod events;
 mod google;
+mod guests;
 mod icloud;
 mod known;
 mod mirroring;
@@ -51,6 +52,7 @@ pub(crate) use events::shown_repeat;
 pub use google::{
     AccountItem, ConflictItem, ConflictItemField, ConflictText, EventMore, ProblemItem, SyncStatus,
 };
+pub use guests::{Audience, Notice};
 pub use mirroring::{MirroringDraft, MirroringRuleItem, MirroringStatus, MirroringWait};
 pub use moving::MergeItem;
 use notify::Notifier;

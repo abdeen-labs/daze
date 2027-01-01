@@ -78,18 +78,6 @@ struct GoogleEventTests {
         #expect(form.checkForSaving() == nil)
     }
 
-    @Test func notEmailingGuestsIsSaidEvenWhenOnlyTheTitleChanges() async throws {
-        let bench = await GoogleBench()
-        let form = try form(bench, "g-critique", key: "2027-01-13")
-        form.title = "Critique"
-        form.notifiesGuests = false
-        #expect(form.extras.notifyGuests == false)
-        #expect(form.extras.guests == nil)
-        // With no guests there is nobody to email.
-        let alone = newForm(bench, calendar: "g-alex")
-        #expect(!alone.asksAboutEmails)
-    }
-
     @Test func theVideoCallIsAskedForOnceAndCanBeTakenOff() async throws {
         let bench = await GoogleBench()
         let new = newForm(bench, calendar: "g-alex")
@@ -166,11 +154,11 @@ struct GoogleEventTests {
         bench.model.openDetail = DetailPresentation(
             occurrenceID: invitation.id, anchor: .list(day: bench.model.clock.today))
         let replying = Task { await bench.model.reply(.accepted, to: invitation) }
-        #expect(await bench.model.wait { $0.scopePrompter.offered != nil })
-        #expect(bench.model.scopePrompter.offered == [.thisEvent, .allEvents])
+        #expect(await bench.model.wait { $0.prompter.offered != nil })
+        #expect(bench.model.prompter.offered == [.scope(.thisEvent), .scope(.allEvents)])
         // The question would be beneath the popover.
         #expect(bench.model.openDetail == nil)
-        bench.model.scopePrompter.respond(.allEvents)
+        bench.model.prompter.respond(.scope(.allEvents))
         await replying.value
         #expect(
             bench.engine.googleCalls.last
@@ -188,8 +176,8 @@ struct GoogleEventTests {
             bench.model.occurrences.first { $0.eventId == "g-critique" })
         let calls = await bench.calls {
             let replying = Task { await bench.model.reply(.declined, to: invitation) }
-            _ = await bench.model.wait { $0.scopePrompter.offered != nil }
-            bench.model.scopePrompter.respond(nil)
+            _ = await bench.model.wait { $0.prompter.offered != nil }
+            bench.model.prompter.respond(nil)
             await replying.value
         }
         #expect(calls.isEmpty)

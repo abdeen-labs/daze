@@ -218,7 +218,7 @@ pub struct EventDraft {
 
 /// Additional event fields beyond [`EventDraft`] for calendars that support them. `None`
 /// leaves a field unchanged.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct EventExtras {
     /// Guests excluding the signed-in user. Omitted guests are removed.
     pub guests: Option<Vec<Guest>>,
@@ -227,20 +227,8 @@ pub struct EventExtras {
     pub attachments: Option<Vec<Attachment>>,
     /// Configures focus time, out of office, or working location details.
     pub details: Option<TypeDetails>,
-    /// Whether to send invitation/update emails to guests.
+    /// Whether to send invitation/update emails to guests. Off unless the user asked for it.
     pub notify_guests: bool,
-}
-
-impl Default for EventExtras {
-    fn default() -> Self {
-        Self {
-            guests: None,
-            meeting: None,
-            attachments: None,
-            details: None,
-            notify_guests: true,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -71,11 +71,13 @@ impl CalendarProvider for LocalProvider {
         self.store.commit(&Batch {
             changes: vec![(calendar.id.clone(), changes)],
             renamed: arrival.renamed.clone(),
-            moves: vec![EventMove {
-                from: arrival.from.clone(),
-                calendar: calendar.id.clone(),
-                uid: event.uid.clone(),
-            }],
+            moves: (arrival.from.iter().cloned())
+                .map(|from| EventMove {
+                    from,
+                    calendar: calendar.id.clone(),
+                    uid: event.uid.clone(),
+                })
+                .collect(),
             ..Batch::default()
         })?;
         Ok(event.id.clone())

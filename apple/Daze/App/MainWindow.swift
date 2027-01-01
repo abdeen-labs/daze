@@ -27,7 +27,7 @@
             .overlay(alignment: .topLeading) { SidebarButton() }
             .overlayPreferenceValue(EditorAnchorKey.self) { EditorLayer(anchor: $0) }
             .overlay { ReminderEditorLayer() }
-            .editScopePrompt(model.scopePrompter)
+            .editPrompt(model.prompter)
             .reminderDeletion(model)
             .question({ Text($0.title) }, presenting: $model.notice) { _ in
                 CommandButton("OK") {}

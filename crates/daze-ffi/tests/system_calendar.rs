@@ -140,7 +140,8 @@ fn system_events_are_shown_and_a_refused_edit_reaches_the_app_as_bad_input() {
     assert_eq!((shown[0].start_ms, shown[0].end_ms), (NINE, NINE + HOUR));
 
     let (id, key) = (shown[0].event_id.clone(), shown[0].key.clone());
-    let refused = engine.shift_occurrence(id.clone(), key.clone(), 30, 60, EditScope::AllEvents);
+    let refused =
+        engine.shift_occurrence(id.clone(), key.clone(), 30, 60, EditScope::AllEvents, false);
     assert!(
         matches!(refused, Err(DazeError::InvalidInput { .. })),
         "{refused:?}"
@@ -157,6 +158,6 @@ fn system_events_are_shown_and_a_refused_edit_reaches_the_app_as_bad_input() {
             time_zone: Some("America/New_York".to_string()),
         }]
     );
-    let gone = engine.delete_event(id, key, EditScope::AllEvents);
+    let gone = engine.delete_event(id, key, EditScope::AllEvents, false);
     assert!(matches!(gone, Err(DazeError::NotFound { .. })), "{gone:?}");
 }

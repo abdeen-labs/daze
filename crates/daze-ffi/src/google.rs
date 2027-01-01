@@ -156,8 +156,9 @@ pub struct EventExtras {
     /// An existing event's type cannot be changed.
     #[uniffi(default = None)]
     pub details: Option<TypeDetailsView>,
-    /// Whether Google sends email notifications to guests.
-    #[uniffi(default = true)]
+    /// Whether Google sends email notifications to guests. Ask the user first when
+    /// `save_notice` returns an optional notice.
+    #[uniffi(default = false)]
     pub notify_guests: bool,
 }
 

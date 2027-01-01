@@ -27,11 +27,6 @@ struct GuestFields: View {
                 if let problem = form.problem(in: .guests) { ProblemText(problem) }
             }
             .showsProblem(of: EventForm.Field.guests)
-            if form.asksAboutEmails {
-                Toggle("Email guests", isOn: $form.notifiesGuests)
-                    .toggleStyle(.dazeCheck)
-                    .padding(.vertical, Theme.Space.xs)
-            }
         }
     }
 

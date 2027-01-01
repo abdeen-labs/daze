@@ -10,6 +10,7 @@ nonisolated struct UserNotice: Equatable, Sendable {
 /// Operation that failed; determines the notice title.
 nonisolated enum EngineActivity: Sendable {
     case openDatabase, loadEvents, openEvent, createEvent, saveEvent, deleteEvent
+    case copyEvent
     case changeCalendar, deleteCalendar, refreshCalendar, subscribe, changeAlerts, changeSettings
     case loadSettings, mergeCalendar
     case showAlerts, answerAlert, joinCall
@@ -30,6 +31,7 @@ nonisolated enum EngineActivity: Sendable {
         case .createEvent: String(localized: "Couldn’t create event")
         case .saveEvent: String(localized: "Couldn’t save changes")
         case .deleteEvent: String(localized: "Couldn’t delete event")
+        case .copyEvent: String(localized: "Couldn’t copy event")
         case .changeCalendar: String(localized: "Couldn’t update calendar")
         case .deleteCalendar: String(localized: "Couldn’t delete calendar")
         case .refreshCalendar: String(localized: "Couldn’t refresh calendar")
@@ -113,7 +115,7 @@ nonisolated extension UserNotice {
             switch activity {
             case .createEvent:
                 String(localized: "No default calendar is selected. Choose one in Settings or add a calendar.")
-            case .openEvent, .saveEvent, .deleteEvent, .answerAlert:
+            case .openEvent, .saveEvent, .deleteEvent, .copyEvent, .answerAlert:
                 String(localized: "This event no longer exists. It may have been deleted or modified elsewhere.")
             case .changeAlerts:
                 String(localized: "This alert rule or calendar no longer exists.")

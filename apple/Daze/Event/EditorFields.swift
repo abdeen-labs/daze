@@ -12,6 +12,11 @@ struct EditorFields: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Editor.sectionSpacing) {
+            if form.changesStayPrivate {
+                FormNote(
+                    "Your changes stay on your calendar. An update from the organizer can replace them."
+                )
+            }
             WhenFields(form: form, others: others).showsProblem(of: EventForm.Field.time)
             #if os(macOS)
                 CalendarChoice(form: form)
@@ -306,7 +311,7 @@ enum ExtraField: CaseIterable {
     @MainActor func isFilled(in form: EventForm) -> Bool {
         switch self {
         case .place: !form.location.isEmpty
-        case .guests: !form.guests.isEmpty || !form.fixedGuests.isEmpty || form.asksAboutEmails
+        case .guests: form.hasGuests
         case .notes: !form.notes.isEmpty
         case .link: !form.url.isEmpty
         case .attachments: !form.attachments.items.isEmpty || form.attachments.hasTyped

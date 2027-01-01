@@ -37,6 +37,8 @@ final class EventForm: RepeatEditing {
     struct Existing: Sendable {
         var detail: EventDetail
         var more: EventMoreView
+        /// Whether others hear of a change to the event.
+        var reachesOthers = true
     }
 
     private struct TimedSpan: Equatable {
@@ -65,8 +67,8 @@ final class EventForm: RepeatEditing {
     let fixedGuests: [AttendeeView]
     private(set) var guests: [Guest]
     var newGuest = "" { didSet { if newGuest != oldValue { guestProblem = nil } } }
-    /// Whether Google emails guests when the event is saved.
-    var notifiesGuests = true
+    /// True when editing an invitation that only the organizer can change for everyone.
+    let changesStayPrivate: Bool
     /// True if the event has a conference link or will create one on save.
     var hasMeeting: Bool
     /// Display label of an existing conference link, if any.
@@ -151,6 +153,10 @@ final class EventForm: RepeatEditing {
         hadMeeting = detail?.conference != nil || existing?.more.isMeetingPending == true
         hasMeeting = hadMeeting
         meetingLabel = detail?.conference?.label
+        let isInvitation =
+            everyone.contains(where: \.isSelf)
+            && !everyone.contains { $0.isSelf && $0.isOrganizer }
+        changesStayPrivate = isInvitation && existing?.reachesOthers == false
         attachments = AttachmentEdits(detail?.attachments ?? [])
         kind = detail?.eventType ?? .default
         let settings = KindSettings(existing?.more.details)
@@ -250,10 +256,8 @@ final class EventForm: RepeatEditing {
     /// True when a new conference link will be requested on save.
     var isMeetingNew: Bool { hasMeeting && !hadMeeting }
 
-    /// True when guests are present or were removed, so email notification applies.
-    var asksAboutEmails: Bool {
-        showsGuests && !(guests.isEmpty && originalGuests.isEmpty)
-    }
+    /// True when guests are present or were removed.
+    var hasGuests: Bool { !(guests.isEmpty && originalGuests.isEmpty && fixedGuests.isEmpty) }
 
     /// Validates and adds `newGuest` to the attendee list, returning true on success.
     @discardableResult
@@ -308,7 +312,6 @@ final class EventForm: RepeatEditing {
         if isNew || kindSettings != originalKindSettings {
             extras.details = kindSettings.details(for: savedKind)
         }
-        if asksAboutEmails { extras.notifyGuests = notifiesGuests }
         return extras
     }
 
@@ -495,11 +498,7 @@ final class EventForm: RepeatEditing {
     }
 
     var isChanged: Bool {
-        // Exclude `notifyGuests` from dirty checks; it is a save option rather than event content.
-        var extras = extras
-        extras.notifyGuests = true
-        return draft != original || extras != EventExtras() || !newGuest.isEmpty
-            || attachments.hasTyped
+        draft != original || extras != EventExtras() || !newGuest.isEmpty || attachments.hasTyped
     }
 
     /// Valid edit scopes for saving. Changing recurrence or calendar requires updating multiple
@@ -569,7 +568,7 @@ final class EventForm: RepeatEditing {
     }
 
     /// Records a save failure and maps it to the relevant form field when possible.
-    func saveFailed(_ error: any Error, scope: EditScope) {
+    func saveFailed(_ error: any Error, scope: EditScope?) {
         isSaving = false
         let draft = draft
         var field = Field.form

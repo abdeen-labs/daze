@@ -216,7 +216,7 @@ struct PhoneCalendarTests {
 
         let (id, key) = (event.eventId, try #require(phone.openEvent).key)
         await phone.model.perform(.deleteEvent) {
-            try $0.deleteEvent(eventId: id, key: key, scope: .allEvents)
+            try $0.deleteEvent(eventId: id, key: key, scope: .allEvents, notifyGuests: false)
         }
         #expect(await phone.model.wait { !$0.occurrences.contains { $0.title == event.title } })
         phone.eventsReloaded()

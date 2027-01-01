@@ -226,6 +226,7 @@ fn a_new_event_arrives_with_everything_it_was_given() {
             title: Some("Plan".to_string()),
             mime_type: None,
         }]),
+        notify_guests: true,
         ..EventExtras::default()
     };
     signed.engine.save_event_with(&draft, &extras, ALL).unwrap();
@@ -275,7 +276,6 @@ fn guests_are_added_and_removed_without_losing_what_google_knows_about_the_other
         TUESDAY,
         EventExtras {
             guests: Some(vec![guest("ANN@example.com"), guest("bob@example.com")]),
-            notify_guests: false,
             ..EventExtras::default()
         },
     );

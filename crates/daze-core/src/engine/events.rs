@@ -196,8 +196,7 @@ impl Engine {
         Ok(saved)
     }
 
-    /// Moves or resizes an occurrence by wall-clock amounts, as a drag does. All-day
-    /// occurrences move in whole days.
+    /// Like [`Engine::shift_occurrence_with`], without emailing guests.
     pub fn shift_occurrence(
         &self,
         event_id: &EventId,
@@ -205,6 +204,21 @@ impl Engine {
         start_delta_minutes: i64,
         end_delta_minutes: i64,
         scope: EditScope,
+    ) -> Result<()> {
+        let deltas = (start_delta_minutes, end_delta_minutes);
+        self.shift_occurrence_with(event_id, key, deltas, scope, false)
+    }
+
+    /// Moves or resizes an occurrence by wall-clock minutes at its start and end, as a drag
+    /// does. All-day occurrences move in whole days. `notify_guests` controls whether the
+    /// provider emails guests; see [`Engine::shift_notice`].
+    pub fn shift_occurrence_with(
+        &self,
+        event_id: &EventId,
+        key: &OccurrenceKey,
+        (start_delta_minutes, end_delta_minutes): (i64, i64),
+        scope: EditScope,
+        notify_guests: bool,
     ) -> Result<()> {
         let core = &self.core;
         let _editing = lock(&core.editing);
@@ -219,7 +233,7 @@ impl Engine {
         let context = WriteContext {
             device_zone: &device.zone,
             now: (core.clock)(),
-            notify_guests: true,
+            notify_guests,
         };
         let time = shifted(&located.time, start_delta_minutes, end_delta_minutes)?;
         let mut event = base_row(&located, scope).clone();
@@ -241,13 +255,14 @@ impl Engine {
         Ok(())
     }
 
+    /// Like [`Engine::delete_event_with`], without emailing guests.
     pub fn delete_event(
         &self,
         event_id: &EventId,
         key: &OccurrenceKey,
         scope: EditScope,
     ) -> Result<()> {
-        self.delete_event_with(event_id, key, scope, true)
+        self.delete_event_with(event_id, key, scope, false)
     }
 
     /// Deletes an event. `notify_guests` controls whether the provider sends cancellation emails.
@@ -384,7 +399,7 @@ impl Core {
         })
     }
 
-    fn draft_calendar(&self, draft: &EventDraft) -> Result<Calendar> {
+    pub(super) fn draft_calendar(&self, draft: &EventDraft) -> Result<Calendar> {
         self.calendar(&draft.calendar_id)
             .map_err(|error| error.about(DraftField::Calendar))
     }
@@ -407,24 +422,11 @@ impl Core {
         let time = keep_seconds(&draft.time, &located.time);
         let same_time = time == located.time;
         let same_repeat = draft.repeat.is_same(&before.repeat);
-        let unchanged = EventDraft {
-            event_id: before.event_id.clone(),
-            key: before.key.clone(),
-            time: before.time.clone(),
-            series_start: before.series_start.clone(),
-            repeat: if same_repeat {
-                before.repeat.clone()
-            } else {
-                draft.repeat.clone()
-            },
-            visibility: draft.visibility.or(before.visibility),
-            ..draft.clone()
-        };
         let no_extras = EventExtras {
             notify_guests: extras.notify_guests,
             ..EventExtras::default()
         };
-        if same_time && unchanged == before && *extras == no_extras {
+        if is_unchanged(draft, &before, located) && *extras == no_extras {
             return Ok(None);
         }
 
@@ -648,7 +650,7 @@ fn series_start(located: &Located) -> Option<SeriesStart> {
     })
 }
 
-fn draft_of(located: &Located) -> EventDraft {
+pub(super) fn draft_of(located: &Located) -> EventDraft {
     let content = with_series_alerts(&located.event, located.series.as_ref());
     EventDraft {
         event_id: Some(content.id.clone()),
@@ -679,6 +681,24 @@ fn draft_of(located: &Located) -> EventDraft {
         visibility: Some(content.visibility),
         color: content.color,
     }
+}
+
+/// Whether saving `draft` would store what is there already. `before` is the event's own draft.
+pub(super) fn is_unchanged(draft: &EventDraft, before: &EventDraft, located: &Located) -> bool {
+    let same = EventDraft {
+        event_id: before.event_id.clone(),
+        key: before.key.clone(),
+        time: before.time.clone(),
+        series_start: before.series_start.clone(),
+        repeat: if draft.repeat.is_same(&before.repeat) {
+            before.repeat.clone()
+        } else {
+            draft.repeat.clone()
+        },
+        visibility: draft.visibility.or(before.visibility),
+        ..draft.clone()
+    };
+    keep_seconds(&draft.time, &located.time) == located.time && same == *before
 }
 
 /// Copies what the editor shows into `event`. `before` is the draft and the row the editor

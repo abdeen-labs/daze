@@ -231,7 +231,10 @@ struct EventCardActions: View {
             CardActions(
                 options: "Event options", font: font,
                 style: EventButtonStyle(palette: palette, isIcon: true),
-                edit: { model.edit(occurrence) }, delete: { model.delete(occurrence) })
+                edit: { model.edit(occurrence) },
+                copyWithoutGuests: occurrence.canCopyWithoutGuests
+                    ? { model.copyWithoutGuests(occurrence) } : nil,
+                delete: { model.delete(occurrence) })
         }
     }
 }
@@ -250,6 +253,9 @@ struct EventMenuItems: View {
         }
         if occurrence.canEdit {
             Button("Edit…") { model.edit(occurrence) }
+            if occurrence.canCopyWithoutGuests {
+                Button("Copy without guests…") { model.copyWithoutGuests(occurrence) }
+            }
             Divider()
             Button("Delete…", role: .destructive) { model.delete(occurrence) }
         }

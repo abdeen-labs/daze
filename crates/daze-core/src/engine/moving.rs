@@ -31,7 +31,9 @@ use crate::google::Delivery;
 use crate::model::{
     AccessRole, Calendar, CalendarId, Event, EventId, Occurrence, OccurrenceKey, SourceKind,
 };
-use crate::moving::{Company, MoveEffect, edited, effects, is_recreated, prepare, zone_name};
+use crate::moving::{
+    Arrival, Company, MoveEffect, edited, effects, is_recreated, prepare, zone_name,
+};
 use crate::provider::{Located, SaveRequest, SaveTarget, WriteContext, stored};
 use crate::recur::EditScope;
 use crate::store::{CalendarMerge, Departure, EventMove, MergeState, PendingMove, StuckEvents};
@@ -245,13 +247,25 @@ impl Core {
             event: located.root().id.clone(),
             key: located.occurrence.key.clone(),
             only_following: located.series.is_some() && scope == EditScope::ThisAndFollowing,
+            only_this: false,
             notify_guests: context.notify_guests,
         };
         let whole = edited(&whole.whole(), plan)?;
         let zone = zone_name(context.device_zone);
-        let arrival = prepare(&whole, departure.clone(), to, zone, context.now)?;
+        let arrival = prepare(&whole, Some(departure), to, zone, context.now, true)?;
+        self.take_in(to, &arrival, context)
+    }
+
+    /// Stores an adapted event in `to`, then deletes what it replaces once that is safe. Caller
+    /// must hold the editing lock.
+    pub(super) fn take_in(
+        &self,
+        to: &Calendar,
+        arrival: &Arrival,
+        context: &WriteContext<'_>,
+    ) -> Result<EventId> {
         let provider = self.provider(to.source)?;
-        let id = provider.adopt(to, &arrival, context).map_err(|error| {
+        let id = provider.adopt(to, arrival, context).map_err(|error| {
             // The recurrence rule was valid in the source calendar, so attribute rejection to the destination calendar.
             match error {
                 Error::InvalidRecurrence(why) => Error::InvalidDraft {
@@ -261,8 +275,11 @@ impl Core {
                 error => error,
             }
         })?;
+        let Some(departure) = &arrival.from else {
+            return Ok(id);
+        };
         let moves = self.store.pending_moves()?.into_iter();
-        let mut own = moves.rev().filter(|one| one.event.from == departure);
+        let mut own = moves.rev().filter(|one| one.event.from == *departure);
         let Some(own) = own.next() else {
             return Err(Error::Other("failed to record event move".to_string()));
         };
@@ -347,9 +364,13 @@ impl Core {
             Err(error) => return Err(error),
         };
         self.check_editable(&calendar)?;
-        let (scope, located) = if from.only_following {
-            let located = self.locate_any(&from.event, Some(&from.key));
-            (EditScope::ThisAndFollowing, located)
+        let (scope, located) = if from.only_following || from.only_this {
+            let scope = if from.only_this {
+                EditScope::ThisEvent
+            } else {
+                EditScope::ThisAndFollowing
+            };
+            (scope, self.locate_any(&from.event, Some(&from.key)))
         } else {
             let located = self.locate_whole(&from.event, &from.key);
             (EditScope::AllEvents, located)

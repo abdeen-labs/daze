@@ -47,11 +47,13 @@ pub(super) fn adopt(
         .find(|row| row.id == id)
         .map(|row| row.uid.clone())
         .ok_or_else(|| Error::Other("failed to write moved event".to_string()))?;
-    writer.queue.batch.moves.push(EventMove {
-        from: arrival.from.clone(),
-        calendar: calendar.id.clone(),
-        uid,
-    });
+    if let Some(from) = arrival.from.clone() {
+        writer.queue.batch.moves.push(EventMove {
+            from,
+            calendar: calendar.id.clone(),
+            uid,
+        });
+    }
     writer.queue.commit(google)?;
     Ok(id)
 }

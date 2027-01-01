@@ -7,6 +7,7 @@ mod convert;
 mod engine;
 mod error;
 mod google;
+mod guests;
 mod logging;
 mod mirroring;
 mod moving;

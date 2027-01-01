@@ -4,7 +4,7 @@ import SwiftUI
 /// Root event editor container: macOS floating overlay or iOS full-screen sheet.
 struct EventEditorForm: View {
     @Environment(AppModel.self) private var model
-    @State private var prompter = EditScopePrompter()
+    @State private var prompter = EditPrompter()
     @State private var others: [OccurrenceView] = []
 
     let form: EventForm
@@ -27,7 +27,7 @@ struct EventEditorForm: View {
             }
         }
         .environment(\.locale, form.context.calendar.locale ?? .current)
-        .editScopePrompt(prompter)
+        .editPrompt(prompter)
         .question(
             form.isNew ? "Discard this event?" : "Discard your changes?",
             isPresented: $model.asksToDiscard
@@ -72,18 +72,27 @@ struct EventEditorForm: View {
             return
         }
         let title = form.title.isEmpty ? String(localized: "Untitled") : form.title
-        guard
-            let scope = await prompter.scope(
-                for: .save, title: title, isRecurring: form.isRecurring, scopes: form.scopes)
-        else { return }
         let (draft, extras) = (form.draft, form.extras)
-        form.beginSaving()
-        let reloads = model.reloads
+        var scope: EditScope?
         do {
+            let approval = try await prompter.approval(
+                for: .save, title: title, isRecurring: form.isRecurring, scopes: form.scopes
+            ) { chosen in
+                scope = chosen
+                return try await model.engine.run {
+                    try $0.saveNotice(draft: draft, extras: extras, scope: chosen)
+                }
+            }
+            guard let approval else { return }
+            form.beginSaving()
+            let reloads = model.reloads
             _ = try await model.engine.run {
-                extras == EventExtras()
-                    ? try $0.saveEvent(draft: draft, scope: scope)
-                    : try $0.saveEventWithExtras(draft: draft, extras: extras, scope: scope)
+                var extras = extras
+                extras.notifyGuests = approval.notifiesGuests
+                return extras == EventExtras()
+                    ? try $0.saveEvent(draft: draft, scope: approval.scope)
+                    : try $0.saveEventWithExtras(
+                        draft: draft, extras: extras, scope: approval.scope)
             }
             await model.reloaded(since: reloads)
             model.editorRequest = nil

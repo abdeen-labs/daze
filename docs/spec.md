@@ -90,6 +90,14 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 
 **Edits to repeating events** offer three scopes: this event, this and following, or all events.
 
+**Telling other people:**
+
+- Saving, moving, or deleting an event emails nobody unless the user chooses it. When others would hear of the change, Daze asks first, after the scope question for a repeating event. Changes that others never see, such as alerts, ask nothing.
+- On Google, guests who use Google Calendar see changes even without an email. iCloud always tells the others and has no way to turn that off, so Daze says so and offers only to continue or cancel.
+- A reply to an invitation always tells the organizer, because that is its purpose.
+- On Google, changes to someone else's invitation stay on the user's own calendar, unless the organizer lets guests modify the event. An update from the organizer can replace them, and the editor says so.
+- **Copy without guests** makes the user's own event from one occurrence or a whole series, in the same calendar. The copy of an invitation can sit beside it or replace it. Replacing it deletes the invitation, which declines it: on Google without an email, while iCloud tells the organizer.
+
 Offline edits queue in an outbox and are replayed in order once the device reconnects.
 
 ## Moving events and merging calendars

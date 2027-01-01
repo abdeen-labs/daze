@@ -80,7 +80,7 @@
             expectNames(
                 [
                     "Location", "Add guest", "Options for Jordan Lee", "Options for Morgan Diaz",
-                    "Options for Studio 2", "Email guests", "Google Meet", "Critique notes",
+                    "Options for Studio 2", "Google Meet", "Critique notes",
                     "Remove Critique notes", "Link to a file", "Attachment name", "Add attachment",
                 ], in: await controls(of: form, in: bench.model))
         }

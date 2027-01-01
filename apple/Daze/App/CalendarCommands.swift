@@ -101,6 +101,12 @@
                 }
                 .keyboardShortcut("e")
                 .disabled(isInactive || !canEditSelection)
+                Button("Copy without guests…") {
+                    if let occurrence = model.selectedOccurrence {
+                        model.copyWithoutGuests(occurrence)
+                    }
+                }
+                .disabled(isInactive || model.selectedOccurrence?.canCopyWithoutGuests != true)
                 Button(isSelectionCompleted ? "Mark as incomplete" : "Mark as completed") {
                     if let entry = model.selectedReminder { model.reminders.toggle(entry.reminder) }
                 }

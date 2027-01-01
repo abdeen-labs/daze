@@ -30,7 +30,8 @@ nonisolated struct EditorRequest: Identifiable, Sendable {
     var isRecurring = false
 }
 
-/// Event mutations and selection actions. Recurring mutations prompt for an edit scope first.
+/// Event mutations and selection actions. Changes to recurring events prompt for an edit scope
+/// first, and changes that others would hear of prompt for whether to email them.
 extension AppModel {
     // MARK: Creating
 
@@ -168,17 +169,22 @@ extension AppModel {
         closePopovers()
         let (eventID, key) = (occurrence.eventId, occurrence.key)
         let isRecurring = occurrence.isRecurring
-        Task {
-            let request = await perform(.openEvent) {
-                EditorRequest(
-                    draft: try $0.draftForEditing(eventId: eventID, key: key),
-                    existing: EventForm.Existing(
-                        detail: try $0.eventDetail(eventId: eventID, key: key),
-                        more: try $0.eventMore(eventId: eventID, key: key)),
-                    isRecurring: isRecurring)
-            }
-            if let request { editorRequest = request }
+        Task { await openEditor(eventID: eventID, key: key, isRecurring: isRecurring) }
+    }
+
+    private func openEditor(eventID: String, key: String, isRecurring: Bool) async {
+        let request = await perform(.openEvent) {
+            // Google keeps a guest's changes to themselves, so nobody hears of them.
+            let isHeard = try $0.shiftNotice(eventId: eventID, key: key, scope: .allEvents) != nil
+            return EditorRequest(
+                draft: try $0.draftForEditing(eventId: eventID, key: key),
+                existing: EventForm.Existing(
+                    detail: try $0.eventDetail(eventId: eventID, key: key),
+                    more: try $0.eventMore(eventId: eventID, key: key),
+                    reachesOthers: isHeard),
+                isRecurring: isRecurring)
         }
+        if let request { editorRequest = request }
     }
 
     /// Closes the editor, prompting to discard if there are unsaved changes.
@@ -193,20 +199,74 @@ extension AppModel {
 
     // MARK: Changing
 
-    /// Prompts for confirmation or recurrence scope, then deletes the event.
+    /// Prompts for confirmation, recurrence scope, and whether to email anyone, then deletes the
+    /// event.
     func delete(_ occurrence: OccurrenceView) {
         guard occurrence.canEdit else { return }
         closePopovers()
         let (eventID, key) = (occurrence.eventId, occurrence.key)
         Task {
-            guard
-                let scope = await scopePrompter.scope(
-                    for: .delete, title: occurrence.displayTitle,
-                    isRecurring: occurrence.isRecurring)
-            else { return }
-            await perform(.deleteEvent) {
-                try $0.deleteEvent(eventId: eventID, key: key, scope: scope)
+            let approval = await approval(for: .delete, of: occurrence, during: .deleteEvent) {
+                try $0.deleteNotice(eventId: eventID, key: key, scope: $1)
             }
+            guard let approval else { return }
+            await perform(.deleteEvent) {
+                try $0.deleteEvent(
+                    eventId: eventID, key: key, scope: approval.scope,
+                    notifyGuests: approval.notifiesGuests)
+            }
+        }
+    }
+
+    /// Makes a copy without guests, which can be changed without anyone hearing of it, and opens
+    /// it in the editor. Asks whether the copy replaces an invitation.
+    @discardableResult
+    func copyWithoutGuests(_ occurrence: OccurrenceView) -> Task<Void, Never>? {
+        guard occurrence.canCopyWithoutGuests else { return nil }
+        closePopovers()
+        let (eventID, key) = (occurrence.eventId, occurrence.key)
+        let title = occurrence.displayTitle
+        return Task {
+            guard
+                let scope = await prompter.scope(
+                    for: .copy, title: title, isRecurring: occurrence.isRecurring,
+                    scopes: [.thisEvent, .allEvents]),
+                let notice = await perform(
+                    .copyEvent, { try $0.deleteNotice(eventId: eventID, key: key, scope: scope) })
+            else { return }
+            var replaces = false
+            if let notice, notice.audience == .organizer {
+                guard let answer = await prompter.replacesInvitation(title: title, notice: notice)
+                else { return }
+                replaces = answer
+            }
+            let copy = await perform(.copyEvent) { [replaces] in
+                try $0.copyWithoutGuests(
+                    eventId: eventID, key: key, scope: scope, replaces: replaces)
+            }
+            guard let copy else { return }
+            await openEditor(
+                eventID: copy.eventId, key: copy.key,
+                isRecurring: occurrence.isRecurring && scope == .allEvents)
+        }
+    }
+
+    /// Asks what a change needs to know first. Returns nil when canceled, or when the engine
+    /// can't tell who would hear of it.
+    private func approval(
+        for change: EditPrompter.Change, of occurrence: OccurrenceView,
+        during activity: EngineActivity,
+        notice: @escaping @Sendable (EngineClient.Engine, EditScope) throws -> NoticeView?
+    ) async -> EditPrompter.Approval? {
+        do {
+            return try await prompter.approval(
+                for: change, title: occurrence.displayTitle, isRecurring: occurrence.isRecurring
+            ) { scope in
+                try await engine.run { try notice($0, scope) }
+            }
+        } catch {
+            self.notice = UserNotice(error, during: activity)
+            return nil
         }
     }
 
@@ -217,7 +277,7 @@ extension AppModel {
         // Close popovers so the scope dialog isn't obscured beneath them.
         if occurrence.isRecurring { closePopovers() }
         guard
-            let scope = await scopePrompter.scope(
+            let scope = await prompter.scope(
                 for: .reply, title: occurrence.displayTitle, isRecurring: occurrence.isRecurring,
                 scopes: [.thisEvent, .allEvents])
         else { return }
@@ -228,21 +288,23 @@ extension AppModel {
         }
     }
 
-    /// Shifts an occurrence's start/end times, prompting for scope if recurring. Returns true if saved.
+    /// Shifts an occurrence's start/end times, prompting for scope if recurring and for whether
+    /// to email anyone who would hear of it. Returns true if saved.
     @discardableResult
     func shift(
         _ occurrence: OccurrenceView, startBy startMinutes: Int, endBy endMinutes: Int
     ) async -> Bool {
         guard occurrence.canEdit, startMinutes != 0 || endMinutes != 0 else { return false }
-        guard
-            let scope = await scopePrompter.scope(
-                for: .move, title: occurrence.displayTitle, isRecurring: occurrence.isRecurring)
-        else { return false }
         let (eventID, key) = (occurrence.eventId, occurrence.key)
+        let approval = await approval(for: .move, of: occurrence, during: .saveEvent) {
+            try $0.shiftNotice(eventId: eventID, key: key, scope: $1)
+        }
+        guard let approval else { return false }
         return await perform(.saveEvent) {
             try $0.shiftOccurrence(
                 eventId: eventID, key: key, startDeltaMinutes: Int64(startMinutes),
-                endDeltaMinutes: Int64(endMinutes), scope: scope)
+                endDeltaMinutes: Int64(endMinutes), scope: approval.scope,
+                notifyGuests: approval.notifiesGuests)
         } != nil
     }
 }

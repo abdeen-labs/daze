@@ -266,7 +266,7 @@ struct GridDragSessionTests {
         await Task.yield()
         // Only the dialog can answer, but a newer question cancels the one before it.
         Task {
-            _ = await model.scopePrompter.scope(for: .move, title: "", isRecurring: true)
+            _ = await model.prompter.scope(for: .move, title: "", isRecurring: true)
         }
         await save?.value
         #expect(session.drag == nil)

@@ -54,7 +54,7 @@ struct AlertSchedulerTests {
         let id = try bench.add("Dentist", at: bench.at(10))
         await bench.start()
         let occurrence = try bench.occurrence(id)
-        try bench.engine.deleteEvent(eventId: id, key: occurrence.key, scope: .allEvents)
+        try bench.engine.deleteEvent(eventId: id, key: occurrence.key, scope: .allEvents, notifyGuests: false)
         // Even when the change report is late, because the alert is claimed first.
         await bench.run(until: bench.at(10))
         #expect(bench.center.posted.isEmpty)
@@ -66,7 +66,7 @@ struct AlertSchedulerTests {
         await bench.start()
         try bench.engine.shiftOccurrence(
             eventId: id, key: try bench.occurrence(id).key, startDeltaMinutes: 60,
-            endDeltaMinutes: 60, scope: .allEvents)
+            endDeltaMinutes: 60, scope: .allEvents, notifyGuests: false)
         await bench.change()
         #expect(bench.clock.wakeAt == bench.at(10, 50))
         await bench.run(until: bench.at(10, 49))
@@ -82,7 +82,7 @@ struct AlertSchedulerTests {
         await bench.start()
         #expect(bench.center.posted.count == 2)
         try bench.engine.deleteEvent(
-            eventId: id, key: try bench.occurrence(id).key, scope: .allEvents)
+            eventId: id, key: try bench.occurrence(id).key, scope: .allEvents, notifyGuests: false)
         await bench.change()
         #expect(await bench.center.displayed().map(\.eventID) == [other])
     }
@@ -153,7 +153,7 @@ struct AlertSchedulerTests {
             try bench.engine.occurrences(startMs: at(1, 0).ms, endMs: at(1, 23).ms).first)
         try bench.engine.shiftOccurrence(
             eventId: id, key: second.key, startDeltaMinutes: 120, endDeltaMinutes: 120,
-            scope: .thisEvent)
+            scope: .thisEvent, notifyGuests: false)
         var shownAt: [Date] = []
         await bench.start()
         while let wake = bench.clock.wakeAt, wake <= at(3, 0) {

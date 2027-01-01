@@ -15,7 +15,7 @@
             @Bindable var model = phone.model
             @Bindable var reminders = phone.model.reminders
             PhoneMainScreen()
-                .editScopePrompt(model.scopePrompter)
+                .editPrompt(model.prompter)
                 .reminderDeletion(model)
                 // Defer root alerts while a sheet or editor covers the screen.
                 .noticeCard(model, isEnabled: phone.sheet == nil && model.editorRequest == nil && reminders.form == nil)

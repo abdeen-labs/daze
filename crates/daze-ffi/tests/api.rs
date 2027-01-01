@@ -173,7 +173,7 @@ fn a_draft_is_saved_shown_edited_and_still_there_after_reopening() {
 
     let key = first.key.clone();
     engine
-        .shift_occurrence(id.clone(), key.clone(), 30, 30, EditScope::ThisEvent)
+        .shift_occurrence(id.clone(), key.clone(), 30, 30, EditScope::ThisEvent, false)
         .unwrap();
     let moved = &engine.occurrences(NINE, NINE + DAY).unwrap()[0];
     assert_eq!(moved.start_ms, NINE + 30 * MINUTE);

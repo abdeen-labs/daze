@@ -26,6 +26,8 @@
             var assistants = SampleAssistants()
             var mirroring = SampleMirroring()
             var merges: [MergeView] = []
+            /// The events whose changes were emailed to others.
+            var emailed: [String] = []
             var context: DateContext
             /// Fixed clock time used by tests and previews, if set.
             var now: Date?
@@ -304,18 +306,20 @@
 
         func shiftOccurrence(
             eventId: String, key: String, startDeltaMinutes: Int64, endDeltaMinutes: Int64,
-            scope: EditScope
+            scope: EditScope, notifyGuests: Bool
         ) throws {
             try change(events: true, alerts: true) { state in
                 guard let day = Day(key: key) else { throw DazeError.NotFound(message: key) }
+                if notifyGuests { state.emailed.append(eventId) }
                 _ = try state.replace(eventId, on: day, scope: scope) { event in
                     try event.shift(start: Int(startDeltaMinutes), end: Int(endDeltaMinutes))
                 }
             }
         }
 
-        func deleteEvent(eventId: String, key: String, scope: EditScope) throws {
+        func deleteEvent(eventId: String, key: String, scope: EditScope, notifyGuests: Bool) throws {
             try change(events: true, alerts: true) { state in
+                if notifyGuests { state.emailed.append(eventId) }
                 guard let day = Day(key: key) else { throw DazeError.NotFound(message: key) }
                 let index = try state.editableIndex(eventId)
                 let event = state.events[index]

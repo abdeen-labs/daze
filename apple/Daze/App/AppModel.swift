@@ -31,8 +31,8 @@ final class AppModel {
         /// Replaced at launch by `AppDelegate`; previews and tests keep this one, which has no updater.
         var updates = UpdateModel()
     #endif
-    /// Main-window recurrence scope prompter. Sheets must own a separate `EditScopePrompter`.
-    let scopePrompter = EditScopePrompter()
+    /// Main-window prompter for changes to events. Sheets must own a separate `EditPrompter`.
+    let prompter = EditPrompter()
 
     private(set) var phase = Phase.starting
 

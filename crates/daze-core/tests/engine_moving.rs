@@ -5,7 +5,7 @@ mod engine_support;
 
 use std::sync::Arc;
 
-use daze_core::engine::{EventDraft, MirroringDraft};
+use daze_core::engine::{Audience, EventDraft, EventExtras, MirroringDraft, Notice};
 use daze_core::model::*;
 use daze_core::moving::MoveEffect;
 use daze_core::platform::*;
@@ -303,6 +303,42 @@ fn someone_elses_meeting_becomes_a_copy_without_guests() {
     let detail = bench.engine.event_detail(&shown.event_id, &shown.key);
     let event = detail.unwrap().event;
     assert!(event.attendees.is_empty() && event.organizer.is_none());
+}
+
+#[test]
+fn icloud_always_tells_others_and_a_copy_tells_nobody() {
+    let (bench, system) = icloud_bench();
+    let (start, end) = ("2027-01-05T12:00", "2027-01-05T13:00");
+    system.add(meeting("home", "theirs", start, end, false));
+    let shown = bench.find(start);
+    let notice = bench
+        .engine
+        .delete_notice(&shown.event_id, &shown.key, ALL)
+        .unwrap();
+    let always = Notice {
+        audience: Audience::Organizer,
+        is_optional: false,
+    };
+    assert_eq!(notice, Some(always));
+    // Alerts on iCloud events stay in Daze.
+    let mut draft = bench
+        .engine
+        .draft_for_editing(&shown.event_id, &shown.key)
+        .unwrap();
+    let extras = EventExtras::default();
+    draft.alerts = Some(Vec::new());
+    let notice = bench.engine.save_notice(&draft, &extras, ALL);
+    assert_eq!(notice.unwrap(), None);
+
+    let (id, key) = bench
+        .engine
+        .copy_without_guests(&shown.event_id, &shown.key, ALL, false)
+        .unwrap();
+    assert_eq!(system_titles(&system, "home"), ["theirs", "theirs"]);
+    let copy = bench.engine.event_detail(&id, &key).unwrap().event;
+    assert!(copy.attendees.is_empty() && copy.organizer.is_none());
+    let notice = bench.engine.delete_notice(&id, &key, ALL);
+    assert_eq!(notice.unwrap(), None);
 }
 
 // ----- Merging -----

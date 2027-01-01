@@ -240,6 +240,7 @@
             -> String
         {
             try note(.save(extras, scope))
+            if extras.notifyGuests { change { $0.emailed.append(draft.eventId ?? "") } }
             let id = try saveEvent(draft: draft, scope: scope)
             try change(events: true) { state in
                 guard let index = state.events.firstIndex(where: { $0.id == id }) else {
