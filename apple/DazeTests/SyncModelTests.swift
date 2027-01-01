@@ -88,27 +88,6 @@ import Testing
         #expect(!message(isOut: true).contains("recovery key"))
     }
 
-    @Test func okCoversOnlyTheDevicesThatTheWarningNames() async throws {
-        let bench = await SyncBench()
-        await bench.sync.loadDevices()
-        let notice = SyncAttentionNotice(
-            try #require(bench.sync.state.attention.first), newDevices: bench.sync.newDevices)
-        #expect(notice.message.contains("Alex’s Old iPhone was added"))
-        guard case .acknowledge(let ids) = notice.remedy else {
-            Issue.record("Expected acknowledge remedy, got: \(String(describing: notice.remedy))")
-            return
-        }
-        // A device joining while the notice is displayed must still receive its own notice.
-        bench.engine.updateSync {
-            $0.devices.append(
-                .sample(id: "late", name: "Late", by: .recoveryKey, addedMs: 0, isNew: true))
-        }
-        let calls = try await bench.calls { try await bench.sync.acknowledgeDevices(ids) }
-        #expect(calls == [.acknowledge(["old-phone"])])
-        #expect(bench.sync.newDevices.map(\.id) == ["late"])
-        #expect(await bench.wait { bench.sync.state.attention == [.newDevices(names: ["Late"])] })
-    }
-
     @Test func anAccountThatCannotBeSetUpYetGoesOnByItself() async throws {
         let bench = await SyncBench.withoutAccount()
         bench.engine.updateSync { $0.nextFailure = .Offline }

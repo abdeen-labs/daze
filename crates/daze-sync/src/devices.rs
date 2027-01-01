@@ -1,11 +1,5 @@
 //! Device list management, recovery key exposure tracking, and push token registration.
 //!
-//! # Known devices
-//!
-//! Devices added by another member are surfaced to the user as new until confirmed via
-//! [`SyncClient::acknowledge_devices`]. Devices already present when this device joined, as well
-//! as devices this device approved itself, are treated as known.
-//!
 //! # Recovery key exposure
 //!
 //! The server grants API access to an unlisted device only when it authenticates with the
@@ -46,8 +40,6 @@ pub struct DeviceInfo {
     /// Unix seconds.
     pub added_at: i64,
     pub is_this_device: bool,
-    /// Added by another device and not yet acknowledged on this device.
-    pub is_new: bool,
     /// Server-reported platform, or `None` when offline.
     pub is_iphone: Option<bool>,
 }
@@ -130,10 +122,6 @@ impl SyncClient {
         server: Option<&ServerDevices>,
     ) -> Result<Vec<DeviceInfo>> {
         let me = session.me();
-        let known: Vec<String> = self
-            .state
-            .within(|state| state.read(space::META, meta::KNOWN_DEVICES))?
-            .unwrap_or_default();
         let going = PendingRemoval::load(&*self.secrets)?.map_or(Vec::new(), |it| it.remove);
         let is_there = |device: &&RosterDevice| {
             let id = device.keys.id();
@@ -150,30 +138,10 @@ impl SyncClient {
                 added_by: device.added_by,
                 added_at: device.added_at,
                 is_this_device: id == me,
-                is_new: id != me
-                    && device.added_by != AddedBy::Device(me)
-                    && !known.contains(&id.to_string()),
                 is_iphone: on_server.map(|device| device.platform == Platform::Ios),
             }
         };
         Ok(devices.map(info).collect())
-    }
-
-    /// Marks the specified devices as acknowledged so they are no longer flagged as new. Pass
-    /// only devices displayed to the user.
-    pub async fn acknowledge_devices(&self, devices: &[DeviceId]) -> Result<()> {
-        let _turn = self.turn.lock().await;
-        self.identity()?;
-        self.state.within(|state| {
-            let known: Option<Vec<String>> = state.read(space::META, meta::KNOWN_DEVICES)?;
-            let mut known = known.unwrap_or_default();
-            for id in devices.iter().map(DeviceId::to_string) {
-                if !known.contains(&id) {
-                    known.push(id);
-                }
-            }
-            state.write(space::META, meta::KNOWN_DEVICES, &known)
-        })
     }
 
     /// Fetches the server's device list, verifies the accompanying signed roster, and records

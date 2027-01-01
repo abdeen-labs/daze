@@ -42,9 +42,6 @@ pub struct SyncReport {
     /// True if the account key rotated since the last sync; refresh [`SyncClient::alert_ids`],
     /// re-publish calendars in [`crate::alerts::unpublished`], and re-check Google channels.
     pub key_changed: bool,
-    /// Names of devices added by another member that have not yet been acknowledged on this
-    /// device; see [`SyncClient::acknowledge_devices`].
-    pub new_devices: Vec<String>,
     /// True if an unlisted or revoked device may hold the current recovery key. **Warn the
     /// user** and prompt them to call [`SyncClient::replace_recovery_key`].
     pub recovery_key_used: bool,
@@ -79,7 +76,7 @@ impl SyncClient {
     pub async fn sync(&self, sink: &dyn RecordSink) -> Result<SyncReport> {
         let turn = self.turn.lock().await;
         let mut session = self.refresh(&turn).await?;
-        let mut server = self.server_devices(&mut session).await?;
+        let server = self.server_devices(&mut session).await?;
         let mut key_failure = None;
         if self.work(&session, &server)?.is_some() {
             let is_told = &mut false;
@@ -91,7 +88,8 @@ impl SyncClient {
                 Err(error) => key_failure = Some(error),
             }
             session = self.refresh(&turn).await?;
-            server = self.server_devices(&mut session).await?;
+            // Also records any unlisted device that appeared during the rotation.
+            self.server_devices(&mut session).await?;
         }
 
         let mut report = SyncReport::default();
@@ -100,12 +98,6 @@ impl SyncClient {
             exchanged => exchanged.err().or(key_failure),
         };
         report.recovery_key_used = self.recovery_key_misused(&session)?;
-        let new = self.list(&session, Some(&server))?.into_iter();
-        report.new_devices = new
-            .filter(|device| device.is_new)
-            .map(|device| device.name)
-            .collect();
-
         let now = self.runtime.now();
         AlertKeys::forget_former(&*self.secrets, &session.identity.key, now)?;
         self.state.within(|state| {

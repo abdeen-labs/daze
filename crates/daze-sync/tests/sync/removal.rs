@@ -403,7 +403,7 @@ async fn a_record_under_anothers_id_doesnt_replace_the_real_one() {
 /// Verifies that if a commit response is lost and another device adds a new member before
 /// catch-up, the newly added device is still flagged as new.
 #[tokio::test]
-async fn a_device_added_after_the_removal_is_still_pointed_out() {
+async fn a_device_added_after_an_unfinished_removal_stays() {
     let server = Server::start().await;
     let (mac, phone, second) = three(&server).await;
     let wire = mac.wire.clone();
@@ -416,9 +416,10 @@ async fn a_device_added_after_the_removal_is_still_pointed_out() {
     let third = server.add_mac(&phone, "Third Mac").await;
     third.sync().await;
     mac.wire.repair();
-    let report = mac.sync().await;
+    mac.sync().await;
     assert!(!is_unfinished(&mac));
-    assert_eq!(report.new_devices, ["Third Mac"]);
+    let list = mac.client.devices().await.unwrap();
+    assert!(list.iter().any(|device| device.name == "Third Mac"));
 }
 
 /// Verifies that the previous alert key rejects post-rotation due times and expires after the
@@ -580,9 +581,8 @@ async fn a_removal_interrupted_anywhere_is_either_off_or_finished() {
                 assert_eq!(mac.client.devices().await.unwrap().len(), 3, "{case}");
                 mac.client.remove_device(id(&second), key).await.unwrap();
             }
-            let report = mac.sync().await;
+            mac.sync().await;
             assert!(!is_unfinished(&mac), "{case}");
-            assert!(report.new_devices.is_empty(), "{case}");
             assert!(is_out(second.client.sync(&*second.data).await), "{case}");
             phone.sync().await;
             for device in [&mac, &phone] {
@@ -731,8 +731,7 @@ async fn an_intruder_with_the_recovery_key_is_reported_and_shut_out() {
         mac.restart();
         let report = mac.sync().await;
         assert!(report.recovery_key_used);
-        // Unlisted devices never appear in `new_devices` or `devices()`.
-        assert!(report.new_devices.is_empty());
+        // Unlisted devices never appear in `devices()`.
         assert_eq!(mac.client.devices().await.unwrap().len(), 2);
         let needs_key = mac.client.removal_needs_recovery_key(id(&phone)).await;
         assert!(needs_key.unwrap());
@@ -801,7 +800,9 @@ async fn a_recovery_during_a_removal_stays() {
     remove(&mac, &phone).await;
     assert!(!is_unfinished(&mac));
     recovered.sync().await;
-    assert_eq!(mac.sync().await.new_devices, ["Recovered"]);
+    mac.sync().await;
+    let list = mac.client.devices().await.unwrap();
+    assert!(list.iter().any(|device| device.name == "Recovered"));
     assert!(is_out(phone.client.sync(&*phone.data).await));
 }
 
@@ -860,7 +861,6 @@ async fn the_account_key_changes_by_itself_after_a_device_signed_out() {
 
     let report = mac.sync().await;
     assert!(report.key_changed && !report.recovery_key_used);
-    assert!(report.new_devices.is_empty());
     assert!(mac.account_key().generation() > old_key.generation());
     // Key rotates only once.
     let generation = mac.account_key().generation();
@@ -1077,5 +1077,4 @@ async fn a_failure_to_take_over_records_hides_no_warning() {
     let report = mac.client.sync(&Broken).await.unwrap();
     assert_eq!(report.incomplete, Some(Error::Damaged));
     assert!(report.recovery_key_used);
-    assert_eq!(report.new_devices, ["Second Mac"]);
 }

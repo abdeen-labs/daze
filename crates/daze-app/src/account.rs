@@ -185,15 +185,6 @@ impl App {
             .await
     }
 
-    /// See [`SyncClient::acknowledge_devices`].
-    pub async fn acknowledge_devices(&self, devices: Vec<DeviceId>) -> Result<()> {
-        self.run(|core| async move {
-            core.client.acknowledge_devices(&devices).await?;
-            core.check_new_devices()
-        })
-        .await
-    }
-
     /// See [`SyncClient::rename_this_device`].
     pub async fn rename_this_device(&self, name: String) -> Result<()> {
         self.run(|core| async move { Ok(core.client.rename_this_device(&name).await?) })

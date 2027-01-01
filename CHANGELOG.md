@@ -10,6 +10,8 @@ before it installs. The format follows [Keep a Changelog](https://keepachangelog
 ### Changed
 
 - A notification's options list the snoozes together, from shortest to longest, with Dismiss last.
+- Adding a device no longer puts a "New device" notice on your other devices. Settings > Sync still
+  lists every device and when it was added.
 - Mirroring rules have a switch in the list, and clicking a rule opens it. Delete is inside the rule.
 - Scrolling lists, the month view, the time grid, and the editors fade where they continue instead of being cut off,
   and so do events that go on past the days on screen.

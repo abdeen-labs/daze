@@ -240,7 +240,7 @@ private struct AttentionSections: View {
 
     var body: some View {
         ForEach(sync.state.attention, id: \.self) { attention in
-            let notice = SyncAttentionNotice(attention, newDevices: sync.newDevices)
+            let notice = SyncAttentionNotice(attention)
             Section {
                 VStack(alignment: .leading, spacing: Theme.Space.m) {
                     AttentionText(notice: notice)
@@ -262,12 +262,6 @@ private struct AttentionSections: View {
         switch remedy {
         case .signOut: signOut()
         case .replaceRecoveryKey: show(.replaceKey)
-        case .acknowledge(let ids):
-            Task {
-                await commands.attempt(.acknowledgeDevices) {
-                    try await sync.acknowledgeDevices(ids)
-                }
-            }
         case .showCalendars: model.settingsDestination = .calendars(id: nil)
         }
     }

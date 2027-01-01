@@ -20,7 +20,6 @@
             case setPushToken(Data, PushEnvironmentView)
             case removePushToken
             case handlePush(Data)
-            case acknowledge([String])
             case rename(String)
             case remove(String, withNewKey: Bool)
             case replaceRecoveryKey
@@ -75,17 +74,10 @@
             state.phase = .noAccount
             devices = []
         }
-
-        /// Adds an attention item for any unacknowledged new devices, matching engine behavior.
-        mutating func updateNewDevices() {
-            state.attention.removeAll { if case .newDevices = $0 { true } else { false } }
-            let names = devices.filter(\.isNew).map(\.name)
-            if !names.isEmpty { state.attention.append(.newDevices(names: names)) }
-        }
     }
 
     nonisolated extension SampleEngine.State {
-        /// An account with four devices, the last of them new.
+        /// An account with four devices.
         mutating func fillSync(now: Date) {
             func ago(days: Double) -> Int64 { now.ms - Int64(days * 86_400_000) }
             sync.state.phase = .member
@@ -104,20 +96,19 @@
                 .sample(
                     id: "old-phone", name: "Alex’s Old iPhone", by: .recoveryKey,
                     addedMs: ago(days: 0.4),
-                    kind: .iphone, isNew: true),
+                    kind: .iphone),
             ]
-            sync.updateNewDevices()
         }
     }
 
     nonisolated extension DeviceView {
         static func sample(
             id: String, name: String, by addedBy: AddedByView, addedMs: Int64,
-            kind: DeviceKind = .mac, isThis: Bool = false, isNew: Bool = false
+            kind: DeviceKind = .mac, isThis: Bool = false
         ) -> DeviceView {
             DeviceView(
                 id: id, name: name, addedBy: addedBy, addedMs: addedMs, isThisDevice: isThis,
-                isNew: isNew, kind: kind)
+                kind: kind)
         }
     }
 

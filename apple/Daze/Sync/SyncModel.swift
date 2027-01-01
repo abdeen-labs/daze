@@ -218,17 +218,8 @@ final class SyncModel {
         }
     }
 
-    var newDevices: [DeviceView] { devices?.filter(\.isNew) ?? [] }
-
     /// True if this is the only device on the account, or nil if the device list hasn't loaded.
     var isOnlyDevice: Bool? { devices?.allSatisfy(\.isThisDevice) }
-
-    /// Marks the specified device IDs as acknowledged. Pass only the IDs currently shown so newly
-    /// added devices still trigger a notice.
-    func acknowledgeDevices(_ ids: [String]) async throws {
-        try await call { try await $0.acknowledgeDevices(deviceIds: ids) }
-        await loadDevices()
-    }
 
     func renameThisDevice(_ name: String) async throws {
         let name = name.trimmed

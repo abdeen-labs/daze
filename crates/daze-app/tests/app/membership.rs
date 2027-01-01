@@ -45,8 +45,7 @@ async fn removing_a_device_leaves_the_others_working() {
         mac.due("2027-01-07T00:00:00Z"),
         second.due("2027-01-07T00:00:00Z")
     );
-    let news = Attention::NewDevices(vec!["Second Mac".into()]);
-    assert_eq!(mac.attention(), [news]);
+    assert_eq!(mac.attention(), []);
 
     assert!(phone.app.sync_now().await.is_err());
     assert_eq!(phone.attention(), [Attention::SignedOut]);
@@ -68,35 +67,6 @@ async fn removing_a_device_leaves_the_others_working() {
             ]
         );
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_user_hears_of_a_new_device_until_they_have_acknowledged_it() {
-    let server = Server::start().await;
-    let (mac, phone) = server.mac_and_phone().await;
-    let second = server.mac();
-    second.join(&phone).await;
-    mac.sync().await;
-    let news = [Attention::NewDevices(vec!["Second Mac".into()])];
-    assert_eq!(mac.attention(), news);
-    // Persists across app restarts before contacting the server.
-    let again = mac.reopened(&server);
-    assert_eq!(again.app.sync_status().phase, Phase::Member);
-    assert_eq!(again.attention(), news);
-    // Listing and acknowledging devices both work offline.
-    again.go_offline(true);
-    let list = again.app.devices().await.unwrap();
-    let new: Vec<_> = list.iter().filter(|one| one.is_new).collect();
-    assert_eq!(new.len(), 1);
-    again
-        .app
-        .acknowledge_devices(vec![new[0].id])
-        .await
-        .unwrap();
-    assert_eq!(again.attention(), []);
-    again.go_offline(false);
-    again.sync().await;
-    assert_eq!(again.attention(), []);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -182,21 +152,18 @@ async fn without_a_server_there_is_only_the_engine() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_spoiled_device_list_is_reported_until_there_is_a_good_one() {
     let server = Server::start().await;
-    let (mac, phone) = server.mac_and_phone().await;
-    let second = server.mac();
-    second.join(&phone).await;
+    let (mac, _phone) = server.mac_and_phone().await;
     mac.sync().await;
-    let news = Attention::NewDevices(vec!["Second Mac".into()]);
     let (sealed, version) = server.replace_list(vec![1; 300], 99).await;
     mac.app.sync_now().await.unwrap_err();
-    assert_eq!(mac.attention(), [Attention::SignedOut, news.clone()]);
+    assert_eq!(mac.attention(), [Attention::SignedOut]);
     let mac = mac.reopened(&server);
-    assert_eq!(mac.attention(), [Attention::SignedOut, news.clone()]);
+    assert_eq!(mac.attention(), [Attention::SignedOut]);
     mac.app.sync_now().await.unwrap_err();
 
     server.replace_list(sealed, version).await;
     mac.sync().await;
-    assert_eq!(mac.attention(), [news]);
+    assert_eq!(mac.attention(), []);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -235,8 +202,8 @@ async fn a_removal_that_was_cut_short_is_finished_by_the_next_sync() {
     let (mac, phone) = server.mac_and_phone().await;
     let second = server.mac();
     second.join(&phone).await;
-    let list = mac.app.devices().await.unwrap();
-    let new = list.iter().find(|one| one.is_new).unwrap().id;
+    let list = second.app.devices().await.unwrap();
+    let new = list.iter().find(|one| one.is_this_device).unwrap().id;
     *mac.wire.last_path.lock().unwrap() = Some("/v1/rotations");
     mac.app.remove_device(new, None).await.unwrap();
     assert!(mac.app.sync_now().await.is_err());

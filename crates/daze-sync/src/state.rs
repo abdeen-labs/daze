@@ -135,8 +135,6 @@ pub(crate) mod meta {
     /// Flag set when the account key rotated until reported to the host.
     pub const KEY_CHANGED: &str = "key_changed";
     pub const DEVICE_NAME: &str = "device_name";
-    /// IDs of devices present when this device joined or subsequently acknowledged by the user.
-    pub const KNOWN_DEVICES: &str = "known_devices";
     /// Recorded observations of unauthorized recovery key exposures.
     pub const EXPOSURES: &str = "recovery_key_exposures";
 }

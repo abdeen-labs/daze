@@ -191,16 +191,6 @@
             return sync.devices
         }
 
-        func acknowledgeDevices(deviceIds: [String]) async throws {
-            try ask(.acknowledge(deviceIds)) { sync in
-                for index in sync.devices.indices
-                where deviceIds.contains(sync.devices[index].id) {
-                    sync.devices[index].isNew = false
-                }
-                sync.updateNewDevices()
-            }
-        }
-
         func renameThisDevice(name: String) async throws {
             try ask(.rename(name)) { sync in
                 for index in sync.devices.indices where sync.devices[index].isThisDevice {
@@ -219,7 +209,6 @@
                     throw SyncError.NewRecoveryKeyNeeded
                 }
                 sync.devices.removeAll { $0.id == deviceId }
-                sync.updateNewDevices()
             }
         }
 

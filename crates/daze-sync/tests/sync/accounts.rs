@@ -102,13 +102,14 @@ async fn the_recovery_key_alone_brings_everything_back() {
     let rule: kinds::RuleRecord = new.shown("r1").unwrap();
     assert_eq!(rule.name, "Meetings");
 
-    // The recovering device treats existing devices as known; existing devices flag the new one.
-    assert!(new.sync().await.new_devices.is_empty());
-    assert_eq!(mac.sync().await.new_devices, ["Recovered"]);
+    new.sync().await;
+    mac.sync().await;
     let list = mac.client.devices().await.unwrap();
-    assert!(list.iter().any(|it| it.is_new
-        && it.added_by == AddedBy::RecoveryKey
-        && it.id == new.client.device_id().unwrap()));
+    assert!(
+        list.iter()
+            .any(|it| it.added_by == AddedBy::RecoveryKey
+                && it.id == new.client.device_id().unwrap())
+    );
 }
 
 #[tokio::test]

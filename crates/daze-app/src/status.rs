@@ -37,8 +37,6 @@ pub enum Attention {
     /// A device not in the signed device list used the recovery key. Resolve via
     /// [`crate::App::replace_recovery_key`].
     RecoveryKeyUsed,
-    /// Names of devices approved by another device that have not been acknowledged here.
-    NewDevices(Vec<String>),
     /// Another device wrote data requiring a newer version of Daze.
     UpdateNeeded,
     /// Account reached the maximum number of calendars with server-scheduled alerts.

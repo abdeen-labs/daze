@@ -485,8 +485,7 @@ impl SyncClient {
             .within(|state| state.delete(space::META, &roster_key(old.key.generation())))
     }
 
-    /// Initializes local state and Keychain items upon joining an account. Existing roster
-    /// members are recorded as already known so the user is not prompted about them.
+    /// Initializes local state and Keychain items upon joining an account.
     pub(crate) fn join(
         &self,
         identity: &Identity,
@@ -497,12 +496,6 @@ impl SyncClient {
         self.state.within(|state| {
             state.clear()?;
             store_roster(state, &identity.key, roster, roster_version, &self.runtime)?;
-            let known: Vec<String> = roster
-                .devices()
-                .iter()
-                .map(|device| device.keys.id().to_string())
-                .collect();
-            state.write(space::META, meta::KNOWN_DEVICES, &known)?;
             state.write(space::META, meta::DEVICE_NAME, name)
         })?;
         AlertKeys::save(&*self.secrets, &identity.key, None)?;

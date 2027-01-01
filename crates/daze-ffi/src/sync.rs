@@ -83,9 +83,6 @@ pub enum SyncAttention {
     /// A device not in the signed device list used the recovery key. Offer
     /// `replace_recovery_key`.
     RecoveryKeyUsed,
-    /// Devices approved by another device that have not been acknowledged here. Show the
-    /// device list and call `acknowledge_devices` with the devices shown to the user.
-    NewDevices { names: Vec<String> },
     /// Another device wrote data requiring a newer version of Daze.
     UpdateNeeded,
     /// Account reached the maximum number of calendars with server-scheduled alerts.
@@ -99,7 +96,6 @@ impl From<app::Attention> for SyncAttention {
         match attention {
             A::SignedOut => Self::SignedOut,
             A::RecoveryKeyUsed => Self::RecoveryKeyUsed,
-            A::NewDevices(names) => Self::NewDevices { names },
             A::UpdateNeeded => Self::UpdateNeeded,
             A::TooManyCalendars => Self::TooManyCalendars,
         }
@@ -254,8 +250,6 @@ pub struct DeviceView {
     pub added_by: AddedByView,
     pub added_ms: i64,
     pub is_this_device: bool,
-    /// True if approved by another device and not yet acknowledged on this device.
-    pub is_new: bool,
     /// `None` when offline.
     pub kind: Option<DeviceKind>,
 }
@@ -278,7 +272,6 @@ fn views(devices: &[s::DeviceInfo]) -> Vec<DeviceView> {
         },
         added_ms: millis(device.added_at),
         is_this_device: device.is_this_device,
-        is_new: device.is_new,
         kind: device.is_iphone.map(kind_of),
     };
     devices.iter().map(view).collect()
@@ -539,13 +532,6 @@ impl DazeEngine {
     /// Excludes devices that have signed out or are being removed.
     pub async fn devices(&self) -> Result<Vec<DeviceView>> {
         Ok(views(&self.app.devices().await?))
-    }
-
-    /// Marks the given devices as acknowledged so they are no longer flagged as new. Pass
-    /// only device IDs shown to the user.
-    pub async fn acknowledge_devices(&self, device_ids: Vec<String>) -> Result<()> {
-        let ids: Result<Vec<_>> = device_ids.iter().map(|id| device_id(id)).collect();
-        Ok(self.app.acknowledge_devices(ids?).await?)
     }
 
     pub async fn rename_this_device(&self, name: String) -> Result<()> {

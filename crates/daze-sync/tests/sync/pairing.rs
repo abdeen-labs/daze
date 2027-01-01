@@ -15,11 +15,8 @@ async fn both_ways_of_pairing_lead_to_the_same_account() {
     second.sync().await;
     // The new Mac publishes its name on its first sync.
     phone.sync().await;
-    // A newly joined device treats existing devices as known.
-    assert!(second.sync().await.new_devices.is_empty());
-    // The approving device treats the new device as known; other devices flag it as new.
-    assert!(phone.sync().await.new_devices.is_empty());
-    assert_eq!(mac.sync().await.new_devices, ["Second Mac"]);
+    second.sync().await;
+    mac.sync().await;
     for device in [&mac, &phone, &second] {
         let rule: kinds::RuleRecord = device.shown("r1").unwrap();
         assert_eq!(rule.name, "Meetings");
@@ -27,44 +24,6 @@ async fn both_ways_of_pairing_lead_to_the_same_account() {
         let names: Vec<_> = list.iter().map(|it| it.name.as_str()).collect();
         assert_eq!(names, ["First Mac", "Phone", "Second Mac"]);
     }
-}
-
-#[tokio::test]
-async fn a_device_that_just_joined_isnt_asked_about_the_one_that_let_it_in() {
-    let server = Server::start().await;
-    let (mac, phone) = server.mac_and_phone().await;
-    assert!(phone.sync().await.new_devices.is_empty());
-    let list = phone.client.devices().await.unwrap();
-    assert_eq!(list.len(), 2);
-    assert!(list.iter().all(|device| !device.is_new));
-    // Subsequent roster updates by existing devices still do not flag them as new.
-    mac.client.rename_this_device("My Mac").await.unwrap();
-    assert!(phone.sync().await.new_devices.is_empty());
-}
-
-#[tokio::test]
-async fn acknowledging_covers_only_the_devices_that_were_shown() {
-    let server = Server::start().await;
-    let (mut mac, phone) = server.mac_and_phone().await;
-    mac.sync().await;
-    server.add_mac(&phone, "Second Mac").await.sync().await;
-    let shown = mac.client.devices().await.unwrap();
-    let shown: Vec<DeviceId> = shown
-        .iter()
-        .filter(|it| it.is_new)
-        .map(|it| it.id)
-        .collect();
-    assert_eq!(shown.len(), 1);
-    // Another device joins after the list was displayed to the user.
-    server.add_mac(&phone, "Third Mac").await.sync().await;
-    assert_eq!(mac.sync().await.new_devices, ["Second Mac", "Third Mac"]);
-    mac.client.acknowledge_devices(&shown).await.unwrap();
-    mac.restart();
-    assert_eq!(mac.sync().await.new_devices, ["Third Mac"]);
-    // Acknowledgment state is per device.
-    let fourth = server.add_phone(&mac).await;
-    fourth.sync().await;
-    assert_eq!(phone.sync().await.new_devices, ["Phone"]);
 }
 
 #[tokio::test]

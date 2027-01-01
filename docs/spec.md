@@ -251,7 +251,7 @@ Pairing codes expire after five minutes and are single-use.
 ### Device list
 
 - Every device-list update is signed by an existing member device and hash-chained to the previous entry. Each device stores its last verified state, preventing the server from adding devices, rolling back history, or tampering with the list.
-- A newly joined device treats all preexisting devices in the list as known, and the approving device treats the new device as known. Other devices flag the new device for review until the user acknowledges it on those devices.
+- Settings > Sync lists every device with when and how it was added. Adding a device raises no notice on the others.
 - A device that can no longer sync with the account presents a single generic signed-out state regardless of cause—whether it was removed, the account was deleted, its history fell too far behind, or the server's device list failed verification. Sync halts in this state. Recovery requires signing out and rejoining, unless a valid device list subsequently arrives, which clears the state automatically.
 
 ### Recovery key

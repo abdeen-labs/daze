@@ -14,7 +14,6 @@ struct DeviceLabel: View {
                     if device.isThisDevice {
                         Text("This device").font(Theme.Typeface.note).foregroundStyle(.dazeMuted)
                     }
-                    if device.isNew { NewBadge() }
                 }
                 Text(
                     "\(DeviceWording.origin(device.addedBy)), \(Date(ms: device.addedMs), format: .dateTime.year().month().day().hour().minute())"
@@ -45,16 +44,5 @@ private struct DeviceSymbol: View {
         case .iphone: .phone
         case nil: .question
         }
-    }
-}
-
-private struct NewBadge: View {
-    var body: some View {
-        Text("New")
-            .font(Theme.Typeface.text(11, .bold, relativeTo: .caption))
-            .foregroundStyle(.dazeAccent)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(.dazeToday, in: Pill())
     }
 }

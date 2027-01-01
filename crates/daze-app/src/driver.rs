@@ -223,21 +223,6 @@ impl Core {
         stored.map(|_| ())
     }
 
-    /// Updates the persisted `NewDevices` attention item from local state without requiring
-    /// network access, retaining only unacknowledged devices.
-    pub fn check_new_devices(&self) -> Result<()> {
-        let known = self.client.known_devices()?.into_iter();
-        let new: Vec<String> = known.filter(|it| it.is_new).map(|it| it.name).collect();
-        self.change_attention(|attention| {
-            for one in attention.iter_mut() {
-                if let Attention::NewDevices(names) = one {
-                    names.clone_from(&new);
-                }
-            }
-            attention.retain(|one| *one != Attention::NewDevices(Vec::new()));
-        })
-    }
-
     // ----- Rounds -----
 
     /// Runs a sync round (or skips if `only_if_needed` and nothing is queued locally).
@@ -357,9 +342,6 @@ impl Core {
         let mut attention = Vec::new();
         if report.recovery_key_used {
             attention.push(Attention::RecoveryKeyUsed);
-        }
-        if !report.new_devices.is_empty() {
-            attention.push(Attention::NewDevices(report.new_devices));
         }
         if report.needs_update {
             attention.push(Attention::UpdateNeeded);

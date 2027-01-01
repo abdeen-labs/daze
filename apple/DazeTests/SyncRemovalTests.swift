@@ -83,13 +83,6 @@ import Testing
         #expect(SyncAttentionNotice(attention).remedy == remedy)
     }
 
-    /// Without a loaded device list, the notice cannot determine which device IDs to acknowledge.
-    @Test func newDevicesAreNamedBeforeTheyCanBeDismissed() {
-        let notice = SyncAttentionNotice(.newDevices(names: ["Studio", ""]))
-        #expect(notice.message.contains("Studio and Unnamed device were added"))
-        #expect(notice.remedy == nil)
-    }
-
     /// When a pairing code is compromised during join, instruct the user to check devices on an
     /// already-paired device since this device isn't in the account yet.
     @Test func aTakenCodePointsToWhereTheDevicesAre() {
@@ -153,12 +146,10 @@ import Testing
             recoveryKey: groups.joined(separator: " ").lowercased(), name: "Second Mac")
         await second.loadDevices()
         #expect(Set(second.devices?.map(\.name) ?? []) == ["First Mac", "Second Mac"])
-        // A newly joined device does not flag pre-existing devices as new.
-        #expect(second.newDevices.isEmpty)
         #expect(second.state.attention.isEmpty)
         await first.syncNow()
         await first.loadDevices()
-        #expect(first.newDevices.map(\.name) == ["Second Mac"])
+        #expect(Set(first.devices?.map(\.name) ?? []) == ["First Mac", "Second Mac"])
 
         // Rotating the recovery key on the second device forces a new key when the first removes it.
         let newKey = RecoveryKeyModel(sync: second)
@@ -230,10 +221,6 @@ import Testing
             await model.loadDevices()
         }
         #expect(Set(phone.devices?.map(\.name) ?? []) == ["Mac", "Phone", "New Mac"])
-        // Only the uninvolved Mac receives a new-device notice for the newly paired Mac.
-        #expect(phone.newDevices.isEmpty)
-        #expect(newMac.newDevices.isEmpty)
-        #expect(mac.newDevices.map(\.name) == ["New Mac"])
         // Register and unregister the iPhone's push token.
         try await phone.setPushToken(Data(repeating: 7, count: 32), environment: .development)
         try await phone.removePushToken()

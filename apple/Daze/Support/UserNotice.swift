@@ -15,7 +15,7 @@ nonisolated enum EngineActivity: Sendable {
     case showAlerts, answerAlert, joinCall
     case signIn, signOut, addGoogleCalendar, loadSharing, changeSharing, settleProblem, reply
     case createAccount, recoverAccount, joinAccount, addPhone, addMac, loadDevices
-    case acknowledgeDevices, renameDevice, removeDevice, makeRecoveryKey, replaceRecoveryKey
+    case renameDevice, removeDevice, makeRecoveryKey, replaceRecoveryKey
     case deleteAccount
     case loadReminders, openReminder, createReminder, saveReminder, completeReminder
     case deleteReminder, changeReminderSettings
@@ -54,7 +54,6 @@ nonisolated enum EngineActivity: Sendable {
         case .addPhone: String(localized: "Couldn’t add iPhone")
         case .addMac: String(localized: "Couldn’t add Mac")
         case .loadDevices: String(localized: "Couldn’t load devices")
-        case .acknowledgeDevices: String(localized: "Couldn’t dismiss warning")
         case .renameDevice: String(localized: "Couldn’t rename device")
         case .removeDevice: String(localized: "Couldn’t remove device")
         case .makeRecoveryKey: String(localized: "Couldn’t create recovery key")

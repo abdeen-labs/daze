@@ -5,15 +5,12 @@ import Foundation
 nonisolated enum SyncRemedy: Hashable, Sendable {
     case signOut
     case replaceRecoveryKey
-    /// Acknowledges only the exact device IDs named in the notice.
-    case acknowledge(deviceIDs: [String])
     case showCalendars
 
     var label: LocalizedStringResource {
         switch self {
         case .signOut: "Sign out…"
         case .replaceRecoveryKey: "Replace recovery key…"
-        case .acknowledge: "OK"
         case .showCalendars: "Show calendars"
         }
     }
@@ -25,9 +22,7 @@ nonisolated struct SyncAttentionNotice: Equatable, Sendable {
     let message: String
     let remedy: SyncRemedy?
 
-    /// Pass `newDevices` from the loaded device list so the notice names the exact devices that
-    /// its acknowledge action will mark as seen.
-    init(_ attention: SyncAttention, newDevices: [DeviceView] = []) {
+    init(_ attention: SyncAttention) {
         switch attention {
         case .signedOut:
             title = String(
@@ -43,21 +38,6 @@ nonisolated struct SyncAttentionNotice: Equatable, Sendable {
                 localized:
                     "An unapproved device used your recovery key. Replace it to revoke access.")
             remedy = .replaceRecoveryKey
-        case .newDevices(let reported):
-            let names = newDevices.isEmpty ? reported : newDevices.map(\.name)
-            let list = names.map(DeviceWording.name).formatted(.list(type: .and))
-            if names.count == 1 {
-                title = String(localized: "New device")
-                message = String(
-                    localized:
-                        "\(list) was added to your account. Remove it below if you don’t recognize it.")
-            } else {
-                title = String(localized: "New devices")
-                message = String(
-                    localized:
-                        "\(list) were added to your account. Remove any you don’t recognize below.")
-            }
-            remedy = newDevices.isEmpty ? nil : .acknowledge(deviceIDs: newDevices.map(\.id))
         case .updateNeeded:
             title = String(localized: "Update required")
             message = String(
