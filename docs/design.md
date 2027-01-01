@@ -58,7 +58,7 @@ All controls live in `apple/Daze/Support/Theme`:
 
 ## Mac
 
-Updates appear as a compact pill in the bottom-trailing corner of the calendar rather than a modal window or dialog. Each state displays one concise status line, at most one action button, and a dismiss button; the pill resizes to fit its text while staying anchored to the trailing edge. Selecting the status text opens a card with release notes or error details. The "Daze is up to date" state dismisses automatically.
+Updates appear as a compact pill in the bottom-trailing corner of the calendar rather than a modal window or dialog. Each state displays one concise status line, at most one primary action, and a dismiss button; the pill resizes to fit its text while staying anchored to the trailing edge. What’s new opens a card with the release notes, and Details opens one with the error message. The "Daze is up to date" state dismisses automatically.
 
 The header title and controls align vertically with the window controls whether the sidebar is shown or hidden. Today's agenda sits in a collapsible sidebar toggled via ⌘S or a button beside the window controls, where selecting an event expands it inline. When the day's reminders are scrolled below the visible sidebar area, their heading and remaining count stay pinned at the bottom; selecting it scrolls to the reminders section. Selecting an event in the calendar opens a detail card in that event's color adjacent to it. Creating an event opens an editor card next to its slot in the calendar; an expand button enlarges the card into a centered panel over the calendar alongside that day's schedule, and Daze persists the last-used editor size.
 

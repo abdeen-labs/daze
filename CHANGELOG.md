@@ -7,6 +7,10 @@ preview before installation. Based on [Keep a Changelog](https://keepachangelog.
 
 <!-- Add entries here. At release, put the "## [x.y] - YYYY-MM-DD" heading below this comment. -->
 
+### Changed
+
+- The update notice now has a What’s new button that shows the release notes.
+
 ## [1.1] - 2027-01-01
 
 ### Changed

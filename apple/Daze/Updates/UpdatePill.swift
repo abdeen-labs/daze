@@ -83,13 +83,7 @@
             HStack(spacing: Theme.Space.m) {
                 HStack(spacing: Theme.Space.s) {
                     mark.frame(width: 18, height: 18)
-                    if notes == nil && problem == nil {
-                        Text(title)
-                    } else {
-                        Button(title) { showsDetails.toggle() }
-                            .buttonStyle(UpdateTitleStyle())
-                            .help(problem == nil ? "What’s new" : "Error details")
-                    }
+                    Text(title)
                 }
                 if case .downloading(let fraction) = stage {
                     Text(fraction, format: .percent.precision(.fractionLength(0)))
@@ -103,6 +97,12 @@
                 // Stages with a primary action are always dismissible.
                 if canClose {
                     HStack(spacing: Theme.Space.xxs) {
+                        if notes != nil || problem != nil {
+                            Button(problem == nil ? "What’s new" : "Details") {
+                                showsDetails.toggle()
+                            }
+                            .buttonStyle(DazeButtonStyle(kind: .quiet, size: .small))
+                        }
                         if let action {
                             Button(action.title, action: action.run)
                                 .buttonStyle(DazeButtonStyle(kind: .primary, size: .small))
@@ -187,19 +187,6 @@
             }
             .frame(width: Theme.Card.width)
             .background(.dazeCard)
-        }
-    }
-
-    private struct UpdateTitleStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .padding(.horizontal, Theme.Space.s)
-                .frame(height: Theme.Control.smallHeight)
-                .hoverPill()
-                .focusRing(Pill())
-                .pressEffect(configuration.isPressed)
-                // Offset horizontal padding so clickable titles align with static text rows.
-                .padding(.horizontal, -Theme.Space.s)
         }
     }
 
