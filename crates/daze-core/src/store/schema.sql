@@ -1,7 +1,7 @@
--- Rows hold the full model value as JSON, plus only the columns a query needs to find or
--- order them. A new field in the model therefore needs no migration.
+-- Rows store the full model as JSON alongside only the columns needed for filtering or ordering,
+-- so adding model fields does not require a schema migration.
 
--- One row, bumped inside every transaction that changes something.
+-- Single-row counter incremented inside every mutating transaction.
 CREATE TABLE change_counter (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     value INTEGER NOT NULL
@@ -10,7 +10,7 @@ INSERT INTO change_counter (id, value) VALUES (1, 0);
 
 CREATE TABLE calendars (
     id TEXT PRIMARY KEY NOT NULL,
-    -- Authoritative: reordering changes this column and leaves the JSON alone.
+    -- Authoritative sort position; reordering updates this column without modifying the JSON.
     sort_order INTEGER NOT NULL,
     json TEXT NOT NULL
 ) STRICT;
@@ -20,12 +20,12 @@ CREATE TABLE events (
     calendar_id TEXT NOT NULL REFERENCES calendars (id) ON DELETE CASCADE,
     uid TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('single', 'series', 'override')),
-    -- Not a foreign key: a sync can deliver an override before its series, and a feed can
-    -- contain one whose series is missing altogether.
+    -- Not a foreign key: sync can deliver an override before its parent series, and subscribed
+    -- feeds can contain orphaned overrides.
     series_id TEXT,
     occurrence_key TEXT,
-    -- Unix seconds, padded; see bounds.rs. An endless series has the largest integer as its
-    -- upper bound rather than NULL so that one index range covers it.
+    -- Padded Unix seconds; see bounds.rs. Unbounded series use i64::MAX rather than NULL so a
+    -- single index range query covers them.
     lower_bound INTEGER NOT NULL,
     upper_bound INTEGER NOT NULL,
     json TEXT NOT NULL,
@@ -33,11 +33,10 @@ CREATE TABLE events (
     CHECK ((series_id IS NULL) = (occurrence_key IS NULL))
 ) STRICT;
 
--- Holds every column the range query filters on, so rows outside the window are rejected
--- without reading their JSON.
+-- Covers all range-query filter columns so out-of-window rows are skipped without reading JSON.
 CREATE INDEX events_by_range ON events (upper_bound, lower_bound, calendar_id);
 CREATE INDEX events_by_uid ON events (calendar_id, uid);
--- An override belongs to its series only within one calendar: a feed can name any ID it likes.
+-- Scoped by calendar_id because subscribed feeds can supply arbitrary series IDs.
 CREATE INDEX events_by_series ON events (series_id, calendar_id, occurrence_key)
     WHERE series_id IS NOT NULL;
 
@@ -53,9 +52,9 @@ CREATE TABLE one_off_alerts (
 CREATE INDEX one_off_alerts_by_time ON one_off_alerts (fire_at);
 CREATE INDEX one_off_alerts_by_event ON one_off_alerts (event_id);
 
--- Triggers rather than code, so these also run for rows removed by a calendar's cascade.
--- They are separate because SQLite doesn't let a trigger fire itself: the overrides deleted
--- by the first must still fire the second.
+-- Enforced via triggers so cascades from calendar deletion also clean up dependent rows.
+-- Split into two triggers because SQLite does not recurse into the same trigger when deleting
+-- overrides.
 CREATE TRIGGER events_delete_overrides AFTER DELETE ON events WHEN old.kind = 'series'
 BEGIN
     DELETE FROM events WHERE series_id = old.id AND calendar_id = old.calendar_id;
@@ -86,7 +85,7 @@ CREATE TABLE settings (
     json TEXT NOT NULL
 ) STRICT;
 
--- Kept apart from `settings` so a sync cursor can't outlive its calendar.
+-- Separate from `settings` so per-calendar state (such as sync cursors) cascades on deletion.
 CREATE TABLE calendar_settings (
     calendar_id TEXT NOT NULL REFERENCES calendars (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
@@ -98,37 +97,35 @@ CREATE TABLE outbox (
     -- AUTOINCREMENT never reuses a number, so ascending IDs are always the order of entry.
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     calendar_id TEXT NOT NULL REFERENCES calendars (id) ON DELETE CASCADE,
-    -- Which entries must be sent one after the other: all edits of one event share a key.
+    -- Per-event ordering key; all queued mutations for one event execute sequentially.
     event_key TEXT NOT NULL,
     payload TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
-    -- 'sending' survives a crash, and then means that nobody knows whether it arrived.
+    -- 'sending' persists across crashes to indicate an uncertain delivery state.
     state TEXT NOT NULL DEFAULT 'queued'
         CHECK (state IN ('queued', 'sending', 'conflict', 'failed')),
-    -- Unix microseconds. Not to be sent before then.
+    -- Unix microseconds; earliest eligible retry time.
     retry_at INTEGER
 ) STRICT;
 CREATE INDEX outbox_by_calendar ON outbox (calendar_id, id);
 
--- Signed-in accounts. The row says only that there is one and what state it is in: who it
--- belongs to and its tokens are in the platform's secret store.
+-- Signed-in provider accounts (status only; identity and tokens are stored in the platform
+-- keychain).
 CREATE TABLE accounts (
     id TEXT PRIMARY KEY NOT NULL,
     json TEXT NOT NULL
 ) STRICT;
 
--- Alerts set in Daze on events that live somewhere else (iCloud, in EventKit) and so have no
--- row in `events` to hold them. Not tied to a calendar: an event can move to another one,
--- and copies of one event in two calendars share its alerts.
+-- Custom alerts for external events (iCloud/EventKit) that have no row in `events`. Keyed by
+-- UID rather than calendar so alerts follow moved events and shared UIDs.
 CREATE TABLE live_event_alerts (
     uid TEXT PRIMARY KEY NOT NULL,
     json TEXT NOT NULL
 ) STRICT;
 
--- The alerts Daze expected while they were still to come. One whose time is past is due only
--- if it is here, so an event that arrives after its alert time doesn't alert. `alert` is not
--- the ID the app sees but the same one without the key, which can change.
+-- Alerts scheduled while still in the future. Past alerts fire only if recorded here, avoiding
+-- spurious alerts for newly synced historical events. `alert` omits the mutable occurrence key.
 CREATE TABLE known_alerts (
     calendar_id TEXT NOT NULL REFERENCES calendars (id) ON DELETE CASCADE,
     alert TEXT NOT NULL,
@@ -145,8 +142,7 @@ CREATE TABLE known_alert_spans (
     zone TEXT NOT NULL
 ) STRICT;
 
--- What the sync client keeps: everything it needs after a restart that isn't secret. What the
--- spaces are for is up to it. Empty unless the user has set up sync.
+-- Non-secret sync client persistence, namespaced by `space`. Empty when sync is disabled.
 CREATE TABLE sync_state (
     space TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -154,19 +150,18 @@ CREATE TABLE sync_state (
     PRIMARY KEY (space, key)
 ) STRICT;
 
--- Rows that changed and that sync hasn't looked at yet. They are noted by triggers, and so in
--- the same transaction as every change, whichever part of the engine made it.
+-- Pending local mutations for sync, populated by triggers within the originating transaction.
 CREATE TABLE sync_marks (
     kind TEXT NOT NULL CHECK (
         kind IN ('rule', 'alert_defaults', 'calendar', 'event', 'live_alerts', 'setting',
                  'mirroring_rule')),
     key TEXT NOT NULL,
-    -- The row was created, so what other devices know about it may be newer than what it says.
+    -- Set to 1 on row insertion so remote state can win over newly created local rows.
     fresh INTEGER NOT NULL,
     PRIMARY KEY (kind, key)
 ) STRICT, WITHOUT ROWID;
 
--- Nothing is noted without this row, so a device that doesn't sync pays nothing.
+-- Guard view so sync triggers are no-ops when sync is disabled.
 CREATE VIEW sync_is_on AS SELECT 1 FROM sync_state WHERE space = 'app' AND key = 'on';
 
 CREATE TRIGGER sync_rule_added AFTER INSERT ON alert_rules
@@ -258,7 +253,7 @@ BEGIN
     ON CONFLICT (kind, key) DO NOTHING;
 END;
 
--- The app's settings that sync.
+-- Synced app settings.
 CREATE TRIGGER sync_setting_set AFTER INSERT ON settings
 WHEN new.key IN ('default_calendar', 'default_event_minutes') AND EXISTS (SELECT 1 FROM sync_is_on)
 BEGIN

@@ -1,25 +1,23 @@
-//! The SQLite schema and the upgrades that bring older databases to it.
+//! SQLite schema initialization and incremental upgrades.
 
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::{Error, Result};
 
-/// A schema and the way to reach it from older versions. `PRAGMA user_version` holds the version
-/// that a database is at.
+/// Current SQLite schema and incremental upgrades from older versions, tracked via
+/// `PRAGMA user_version`.
 pub(super) struct Schema<'a> {
-    /// The whole current schema. New databases run only this.
+    /// Complete schema SQL executed for new databases.
     pub sql: &'a str,
-    /// One step for each version from [`OLDEST`] on, oldest first. Only existing databases run
-    /// them.
+    /// Ordered upgrade steps starting from [`OLDEST`], run only on existing databases.
     pub upgrades: &'a [&'a str],
 }
 
-/// The oldest version that can still be upgraded: the one Daze 1.0 shipped with. To drop support
-/// for it, raise this by one and delete the first upgrade.
+/// Minimum upgradeable schema version (shipped in Daze 1.0). Increment this and remove the first
+/// upgrade entry when dropping support for older versions.
 const OLDEST: usize = 1;
 
-/// To change the schema, edit `schema.sql` and add an upgrade that makes the same change to an
-/// existing database.
+/// Active schema definition. Schema edits must update both `schema.sql` and `upgrades`.
 pub(super) const CURRENT: Schema = Schema {
     sql: include_str!("schema.sql"),
     upgrades: &["DROP TABLE mirroring_confirmed;"],
@@ -30,8 +28,8 @@ impl Schema<'_> {
         OLDEST + self.upgrades.len()
     }
 
-    /// Creates the schema in an empty database, or runs the upgrades an older one is missing,
-    /// each in its own transaction. Leaves `foreign_keys` off for the caller to re-enable.
+    /// Initializes a new database from `sql` or applies pending upgrades transactionally.
+    /// Leaves `foreign_keys` disabled for the caller to re-enable.
     pub fn apply(&self, conn: &mut Connection) -> Result<()> {
         // Disable foreign keys so table rebuilds do not trigger cascades. SQLite ignores this
         // pragma inside a transaction, so it must be set here.

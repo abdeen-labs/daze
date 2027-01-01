@@ -18,7 +18,7 @@ fn temp_path() -> (std::path::PathBuf, impl Drop) {
     (dir.join("daze.db"), Remove(dir))
 }
 
-/// Opens the database as a later version of Daze would, whose last upgrade is `sql`.
+/// Opens a database with an extra trailing upgrade step to simulate a newer app version.
 fn open_later(path: &Path, sql: &str) -> Result<Store> {
     let mut upgrades = CURRENT.upgrades.to_vec();
     upgrades.push(sql);
@@ -31,8 +31,8 @@ fn open_later(path: &Path, sql: &str) -> Result<Store> {
     )
 }
 
-/// Every table's columns and foreign keys, and every index and trigger. Ignores column order and
-/// spacing, which differ between a new table and one that an upgrade altered.
+/// Normalized snapshot of all table columns, foreign keys, indexes, triggers, and views.
+/// Ignores column order and whitespace, which can differ between fresh and upgraded tables.
 fn shape(path: &Path) -> Vec<String> {
     let conn = Connection::open(path).unwrap();
     let mut shape: Vec<String> = [
@@ -65,7 +65,7 @@ fn user_version(path: &Path) -> i64 {
         .unwrap()
 }
 
-/// A change made in `schema.sql` but not in an upgrade, or the other way around, fails here.
+/// Fails if `schema.sql` and `CURRENT.upgrades` diverge.
 #[test]
 fn a_database_from_1_0_ends_up_the_same_as_a_new_one() {
     let (old, _remove_old) = temp_path();

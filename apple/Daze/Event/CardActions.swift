@@ -66,7 +66,8 @@ struct CardActions<Style: ButtonStyle>: View {
     #if os(iOS)
         private static var gap: CGFloat { 16 }
 
-        /// Splits the space between the icons evenly, so a tap opens the nearer one.
+        /// Extends each icon's hit target across half the inter-icon gap so taps resolve to the
+        /// nearest control.
         private struct TouchArea: ViewModifier {
             let width: CGFloat
 

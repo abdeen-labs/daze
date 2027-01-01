@@ -9,7 +9,8 @@ extension View {
         modifier(AgendaMotion(animatesReloads: animatesReloads))
     }
 
-    /// Marks an expanded row so its list can scroll all of it into view with `onOpenRow`.
+    /// Reports an expanded row's ID and height via `OpenRow` so the enclosing list can scroll it
+    /// into view.
     func isOpenRow(_ id: some Hashable) -> some View {
         self.id(id).background {
             GeometryReader { proxy in
@@ -19,8 +20,8 @@ extension View {
         }
     }
 
-    /// Runs `action` with the expanded row when it opens, again when its details load and make it
-    /// taller, and again when a lazy list brings it back on screen.
+    /// Invokes `action` when an expanded row opens, resizes after loading details, or re-enters a
+    /// lazy list's viewport.
     func onOpenRow(_ action: @escaping (OpenRow) -> Void) -> some View {
         onPreferenceChange(OpenRow.self) { if let row = $0 { action(row) } }
     }
@@ -135,7 +136,7 @@ struct AgendaEventRow: View {
     let anchor: DetailPresentation.Anchor
     var nowMs: Int64?
     var opening: ((OccurrenceView) -> Void)?
-    /// Opens the full card from the expanded row; nil offers no way there.
+    /// Opens the full detail card from the expanded row; nil omits the "Show details" button.
     var showingDetails: ((OccurrenceView) -> Void)?
 
     var body: some View {
@@ -251,11 +252,11 @@ private struct OpenAgendaEvent: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
-    /// Full and visible heights of the notes, which differ when the line limit cuts them off.
+    /// Unclamped and displayed note heights, used to detect line-limit truncation.
     @State private var notesHeights = (full: CGFloat.zero, shown: CGFloat.zero)
 
     let row: Agenda.Row
-    /// Opens the full card, for what this one shortens; nil offers no way there.
+    /// Opens the full detail card when content is truncated; nil omits the "Show details" button.
     let showDetails: (() -> Void)?
     let close: () -> Void
 
@@ -330,7 +331,8 @@ private struct OpenAgendaEvent: View {
         .accessibilityAction(.escape, close)
     }
 
-    /// Whether the card says more than this row: each guest's reply, or the rest of long notes.
+    /// True when the full detail card exposes content omitted or truncated here (guest responses
+    /// or clipped notes).
     private func isShortened(_ detail: EventDetail?) -> Bool {
         guard let detail else { return false }
         return !guests(of: detail).isEmpty || notesHeights.full > notesHeights.shown + 1

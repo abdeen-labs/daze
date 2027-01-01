@@ -7,9 +7,8 @@ use super::{Store, from_json, to_json};
 use crate::error::Result;
 use crate::model::CalendarId;
 
-/// Settings that sync, so the triggers in `schema.sql` know their names too. The user's choice of a
-/// [`CalendarId`], whether or not that calendar is here. It is one of Daze's own or a Google
-/// calendar, whose ID is the same on every device.
+/// Synced setting keys (referenced by triggers in `schema.sql`). Holds a [`CalendarId`] for a
+/// local or Google calendar whose ID is consistent across devices, even if not yet present locally.
 pub const DEFAULT_CALENDAR: &str = "default_calendar";
 pub const DEFAULT_EVENT_MINUTES: &str = "default_event_minutes";
 

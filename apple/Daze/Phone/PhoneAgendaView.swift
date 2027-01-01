@@ -25,7 +25,8 @@
         @State private var isMoving = false
         /// True once the user has scrolled away from the last programmatic anchor day.
         @State private var wasScrolled = false
-        /// The expanded row as last scrolled into view, so scrolling past it doesn't jump back.
+        /// Last expanded row scrolled into view, preventing repeated scrolls when passing back
+        /// over it.
         @State private var revealedRow: OpenRow?
 
         var body: some View {
@@ -55,7 +56,7 @@
                 .onOpenRow { row in
                     guard row != revealedRow else { return }
                     revealedRow = row
-                    // Keeps a reload from scrolling back to the anchor day.
+                    // Prevent subsequent reloads from scrolling back to the anchor day.
                     wasScrolled = true
                     Theme.Motion.run(Theme.Motion.slide) { proxy.scrollTo(row.id) }
                 }
