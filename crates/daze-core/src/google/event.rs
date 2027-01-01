@@ -84,6 +84,16 @@ pub fn read_mirror(resource: &Value) -> Option<Mirror> {
     })
 }
 
+/// Returns whether the account with the address `email` created the event, as Google reports it.
+pub fn is_created_by(event: &Event, email: &str) -> bool {
+    let raw = event.raw.as_deref();
+    let raw: Option<Value> = raw.and_then(|raw| serde_json::from_str(raw).ok());
+    raw.is_some_and(|raw| {
+        let creator = raw["creator"]["email"].as_str();
+        creator.is_some_and(|creator| creator.eq_ignore_ascii_case(email))
+    })
+}
+
 /// The occurrence that `originalStartTime` names.
 pub fn read_key(original: &Value) -> Option<OccurrenceKey> {
     if let Some(date) = original["date"].as_str() {

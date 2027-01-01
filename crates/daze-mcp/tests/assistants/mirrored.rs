@@ -20,6 +20,7 @@ fn a_mirrored_copy_is_left_out_beside_its_original() {
         source: work.clone(),
         destination: shared.clone(),
         options: MirroringOptions::default(),
+        synced: true,
     };
     daze.engine.save_mirroring_rule(&rule).unwrap();
     daze.add("Dentist", timed("2027-01-05T10:00", "2027-01-05T11:00"));

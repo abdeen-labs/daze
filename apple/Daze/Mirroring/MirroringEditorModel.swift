@@ -23,6 +23,8 @@ final class MirroringEditorModel: Identifiable {
     let rule: MirroringRuleView?
     var name: String
     var enabled: Bool
+    /// Whether the account's other devices get the rule too.
+    var synced: Bool
     var sourceID: String? {
         didSet { if destinationID == sourceID { destinationID = nil } }
     }
@@ -46,6 +48,7 @@ final class MirroringEditorModel: Identifiable {
         self.engine = engine
         name = rule?.name ?? ""
         enabled = rule?.enabled ?? true
+        synced = rule?.synced ?? true
         sourceID = rule?.source.id
         destinationID = rule?.destination.id
         let options = rule?.options ?? defaultMirroringOptions()
@@ -89,7 +92,8 @@ final class MirroringEditorModel: Identifiable {
         options.title = usesOriginalTitle ? .original : .text(text: Self.tidied(titleText))
         return MirroringRuleDraft(
             id: rule?.id, name: name.isEmpty ? nil : name, enabled: enabled,
-            sourceId: sourceID ?? "", destinationId: destinationID ?? "", options: options)
+            sourceId: sourceID ?? "", destinationId: destinationID ?? "", options: options,
+            synced: synced)
     }
 
     private static func tidied(_ text: String) -> String {

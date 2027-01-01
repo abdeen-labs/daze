@@ -1619,6 +1619,7 @@ fn birthdays_are_shown_without_an_icloud_account_and_cannot_be_changed() {
         source: calendar.id.clone(),
         destination: bench.personal(),
         options: MirroringOptions::default(),
+        synced: true,
     };
     let result = bench.engine.save_mirroring_rule(&mirrored);
     assert!(matches!(result, Err(Error::InvalidData(_))), "{result:?}");

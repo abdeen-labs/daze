@@ -10,6 +10,8 @@ struct MirroringEditorSheet: View {
     let calendars: [CalendarView]
     /// Calendar IDs eligible to act as mirroring destinations.
     let destinations: Set<String>
+    /// Whether this device is in an account, so that rules can sync at all.
+    let canSync: Bool
     /// Called after the sheet closes, once the user has confirmed deleting its rule.
     let delete: (_ rule: MirroringRuleView, _ keepingCopies: Bool) -> Void
 
@@ -30,6 +32,12 @@ struct MirroringEditorSheet: View {
             Section {
                 LabeledTextField("Name", text: $model.name, prompt: Text("Optional"))
                 Toggle("Enabled", isOn: $model.enabled)
+                if canSync {
+                    Toggle(isOn: $model.synced) {
+                        LabelWithNote(
+                            "Sync this rule", note: "When off, the rule is only on this device.")
+                    }
+                }
             }
             if let rule = model.rule {
                 FixedCalendarsSection(rule: rule)
@@ -252,7 +260,7 @@ private struct CopiesSection: View {
             nil, others: [], engine: EngineClient { SampleEngine() })
         MirroringEditorSheet(
             model: model, calendars: (try? SampleEngine().calendars()) ?? [],
-            destinations: ["work", "home", "family", "training"]
+            destinations: ["work", "home", "family", "training"], canSync: true
         ) { _, _ in }
         .dazeSheet()
     }

@@ -12,6 +12,9 @@ before it installs. The format follows [Keep a Changelog](https://keepachangelog
 - A notification's options list the snoozes together, from shortest to longest, with Dismiss last.
 - Adding a device no longer puts a "New device" notice on your other devices. Settings > Sync still
   lists every device and when it was added.
+- A mirroring rule from another device starts working without asking you to confirm its calendar.
+- Each mirroring rule can sync with your other devices or stay on the one you made it on. Two devices
+  with their own rules for the same calendars no longer copy an event twice.
 - Mirroring rules have a switch in the list, and clicking a rule opens it. Delete is inside the rule.
 - Scrolling lists, the month view, the time grid, and the editors fade where they continue instead of being cut off,
   and so do events that go on past the days on screen.

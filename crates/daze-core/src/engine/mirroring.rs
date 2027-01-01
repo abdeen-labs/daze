@@ -11,11 +11,12 @@ use tokio::task::block_in_place;
 
 use super::{ChangeSet, Core, Engine, kind, lock};
 use crate::error::{Error, Result};
+use crate::google::event::is_created_by;
 use crate::mirroring::copies::{Copy, Reach, Source, copies_of};
 use crate::mirroring::plan::{
     Action, Existing, Plan, Settings, ending, plan, series_without_source,
 };
-use crate::mirroring::{is_certain_source, is_copy_of, mark, rule_tag};
+use crate::mirroring::{is_copy_of, mark, may_be_twin, rule_tag};
 use crate::model::{
     Calendar, CalendarId, Changes, Event, EventId, MirrorTitle, MirroredCalendar, MirroringOptions,
     MirroringRule, MirroringRuleId, SourceKind, Window,
@@ -80,13 +81,6 @@ pub enum MirroringWait {
     },
     /// An older rule already mirrors between the same calendars.
     Duplicate,
-    /// The rule synced from another device and the user has not yet confirmed that this iCloud
-    /// calendar is the intended source ([`Engine::confirm_mirroring_source`]). Shared calendar
-    /// owners control the name and contents, so neither can identify the calendar reliably.
-    Unconfirmed {
-        calendar: String,
-        id: CalendarId,
-    },
 }
 
 /// Runtime status of a mirroring rule on this device since startup.
@@ -105,21 +99,6 @@ pub struct MirroringStatus {
 pub struct MirroringRuleItem {
     pub rule: MirroringRule,
     pub status: MirroringStatus,
-    /// Calendar to ask the user to confirm if the rule is waiting for confirmation.
-    pub candidate: Option<MirroringCandidate>,
-}
-
-/// Calendar matched to a synced rule from another device, with metadata for user confirmation.
-/// Shared calendar owners choose its name and color; the remaining fields come from EventKit,
-/// which does not expose whether a calendar is shared or who owns it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MirroringCandidate {
-    pub calendar: Calendar,
-    /// Account title.
-    pub account: Option<String>,
-    pub is_subscribed: bool,
-    /// Name of another iCloud calendar matching this calendar's name or the rule's stored source name.
-    pub namesake: Option<String>,
 }
 
 /// Mirroring rule payload submitted by the editor.
@@ -133,6 +112,8 @@ pub struct MirroringDraft {
     pub source: CalendarId,
     pub destination: CalendarId,
     pub options: MirroringOptions,
+    /// Whether the rule is shared with the account's other devices.
+    pub synced: bool,
 }
 
 #[derive(Default)]
@@ -154,6 +135,8 @@ impl Mirroring {
 pub(super) struct Copies {
     /// Indexed by the rule tag portion of the copy marker.
     rules: HashMap<String, KnownRule>,
+    /// Rule tag for each copy made by another device's rule, by `uid`.
+    twins: HashMap<String, String>,
 }
 
 struct KnownRule {
@@ -168,8 +151,15 @@ impl Copies {
     /// Returns the rule that created `event`, checking the parent series for occurrences.
     fn rule_of(&self, event: &Event, series: Option<&Event>) -> Option<&KnownRule> {
         let row = series.unwrap_or(event);
-        let rule = self.rules.get(&row.mirror.as_ref()?.rule)?;
-        (row.calendar_id == rule.destination && is_copy_of(&rule.id, row)).then_some(rule)
+        let mark = row.mirror.as_ref()?;
+        let (rule, is_real) = match self.rules.get(&mark.rule) {
+            Some(rule) => (rule, is_copy_of(&rule.id, row)),
+            None => {
+                let rule = self.rules.get(self.twins.get(&row.uid)?)?;
+                (rule, may_be_twin(&rule.id, row))
+            }
+        };
+        (is_real && row.calendar_id == rule.destination).then_some(rule)
     }
 
     pub fn is_copy(&self, event: &Event, series: Option<&Event>) -> bool {
@@ -185,6 +175,12 @@ impl Copies {
     pub fn source_of(&self, event: &Event, series: Option<&Event>) -> Option<&str> {
         self.rule_of(event, series).map(|rule| rule.source.as_str())
     }
+}
+
+/// Returns the rule's source calendar if present in `calendars`.
+fn source_of<'a>(rule: &MirroringRule, calendars: &'a [Calendar]) -> Option<&'a Calendar> {
+    let id = rule.source.id.as_ref()?;
+    calendars.iter().find(|one| one.id == *id)
 }
 
 impl Engine {
@@ -204,25 +200,18 @@ impl Engine {
             .await
     }
 
-    /// Lists all rules sorted by name. An unconfirmed source calendar has `id: None` and keeps the
-    /// name recorded by the device that created the rule.
+    /// Lists all rules sorted by name. A source calendar missing from this device has `id: None`
+    /// and keeps the name recorded by the device that created the rule.
     pub fn mirroring_rules(&self) -> Result<Vec<MirroringRuleItem>> {
         let calendars = self.core.calendars()?;
         let status = lock(&self.core.mirroring.status).clone();
         let mut items = Vec::new();
         for mut rule in self.core.store.mirroring_rules()? {
-            let source = self.core.source_of(&rule, &calendars)?;
+            let source = source_of(&rule, &calendars);
             let destination = calendars
                 .iter()
                 .find(|one| Some(&one.id) == rule.destination.id.as_ref());
             let status = status.get(&rule.id).cloned().unwrap_or_default();
-            let candidate = match &status.waiting {
-                // The calendar's name may have changed since the rule last ran.
-                Some(MirroringWait::Unconfirmed { id, .. }) if source.is_none() => {
-                    self.candidate(id, &rule.source.name, &calendars)
-                }
-                _ => None,
-            };
             if source.is_none() {
                 rule.source.id = None;
             }
@@ -234,11 +223,7 @@ impl Engine {
                     end.name.clone_from(&calendar.name);
                 }
             }
-            items.push(MirroringRuleItem {
-                status,
-                candidate,
-                rule,
-            });
+            items.push(MirroringRuleItem { rule, status });
         }
         let key = |item: &MirroringRuleItem| {
             let rule = &item.rule;
@@ -254,30 +239,6 @@ impl Engine {
         };
         items.sort_by_key(key);
         Ok(items)
-    }
-
-    fn candidate(
-        &self,
-        id: &CalendarId,
-        rule_name: &str,
-        calendars: &[Calendar],
-    ) -> Option<MirroringCandidate> {
-        let calendar = calendars.iter().find(|one| one.id == *id)?.clone();
-        // Normalize names to detect case- and whitespace-insensitive collisions.
-        let plain = |name: &str| name.trim().to_lowercase();
-        let names = [plain(&calendar.name), plain(rule_name)];
-        let namesake = calendars.iter().find(|one| {
-            one.source == SourceKind::ICloud && one.id != *id && names.contains(&plain(&one.name))
-        });
-        let system = self.core.icloud.system_calendar(id);
-        Some(MirroringCandidate {
-            namesake: namesake.map(|one| one.name.clone()),
-            is_subscribed: system.as_ref().is_some_and(|system| system.is_subscribed),
-            account: system
-                .map(|system| system.account)
-                .filter(|account| !account.is_empty()),
-            calendar,
-        })
     }
 
     /// Returns whether the calendar can act as a mirroring destination. See [`crate::mirroring`]
@@ -324,6 +285,7 @@ impl Engine {
                     name,
                     enabled: draft.enabled,
                     options,
+                    synced: draft.synced,
                     ..old
                 }
             }
@@ -344,9 +306,7 @@ impl Engine {
                 }
                 for rule in &rules {
                     let is_same = rule.destination.id.as_ref() == Some(&destination.id)
-                        && core
-                            .source_of(rule, std::slice::from_ref(&source))?
-                            .is_some();
+                        && rule.source.id.as_ref() == Some(&source.id);
                     if is_same {
                         return invalid("another rule already mirrors these calendars");
                     }
@@ -362,38 +322,13 @@ impl Engine {
                     source: end(source),
                     destination: end(destination),
                     options,
+                    synced: draft.synced,
                 }
             }
         };
         core.store.upsert_mirroring_rule(&rule)?;
-        if let Some(source) = rule.source.id.as_ref().filter(|_| draft.id.is_none()) {
-            let tag = rule_tag(&rule.id);
-            core.store.confirm_mirroring_source(&tag, source)?;
-        }
         core.rules_changed();
         Ok(rule.id)
-    }
-
-    /// Confirms that `calendar` is the intended source for rule `id` (see
-    /// [`MirroringWait::Unconfirmed`]). Fails if the rule now references a different calendar.
-    pub fn confirm_mirroring_source(
-        &self,
-        id: &MirroringRuleId,
-        calendar: &CalendarId,
-    ) -> Result<()> {
-        let core = &self.core;
-        let _editing = lock(&core.editing);
-        let rules = core.store.mirroring_rules()?;
-        let rule = rules.into_iter().find(|rule| rule.id == *id);
-        let rule = rule.ok_or_else(|| Error::NotFound("mirroring rule".to_string()))?;
-        if rule.source.id.as_ref() != Some(calendar) {
-            return Err(Error::NotFound("mirroring rule calendar".to_string()));
-        }
-        let source = core.calendar(calendar)?;
-        core.store
-            .confirm_mirroring_source(&rule_tag(id), &source.id)?;
-        core.rules_changed();
-        Ok(())
     }
 
     /// Enables or disables a rule. Disabling a rule leaves existing copies untouched.
@@ -514,35 +449,16 @@ impl Core {
         });
     }
 
-    /// Returns the rule's source calendar if present in `calendars`. Unconfirmed iCloud calendars
-    /// are treated as absent.
-    fn source_of<'a>(
-        &self,
-        rule: &MirroringRule,
-        calendars: &'a [Calendar],
-    ) -> Result<Option<&'a Calendar>> {
-        let source = calendars
-            .iter()
-            .find(|one| Some(&one.id) == rule.source.id.as_ref());
-        let Some(source) = source else {
-            return Ok(None);
-        };
-        let confirmed = match source.source {
-            SourceKind::ICloud => self.store.confirmed_mirroring_source(&rule_tag(&rule.id))?,
-            _ => None,
-        };
-        Ok(is_certain_source(source, confirmed.as_ref()).then_some(source))
-    }
-
     /// Builds a lookup table for copies given the visible `calendars`. A copy is hidden when its
     /// source calendar is included in `calendars`.
     pub(super) fn copies(&self, calendars: &[Calendar]) -> Result<Copies> {
         let shows = self.store.setting(SHOW_MIRRORED_COPIES)?.unwrap_or(false);
         let mut copies = Copies {
             rules: HashMap::new(),
+            twins: HashMap::new(),
         };
         for rule in self.store.mirroring_rules()? {
-            let source = self.source_of(&rule, calendars)?;
+            let source = source_of(&rule, calendars);
             // A rule whose destination is missing on this device has no local copies.
             let Some(destination) = rule.destination.id else {
                 continue;
@@ -554,6 +470,9 @@ impl Core {
                 id: rule.id,
             };
             copies.rules.insert(rule_tag(&known.id), known);
+        }
+        if !copies.rules.is_empty() {
+            copies.twins = self.store.mirror_twins()?;
         }
         Ok(copies)
     }
@@ -607,8 +526,7 @@ impl Core {
                 continue;
             }
             // Two devices may create duplicate rules independently; every device deterministically runs the first.
-            let is_second = self
-                .source_of(rule, &calendars)?
+            let is_second = source_of(rule, &calendars)
                 .is_some_and(|source| !pairs.insert((&source.id, &rule.destination.id)));
             let ends = if is_second {
                 Err(MirroringWait::Duplicate)
@@ -675,15 +593,6 @@ impl Core {
             Ok(calendar) => calendar,
             Err(wait) => return Ok(Err(wait)),
         };
-        if self
-            .source_of(rule, std::slice::from_ref(&source))?
-            .is_none()
-        {
-            return Ok(Err(MirroringWait::Unconfirmed {
-                calendar: source.name,
-                id: source.id,
-            }));
-        }
         let destination = match self.end(&rule.destination, now)? {
             Ok(calendar) => calendar,
             Err(wait) => return Ok(Err(wait)),
@@ -786,10 +695,11 @@ impl Core {
             }
         }
         let existing = self.existing_copies(destination, &rule.id)?;
+        let others = self.twins(destination, &rule.id)?;
 
         let settings = Settings {
             now,
-            history_before: reach.due.start,
+            due: reach.due,
             zone,
             anchor: (destination.source == SourceKind::Google).then_some(device.name.as_str()),
             patience: if is_live {
@@ -803,7 +713,7 @@ impl Core {
             copies.extend(self.ended_series(rule, ends, reach, &copies)?);
         }
         let memories = self.store.mirror_memories(&tag)?;
-        let mut plan = plan(copies, &unread, existing, &memories, &settings);
+        let mut plan = plan(copies, &unread, existing, others, &memories, &settings);
         let is_waiting =
             !plan.steps.is_empty() && self.google.unsent_copies(&destination.id)? >= MOST_WRITES;
         let has_more = if is_waiting {
@@ -923,16 +833,36 @@ impl Core {
         destination: &Calendar,
         rule: &MirroringRuleId,
     ) -> Result<Vec<Existing>> {
+        self.copies_matching(destination, &rule_tag(rule), |row| is_copy_of(rule, row))
+    }
+
+    /// Returns possible copies made by other rules of the same user. Someone who shares a Google
+    /// calendar can mirror the same meeting to it, and their copy is not the user's.
+    fn twins(&self, destination: &Calendar, rule: &MirroringRuleId) -> Result<Vec<Existing>> {
+        let account = destination.account_id.as_ref();
+        let email = account.and_then(|id| self.google.auth.email(id));
+        let is_own = |row: &Event| match destination.source {
+            SourceKind::Google => email.as_ref().is_some_and(|it| is_created_by(row, it)),
+            _ => true,
+        };
+        self.copies_matching(destination, "", |row| may_be_twin(rule, row) && is_own(row))
+    }
+
+    /// Returns copy-formatted events in `destination` with the given rule tag (any if empty) that
+    /// satisfy `is_wanted`, with their overrides.
+    fn copies_matching(
+        &self,
+        destination: &Calendar,
+        rule_tag: &str,
+        is_wanted: impl Fn(&Event) -> bool,
+    ) -> Result<Vec<Existing>> {
         let unsent = self.google.unsent_events(&destination.id)?;
         let mut existing: Vec<Existing> = Vec::new();
         let mut overrides: HashMap<EventId, Vec<Event>> = HashMap::new();
-        for row in self
-            .store
-            .mirrored_events(&destination.id, &rule_tag(rule))?
-        {
+        for row in self.store.mirrored_events(&destination.id, rule_tag)? {
             match &row.override_of {
                 Some(of) => overrides.entry(of.series_id.clone()).or_default().push(row),
-                None if !is_copy_of(rule, &row) => {}
+                None if !is_wanted(&row) => {}
                 None => existing.push(Existing {
                     is_unsent: unsent.contains(&row.uid),
                     overrides: Vec::new(),

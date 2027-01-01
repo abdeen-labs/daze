@@ -4,15 +4,13 @@ mod engine_support;
 
 use daze_core::engine::{CalendarPatch, MirroringDraft, MirroringRuleItem, MirroringWait};
 use daze_core::model::*;
-use daze_core::platform::{SystemAccess, SystemCalendar};
+use daze_core::platform::SystemAccess;
 use daze_core::recur::EditScope;
 use daze_core::store::Store;
 use daze_core::{Error, Result};
 use jiff::SignedDuration;
 
-use engine_support::system::{
-    FakeSystem, icloud_bench, ny, repeating, system_calendar, system_event, weekly_rule,
-};
+use engine_support::system::{FakeSystem, icloud_bench, ny, repeating, system_event, weekly_rule};
 use engine_support::{Bench, all_day, at, before, timed, timed_in, wait};
 
 const TUESDAY: &str = "2027-01-05T09:00";
@@ -43,6 +41,7 @@ fn draft(source: &CalendarId, destination: &CalendarId) -> MirroringDraft {
         source: source.clone(),
         destination: destination.clone(),
         options: MirroringOptions::default(),
+        synced: true,
     }
 }
 
@@ -515,6 +514,7 @@ fn copies_count_as_copies_once_their_rule_is_here_and_only_in_its_calendar() {
         source: end(&work),
         destination: end(&shared),
         options: MirroringOptions::default(),
+        synced: true,
     };
     let store = Store::open(&path).unwrap();
     // Copy marker paired with a seal signed by a different rule.
@@ -815,120 +815,28 @@ fn an_icloud_calendar_that_turns_up_empty_is_given_time() {
 }
 
 #[test]
-fn a_rule_from_another_device_does_not_trust_the_name_of_an_icloud_calendar() {
-    let path = std::env::temp_dir().join(format!("daze-mirroring-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    let bench = Bench::with_store(Store::open(&path).unwrap());
-    let system = FakeSystem::new(vec![system_calendar("work", "Work")]);
-    system.connect(&bench);
-    let home = from_icloud(&system, &bench);
-    let mut rule = bench.engine.mirroring_rules().unwrap().remove(0).rule;
-    bench.engine.delete_mirroring_rule(&rule.id, false).unwrap();
-    let work = rule.source.id.clone().unwrap();
-    // Simulate a rule synced from another device.
-    rule.id = "from-another-device".into();
-    rule.source.name = "Work on the Mac".into();
-    let store = Store::open(&path).unwrap();
-    store.upsert_mirroring_rule(&rule).unwrap();
-
-    mirror(&bench);
-    let waiting = || {
-        bench
-            .engine
-            .mirroring_rules()
-            .unwrap()
-            .remove(0)
-            .status
-            .waiting
-    };
-    let calendar = "Work".to_string();
-    let unconfirmed = MirroringWait::Unconfirmed {
-        calendar,
-        id: work.clone(),
-    };
-    assert_eq!(waiting(), Some(unconfirmed));
-    let shown = || in_calendar(&bench, &home, "2027-01-01", "2027-02-01").len();
-    assert_eq!(shown(), 0);
-
-    // Pre-existing copy should stay untouched while source is unconfirmed.
-    let copy = copy_of(&rule.id, &home, "dentist");
-    store.upsert_event(&copy).unwrap();
-    // Editing rule options does not implicitly confirm the source calendar.
-    let changed = MirroringDraft {
-        id: Some(rule.id.clone()),
-        ..draft(&CalendarId::from("ignored"), &home)
-    };
-    bench.engine.save_mirroring_rule(&changed).unwrap();
-    mirror(&bench);
-    assert!(waiting().is_some());
-    assert_eq!(shown(), 1);
-
-    // Until confirmed, existing copies remain visible.
-    bench.engine.set_shows_mirrored_copies(false).unwrap();
-    assert_eq!(shown(), 1);
-    let mut found = bench.show("2027-01-05", "2027-01-06");
-    found.retain(|one| one.calendar_id == home);
-    let one = found.remove(0);
-    let detail = bench.engine.event_detail(&one.event_id, &one.key).unwrap();
-    assert_eq!(detail.mirrored_from.as_deref(), Some("Work on the Mac"));
-    let listed = bench.engine.mirroring_rules().unwrap().remove(0).rule;
-    assert_eq!(
-        (listed.source.id, listed.source.name.as_str()),
-        (None, "Work on the Mac")
-    );
-
-    // Confirming a different calendar ID must fail.
-    let confirm = |id| bench.engine.confirm_mirroring_source(&rule.id, id);
-    assert!(confirm(&home).is_err());
-    let recorder = bench.listen();
-    recorder.take();
-    confirm(&work).unwrap();
-    let news = recorder.take().into_iter().reduce(|all, one| all | one);
-    assert!(news.is_some_and(|news| news.events && news.settings));
-    assert_eq!(shown(), 0);
-    bench.engine.set_shows_mirrored_copies(true).unwrap();
-    mirror(&bench);
-    assert_eq!(waiting(), None);
-    assert_eq!(shown(), 5);
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn a_rule_with_an_unconfirmed_source_does_not_stand_in_the_way_of_another() {
+fn the_same_rule_made_on_two_devices_runs_once() {
     let path = std::env::temp_dir().join(format!("daze-pairs-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let bench = Bench::with_store(Store::open(&path).unwrap());
-    let system = FakeSystem::new(vec![system_calendar("work", "Work")]);
-    system.connect(&bench);
-    let home = from_icloud(&system, &bench);
+    let shared = bench
+        .engine
+        .create_local_calendar("Shared", "#336699")
+        .unwrap();
+    bench
+        .engine
+        .save_mirroring_rule(&draft(&bench.personal(), &shared.id))
+        .unwrap();
+    // Simulate the same rule arriving from another device. It sorts first by ID.
     let mut rule = bench.engine.mirroring_rules().unwrap().remove(0).rule;
-    bench.engine.delete_mirroring_rule(&rule.id, false).unwrap();
-    let work = rule.source.id.clone().unwrap();
-    // Sorts earlier by ID, but its source is still unconfirmed.
     rule.id = "0".into();
     let store = Store::open(&path).unwrap();
     store.upsert_mirroring_rule(&rule).unwrap();
-    let own = bench.engine.save_mirroring_rule(&draft(&work, &home));
-    let own = own.unwrap();
     mirror(&bench);
-    let waiting = |id: &MirroringRuleId| {
-        let rules = bench.engine.mirroring_rules().unwrap();
-        let rule = rules.into_iter().find(|item| item.rule.id == *id);
-        rule.unwrap().status.waiting
-    };
-    assert_eq!(waiting(&own), None);
-    assert!(matches!(
-        waiting(&rule.id),
-        Some(MirroringWait::Unconfirmed { .. })
-    ));
-
-    bench
-        .engine
-        .confirm_mirroring_source(&rule.id, &work)
-        .unwrap();
-    mirror(&bench);
-    assert_eq!(waiting(&own), Some(MirroringWait::Duplicate));
-    assert_eq!(waiting(&rule.id), None);
+    for item in bench.engine.mirroring_rules().unwrap() {
+        let expected = (item.rule.id != rule.id).then_some(MirroringWait::Duplicate);
+        assert_eq!(item.status.waiting, expected);
+    }
     let _ = std::fs::remove_file(&path);
 }
 
@@ -978,76 +886,4 @@ fn rules_run_by_themselves_after_a_change() {
     recorder.take();
     std::thread::sleep(std::time::Duration::from_secs(4));
     assert_eq!(recorder.take(), [], "mirroring loop re-triggered itself");
-}
-
-#[test]
-fn the_question_about_a_calendar_tells_what_its_name_does_not() {
-    let path = std::env::temp_dir().join(format!("daze-candidate-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    let bench = Bench::with_store(Store::open(&path).unwrap());
-    let system = FakeSystem::new(vec![
-        SystemCalendar {
-            account: "Family iCloud".into(),
-            allows_changes: false,
-            is_subscribed: true,
-            ..system_calendar("theirs", "Work ")
-        },
-        SystemCalendar {
-            color: "#112233".into(),
-            ..system_calendar("own", "Job")
-        },
-    ]);
-    system.connect(&bench);
-    let calendars = bench.engine.calendars().unwrap();
-    let id_of = |name: &str| {
-        let mut found = calendars.iter().filter(|one| one.name == name);
-        found.next().unwrap().id.clone()
-    };
-    let (theirs, own) = (id_of("Work "), id_of("Job"));
-    let local = calendars.iter().find(|one| one.source == SourceKind::Local);
-    let home = local.unwrap().id.clone();
-    bench
-        .engine
-        .save_mirroring_rule(&draft(&own, &home))
-        .unwrap();
-    let mut rule = bench.engine.mirroring_rules().unwrap().remove(0).rule;
-    bench.engine.delete_mirroring_rule(&rule.id, false).unwrap();
-    let store = Store::open(&path).unwrap();
-    let mut ask = |id: &str, source: &CalendarId, name: &str| {
-        rule.id = id.into();
-        rule.source = MirroredCalendar {
-            id: Some(source.clone()),
-            name: name.into(),
-        };
-        rule.destination.id = Some(home.clone());
-        store.upsert_mirroring_rule(&rule).unwrap();
-        mirror(&bench);
-        let items = bench.engine.mirroring_rules().unwrap();
-        let item = items.into_iter().find(|item| item.rule.id == rule.id);
-        item.unwrap().candidate
-    };
-
-    let candidate = ask("first", &theirs, "Work").unwrap();
-    assert_eq!(candidate.calendar.id, theirs);
-    assert_eq!(candidate.account.as_deref(), Some("Family iCloud"));
-    assert!(candidate.is_subscribed && !candidate.calendar.capabilities.edit_events);
-    assert_eq!(candidate.namesake, None);
-
-    // Another iCloud calendar matches the rule's stored source name.
-    let candidate = ask("second", &own, "Work").unwrap();
-    assert_eq!(candidate.calendar.name, "Job");
-    assert!(!candidate.is_subscribed && candidate.calendar.capabilities.edit_events);
-    assert_eq!(candidate.namesake.as_deref(), Some("Work "));
-
-    // Confirmed sources no longer report a candidate.
-    let second = "second".into();
-    bench
-        .engine
-        .confirm_mirroring_source(&second, &own)
-        .unwrap();
-    mirror(&bench);
-    let items = bench.engine.mirroring_rules().unwrap();
-    let item = items.into_iter().find(|item| item.rule.id == second);
-    assert_eq!(item.unwrap().candidate, None);
-    let _ = std::fs::remove_file(&path);
 }

@@ -81,13 +81,6 @@ nonisolated struct MirroringWording {
             Status(
                 text: String(localized: "Another rule already copies between these calendars."),
                 isWarning: true)
-        case .unconfirmed(let calendar, _):
-            Status(
-                text: String(
-                    localized:
-                        "Added on another device. Confirm “\(calendar)” as the source calendar."
-                ),
-                isWarning: true)
         }
     }
 }

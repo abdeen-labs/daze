@@ -178,11 +178,6 @@ impl ICloudProvider {
         self.state().calendars.contains_key(id)
     }
 
-    /// Returns the cached EventKit calendar metadata, if currently present.
-    pub(crate) fn system_calendar(&self, id: &CalendarId) -> Option<SystemCalendar> {
-        self.state().calendars.get(id).cloned()
-    }
-
     fn system(&self) -> Result<Arc<dyn SystemCalendarStore>> {
         let system = self.state().system.clone();
         system.ok_or_else(|| SystemCalendarError::NoAccess.into())

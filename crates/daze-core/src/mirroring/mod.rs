@@ -12,13 +12,17 @@
 //!
 //! # Copy markers
 //!
-//! Every copy carries a [`Mirror`]: a hash of the rule's random ID and a keyed hash of the
-//! source event identifier. Together they also form the copy's deterministic `uid` starting
-//! with [`PREFIX`], so multiple devices generate identical IDs for the same copy.
+//! Every copy carries a [`Mirror`]: a hash of the rule's random ID and a hash of the source event
+//! identifier. Together they also form the copy's deterministic `uid` starting with [`PREFIX`],
+//! so multiple devices sharing a rule generate identical IDs for the same copy.
 //!
 //! The rule ID acts as the secret key: it is stored locally and in encrypted sync records,
-//! never written to a calendar or log. External observers cannot probe source UIDs or forge a
-//! valid copy `uid`, because each `uid` ends with an HMAC seal computed from the rule ID.
+//! never written to a calendar or log. External observers cannot forge a valid copy `uid`,
+//! because each `uid` ends with an HMAC seal computed from the rule ID.
+//!
+//! The source hash does not depend on the rule, so that separate rules can recognize each other's
+//! copies (see below). Someone who can read the destination and already knows a source event's
+//! `uid`, such as a fellow guest, can therefore tell which copy belongs to it.
 //!
 //! # Trust model
 //!
@@ -29,9 +33,24 @@
 //! bearing a marker is treated as a regular event (including copies on a device that does not
 //! have the rule yet or deleted it), though it still keeps its empty alert list.
 //!
-//! The only effect an unverified marker has is preventing an event from being mirrored again,
-//! which stops loops between mutually mirroring rules even when each rule is only known to a
-//! different device. At worst, an external sender can suppress mirroring of their own invite.
+//! An unverified marker has two effects. It prevents an event from being mirrored again, which
+//! stops loops between mutually mirroring rules even when each rule is only known to a different
+//! device; at worst, an external sender can suppress mirroring of their own invite. It can also
+//! make the event a twin (see below). In a Google calendar, a twin must also have been created by
+//! the user's own account, so nobody else who can write to a shared calendar can make one.
+//!
+//! # Twins: the same event copied by separate rules
+//!
+//! Two devices can each have a rule of their own for the same calendars, without sharing it. They
+//! do not know each other's rule ID, but their copies of one event have the same source hash. Such
+//! a copy from another rule is a twin, and the event is copied only once:
+//!
+//! - A rule that finds a twin at the right times creates nothing and remembers the twin, which is
+//!   then hidden and read-only like a copy of its own. The twin keeps the other rule's options.
+//! - If both rules created a copy at once, the one whose `uid` sorts last is deleted by its rule.
+//! - If the twin disappears or no longer matches the source for [`plan::Settings::patience`], its
+//!   rule is probably gone, so this rule replaces it.
+//! - Copies that the user kept as regular events also count, but are never hidden or deleted.
 //!
 //! # Recurring series
 //!
@@ -61,9 +80,7 @@
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
-use crate::model::{
-    Calendar, CalendarId, Event, Mirror, MirroringRuleId, OccurrenceKey, SourceKind,
-};
+use crate::model::{Event, Mirror, MirroringRuleId, OccurrenceKey};
 
 pub mod copies;
 pub mod plan;
@@ -106,10 +123,11 @@ fn keyed(rule: &MirroringRuleId, purpose: &str, text: &str, length: usize) -> St
 pub fn mark(rule: &MirroringRuleId, uid: &str, occurrence: Option<&OccurrenceKey>) -> Mirror {
     let occurrence = occurrence.map(OccurrenceKey::to_string).unwrap_or_default();
     // Occurrence keys never contain ':', so `(occurrence, uid)` pairs are unambiguous.
-    let source = format!("{occurrence}:{uid}");
+    let mut hash = Sha256::new_with_prefix(b"daze mirroring source v2\0");
+    hash.update(format!("{occurrence}:{uid}"));
     Mirror {
         rule: rule_tag(rule),
-        source: keyed(rule, "source", &source, SOURCE_LENGTH),
+        source: base32hex(&hash.finalize(), SOURCE_LENGTH),
     }
 }
 
@@ -166,26 +184,30 @@ pub fn mark_in(uid: &str) -> Option<Mirror> {
     parts(uid).map(|(mark, _, _)| mark)
 }
 
-/// Returns whether `event` was created by `rule`. Caller must verify it is in the rule's
-/// destination calendar.
-///
 /// Invitations are never treated as copies even if the sender reuses a known copy `uid`.
-pub fn is_copy_of(rule: &MirroringRuleId, event: &Event) -> bool {
-    let is_invitation = event
+fn is_invitation(event: &Event) -> bool {
+    event
         .attendees
         .iter()
-        .any(|one| one.is_self && !one.is_organizer);
-    !is_invitation
-        && parts(&event.uid).is_some_and(|(mark, sealed, generation)| {
-            mark.rule == rule_tag(rule) && sealed == seal(rule, &mark, generation)
+        .any(|one| one.is_self && !one.is_organizer)
+}
+
+/// Returns whether `event` has the form of a copy made by a rule other than `rule`. This cannot be
+/// verified, because the other rule's ID is not known here.
+pub fn may_be_twin(rule: &MirroringRuleId, event: &Event) -> bool {
+    !is_invitation(event)
+        && mark_in(&event.uid).is_some_and(|mark| {
+            mark.rule != rule_tag(rule) && event.mirror.as_ref().is_none_or(|it| *it == mark)
         })
 }
 
-/// Returns whether `source` is verified as the rule's intended source calendar.
-/// Cross-device sync identifies iCloud calendars only by name, so iCloud sources must be chosen
-/// or explicitly confirmed on this device.
-pub fn is_certain_source(source: &Calendar, confirmed: Option<&CalendarId>) -> bool {
-    source.source != SourceKind::ICloud || confirmed == Some(&source.id)
+/// Returns whether `event` was created by `rule`. Caller must verify it is in the rule's
+/// destination calendar.
+pub fn is_copy_of(rule: &MirroringRuleId, event: &Event) -> bool {
+    !is_invitation(event)
+        && parts(&event.uid).is_some_and(|(mark, sealed, generation)| {
+            mark.rule == rule_tag(rule) && sealed == seal(rule, &mark, generation)
+        })
 }
 
 #[cfg(test)]
@@ -199,10 +221,8 @@ mod tests {
         let whole = mark(&rule, "dentist@example.com", None);
         let one = mark(&rule, "dentist@example.com", Some(&key));
         assert_ne!(whole, one);
-        assert_ne!(
-            whole,
-            mark(&MirroringRuleId::from("other"), "dentist@example.com", None)
-        );
+        let other = mark(&MirroringRuleId::from("other"), "dentist@example.com", None);
+        assert_ne!(whole.rule, other.rule);
         for (mark, generation) in [(&whole, 0), (&one, 31), (&one, 1_000)] {
             let uid = uid(&rule, mark, generation);
             assert_eq!(mark_in(&uid).as_ref(), Some(mark));

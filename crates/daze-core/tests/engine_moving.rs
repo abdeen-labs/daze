@@ -484,6 +484,7 @@ fn merging_into_the_calendar_that_mirrors_it_leaves_each_event_once() {
             source: old.clone(),
             destination: personal.clone(),
             options: MirroringOptions::default(),
+            synced: true,
         })
         .unwrap();
     wait(bench.engine.refresh_due_calendars()).unwrap();

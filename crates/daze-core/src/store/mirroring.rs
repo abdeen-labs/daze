@@ -57,16 +57,7 @@ pub(super) fn delete_rule(conn: &Connection, id: &MirroringRuleId) -> Result<boo
     let deleted = conn.execute("DELETE FROM mirroring_rules WHERE id = ?1", [id.as_str()])? > 0;
     let tag = crate::mirroring::rule_tag(id);
     conn.execute("DELETE FROM mirroring_copies WHERE rule = ?1", [&tag])?;
-    conn.execute("DELETE FROM mirroring_confirmed WHERE rule = ?1", [&tag])?;
     Ok(deleted)
-}
-
-pub(super) fn confirmed_source(conn: &Connection, rule: &str) -> Result<Option<CalendarId>> {
-    let sql = "SELECT calendar_id FROM mirroring_confirmed WHERE rule = ?1";
-    let id = conn
-        .prepare_cached(sql)?
-        .query_row([rule], |row| row.get(0));
-    Ok(id.optional()?.map(CalendarId))
 }
 
 fn memory(conn: &Connection, rule: &str, source: &str) -> Result<Option<Memory>> {
@@ -145,7 +136,8 @@ impl Store {
         self.write(|tx| delete_rule(tx, id))
     }
 
-    /// Returns all events in `calendar` whose `uid` matches `rule`'s prefix. Caller must verify
+    /// Returns all events in `calendar` whose `uid` starts like a copy by the rule with the tag
+    /// `rule`, or by any rule if it is empty. Caller must verify
     /// authenticity via [`crate::mirroring::is_copy_of`]. Includes copies whose marker was
     /// stripped and copies kept after rule deletion.
     pub fn mirrored_events(&self, calendar: &CalendarId, rule: &str) -> Result<Vec<Event>> {
@@ -159,6 +151,18 @@ impl Store {
                  ORDER BY uid, occurrence_key, id",
                 [calendar.as_str(), &from, &to],
             )
+        })
+    }
+
+    /// Returns the rule tag for each copy that stands in for a rule's own, by the copy's `uid`.
+    pub fn mirror_twins(&self) -> Result<HashMap<String, String>> {
+        self.read(|tx| {
+            let mut statement = tx.prepare_cached(
+                "SELECT json_extract(json, '$.twin') AS twin, rule FROM mirroring_copies
+                 WHERE twin IS NOT NULL",
+            )?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
     }
 
@@ -234,24 +238,6 @@ impl Store {
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
-        })
-    }
-
-    /// Returns the source calendar chosen or confirmed for `rule` on this device.
-    pub fn confirmed_mirroring_source(&self, rule: &str) -> Result<Option<CalendarId>> {
-        self.read(|tx| confirmed_source(tx, rule))
-    }
-
-    pub fn confirm_mirroring_source(&self, rule: &str, calendar: &CalendarId) -> Result<()> {
-        self.write(|tx| {
-            tx.execute(
-                "INSERT INTO mirroring_confirmed (rule, calendar_id) VALUES (?1, ?2)
-                 ON CONFLICT (rule) DO UPDATE SET calendar_id = excluded.calendar_id
-                 WHERE calendar_id <> excluded.calendar_id",
-                [rule, calendar.as_str()],
-            )
-            .map_err(|e| missing_calendar(e, calendar))?;
-            Ok(())
         })
     }
 }

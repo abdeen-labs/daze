@@ -270,8 +270,8 @@ pub struct MirroringRuleRecord {
     /// Custom rule name; `None` derives the display name from the source and destination calendars.
     pub name: Option<String>,
     pub enabled: bool,
-    /// Stable calendar key. iCloud keys can collide with shared calendars, so receiving devices
-    /// require user confirmation before reading events (see `daze_core::engine::MirroringWait`).
+    /// Stable calendar key. An iCloud key names a calendar by title, so a receiving device uses it
+    /// only to find the source the first time.
     pub source: String,
     /// Stable calendar key of a local or Google destination calendar.
     pub destination: String,

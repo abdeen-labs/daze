@@ -905,7 +905,11 @@ impl State {
                     .collect();
                 (200, self.page(items, query))
             }
-            ("POST", []) => self.insert(calendar, query, body),
+            ("POST", []) => {
+                let mut body = body.clone();
+                body["creator"] = json!({ "email": self.users[user].email });
+                self.insert(calendar, query, &body)
+            }
             ("GET", [id]) => match self.find(calendar, id) {
                 Some(event) => (200, event),
                 None => problem(404, "notFound"),

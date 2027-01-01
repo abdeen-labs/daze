@@ -34,7 +34,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use daze_core::engine::{ChangeSet, Engine};
 use daze_core::google::event::{alerts_at_google, has_alerts_beyond_google};
-use daze_core::mirroring::is_certain_source;
 use daze_core::model::{
     Calendar, CalendarId, Capabilities, Event, EventAlerts, EventId, MirroredCalendar,
     MirroringRule, MirroringRuleId, RuleId, SourceKind,
@@ -391,8 +390,9 @@ impl<'a> Mirror<'a> {
     fn mirroring_rule_changed(&self, id: &str) -> Result<()> {
         let rules = self.tx.mirroring_rules()?;
         match rules.into_iter().find(|rule| rule.id.as_str() == id) {
-            Some(rule) => self.put_mirroring_rule(rule),
-            None => self.delete::<MirroringRuleRecord>(id),
+            Some(rule) if rule.synced => self.put_mirroring_rule(rule),
+            // Deleted, or kept to this device from now on.
+            _ => self.delete::<MirroringRuleRecord>(id),
         }
     }
 
@@ -403,14 +403,6 @@ impl<'a> Mirror<'a> {
             calendar.map(|calendar| calendar.name.clone())
         };
         let key = |id: &Option<CalendarId>| id.as_ref().and_then(|id| self.keys.of(id).cloned());
-        let mut rule = rule;
-        // Do not publish an unconfirmed iCloud calendar's ID or local title as the rule's source.
-        if self.is_unconfirmed(&rule)? {
-            rule.source.id = None;
-            if let Some(stored) = &stored {
-                rule.source.name.clone_from(&stored.source_name);
-            }
-        }
         let known = stored.map(|stored| (stored.source, stored.destination));
         let (known_source, known_destination) = known.unzip();
         // Rule endpoints are immutable, so fall back to the synced record's keys if a calendar
@@ -433,28 +425,17 @@ impl<'a> Mirror<'a> {
         })
     }
 
-    /// Returns true if the rule's source is an iCloud calendar matched only by key and not yet
-    /// confirmed by the user.
-    fn is_unconfirmed(&self, rule: &MirroringRule) -> Result<bool> {
-        let source = rule.source.id.as_ref();
-        let source = source.and_then(|id| self.keys.calendar(id));
-        let Some(source) = source else {
-            return Ok(false);
-        };
-        let confirmed = self.tx.confirmed_mirroring_source(&rule.id)?;
-        Ok(!is_certain_source(source, confirmed.as_ref()))
-    }
-
-    /// Propagates updated sync keys for renamed iCloud source calendars. Only runs on devices
-    /// where the source was created or explicitly confirmed, since calendar names are not unique.
+    /// Propagates updated sync keys for renamed iCloud source calendars.
     fn rename_mirroring_sources(&self) -> Result<()> {
         for rule in self.tx.mirroring_rules()? {
-            let Some(id) = &rule.source.id else { continue };
+            let Some(id) = rule.source.id.as_ref().filter(|_| rule.synced) else {
+                continue;
+            };
             let is_live = self
                 .keys
                 .calendar(id)
                 .is_some_and(|calendar| calendar.source == SourceKind::ICloud);
-            if !is_live || self.is_unconfirmed(&rule)? {
+            if !is_live {
                 continue;
             }
             let stored = self.get::<MirroringRuleRecord>(rule.id.as_str())?;
@@ -627,7 +608,9 @@ impl<'a> Mirror<'a> {
             self.put_rule(rule)?;
         }
         for rule in self.tx.mirroring_rules()? {
-            self.put_mirroring_rule(rule)?;
+            if rule.synced {
+                self.put_mirroring_rule(rule)?;
+            }
         }
         for (uid, alerts) in self.tx.live_alerts()? {
             self.put_live_alerts(&uid, alerts)?;
@@ -692,6 +675,10 @@ impl<'a> Mirror<'a> {
                 // The device that initiated deletion handles removing or detaching copies.
                 None => {
                     let id = MirroringRuleId(key.to_owned());
+                    let rules = self.tx.mirroring_rules()?;
+                    if rules.iter().any(|rule| rule.id == id && !rule.synced) {
+                        return Ok(());
+                    }
                     self.tx.delete_mirroring_rule(&id)?;
                     self.changes = self.changes | MIRRORING;
                     Ok(())
@@ -759,16 +746,16 @@ impl<'a> Mirror<'a> {
     fn apply_mirroring_rule(&mut self, record: MirroringRuleRecord) -> Result<()> {
         let rules = self.tx.mirroring_rules()?;
         let present = rules.into_iter().find(|rule| rule.id == record.id);
-        // Prefer the locally confirmed source calendar regardless of current key collisions.
-        let confirmed = self.tx.confirmed_mirroring_source(&record.id)?;
-        let source = confirmed
+        // Another device may have changed the rule before it learned that this one keeps it.
+        if present.as_ref().is_some_and(|rule| !rule.synced) {
+            return Ok(());
+        }
+        // A rule's source never changes, so a calendar already bound here stays bound even when
+        // its key changes or another calendar takes the same name.
+        let source = present
+            .and_then(|rule| rule.source.id)
             .filter(|id| self.keys.calendar(id).is_some())
             .or_else(|| self.keys.only(&record.source).map(|one| one.id.clone()));
-        // Preserve the previously bound source ID when multiple calendars share the same key.
-        let source = source.or_else(|| {
-            let id = present.and_then(|rule| rule.source.id)?;
-            (self.keys.of(&id) == Some(&record.source)).then_some(id)
-        });
         let destination = self.keys.only(&record.destination);
         // Only bind destination calendars with a stable, non-spoofable identity.
         let destination = destination.filter(|one| keys::has_identity(one));
@@ -785,6 +772,7 @@ impl<'a> Mirror<'a> {
                 name: record.source_name,
             },
             options: record.options,
+            synced: true,
         };
         self.tx.upsert_mirroring_rule(&rule)?;
         self.changes = self.changes | MIRRORING;

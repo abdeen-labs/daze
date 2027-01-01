@@ -51,9 +51,7 @@ pub(crate) use events::shown_repeat;
 pub use google::{
     AccountItem, ConflictItem, ConflictItemField, ConflictText, EventMore, ProblemItem, SyncStatus,
 };
-pub use mirroring::{
-    MirroringCandidate, MirroringDraft, MirroringRuleItem, MirroringStatus, MirroringWait,
-};
+pub use mirroring::{MirroringDraft, MirroringRuleItem, MirroringStatus, MirroringWait};
 pub use moving::MergeItem;
 use notify::Notifier;
 pub use reminders::ReminderSettings;

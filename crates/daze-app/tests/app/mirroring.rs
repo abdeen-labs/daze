@@ -20,6 +20,7 @@ fn add_rule(device: &Device, source: &CalendarId, destination: &CalendarId) -> M
         source: source.clone(),
         destination: destination.clone(),
         options: MirroringOptions::default(),
+        synced: true,
     };
     device.engine.set_shows_mirrored_copies(true).unwrap();
     device.engine.save_mirroring_rule(&rule).unwrap()
@@ -173,6 +174,7 @@ async fn a_rule_waits_on_a_device_without_its_calendar_and_keeps_it() {
         source: "".into(),
         destination: personal.clone(),
         options,
+        synced: true,
     };
     phone.engine.save_mirroring_rule(&change).unwrap();
     phone.sync().await;
@@ -210,64 +212,127 @@ fn live(device: &Device) -> CalendarId {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_calendar_that_only_has_the_right_name_is_not_copied() {
+async fn two_devices_that_share_a_rule_make_one_copy_of_an_icloud_event() {
     let server = Server::start().await;
+    // Each device has its own identifier for the same iCloud calendar.
     let (mac, on_mac) = device_with_icloud(&server, ThisDevice::Mac, "a-work");
     mac.create_account(&server).await;
     let (phone, on_phone) = device_with_icloud(&server, ThisDevice::Iphone, "b-work");
     phone.join(&mac).await;
     let personal = mac.personal();
-    let meeting = |calendar: &str, uid: &str| {
-        system_event(calendar, uid, "Meeting", TUESDAY, "2027-01-05T11:00")
-    };
-    on_mac.add(meeting("a-work", "real"));
-    // Simulate a shared calendar on the phone with the same name as the Mac's source.
-    on_phone.add(meeting("b-work", "forged"));
     add_rule(&mac, &live(&mac), &personal);
-    mirror(&mac).await;
-    mirror(&phone).await;
-    assert_eq!(
-        rules(&phone)[0].status.waiting,
-        Some(MirroringWait::Unconfirmed {
-            calendar: "Work".into(),
-            id: live(&phone),
-        })
-    );
-    phone.engine.set_shows_mirrored_copies(true).unwrap();
-    assert_eq!(shown_in(&phone, &personal), ["2027-01-05T10:00 Busy"]);
-
-    // Adding a matching event or renaming the unconfirmed calendar must not auto-confirm it.
-    on_phone.add(meeting("b-work", "real"));
-    for calendar in on_phone.contents().calendars.iter_mut().flatten() {
-        calendar.title = "Forged".into();
+    mac.sync().await;
+    phone.sync().await;
+    for (system, calendar) in [(&on_mac, "a-work"), (&on_phone, "b-work")] {
+        let end = "2027-01-05T11:00";
+        system.add(system_event(calendar, "real", "Meeting", TUESDAY, end));
     }
-    phone.engine.system_calendars_changed().unwrap();
-    let mut rule = rules(&phone).remove(0).rule;
-    rule.options.weeks_ahead = 4;
-    let draft = MirroringDraft {
-        id: Some(rule.id),
-        name: None,
-        enabled: true,
-        source: personal.clone(),
-        destination: personal.clone(),
-        options: rule.options,
-    };
-    phone.engine.save_mirroring_rule(&draft).unwrap();
-    mirror(&phone).await;
-    mirror(&mac).await;
-    let rule = rules(&mac).remove(0);
-    assert_eq!(rule.rule.options.weeks_ahead, 4);
-    assert_eq!(rule.rule.source.id, Some(live(&mac)));
-    assert_eq!(rule.rule.source.name, "Work");
-    assert!(rules(&phone)[0].status.waiting.is_some());
+    // Both copy the event before either hears from the other.
+    mac.engine.run_mirroring().await.unwrap();
+    phone.engine.run_mirroring().await.unwrap();
+    for device in [&mac, &phone, &mac] {
+        mirror(device).await;
+    }
+    phone.engine.set_shows_mirrored_copies(true).unwrap();
+    for device in [&mac, &phone] {
+        assert_eq!(shown_in(device, &personal), ["2027-01-05T10:00 Busy"]);
+    }
+}
 
-    // Confirming the candidate source unblocks mirroring on the phone.
-    phone
-        .engine
-        .confirm_mirroring_source(&rule.rule.id, &live(&phone))
-        .unwrap();
+/// Turns syncing of the device's only rule on or off.
+fn set_synced(device: &Device, synced: bool) {
+    let rule = rules(device).remove(0).rule;
+    let change = MirroringDraft {
+        id: Some(rule.id),
+        name: rule.name,
+        enabled: rule.enabled,
+        source: "".into(),
+        destination: "".into(),
+        options: rule.options,
+        synced,
+    };
+    device.engine.save_mirroring_rule(&change).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_can_be_kept_to_one_device_and_shared_again() {
+    let server = Server::start().await;
+    let (mac, phone, _, shared) = pair(&server).await;
+    mac.add_weekly("Standup", timed(TUESDAY, "2027-01-05T11:00"));
+    mirror(&mac).await;
     mirror(&phone).await;
-    assert_eq!(rules(&phone)[0].status.waiting, None);
+
+    set_synced(&mac, false);
+    mirror(&mac).await;
+    mirror(&phone).await;
+    assert!(rules(&phone).is_empty());
+    assert_eq!(rules(&mac).len(), 1);
+    // It keeps running on the Mac, and its copies still reach the phone with the calendar.
+    mac.add("Lunch", timed("2027-01-06T12:00", "2027-01-06T13:00"));
+    mirror(&mac).await;
+    phone.sync().await;
+    assert_eq!(shown_in(&phone, &shared).len(), 5);
+
+    // A device that joins later does not get it either.
+    let second = server.mac();
+    second.join(&phone).await;
+    assert!(rules(&second).is_empty());
+
+    set_synced(&mac, true);
+    mirror(&mac).await;
+    mirror(&phone).await;
+    assert_eq!(rules(&phone).remove(0).rule, rules(&mac).remove(0).rule);
+    assert_eq!(shown_in(&phone, &shared).len(), 5);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_kept_to_one_device_survives_changes_made_elsewhere_at_the_same_time() {
+    for delete in [false, true] {
+        let server = Server::start().await;
+        let (mac, phone, ..) = pair(&server).await;
+        let id = rules(&phone).remove(0).rule.id;
+        if delete {
+            phone.engine.delete_mirroring_rule(&id, true).unwrap();
+        } else {
+            let turned_off = phone.engine.set_mirroring_rule_enabled(&id, false);
+            turned_off.unwrap();
+        }
+        set_synced(&mac, false);
+        phone.sync().await;
+        mac.sync().await;
+        let here = rules(&mac).remove(0).rule;
+        assert!(here.enabled && !here.synced);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn separate_rules_on_two_devices_make_one_copy() {
+    let server = Server::start().await;
+    let (mac, phone) = server.mac_and_phone().await;
+    let shared = mac.engine.create_local_calendar("Shared", "#336699");
+    let (personal, shared) = (mac.personal(), shared.unwrap().id);
+    mac.sync().await;
+    phone.sync().await;
+    for device in [&mac, &phone] {
+        add_rule(device, &personal, &shared);
+        set_synced(device, false);
+    }
+    mac.add_weekly("Standup", timed(TUESDAY, "2027-01-05T11:00"));
+    mac.sync().await;
+    phone.sync().await;
+    // Both copy the series before either hears from the other.
+    mac.engine.run_mirroring().await.unwrap();
+    phone.engine.run_mirroring().await.unwrap();
+    for _ in 0..3 {
+        mirror(&mac).await;
+        mirror(&phone).await;
+    }
+    for device in [&mac, &phone] {
+        assert_eq!(rules(device).len(), 1);
+        assert_eq!(shown_in(device, &shared).len(), 4);
+        device.engine.set_shows_mirrored_copies(false).unwrap();
+        assert!(shown_in(device, &shared).is_empty());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -289,11 +354,6 @@ async fn a_rule_follows_its_icloud_calendar_to_a_new_name() {
     add_rule(&mac, &live(&mac), &mac.personal());
     mirror(&mac).await;
     mirror(&phone).await;
-    let rule = rules(&phone).remove(0).rule.id;
-    phone
-        .engine
-        .confirm_mirroring_source(&rule, &live(&phone))
-        .unwrap();
     for (device, system) in [(&mac, &on_mac), (&phone, &on_phone)] {
         for calendar in system.contents().calendars.iter_mut().flatten() {
             calendar.title = "Job".into();

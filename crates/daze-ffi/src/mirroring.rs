@@ -32,31 +32,11 @@ pub struct MirroringOptionsView {
 /// Source or destination calendar endpoint of a mirroring rule.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MirroredCalendarView {
-    /// `None` if the calendar is unavailable on this device or pending confirmation (see
-    /// [`MirroringWaitView::Unconfirmed`]).
+    /// `None` if the calendar is unavailable on this device.
     pub id: Option<String>,
     pub name: String,
     pub color: Option<String>,
     pub account_name: Option<String>,
-}
-
-/// Candidate iCloud source calendar matched for a rule synced from another device. Shared
-/// calendar names and colors are attacker-controlled and EventKit does not expose ownership,
-/// so the user must confirm the match before mirroring runs.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct MirroringCandidateView {
-    /// Calendar ID to pass to `confirm_mirroring_source`.
-    pub calendar_id: String,
-    pub name: String,
-    pub color: String,
-    /// Display name of the containing system account.
-    pub account_name: Option<String>,
-    /// True if the calendar is read-only.
-    pub is_read_only: bool,
-    pub is_subscribed: bool,
-    /// Name of another iCloud calendar with a conflicting name matching this candidate or the
-    /// rule's recorded source name.
-    pub namesake: Option<String>,
 }
 
 /// Reason a mirroring rule is paused. `calendar` names the blocking calendar.
@@ -87,12 +67,6 @@ pub enum MirroringWaitView {
     },
     /// Conflicts with another rule using the same source and destination calendars.
     Duplicate,
-    /// Synced rule whose matched iCloud source calendar awaits user confirmation via
-    /// `confirm_mirroring_source`.
-    Unconfirmed {
-        calendar: String,
-        calendar_id: String,
-    },
 }
 
 /// Runtime execution status of a mirroring rule on this device since launch.
@@ -118,9 +92,9 @@ pub struct MirroringRuleView {
     pub source: MirroredCalendarView,
     pub destination: MirroredCalendarView,
     pub options: MirroringOptionsView,
+    /// Whether the rule is shared with the account's other devices.
+    pub synced: bool,
     pub status: MirroringStatusView,
-    /// Populated when `status.waiting` is [`MirroringWaitView::Unconfirmed`].
-    pub candidate: Option<MirroringCandidateView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -133,6 +107,9 @@ pub struct MirroringRuleDraft {
     pub source_id: String,
     pub destination_id: String,
     pub options: MirroringOptionsView,
+    /// Whether the rule is shared with the account's other devices. Turning this off removes the
+    /// rule from them; it keeps running here, and existing copies stay.
+    pub synced: bool,
 }
 
 /// Returns the default mirroring options for a new rule.
@@ -165,8 +142,8 @@ impl DazeEngine {
             source: end(item.rule.source),
             destination: end(item.rule.destination),
             options: item.rule.options.into(),
+            synced: item.rule.synced,
             status: item.status.into(),
-            candidate: item.candidate.map(Into::into),
         });
         Ok(views.collect())
     }
@@ -190,20 +167,9 @@ impl DazeEngine {
             source: draft.source_id.into(),
             destination: draft.destination_id.into(),
             options: draft.options.into(),
+            synced: draft.synced,
         });
         Ok(saved.map_err(bad_input)?.0)
-    }
-
-    /// Confirms the candidate iCloud source calendar from [`MirroringWaitView::Unconfirmed`] for
-    /// a synced mirroring rule.
-    pub fn confirm_mirroring_source(
-        &self,
-        rule_id: String,
-        calendar_id: String,
-    ) -> Result<(), DazeError> {
-        self.engine
-            .confirm_mirroring_source(&rule_id.into(), &calendar_id.into())
-            .map_err(bad_input)
     }
 
     /// Enables or disables a rule. Disabling preserves existing mirrored copies.
@@ -276,20 +242,6 @@ impl From<MirroringOptionsView> for m::MirroringOptions {
     }
 }
 
-impl From<core::MirroringCandidate> for MirroringCandidateView {
-    fn from(candidate: core::MirroringCandidate) -> Self {
-        Self {
-            calendar_id: candidate.calendar.id.0,
-            name: candidate.calendar.name,
-            color: candidate.calendar.color,
-            account_name: candidate.account,
-            is_read_only: !candidate.calendar.capabilities.edit_events,
-            is_subscribed: candidate.is_subscribed,
-            namesake: candidate.namesake,
-        }
-    }
-}
-
 impl From<MirroringWait> for MirroringWaitView {
     fn from(wait: MirroringWait) -> Self {
         match wait {
@@ -300,10 +252,6 @@ impl From<MirroringWait> for MirroringWaitView {
             MirroringWait::Stale { calendar } => Self::Stale { calendar },
             MirroringWait::ReadOnly { calendar } => Self::ReadOnly { calendar },
             MirroringWait::Duplicate => Self::Duplicate,
-            MirroringWait::Unconfirmed { calendar, id } => Self::Unconfirmed {
-                calendar,
-                calendar_id: id.0,
-            },
         }
     }
 }

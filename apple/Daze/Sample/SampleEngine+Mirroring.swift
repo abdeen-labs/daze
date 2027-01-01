@@ -18,11 +18,10 @@
                         id: source.0, name: source.1, color: nil, accountName: nil),
                     destination: MirroredCalendarView(
                         id: destination.0, name: destination.1, color: nil, accountName: nil),
-                    options: defaultMirroringOptions(),
+                    options: defaultMirroringOptions(), synced: true,
                     status: MirroringStatusView(
                         lastRunMs: waiting == nil && enabled ? now.ms - 4 * 60_000 : nil,
-                        waiting: waiting, refused: 0, problem: nil, isWorking: false),
-                    candidate: nil)
+                        waiting: waiting, refused: 0, problem: nil, isWorking: false))
             }
             rules = [
                 rule("mirror-1", from: ("work", "Work"), to: ("home", "Home")),
@@ -64,6 +63,7 @@
                     state.mirroring.rules[index].name = draft.name
                     state.mirroring.rules[index].enabled = draft.enabled
                     state.mirroring.rules[index].options = draft.options
+                    state.mirroring.rules[index].synced = draft.synced
                     return id
                 }
                 let isTaken = state.mirroring.rules.contains {
@@ -80,23 +80,12 @@
                 let rule = MirroringRuleView(
                     id: state.makeID("mirror"), name: draft.name, enabled: draft.enabled,
                     source: try end(draft.sourceId), destination: try end(draft.destinationId),
-                    options: draft.options,
+                    options: draft.options, synced: draft.synced,
                     status: MirroringStatusView(
                         lastRunMs: draft.enabled ? Date.now.ms : nil, waiting: nil, refused: 0,
-                        problem: nil, isWorking: false),
-                    candidate: nil)
+                        problem: nil, isWorking: false))
                 state.mirroring.rules.append(rule)
                 return rule.id
-            }
-        }
-
-        func confirmMirroringSource(ruleId: String, calendarId: String) throws {
-            try change(events: true, settings: true) { state in
-                let index = try state.mirroringIndex(ruleId)
-                state.mirroring.rules[index].source.id = calendarId
-                state.mirroring.rules[index].status.waiting = nil
-                state.mirroring.rules[index].candidate = nil
-                state.mirroring.rules[index].status.lastRunMs = Date.now.ms
             }
         }
 

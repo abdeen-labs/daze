@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use super::copies::{Copy, anchor, span};
 use crate::error::Result;
-use crate::model::{Event, EventTime, OccurrenceKey, Recurrence, Zone};
+use crate::model::{Event, EventTime, OccurrenceKey, Recurrence, Window, Zone};
 use crate::recur;
 
 /// Maximum number of exponential backoff doublings before reverting external changes.
@@ -43,6 +43,9 @@ pub struct Memory {
     pub since: Option<Timestamp>,
     /// Number of times this device has corrected external divergence.
     pub tries: u32,
+    /// `uid` of the copy made by another rule that stands in for this rule's own copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub twin: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,8 +82,9 @@ pub struct Plan {
 
 pub struct Settings<'a> {
     pub now: Timestamp,
-    /// Copies ending at or before this timestamp are treated as history and left unchanged.
-    pub history_before: Timestamp,
+    /// Window in which copies are created. Copies ending at or before its start are treated as
+    /// history and left unchanged.
+    pub due: Window,
     pub zone: &'a TimeZone,
     /// Fallback time zone for destinations that do not support floating times.
     pub anchor: Option<&'a str>,
@@ -194,6 +198,11 @@ fn fingerprint(event: &Event, overrides: &[&Event]) -> String {
 }
 
 impl Existing {
+    /// Sorts lower generations first.
+    fn order(&self) -> (usize, &String) {
+        (self.event.uid.len(), &self.event.uid)
+    }
+
     /// Returns non-redundant overrides. Google retains canceled overrides even when the series
     /// excludes them.
     fn strays(&self, excluded: &[OccurrenceKey]) -> Vec<&Event> {
@@ -248,7 +257,7 @@ pub fn series_without_source<'a>(
         .filter(|one| {
             one.event.is_series()
                 && one.series_key().is_some_and(|tag| !wanted.contains(tag))
-                && !one.is_over(settings.history_before, settings.zone)
+                && !one.is_over(settings.due.start, settings.zone)
         })
         .collect()
 }
@@ -311,12 +320,13 @@ fn dressed(copy: &Copy, existing: Option<&Existing>, settings: &Settings<'_>) ->
 
 /// Computes the writes needed so the destination matches `copies` for this rule.
 ///
-/// `unread` holds source hashes of source events that could not be read; their copies are left
-/// untouched. Re-running on the resulting state with the updated memories produces an empty plan.
+/// `others` holds possible copies made by other rules ([`super::may_be_twin`]). `unread` holds
+/// source hashes of source events that could not be read; their copies are left untouched. Re-running on the resulting state with the updated memories produces an empty plan.
 pub fn plan(
     copies: Vec<Copy>,
     unread: &HashSet<String>,
     existing: Vec<Existing>,
+    others: Vec<Existing>,
     memories: &HashMap<String, Memory>,
     settings: &Settings<'_>,
 ) -> Plan {
@@ -331,13 +341,8 @@ pub fn plan(
             }
         }
     }
-    let mut there: BTreeMap<String, Vec<Existing>> = BTreeMap::new();
-    for one in existing {
-        // Marker metadata can be stripped, but the deterministic UID cannot.
-        if let Some(mark) = super::mark_in(&one.event.uid) {
-            there.entry(mark.source).or_default().push(one);
-        }
-    }
+    let mut there = by_source(existing);
+    let mut others = by_source(others);
     let tags: BTreeSet<String> = wanted
         .keys()
         .chain(there.keys())
@@ -347,12 +352,8 @@ pub fn plan(
 
     let mut plan = Plan::default();
     for tag in tags {
-        let mut found = there.remove(&tag).unwrap_or_default();
-        // Sort deterministically so every device keeps the same copy when duplicates exist.
-        found.sort_by(|a, b| {
-            (a.event.uid.len(), &a.event.uid).cmp(&(b.event.uid.len(), &b.event.uid))
-        });
-        let mut found = found.into_iter();
+        let mut found = there.remove(&tag).unwrap_or_default().into_iter();
+        let twins = others.remove(&tag).unwrap_or_default();
         let current = found.next();
         for extra in found.filter(|extra| !extra.is_unsent) {
             plan.steps.push(Step {
@@ -369,13 +370,34 @@ pub fn plan(
             settings,
             tag,
         };
-        match one.decide(wanted.remove(&one.tag), current, &mut plan) {
+        let copy = wanted.remove(&one.tag);
+        let decided = match one.defer(copy.as_ref(), current.as_ref(), twins, &mut plan) {
+            Ok(false) => one.decide(copy, current, &mut plan),
+            deferred => deferred.map(|_| ()),
+        };
+        match decided {
             Ok(()) => {}
             // Treat events that fail planning as unread.
             Err(error) => log::warn!("skipped mirrored event: {error}"),
         }
     }
     plan
+}
+
+/// Groups copies by source hash, in the same order on every device so each of them keeps the same
+/// copy when there are several.
+fn by_source(copies: Vec<Existing>) -> BTreeMap<String, Vec<Existing>> {
+    let mut groups: BTreeMap<String, Vec<Existing>> = BTreeMap::new();
+    for one in copies {
+        // Marker metadata can be stripped, but the deterministic UID cannot.
+        if let Some(mark) = super::mark_in(&one.event.uid) {
+            groups.entry(mark.source).or_default().push(one);
+        }
+    }
+    for group in groups.values_mut() {
+        group.sort_by(|a, b| a.order().cmp(&b.order()));
+    }
+    groups
 }
 
 /// Reconciliation context for a single copy.
@@ -386,6 +408,117 @@ struct One<'a> {
 }
 
 impl One<'_> {
+    /// Leaves the event to a copy made by another rule, if there is one. Returns whether that
+    /// settles this copy. See "Twins" in [`super`].
+    fn defer(
+        &self,
+        copy: Option<&Copy>,
+        current: Option<&Existing>,
+        twins: Vec<Existing>,
+        plan: &mut Plan,
+    ) -> Result<bool> {
+        let memory = self.before.clone().unwrap_or_default();
+        let settings = self.settings;
+        let history_before = settings.due.start;
+        let Some(copy) = copy else {
+            // A twin that is history stays known after its source leaves the window.
+            return Ok(current.is_none()
+                && twins.iter().any(|twin| {
+                    memory.twin.as_ref() == Some(&twin.event.uid)
+                        && twin.is_over(history_before, settings.zone)
+                }));
+        };
+        let held = |twin: &Existing| Memory {
+            twin: Some(twin.event.uid.clone()),
+            tries: memory.tries,
+            ..Memory::default()
+        };
+        let mut same = Vec::new();
+        let mut outdated = Vec::new();
+        for twin in twins {
+            let wanted = dressed(copy, Some(&twin), settings)?;
+            let times = |event| -> Result<Vec<_>> {
+                let found = recur::expand(event, &[], settings.due, settings.zone)?;
+                Ok(found.iter().map(|one| (one.start, one.end)).collect())
+            };
+            let is_same = if copy.event.is_series() || twin.event.is_series() {
+                times(&wanted)? == times(&twin.event)?
+            } else {
+                span(&wanted.time, settings.zone)? == span(&twin.event.time, settings.zone)?
+            };
+            if is_same {
+                same.push(twin);
+            } else if twin.event.mirror.is_some() {
+                outdated.push(twin);
+            }
+        }
+
+        if let Some(current) = current {
+            let first = same
+                .iter()
+                .find(|twin| twin.event.mirror.is_some() && twin.order() < current.order());
+            let Some(first) = first.filter(|_| !current.is_over(history_before, settings.zone))
+            else {
+                return Ok(false);
+            };
+            if !current.is_unsent {
+                plan.steps.push(Step {
+                    at: current.start(settings.zone),
+                    action: Action::Delete(current.clone()),
+                    memory: Some((self.tag.clone(), held(first))),
+                });
+            }
+            return Ok(true);
+        }
+        if let Some(twin) = same.first() {
+            self.remember(Some(held(twin)), plan);
+            return Ok(true);
+        }
+        if outdated.is_empty() && memory.twin.is_none() {
+            return Ok(false);
+        }
+        if !copy.is_due {
+            return Ok(memory.twin.is_some());
+        }
+
+        // The other rule gets time to update its copy before this one replaces it.
+        let since = memory.since.unwrap_or(settings.now).min(settings.now);
+        let wait = settings.patience * (1 << memory.tries.min(MOST_DOUBLINGS));
+        let due = since.checked_add(wait).unwrap_or(Timestamp::MAX);
+        if due > settings.now {
+            plan.again_at = Some(plan.again_at.map_or(due, |other| other.min(due)));
+            let twin = outdated.first().map(|twin| twin.event.uid.clone());
+            let waiting = Memory {
+                since: Some(since),
+                twin: twin.or_else(|| memory.twin.clone()),
+                tries: memory.tries,
+                ..Memory::default()
+            };
+            self.remember(Some(waiting), plan);
+            return Ok(true);
+        }
+        let event = dressed(copy, None, settings)?;
+        let at = event.time.start_instant(settings.zone)?;
+        // Deletions come first, so a cut-off batch never leaves both copies.
+        let deletions = outdated.into_iter().map(|twin| Step {
+            action: Action::Delete(twin),
+            at,
+            memory: None,
+        });
+        plan.steps.extend(deletions);
+        let written = Memory {
+            wanted: Some(fingerprint(&event, &[])),
+            tries: memory.tries.saturating_add(1),
+            ..Memory::default()
+        };
+        plan.steps.push(Step {
+            action: Action::Create(event),
+            at,
+            memory: Some((self.tag.clone(), written)),
+        });
+        Ok(true)
+    }
+
     fn decide(&self, copy: Option<Copy>, current: Option<Existing>, plan: &mut Plan) -> Result<()> {
         let memory = self.before.clone().unwrap_or_default();
         let settings = self.settings;
@@ -450,7 +583,7 @@ impl One<'_> {
                 )
             }
             (None, Some(before)) => {
-                if before.is_over(settings.history_before, settings.zone) {
+                if before.is_over(settings.due.start, settings.zone) {
                     self.remember(None, plan);
                     return Ok(());
                 }

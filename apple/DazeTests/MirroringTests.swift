@@ -50,8 +50,8 @@ struct MirroringTests {
         }
         return MirroringRuleView(
             id: "rule", name: nil, enabled: enabled, source: end("Work"),
-            destination: end("Personal"), options: defaultMirroringOptions(), status: status,
-            candidate: nil)
+            destination: end("Personal"), options: defaultMirroringOptions(), synced: true,
+            status: status)
     }
 
     private static func status(
@@ -114,6 +114,7 @@ struct MirroringTests {
         editor.options.weeksAhead = 26
         editor.options.includesAllDay = false
         editor.options.includesLocation = true
+        editor.synced = false
         #expect(await editor.save())
         await page.model.load()
 
@@ -124,6 +125,7 @@ struct MirroringTests {
         #expect(again.titleText == "Taken")
         #expect(again.options.weeksAhead == 26)
         #expect(!again.options.includesAllDay && again.options.includesLocation)
+        #expect(!again.synced)
         again.name = " "
         #expect(await again.save())
         await page.model.load()

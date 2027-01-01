@@ -24,6 +24,14 @@ pub struct MirroringRule {
     pub source: MirroredCalendar,
     pub destination: MirroredCalendar,
     pub options: MirroringOptions,
+    /// Whether the rule is shared with the account's other devices. A rule that is not stays on
+    /// this device, and the others do not know it.
+    #[serde(default = "synced_by_default")]
+    pub synced: bool,
+}
+
+const fn synced_by_default() -> bool {
+    true
 }
 
 /// Source or destination calendar reference for a mirroring rule.

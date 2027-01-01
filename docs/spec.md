@@ -119,9 +119,10 @@ A mirroring rule performs one-way replication of events from a source calendar t
 - Copies default to the title "Busy" unless configured otherwise in the rule. Location and notes are optional. Guests, call links, attachments, and colors are never copied; declined and canceled events are skipped.
 - Recurring series are copied as series. Event times are copied as wall-clock time plus time zone.
 - Copies never trigger alerts, are never re-mirrored, are read-only in Daze, and are hidden while their source calendar is visible unless the user enables showing copies.
-- Each copy's ID is derived from the rule's random ID and authenticated with an HMAC, ensuring deterministic IDs across devices, preventing forgery, and revealing no source metadata.
+- Each copy's ID is derived from the rule's random ID and authenticated with an HMAC, ensuring deterministic IDs across devices and preventing forgery. It also carries a hash of the source event's ID. Someone who can read the destination and already knows that ID, such as a fellow guest, can tell which copy belongs to the event.
 - A rule executes only when both calendars are present, authorized, and recently refreshed. Otherwise it pauses, reports the reason, and deletes nothing.
-- Rules sync between devices as encrypted records. A synced rule with an iCloud source remains paused until the user confirms the matching calendar on the local device.
+- Each rule has a switch for syncing, on by default. A synced rule is an encrypted record and runs on every device without asking; with an iCloud source, it finds its calendar by name on each device, then stays with that calendar through renames. Turning syncing off removes the rule from the other devices. It keeps running on this one, and existing copies stay.
+- Separate rules on different devices copy an event only once. The first copy stands for both rules and keeps the options of the rule that made it. If that rule stops updating it, the other one replaces it after 10 minutes (60 for an iCloud source). In a Google calendar, this applies only to copies created by the same Google account, so people who share a calendar never affect each other's copies.
 - Disabling a rule leaves existing copies intact. Deleting a rule either deletes its copies or converts them into ordinary events.
 
 ## Video calls
@@ -264,7 +265,7 @@ Pairing codes expire after five minutes and are single-use.
 ### Removing a device and signing out
 
 - Removing a device revokes its server access, rotates the account key, and re-encrypts all stored records. If interrupted after revocation, rotation completes on the next sync.
-- Removal requires generating a new recovery key only if the removed device joined with or created the current recovery key, or if an unlisted device has used it. Daze does not track which devices a stolen, unlocked device may have paired; any such devices appear as new on other devices so the user can remove them.
+- Removal requires generating a new recovery key only if the removed device joined with or created the current recovery key, or if an unlisted device has used it. Daze does not track which devices a stolen, unlocked device may have paired; Settings > Sync lists any such devices so the user can remove them.
 - When a device signs out, it is removed from the device list. Remaining devices rotate the account key automatically without prompting or notifying the user, unless an unresolved recovery-key warning must be addressed first.
 - Signing out requires network connectivity while the device is still in the account. Local calendars, rules, and settings remain on the device.
 

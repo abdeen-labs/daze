@@ -38,6 +38,7 @@ fn add_rule(bench: &Bench, source: &CalendarId, destination: &CalendarId) -> Mir
         source: source.clone(),
         destination: destination.clone(),
         options: MirroringOptions::default(),
+        synced: true,
     };
     bench.engine.save_mirroring_rule(&rule).unwrap()
 }
@@ -266,8 +267,20 @@ fn an_id_that_was_used_and_deleted_before_is_skipped() {
 
 /// Creates a second device sharing the same account and mirroring rule.
 fn second_device(signed: &Signed, folder: &Folder) -> Bench {
-    let store = daze_core::store::Store::open(folder.database()).unwrap();
     let rule = signed.engine.mirroring_rules().unwrap().remove(0).rule;
+    device_with(signed, folder, rule)
+}
+
+/// Creates a second device on the same Google account with a rule of its own for the same
+/// calendars.
+fn separate_device(signed: &Signed, folder: &Folder, id: &str) -> Bench {
+    let mut rule = signed.engine.mirroring_rules().unwrap().remove(0).rule;
+    rule.id = id.into();
+    device_with(signed, folder, rule)
+}
+
+fn device_with(signed: &Signed, folder: &Folder, rule: MirroringRule) -> Bench {
+    let store = daze_core::store::Store::open(folder.database()).unwrap();
     store.upsert_mirroring_rule(&rule).unwrap();
     drop(store);
     let bench = open(&folder.database(), Default::default(), &signed.fake);
@@ -316,6 +329,150 @@ fn two_devices_make_one_copy() {
     mirror(&phone);
     assert_eq!(lines(&signed.writes()), [""; 0]);
     assert_eq!(copies(&signed.fake, ME).len(), 2);
+}
+
+/// Lets both devices sync and mirror in turns, for longer than either waits for the other.
+fn take_turns(signed: &Signed, phone: &Bench) {
+    for _ in 0..8 {
+        signed.sync();
+        mirror(signed);
+        sync(phone);
+        mirror(phone);
+        later(signed, 11);
+        later(phone, 11);
+    }
+}
+
+fn starts(fake: &Fake) -> Vec<String> {
+    let copies = copies(fake, ME);
+    let start = |copy: &Value| copy["start"]["dateTime"].as_str().unwrap().to_string();
+    copies.iter().map(start).collect()
+}
+
+#[test]
+fn a_rule_leaves_events_alone_that_another_devices_rule_has_copied() {
+    let signed = mirroring();
+    signed.fake.put(WORK, event("source1", "Dentist", TUESDAY));
+    signed.fake.put(WORK, weekly("standup", "Standup"));
+    settle(&signed);
+    let folder = Folder::new();
+    let phone = separate_device(&signed, &folder, "phone");
+    signed.fake.take_seen();
+    take_turns(&signed, &phone);
+    assert_eq!(lines(&signed.writes()), [""; 0]);
+    assert_eq!(copies(&signed.fake, ME).len(), 2);
+
+    // The phone treats them like its own: hidden beside their source, and read-only when shown.
+    let shown = |phone: &Bench| {
+        let mut shown = phone.show("2027-01-05", "2027-01-06");
+        shown.retain(|one| one.title == "Busy");
+        shown
+    };
+    assert!(shown(&phone).is_empty());
+    phone.engine.set_shows_mirrored_copies(true).unwrap();
+    let copies = shown(&phone);
+    assert!(!copies.is_empty() && copies.iter().all(|one| !one.can_edit));
+}
+
+#[test]
+fn separate_rules_that_copy_an_event_at_once_end_up_with_one_copy() {
+    for id in ["phone", "another", "third"] {
+        let signed = mirroring();
+        let folder = Folder::new();
+        let phone = separate_device(&signed, &folder, id);
+        signed.fake.put(WORK, event("source1", "Dentist", TUESDAY));
+        signed.fake.put(WORK, weekly("standup", "Standup"));
+        signed.sync();
+        sync(&phone);
+        mirror(&signed);
+        mirror(&phone);
+        assert_eq!(copies(&signed.fake, ME).len(), 4);
+        take_turns(&signed, &phone);
+        assert_eq!(copies(&signed.fake, ME).len(), 2);
+        signed.fake.take_seen();
+        take_turns(&signed, &phone);
+        assert_eq!(lines(&signed.writes()), [""; 0]);
+    }
+}
+
+#[test]
+fn a_rule_takes_over_when_the_other_devices_rule_stops() {
+    let signed = mirroring();
+    signed.fake.put(WORK, event("source1", "Dentist", TUESDAY));
+    settle(&signed);
+    let folder = Folder::new();
+    let phone = separate_device(&signed, &folder, "phone");
+    take_turns(&signed, &phone);
+
+    // A rule that is off leaves its copy where it was, so the phone replaces it.
+    let id = signed.engine.mirroring_rules().unwrap().remove(0).rule.id;
+    signed
+        .engine
+        .set_mirroring_rule_enabled(&id, false)
+        .unwrap();
+    signed
+        .fake
+        .put(WORK, event("source1", "Dentist", "2027-01-06T11:00"));
+    sync(&phone);
+    mirror(&phone);
+    assert_eq!(starts(&signed.fake), ["2027-01-05T09:00:00"]);
+    take_turns(&signed, &phone);
+    assert_eq!(starts(&signed.fake), ["2027-01-06T11:00:00"]);
+
+    // Back on, the first rule leaves the phone's copy alone. It copies again once that is gone.
+    signed.engine.set_mirroring_rule_enabled(&id, true).unwrap();
+    signed.fake.take_seen();
+    take_turns(&signed, &phone);
+    assert_eq!(lines(&signed.writes()), [""; 0]);
+    phone
+        .engine
+        .delete_mirroring_rule(&"phone".into(), false)
+        .unwrap();
+    take_turns(&signed, &phone);
+    assert_eq!(starts(&signed.fake), ["2027-01-06T11:00:00"]);
+}
+
+#[test]
+fn people_who_mirror_to_a_shared_calendar_keep_their_own_copies() {
+    const TEAM: &str = "team@group.calendar.google.com";
+    let signed = signed_in();
+    let fake = &signed.fake;
+    fake.add_user("2", "other@example.com");
+    for sub in [SUB, "2"] {
+        fake.add_calendar(sub, WORK, "Work", "owner", json!({}));
+        fake.add_calendar(sub, TEAM, "Team", "owner", json!({}));
+    }
+    signed.sync();
+    let rule = add_rule(&signed, &signed.id(WORK), &signed.id(TEAM));
+
+    let folder = Folder::new();
+    let colleague = open(&folder.database(), Default::default(), fake);
+    *colleague.now.lock().unwrap() = *signed.now.lock().unwrap();
+    let account = sign_in(&colleague, fake, "2");
+    sync(&colleague);
+    let theirs = |remote| CalendarId::for_provider(&account, remote);
+    add_rule(&colleague, &theirs(WORK), &theirs(TEAM));
+
+    fake.put(WORK, event("source1", "Dentist", TUESDAY));
+    take_turns(&signed, &colleague);
+    let starts = || {
+        let mut starts: Vec<_> = copies(fake, TEAM)
+            .iter()
+            .map(|copy| copy["start"]["dateTime"].as_str().unwrap().to_string())
+            .collect();
+        starts.sort();
+        starts
+    };
+    assert_eq!(starts(), ["2027-01-05T09:00:00"; 2]);
+
+    // A copy that one person stopped updating is not the other's to replace.
+    signed
+        .engine
+        .set_mirroring_rule_enabled(&rule, false)
+        .unwrap();
+    fake.put(WORK, event("source1", "Dentist", "2027-01-06T11:00"));
+    take_turns(&signed, &colleague);
+    assert_eq!(starts(), ["2027-01-05T09:00:00", "2027-01-06T11:00:00"]);
 }
 
 #[test]
@@ -466,6 +623,7 @@ fn a_refused_change_leaves_what_google_has() {
         source: signed.id(WORK),
         destination: signed.id(ME),
         options: rule.options,
+        synced: true,
     };
     signed.engine.save_mirroring_rule(&same).unwrap();
     settle(&signed);
@@ -728,6 +886,7 @@ fn answers_to_invitations_decide_what_is_copied() {
             unanswered: false,
             ..rule.options
         },
+        synced: true,
     };
     signed.engine.save_mirroring_rule(&draft).unwrap();
     settle(&signed);

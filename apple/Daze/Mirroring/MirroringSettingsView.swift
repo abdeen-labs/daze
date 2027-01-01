@@ -35,7 +35,8 @@ struct MirroringSettingsView: View {
         .task(id: app.settingsRevision) { await model.keepLoading() }
         .sheet(item: $editor) { editor in
             MirroringEditorSheet(
-                model: editor, calendars: app.calendars, destinations: Set(model.destinations)
+                model: editor, calendars: app.calendars, destinations: Set(model.destinations),
+                canSync: app.sync.state.phase == .member
             ) { rule, keepingCopies in
                 Task { await model.delete(ruleID: rule.id, keepingCopies: keepingCopies) }
             }

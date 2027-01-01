@@ -30,6 +30,8 @@
 //! An external user sharing an iCloud calendar controls its title and color. Only display
 //! and notification settings (alerts, visibility, alert rule membership) are keyed this
 //! way—they affect local presentation only and never write event data to the calendar.
+//! Mirroring rules also find their source calendar this way: they only read from it, and a
+//! rule already bound to a calendar on this device keeps it.
 //!
 //! **The synced default calendar must never use a title/color key**, since writing new
 //! events to a lookalike shared calendar would leak them. Only calendars with a stable,

@@ -31,6 +31,7 @@ fn rule() -> MirroringRule {
         source: end("work"),
         destination: end("shared"),
         options: MirroringOptions::default(),
+        synced: true,
     }
 }
 
@@ -99,10 +100,13 @@ impl World {
 
     fn plan(&self) -> Plan {
         let zone = zone();
-        let history = SignedDuration::from_hours(14 * 24);
+        let day = |days: i64| {
+            let time = SignedDuration::from_hours(days * 24);
+            self.now.checked_add(time).unwrap()
+        };
         let settings = Settings {
             now: self.now,
-            history_before: self.now.checked_sub(history).unwrap(),
+            due: Window::new(day(-14), day(56)),
             zone: &zone,
             anchor: None,
             patience: SignedDuration::from_mins(10),
@@ -113,6 +117,7 @@ impl World {
             self.copies(),
             &self.unread,
             there,
+            Vec::new(),
             &self.memories,
             &settings,
         )
