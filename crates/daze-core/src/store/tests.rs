@@ -3,7 +3,7 @@
 use rusqlite::params;
 
 use super::events::{OVERRIDES_SQL, RANGE_SQL};
-use super::migrations::MIGRATIONS;
+use super::schema::{CURRENT, Schema};
 use super::*;
 
 fn temp_path() -> (std::path::PathBuf, impl Drop) {
@@ -18,16 +18,78 @@ fn temp_path() -> (std::path::PathBuf, impl Drop) {
     (dir.join("daze.db"), Remove(dir))
 }
 
-fn with_extra(sql: &'static str) -> Vec<&'static str> {
-    let mut migrations = MIGRATIONS.to_vec();
-    migrations.push(sql);
-    migrations
+/// Opens the database as a later version of Daze would, whose last upgrade is `sql`.
+fn open_later(path: &Path, sql: &str) -> Result<Store> {
+    let mut upgrades = CURRENT.upgrades.to_vec();
+    upgrades.push(sql);
+    Store::open_with(
+        path,
+        &Schema {
+            sql: CURRENT.sql,
+            upgrades: &upgrades,
+        },
+    )
+}
+
+/// Every table's columns and foreign keys, and every index and trigger. Ignores column order and
+/// spacing, which differ between a new table and one that an upgrade altered.
+fn shape(path: &Path) -> Vec<String> {
+    let conn = Connection::open(path).unwrap();
+    let mut shape: Vec<String> = [
+        "SELECT concat_ws('|', t.name, t.wr, t.strict, c.name, c.type, c.\"notnull\", c.dflt_value,
+             c.pk, c.hidden)
+         FROM pragma_table_list t, pragma_table_xinfo(t.name) c WHERE t.name NOT LIKE 'sqlite_%'",
+        "SELECT concat_ws('|', t.name, f.\"from\", f.\"table\", f.\"to\", f.on_update, f.on_delete)
+         FROM pragma_table_list t, pragma_foreign_key_list(t.name) f",
+        "SELECT concat_ws('|', type, name, tbl_name, sql) FROM sqlite_schema
+         WHERE type IN ('index', 'trigger', 'view')",
+    ]
+    .iter()
+    .flat_map(|sql| {
+        conn.prepare(sql)
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    })
+    .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+    .collect();
+    shape.sort();
+    shape
 }
 
 fn user_version(path: &Path) -> i64 {
     let conn = Connection::open(path).unwrap();
     conn.pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap()
+}
+
+/// A change made in `schema.sql` but not in an upgrade, or the other way around, fails here.
+#[test]
+fn a_database_from_1_0_ends_up_the_same_as_a_new_one() {
+    let (old, _remove_old) = temp_path();
+    let conn = Connection::open(&old).unwrap();
+    conn.execute_batch(include_str!("testdata/schema-1.0.sql"))
+        .unwrap();
+    conn.pragma_update(None, "user_version", 1).unwrap();
+    conn.execute(
+        "INSERT INTO settings (key, json) VALUES ('theme', '\"dark\"')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let store = Store::open(&old).unwrap();
+    assert_eq!(
+        store.setting::<String>("theme").unwrap().as_deref(),
+        Some("dark")
+    );
+    drop(store);
+
+    let (new, _remove_new) = temp_path();
+    drop(Store::open(&new).unwrap());
+    assert_eq!(shape(&old), shape(&new));
+    assert_eq!(user_version(&old), user_version(&new));
 }
 
 #[test]
@@ -37,8 +99,11 @@ fn an_older_database_is_upgraded_and_keeps_its_data() {
     store.set_setting("theme", "dark").unwrap();
     drop(store);
 
-    let migrations = with_extra("ALTER TABLE settings ADD COLUMN note TEXT DEFAULT 'new';");
-    let store = Store::open_with(&path, &migrations).unwrap();
+    let store = open_later(
+        &path,
+        "ALTER TABLE settings ADD COLUMN note TEXT DEFAULT 'new';",
+    )
+    .unwrap();
     assert_eq!(
         store.setting::<String>("theme").unwrap().as_deref(),
         Some("dark")
@@ -47,18 +112,21 @@ fn an_older_database_is_upgraded_and_keeps_its_data() {
         .query_row("SELECT note FROM settings", [], |row| row.get(0))
         .unwrap();
     assert_eq!(note, "new");
-    assert_eq!(user_version(&path), migrations.len() as i64);
+    assert_eq!(user_version(&path), CURRENT.version() as i64 + 1);
 }
 
 #[test]
-fn a_failed_migration_leaves_the_database_at_its_old_version() {
+fn a_failed_upgrade_leaves_the_database_at_its_old_version() {
     let (path, _remove) = temp_path();
     drop(Store::open(&path).unwrap());
 
-    let migrations = with_extra("CREATE TABLE half (id INTEGER); SELECT * FROM missing;");
-    let error = Store::open_with(&path, &migrations).unwrap_err();
-    assert!(error.to_string().contains("migration"), "{error}");
-    assert_eq!(user_version(&path), MIGRATIONS.len() as i64);
+    let error = open_later(
+        &path,
+        "CREATE TABLE half (id INTEGER); SELECT * FROM missing;",
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("missing"), "{error}");
+    assert_eq!(user_version(&path), CURRENT.version() as i64);
     let half = Connection::open(&path)
         .unwrap()
         .prepare("SELECT 1 FROM sqlite_schema WHERE name = 'half'")
@@ -71,14 +139,14 @@ fn a_failed_migration_leaves_the_database_at_its_old_version() {
 #[test]
 fn a_database_from_a_newer_version_is_refused() {
     let (path, _remove) = temp_path();
-    drop(Store::open_with(&path, &with_extra("CREATE TABLE later (id INTEGER);")).unwrap());
+    drop(open_later(&path, "CREATE TABLE later (id INTEGER);").unwrap());
 
     let error = Store::open(&path).unwrap_err();
     assert!(
         error.to_string().contains("newer version of Daze"),
         "{error}"
     );
-    assert_eq!(user_version(&path), MIGRATIONS.len() as i64 + 1);
+    assert_eq!(user_version(&path), CURRENT.version() as i64 + 1);
 }
 
 #[test]

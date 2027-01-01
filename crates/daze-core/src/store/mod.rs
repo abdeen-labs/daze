@@ -39,10 +39,10 @@ mod calendars;
 mod events;
 mod known_alerts;
 mod live_alerts;
-mod migrations;
 mod mirroring;
 mod moves;
 mod queue;
+mod schema;
 mod settings;
 mod shared;
 
@@ -87,7 +87,7 @@ impl Store {
     /// it, without changing its contents. On Unix only the file's owner can read it; an
     /// existing file that allows more is tightened.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_with(path.as_ref(), migrations::MIGRATIONS)
+        Self::open_with(path.as_ref(), &schema::CURRENT)
     }
 
     /// An empty database that disappears when dropped. For tests.
@@ -95,14 +95,14 @@ impl Store {
         Self::open(IN_MEMORY)
     }
 
-    fn open_with(path: &Path, migrations: &[&str]) -> Result<Self> {
+    fn open_with(path: &Path, schema: &schema::Schema) -> Result<Self> {
         if path != Path::new(IN_MEMORY) {
             restrict_to_owner(path)
                 .map_err(|e| Error::Database(format!("can't secure the database file: {e}")))?;
         }
         let mut writer = connect(path)?;
         // Before anything that writes, so a file from a newer version is left untouched.
-        migrations::migrate(&mut writer, migrations)?;
+        schema.apply(&mut writer)?;
         writer.pragma_update(None, "foreign_keys", true)?;
         let mode: String =
             writer.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
