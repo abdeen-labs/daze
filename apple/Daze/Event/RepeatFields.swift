@@ -1,39 +1,110 @@
 import DazeFFI
 import SwiftUI
 
-/// Recurrence editor controls: preset pills, custom frequency/weekday builder, and end condition.
-struct RepeatFields<Form: RepeatEditing>: View {
-    @Bindable var form: Form
+#if os(macOS)
+    /// Recurrence editor controls: preset pills, custom frequency/weekday builder, and end condition.
+    struct RepeatFields<Form: RepeatEditing>: View {
+        @Bindable var form: Form
 
-    var body: some View {
-        EditorSection("Repeats") {
-            ChoicePills(label: "Repeats", selection: choice, choices: choices)
-            if form.repeatChoice == .keep, let text = form.keptRule {
-                Text(text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+        var body: some View {
+            EditorSection("Repeats") {
+                ChoicePills(
+                    label: "Repeats", selection: $form.repeatOption,
+                    choices: form.repeatOptions.map { .init(value: $0, title: $0.title) })
+                if form.repeatChoice == .keep, let text = form.keptRule {
+                    Text(text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                if form.repeatChoice == .custom { CustomRuleFields(form: form) }
+                if form.rule != nil { RepeatEndField(form: form) }
+                if form.repeatChoice == .custom { RuleSummary(form: form) }
+                if let problem = form.repeatProblem { ProblemText(problem) }
             }
-            if form.repeatChoice == .custom { CustomRuleFields(form: form) }
-            if form.rule != nil { RepeatEndField(form: form) }
-            if form.repeatChoice == .custom, let rule = form.rule {
-                Text(rule.summary(start: form.startDay, in: form.context))
-                    .font(Theme.Typeface.note)
-                    .foregroundStyle(.dazeMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let problem = form.repeatProblem { ProblemText(problem) }
-        }
-        .onAppear {
-            // Expand non-pill preset rules into the custom rule editor.
-            if case .preset = form.repeatChoice, choice.wrappedValue == .custom {
-                form.repeatChoice = .custom
+            .onAppear {
+                // Expand non-pill preset rules into the custom rule editor.
+                if case .preset = form.repeatChoice, form.repeatOption == .custom {
+                    form.repeatChoice = .custom
+                }
             }
         }
     }
+#else
+    /// Repeat rule on one line, with a page for a custom one.
+    struct RepeatRow<Form: RepeatEditing>: View {
+        @State private var edit: CustomEdit<RepeatState>?
 
-    private var choice: Binding<PillChoice> {
-        Binding {
-            switch form.repeatChoice {
+        @Bindable var form: Form
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                ChoiceMenu("Repeat", selection: option, current: Text(current), isRow: true) {
+                    ForEach(form.repeatOptions, id: \.self) { option in
+                        Text(option == .custom ? String(localized: "Custom…") : option.title)
+                            .tag(option)
+                    }
+                }
+                if let problem = form.repeatProblem { ProblemText(problem) }
+            }
+            .customPage(
+                "Custom repeat", editing: $form.repeats, edit: $edit, problem: form.repeatProblem
+            ) {
+                CustomRuleFields(form: form)
+                RepeatEndField(form: form)
+                RuleSummary(form: form)
+            }
+        }
+
+        /// A preset with an end counts as custom, because only the custom page shows the end.
+        private var option: Binding<RepeatOption> {
+            Binding {
+                form.repeatEnd == .never || form.rule == nil ? form.repeatOption : .custom
+            } set: { option in
+                guard option == .custom else {
+                    form.repeatOption = option
+                    form.repeatEnd = .never
+                    return
+                }
+                let saved = form.repeats
+                form.repeatOption = .custom
+                edit = CustomEdit(saved: saved, opened: form.repeats)
+            }
+        }
+
+        private var current: String {
+            let option = option.wrappedValue
+            if option == .keep, let text = form.keptRule { return text }
+            guard option == .custom, let rule = form.rule else { return option.title }
+            return rule.summary(start: form.startDay, in: form.context)
+        }
+    }
+#endif
+
+/// Recurrence choices offered by name.
+private enum RepeatOption: Hashable {
+    case keep, never, daily, weekly, monthly, custom
+
+    var title: String {
+        switch self {
+        case .keep:
+            String(localized: "Current", comment: "Keep the event’s existing custom recurrence rule unchanged.")
+        case .never: String(localized: "Never")
+        case .daily: String(localized: "Daily")
+        case .weekly: String(localized: "Weekly")
+        case .monthly: String(localized: "Monthly")
+        case .custom: String(localized: "Custom")
+        }
+    }
+}
+
+extension RepeatEditing {
+    fileprivate var repeatOptions: [RepeatOption] {
+        (keptRule == nil ? [] : [.keep]) + [.never, .daily, .weekly, .monthly, .custom]
+    }
+
+    fileprivate var repeatOption: RepeatOption {
+        get {
+            switch repeatChoice {
             case .never: .never
             case .keep: .keep
             case .preset(.daily): .daily
@@ -41,36 +112,29 @@ struct RepeatFields<Form: RepeatEditing>: View {
             case .preset(.monthlyOnDay): .monthly
             case .preset, .custom: .custom
             }
-        } set: { choice in
-            switch choice {
-            case .never: form.repeatChoice = .never
-            case .keep: form.repeatChoice = .keep
-            case .daily: form.repeatChoice = .preset(.daily)
-            case .weekly: form.repeatChoice = .preset(.weekly)
-            case .monthly: form.repeatChoice = .preset(.monthlyOnDay)
-            case .custom: form.repeatChoice = .custom
+        }
+        set {
+            switch newValue {
+            case .never: repeatChoice = .never
+            case .keep: repeatChoice = .keep
+            case .daily: repeatChoice = .preset(.daily)
+            case .weekly: repeatChoice = .preset(.weekly)
+            case .monthly: repeatChoice = .preset(.monthlyOnDay)
+            case .custom: repeatChoice = .custom
             }
         }
     }
-
-    private var choices: [ChoicePills<PillChoice>.Choice] {
-        var choices: [ChoicePills<PillChoice>.Choice] = [
-            .init(value: .never, title: String(localized: "Never")),
-            .init(value: .daily, title: String(localized: "Daily")),
-            .init(value: .weekly, title: String(localized: "Weekly")),
-            .init(value: .monthly, title: String(localized: "Monthly")),
-            .init(value: .custom, title: String(localized: "Custom")),
-        ]
-        if form.keptRule != nil {
-            choices.insert(.init(value: .keep, title: String(localized: "Current", comment: "Keep the event’s existing custom recurrence rule unchanged.")), at: 0)
-        }
-        return choices
-    }
 }
 
-/// Recurrence presets displayed as top-level choice pills.
-private enum PillChoice: Hashable {
-    case never, keep, daily, weekly, monthly, custom
+/// The chosen rule as a sentence.
+private struct RuleSummary<Form: RepeatEditing>: View {
+    let form: Form
+
+    var body: some View {
+        if let rule = form.rule {
+            FormNote(Text(rule.summary(start: form.startDay, in: form.context)))
+        }
+    }
 }
 
 private struct CustomRuleFields<Form: RepeatEditing>: View {
@@ -218,6 +282,7 @@ struct NumberField: View {
         .padding(.horizontal, 3)
         .frame(minHeight: Theme.Control.height)
         .background(.dazeLane, in: Pill())
+        .typingArea()
         .accessibilityRepresentation {
             Stepper(label, value: limited, in: range).accessibilityValue(Text(value, format: .number))
         }

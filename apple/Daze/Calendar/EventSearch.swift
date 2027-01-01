@@ -69,7 +69,13 @@ struct EventSearch: View {
             let hits = events.map(Hit.event) + (reminders ?? []).map(Hit.reminder)
             Theme.Motion.run {
                 found = hits
-                pointedID = hits.first?.id
+                // Return opens the first result on a Mac. On iPhone, only a keyboard's arrow
+                // keys or a pointer highlight one.
+                #if os(macOS)
+                    pointedID = hits.first?.id
+                #else
+                    pointedID = nil
+                #endif
             }
         }
     }

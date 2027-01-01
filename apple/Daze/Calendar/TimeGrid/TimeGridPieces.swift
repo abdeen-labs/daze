@@ -3,46 +3,11 @@ import SwiftUI
 
 // Shared time-grid components used on macOS and iOS.
 
-/// Precomputed layout and display data for a timed event block.
-struct GridBlock: Identifiable {
-    let placed: OverlapLayout.Placed
-    let occurrence: OccurrenceView
-    let span: WallSpan
-    let time: String
-
-    var id: String { placed.id }
-
-    /// Computes overlap-resolved blocks for timed occurrences within `days`.
-    static func blocks(
-        of occurrences: [OccurrenceView], on days: Range<Day>, hourHeight: CGFloat,
-        in context: DateContext
-    ) -> [GridBlock] {
-        var sources: [String: (occurrence: OccurrenceView, span: WallSpan, time: String)] = [:]
-        var pieces: [WallSpan.Piece] = []
-        for occurrence in occurrences where !LayoutItem(occurrence, in: context).isBar {
-            let span = occurrence.wallSpan(in: context)
-            let own = span.pieces(of: occurrence.id, in: days)
-            guard !own.isEmpty else { continue }
-            pieces += own
-            sources[occurrence.id] = (occurrence, span, occurrence.timeOfDay(in: context))
-        }
-        let minimum = TimeGridGeometry.minimumMinutes(hourHeight: hourHeight)
-        return Dictionary(grouping: pieces, by: \.day)
-            .sorted { $0.key < $1.key }
-            .flatMap { OverlapLayout.place($0.value, minimum: minimum) }
-            .compactMap { placed in
-                sources[placed.piece.occurrenceID].map {
-                    GridBlock(
-                        placed: placed, occurrence: $0.occurrence, span: $0.span, time: $0.time)
-                }
-            }
-    }
-}
-
 /// Leading hour labels for the time grid, displaying the current time in accent color and hiding
 /// any colliding hour label.
 struct HourLabels: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.gridDensity) private var density
     @ScaledMetric(relativeTo: .caption) private var line: CGFloat = 16
 
     let hourHeight: CGFloat
@@ -77,7 +42,7 @@ struct HourLabels: View {
 
     private func label(_ text: String, minute: Int) -> some View {
         Text(text)
-            .font(Theme.Typeface.hour)
+            .font(density.hourFont)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .frame(height: line)
@@ -85,31 +50,30 @@ struct HourLabels: View {
     }
 }
 
-/// Clip mask giving each day column rounded top corners while its contents scroll.
-nonisolated struct LaneTops: Shape {
+/// The day columns behind the time grid. They stay in place with their rounded tops while the hours
+/// scroll over them.
+struct DayLanes: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.gridDensity) private var density
+
+    let days: Range<Day>
     let columns: DayColumns
 
-    func path(in rect: CGRect) -> Path {
-        let radius = Theme.Radius.laneTop
-        let margin = Theme.Grid.gap / 2
-        var path = Path()
-        var body = rect.divided(atDistance: radius, from: .minYEdge).remainder
-        // Extend clip height downward so an outgoing page is not clipped if the viewport expands.
-        body.size.height += rect.height
-        path.addRect(body)
-        for column in 0..<columns.count {
-            let left = columns.edge(column, in: rect.width) + margin
-            let right = columns.edge(column + 1, in: rect.width) - margin
-            path.addPath(
+    var body: some View {
+        WeekRowLayout(
+            start: days.lowerBound, metrics: WeekRowMetrics(header: 0, line: 0), columns: columns
+        ) {
+            ForEach(days) { day in
                 UnevenRoundedRectangle(
-                    topLeadingRadius: radius, topTrailingRadius: radius
+                    topLeadingRadius: density.laneTop, topTrailingRadius: density.laneTop
                 )
-                .path(
-                    in: CGRect(
-                        x: rect.minX + left, y: rect.minY, width: max(0, right - left),
-                        height: radius + 1)))
+                .fill(day == model.clock.today ? .dazeToday : .dazeLane)
+                .padding(.horizontal, density.gap / 2)
+                .weekSlot(.day(day))
+            }
         }
-        return path
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -170,6 +134,7 @@ extension SystemClock {
 /// Live overlay preview of a timed event drag or creation gesture.
 struct TimeDragPreview: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.gridDensity) private var density
     @Environment(GridDragSession.self) private var session
 
     let days: Range<Day>
@@ -184,7 +149,10 @@ struct TimeDragPreview: View {
                 let height = TimeGridGeometry(
                     days: days, width: 0, hourHeight: hourHeight
                 ).blockHeight(of: piece)
-                let hasTimeLine = EventBlock.hasTimeLine(height: height)
+                let hasTimeLine = EventBlock.hasTimeLine(height: height, density: density)
+                // Toward the middle of the grid, so a label wider than its day stays inside.
+                let isInSecondHalf =
+                    2 * days.lowerBound.distance(to: piece.day) >= days.count && days.count > 1
                 Group {
                     if let occurrence = session.occurrence {
                         EventBlock(
@@ -192,13 +160,15 @@ struct TimeDragPreview: View {
                             treatment: occurrence.treatment, time: hasTimeLine ? time : "",
                             isSelected: true, height: height, continuesBefore: piece.continuesBefore,
                             continuesAfter: piece.continuesAfter)
-                            // Show the drag time pill below blocks too short for an inline time line.
-                            .overlay(alignment: .topLeading) {
-                                if !hasTimeLine { DragTimeLabel(time: time).offset(y: height + Theme.Space.xxs) }
-                            }
                             .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
                     } else {
-                        NewEventBlock(title: time)
+                        NewEventBlock(title: density == .compact ? "" : time)
+                    }
+                }
+                // Blocks with no room for the time have it below them.
+                .overlay(alignment: isInSecondHalf ? .topTrailing : .topLeading) {
+                    if session.occurrence == nil ? density == .compact : !hasTimeLine {
+                        DragTimeLabel(time: time).offset(y: height + Theme.Space.xxs)
                     }
                 }
                 .timeGridSlot(.block(.init(alone: piece)))
@@ -275,19 +245,21 @@ private struct DragTimeLabel: View {
 
 /// Placeholder block rendered while drag-creating a new event.
 private struct NewEventBlock: View {
+    @Environment(\.gridDensity) private var density
+
     let title: String
 
     var body: some View {
-        RoundedRectangle(cornerRadius: Theme.Radius.block)
+        RoundedRectangle(cornerRadius: density.blockRadius)
             .fill(.dazeAccent)
             .overlay(alignment: .topLeading) {
                 Text(title)
-                    .font(Theme.Typeface.event)
+                    .font(density.eventFont)
                     .fontWeight(.bold)
                     .monospacedDigit()
                     .fixedSize()
                     .foregroundStyle(.dazeOnAccent)
-                    .padding(.horizontal, Theme.Event.inset.width)
+                    .padding(.horizontal, density.eventInset.width)
                     .padding(.vertical, 3)
             }
     }

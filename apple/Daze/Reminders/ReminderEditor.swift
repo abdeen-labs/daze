@@ -37,8 +37,6 @@ struct ReminderEditorForm: View {
 }
 
 private struct ReminderFields: View {
-    @Environment(AppModel.self) private var model
-
     @Bindable var form: ReminderForm
 
     var body: some View {
@@ -46,18 +44,11 @@ private struct ReminderFields: View {
             if let problem = form.problem(in: .form) {
                 ProblemText(problem).showsProblem(of: ReminderForm.Field.form)
             }
-            due.showsProblem(of: ReminderForm.Field.due)
-            if form.due != nil {
-                RepeatFields(form: form).showsProblem(of: ReminderForm.Field.repeats)
-            }
-            list
-            EditorSection("Priority") {
-                ChoicePills(
-                    label: "Priority", selection: $form.priority,
-                    choices: [ReminderPriorityView.none, .low, .medium, .high].map {
-                        .init(value: $0, title: $0.label)
-                    })
-            }
+            #if os(macOS)
+                ReminderPills(form: form)
+            #else
+                ReminderRows(form: form)
+            #endif
             ExtraRow(icon: .notes) {
                 TextField("Notes", text: $form.notes, prompt: Text("Notes"), axis: .vertical)
                     .lineLimit(2...10)
@@ -78,67 +69,184 @@ private struct ReminderFields: View {
             }
         }
     }
+}
 
-    private var due: some View {
-        EditorSection("Due") {
-            WrappingLine(spacing: Theme.Space.s) {
-                if let day = form.day {
-                    DateButton(
-                        label: "Date", day: Binding { day } set: { form.setDay($0) },
-                        context: form.context, today: model.clock.today, isShort: false)
-                    if let minute = form.minute {
-                        TimeButton(
-                            label: "Time", minute: minute, context: form.context,
-                            change: form.setMinute)
-                        Button("Remove time", icon: .close) {
-                            Theme.Motion.run { form.setMinute(nil) }
-                        }
+extension ReminderForm {
+    fileprivate static let priorities: [ReminderPriorityView] = [.none, .low, .medium, .high]
+
+    /// Defaults to the next whole hour for today, or 9:00 AM for other days.
+    fileprivate func suggestedMinute(at clock: SystemClock) -> Int {
+        guard day == nil || day == clock.today else { return 9 * 60 }
+        return min(clock.minuteOfToday(at: .now) / 60 + 1, 23) * 60
+    }
+}
+
+#if os(macOS)
+    /// Due date, repeat rule, list, and priority as titled groups of pills.
+    private struct ReminderPills: View {
+        @Environment(AppModel.self) private var model
+
+        @Bindable var form: ReminderForm
+
+        var body: some View {
+            due.showsProblem(of: ReminderForm.Field.due)
+            if form.due != nil {
+                RepeatFields(form: form).showsProblem(of: ReminderForm.Field.repeats)
+            }
+            EditorSection("List") {
+                if form.lists.count <= Theme.Editor.mostPills {
+                    ChoicePills(
+                        label: "List", selection: $form.listID,
+                        choices: form.lists.map {
+                            .init(value: $0.id, title: $0.title, hex: $0.color)
+                        })
+                } else {
+                    ChoiceMenu(
+                        "List", selection: $form.listID, current: Text(form.list?.title ?? ""),
+                        hex: form.list?.color
+                    ) {
+                        ReminderListChoices(lists: form.lists)
+                    }
+                }
+            }
+            EditorSection("Priority") {
+                ChoicePills(
+                    label: "Priority", selection: $form.priority,
+                    choices: ReminderForm.priorities.map { .init(value: $0, title: $0.label) })
+            }
+        }
+
+        private var due: some View {
+            EditorSection("Due") {
+                WrappingLine(spacing: Theme.Space.s) {
+                    if let day = form.day {
+                        DateButton(
+                            label: "Date", day: Binding { day } set: { form.setDay($0) },
+                            context: form.context, today: model.clock.today, isShort: false)
+                        if let minute = form.minute {
+                            TimeButton(
+                                label: "Time", minute: minute, context: form.context,
+                                change: form.setMinute)
+                            Button("Remove time", icon: .close) {
+                                Theme.Motion.run { form.setMinute(nil) }
+                            }
                             .buttonStyle(.dazeIcon)
                             .labelStyle(.dazeIconOnly)
                             .help("Remove time")
-                    } else {
-                        Button("Add time", icon: .clock) {
-                            Theme.Motion.run { form.setMinute(suggestedMinute) }
-                        }
+                        } else {
+                            Button("Add time", icon: .clock) {
+                                Theme.Motion.run {
+                                    form.setMinute(form.suggestedMinute(at: model.clock))
+                                }
+                            }
                             .buttonStyle(PillStyle(height: Theme.Control.height))
-                    }
-                    Button("No due date") { Theme.Motion.run { form.setDay(nil) } }
+                        }
+                        Button("No due date") { Theme.Motion.run { form.setDay(nil) } }
+                            .buttonStyle(PillStyle(height: Theme.Control.height))
+                    } else {
+                        Button("Add due date", icon: .calendar) {
+                            Theme.Motion.run { form.setDay(model.clock.today) }
+                        }
                         .buttonStyle(PillStyle(height: Theme.Control.height))
-                } else {
-                    Button("Add due date", icon: .calendar) {
-                        Theme.Motion.run { form.setDay(model.clock.today) }
                     }
-                        .buttonStyle(PillStyle(height: Theme.Control.height))
                 }
+                if let problem = form.problem(in: .due) { ProblemText(problem) }
             }
-            if let problem = form.problem(in: .due) { ProblemText(problem) }
         }
     }
+#else
+    /// Due date, repeat rule, list, and priority, each on one line.
+    private struct ReminderRows: View {
+        @Environment(AppModel.self) private var model
 
-    /// Defaults to the next whole hour for today, or 9:00 AM for other days.
-    private var suggestedMinute: Int {
-        let clock = model.clock
-        guard form.day == clock.today else { return 9 * 60 }
-        return min(clock.minuteOfToday(at: .now) / 60 + 1, 23) * 60
-    }
+        @Bindable var form: ReminderForm
 
-    private var list: some View {
-        EditorSection("List") {
-            if form.lists.count <= Theme.Editor.mostPills {
-                ChoicePills(
-                    label: "List", selection: $form.listID,
-                    choices: form.lists.map { .init(value: $0.id, title: $0.title, hex: $0.color) })
-            } else {
+        var body: some View {
+            EditorRows {
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    date
+                    if let problem = form.problem(in: .due) { ProblemText(problem) }
+                }
+                .showsProblem(of: ReminderForm.Field.due)
+                time
+                if form.due != nil {
+                    RepeatRow(form: form).showsProblem(of: ReminderForm.Field.repeats)
+                }
                 ChoiceMenu(
                     "List", selection: $form.listID, current: Text(form.list?.title ?? ""),
-                    hex: form.list?.color
+                    hex: form.list?.color, isRow: true
                 ) {
                     ReminderListChoices(lists: form.lists)
                 }
+                ChoiceMenu(
+                    "Priority", selection: $form.priority, current: Text(form.priority.label),
+                    isRow: true
+                ) {
+                    ForEach(ReminderForm.priorities, id: \.self) { Text($0.label).tag($0) }
+                }
+            }
+        }
+
+        private var date: some View {
+            OptionalValueRow(
+                "Date", isOn: Binding { form.day != nil } set: { isOn in
+                    form.setDay(isOn ? model.clock.today : nil)
+                }
+            ) {
+                if let day = form.day {
+                    DateButton(
+                        label: "Due date", day: Binding { day } set: { form.setDay($0) },
+                        context: form.context, today: model.clock.today, isShort: true)
+                }
+            }
+        }
+
+        private var time: some View {
+            OptionalValueRow(
+                "Time", isOn: Binding { form.minute != nil } set: { isOn in
+                    form.setMinute(isOn ? form.suggestedMinute(at: model.clock) : nil)
+                }
+            ) {
+                if let minute = form.minute {
+                    TimeButton(
+                        label: "Due time", minute: minute, context: form.context,
+                        change: form.setMinute)
+                }
             }
         }
     }
-}
+
+    /// Row with a switch, and a control for the value beside it while it is on.
+    private struct OptionalValueRow<Value: View>: View {
+        let label: LocalizedStringKey
+        @Binding var isOn: Bool
+        @ViewBuilder let value: Value
+
+        init(
+            _ label: LocalizedStringKey, isOn: Binding<Bool>, @ViewBuilder value: () -> Value
+        ) {
+            self.label = label
+            _isOn = isOn
+            self.value = value()
+        }
+
+        var body: some View {
+            LabeledContent {
+                HStack(spacing: Theme.Space.l) {
+                    value
+                    Toggle(label, isOn: $isOn).toggleStyle(.dazeBareSwitch)
+                }
+            } label: {
+                // The switch has the label for VoiceOver.
+                Text(label).accessibilityHidden(true)
+            }
+            // While off, the whole line turns it on, as with Daze's other switches.
+            .contentShape(.rect)
+            .gesture(
+                TapGesture().onEnded { Theme.Motion.run { isOn = true } }, isEnabled: !isOn)
+        }
+    }
+#endif
 
 /// Picker options for reminder lists, grouped by account when multiple accounts exist.
 struct ReminderListChoices: View {
@@ -301,14 +409,15 @@ nonisolated struct ReminderListGroup: Identifiable {
                         ReminderFields(form: form)
                     }
                     .padding(.horizontal, Theme.Phone.margin)
-                    .padding(.bottom, 32)
+                    .padding(.bottom, Theme.Space.l)
                     .frame(maxWidth: 640)
                     .frame(maxWidth: .infinity)
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .fadesFormEdges()
                 .reveals(form.reveal)
                 .disabled(form.isSaving)
             }
+            .closesKeyboard()
             .background(.dazeWindow)
         }
     }

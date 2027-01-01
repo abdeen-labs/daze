@@ -4,11 +4,14 @@ import SwiftUI
 /// Sheet for creating or editing a mirroring rule.
 struct MirroringEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var pendingDeletion: MirroringRuleView?
 
     @Bindable var model: MirroringEditorModel
     let calendars: [CalendarView]
     /// Calendar IDs eligible to act as mirroring destinations.
     let destinations: Set<String>
+    /// Called after the sheet closes, once the user has confirmed deleting its rule.
+    let delete: (_ rule: MirroringRuleView, _ keepingCopies: Bool) -> Void
 
     var body: some View {
         #if os(macOS)
@@ -35,6 +38,16 @@ struct MirroringEditorSheet: View {
             }
             EventsSection(model: model)
             CopiesSection(model: model)
+            if let rule = model.rule {
+                Section {
+                    Button("Delete rule", role: .destructive) { pendingDeletion = rule }
+                        .buttonStyle(.dazeSecondary)
+                        .deletesMirroringRule($pendingDeletion) { rule, keepingCopies in
+                            dismiss()
+                            delete(rule, keepingCopies)
+                        }
+                }
+            }
         }
         .formStyle(.daze)
     }
@@ -240,7 +253,7 @@ private struct CopiesSection: View {
         MirroringEditorSheet(
             model: model, calendars: (try? SampleEngine().calendars()) ?? [],
             destinations: ["work", "home", "family", "training"]
-        )
+        ) { _, _ in }
         .dazeSheet()
     }
 #endif

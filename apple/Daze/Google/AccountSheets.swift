@@ -30,6 +30,7 @@ struct SignOutSheet: View {
                     VStack(alignment: .leading, spacing: Theme.Space.xl) { content }
                         .padding(.horizontal, Theme.Phone.margin)
                 }
+                .fadesScrollEdges()
             }
         #endif
     }

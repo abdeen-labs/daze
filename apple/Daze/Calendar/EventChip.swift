@@ -6,6 +6,8 @@ import SwiftUI
 struct EventChip: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.gridDensity) private var density
+    @Environment(\.fadesContinuingBars) private var fades
 
     let title: String
     let hex: String
@@ -16,7 +18,8 @@ struct EventChip: View {
     let isSelected: Bool
     var isPast = false
     var isBirthday = false
-    /// Keeps the leading or trailing edge square when the bar continues across week boundaries.
+    /// Keeps the leading or trailing edge square when the bar continues across week boundaries. The
+    /// all-day section also fades that edge out.
     var continuesBefore = false
     var continuesAfter = false
 
@@ -24,6 +27,8 @@ struct EventChip: View {
         let palette = EventPalette(hex: hex, colorScheme, contrast)
         let face = EventFace(palette, treatment: treatment, isPast: isPast, isSelected: isSelected)
         let isFilled = isBar || isSelected
+        let leadingFade = fades && continuesBefore ? density.barFade : 0
+        let trailingFade = fades && continuesAfter ? density.barFade : 0
         HStack(spacing: Theme.Space.s) {
             if !isBar {
                 // Keep the dot space when selected so the title doesn't shift horizontally.
@@ -33,11 +38,7 @@ struct EventChip: View {
                         Circle().fill(face.inkStyle).padding(1).opacity(isSelected ? 1 : 0)
                     }
             }
-            Text(title)
-                .fontWeight(isBar ? .bold : .semibold)
-                .strikethrough(treatment == .declined)
-                .truncationMode(.tail)
-                .giftForBirthday(isBirthday)
+            titleLine
             // Keep start time next to the title on multi-day bars so it isn't mistaken for an end time.
             if !isBar { Spacer(minLength: 0) }
             if let time {
@@ -48,16 +49,39 @@ struct EventChip: View {
             }
             if isBar { Spacer(minLength: 0) }
         }
-        .font(Theme.Typeface.event)
+        .font(density.eventFont)
         .lineLimit(1)
         .foregroundStyle(isFilled ? face.inkStyle : plainInk)
-        .padding(.leading, isBar ? Theme.Event.barInset : Theme.Space.xs)
-        .padding(.trailing, isBar ? Theme.Space.m : Theme.Space.xs)
+        .padding(.leading, isBar ? max(density.barInset, leadingFade) : Theme.Space.xs)
+        .padding(
+            .trailing, isBar && density == .regular ? max(Theme.Space.m, trailingFade) : Theme.Space.xs)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { if isFilled { EventFaceBackground(face: face, shape: shape) } }
         .animation(Theme.Motion.hover, value: isSelected)
         .hoverShade(shape)
+        .fadesSides(leading: leadingFade, trailing: trailingFade)
         .contentShape(shape)
+    }
+
+    /// In compact columns a title that does not fit fades out, which shows more of it than an
+    /// ellipsis would.
+    private var titleLine: some View {
+        ViewThatFits(in: .horizontal) {
+            if density == .compact {
+                titleText.fixedSize()
+                titleText.fadesEnd(of: title)
+            } else {
+                titleText
+            }
+        }
+    }
+
+    private var titleText: some View {
+        Text(title)
+            .fontWeight(isBar ? .bold : .semibold)
+            .strikethrough(treatment == .declined)
+            .truncationMode(.tail)
+            .giftForBirthday(isBirthday, size: density == .compact ? 11 : Theme.Event.gift)
     }
 
     private var plainInk: AnyShapeStyle {

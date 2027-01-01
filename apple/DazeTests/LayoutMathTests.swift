@@ -109,3 +109,70 @@ struct RibbonScaleTests {
         #expect(scale.dragging(.end, of: morning, by: 5000).upperBound == 21 * 60)
     }
 }
+
+/// Fading at the edges of scrolling areas.
+struct EdgeFadeTests {
+    @Test func anEdgeFadesOnlyWhereContentContinues() {
+        func fade(at offset: CGFloat) -> EdgeFade {
+            EdgeFade(offset: offset, contentHeight: 500, visibleHeight: 200)
+        }
+        #expect(fade(at: 0).top == 0 && fade(at: 0).bottom == 1)
+        #expect(fade(at: 150).top == 1 && fade(at: 150).bottom == 1)
+        #expect(fade(at: 300).top == 1 && fade(at: 300).bottom == 0)
+        #expect(fade(at: 290).bottom > 0 && fade(at: 290).bottom < 1)
+        // Pulled past either end.
+        #expect(fade(at: -40).top == 0 && fade(at: 340).bottom == 0)
+    }
+
+    @Test func contentThatFitsNeverFades() {
+        #expect(EdgeFade(offset: 0, contentHeight: 150, visibleHeight: 200) == EdgeFade())
+    }
+
+    @Test func rowsFadeOnlyWhileAnEdgeCutsThroughOne() {
+        func fade(at offset: CGFloat) -> EdgeFade { EdgeFade(offset: offset, rowHeight: 100) }
+        for boundary: CGFloat in [-100, 0, 300] { #expect(fade(at: boundary) == EdgeFade()) }
+        for between: CGFloat in [-50, 50, 340] {
+            #expect(fade(at: between).top == 1 && fade(at: between).bottom == 1)
+        }
+        // Nearly at rest from either side.
+        #expect(fade(at: 205).top > 0 && fade(at: 205).top < 1)
+        #expect(abs(fade(at: 205).top - fade(at: 195).top) < 0.001)
+    }
+}
+
+/// The agenda's reminders heading, which stays at the bottom while its reminders are below.
+struct PinnedHeadingTests {
+    /// A 33-point heading, 400 points into a list showing 200 points.
+    private func heading(scrolledTo offset: CGFloat) -> PinnedHeading {
+        PinnedHeading(below: 433 - offset - 200)
+    }
+
+    /// Where the heading's bottom is drawn, measured from the top of the visible part.
+    private func bottom(scrolledTo offset: CGFloat) -> CGFloat {
+        433 - offset - heading(scrolledTo: offset).lift
+    }
+
+    @Test func staysAtTheBottomUntilItsOwnPlaceIsVisible() {
+        #expect(bottom(scrolledTo: 0) == 200 && heading(scrolledTo: 0).isPinned)
+        #expect(bottom(scrolledTo: 232) == 200 && heading(scrolledTo: 232).isPinned)
+        #expect(bottom(scrolledTo: 233) == 200 && !heading(scrolledTo: 233).isPinned)
+        #expect(bottom(scrolledTo: 300) == 133 && !heading(scrolledTo: 300).isPinned)
+    }
+
+    @Test func bothFadesAreGoneWhereItSettlesIntoPlace() {
+        let pinned = heading(scrolledTo: 100)
+        #expect(pinned.fadeAbove == 1 && pinned.edgeFadeLimit == 0)
+        let settling = heading(scrolledTo: 233)
+        #expect(settling.fadeAbove == 0 && settling.edgeFadeLimit == 0)
+        let settled = heading(scrolledTo: 300)
+        #expect(settled.fadeAbove == 0 && settled.edgeFadeLimit == 1)
+    }
+
+    @Test(arguments: [0, 220, 233, 240, 300])
+    func roundingNeverChangesHowItLooks(offset: CGFloat) {
+        let exact = heading(scrolledTo: offset)
+        #expect(exact.rounded.isPinned == exact.isPinned)
+        #expect(exact.rounded.fadeAbove == exact.fadeAbove)
+        #expect(exact.rounded.edgeFadeLimit == exact.edgeFadeLimit)
+    }
+}

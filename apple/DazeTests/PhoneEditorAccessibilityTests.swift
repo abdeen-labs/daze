@@ -11,8 +11,9 @@
     @MainActor @Suite(.serialized) struct PhoneEditorAccessibilityTests {
         private struct Control: CustomStringConvertible {
             let name: String
+            let value: String
             let traits: UIAccessibilityTraits
-            var description: String { "“\(name)”" }
+            var description: String { "“\(name)” “\(value)”" }
         }
 
         @Test(arguments: [DynamicTypeSize.large, .accessibility5])
@@ -22,9 +23,41 @@
                 draft: EditorRequest.preview { _ in }.draft, isRecurring: false,
                 calendars: model.calendars, context: model.clock.context)
             let calendar = try #require(model.calendar(id: form.calendarID))
-            let controls = try await controls(of: form, in: model, size: size)
+            let controls = try await controls(
+                of: EventEditorForm(form: form).environment(model), size: size)
+            expectButtons(["Cancel", "Add event", "Date"], in: controls)
+            expectValues(
+                ["Calendar": calendar.name, "Repeat": "Never", "Alert": "Default"], in: controls)
+            for name in ["Location", "Notes"] {
+                #expect(controls.contains { $0.name == name }, "No \(name) among \(controls)")
+            }
+        }
+
+        @Test(arguments: [DynamicTypeSize.large, .accessibility5])
+        func everyReminderFieldHasANameAndAValue(size: DynamicTypeSize) async throws {
+            let model = await AppModel.started()
+            let list = ReminderListView(
+                id: "home", title: "Home", color: "#336699", accountId: "icloud",
+                account: "iCloud", canEdit: true, isVisible: true, isDefault: true)
+            let draft = ReminderDraft(
+                id: nil, key: "", listId: "home", title: "Plants", notes: nil, url: nil, due: nil,
+                repeat: .none, priority: .none)
+            let today = Day(year: 2027, month: 1, day: 13)
+            let form = ReminderForm(draft: draft, lists: [list], context: .test(), today: today)
+            form.setDay(today)
+            form.setMinute(540)
+            let controls = try await controls(
+                of: ReminderEditorForm(form: form).environment(model), size: size)
+            expectButtons(["Cancel", "Add reminder", "Due date", "Due time"], in: controls)
+            expectValues(["Repeat": "Never", "List": "Home", "Priority": "None"], in: controls)
+            for name in ["Date", "Time"] {
+                #expect(controls.contains { $0.name == name }, "No \(name) among \(controls)")
+            }
+        }
+
+        private func expectButtons(_ names: [String], in controls: [Control]) {
             #expect(!controls.contains { $0.name.isEmpty }, "Without a name among \(controls)")
-            for name in ["Cancel", "Add event", "Date", calendar.name, "Never", "Default"] {
+            for name in names {
                 let row = controls.first { $0.name == name }
                 #expect(row != nil, "No \(name) among \(controls)")
                 #expect(row?.traits.contains(.button) == true)
@@ -32,8 +65,15 @@
             }
         }
 
+        private func expectValues(_ values: [String: String], in controls: [Control]) {
+            expectButtons(Array(values.keys), in: controls)
+            for (name, value) in values {
+                #expect(controls.first { $0.name == name }?.value == value)
+            }
+        }
+
         private func controls(
-            of form: EventForm, in model: AppModel, size: DynamicTypeSize
+            of editor: some View, size: DynamicTypeSize
         ) async throws -> [Control] {
             try Self.setAssistiveTechnologyIsRunning(true)
             defer { try? Self.setAssistiveTechnologyIsRunning(false) }
@@ -43,7 +83,7 @@
             // Tall enough for the form to make all of its rows.
             window.frame = CGRect(x: 0, y: 0, width: 400, height: 4000)
             window.rootViewController = UIHostingController(
-                rootView: EventEditorForm(form: form).environment(model).dynamicTypeSize(size))
+                rootView: editor.dynamicTypeSize(size))
             window.isHidden = false
             defer { window.isHidden = true }
             var found: [Control] = []
@@ -61,7 +101,10 @@
         private static func controls(under element: NSObject) -> [Control] {
             if element.isAccessibilityElement {
                 return [
-                    Control(name: element.accessibilityLabel ?? "", traits: element.accessibilityTraits)
+                    Control(
+                        name: element.accessibilityLabel ?? "",
+                        value: element.accessibilityValue ?? "",
+                        traits: element.accessibilityTraits)
                 ]
             }
             if let view = element as? UIView, view.isHidden || view.accessibilityElementsHidden {

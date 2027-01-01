@@ -20,8 +20,8 @@ nonisolated struct WeekRowLayout: Layout {
     enum Slot: Equatable, Sendable {
         /// Full-height day column slot.
         case day(Day)
-        /// Event lane spanning `days`; `flushLeading`/`flushTrailing` extend to column edges
-        /// for cross-week continuations.
+        /// Event lane spanning `days`; `flushLeading`/`flushTrailing` mark the sides where the
+        /// event continues, which are inset by `continuingInset`.
         case line(Int, days: ClosedRange<Day>, flushLeading: Bool, flushTrailing: Bool)
     }
 
@@ -35,6 +35,8 @@ nonisolated struct WeekRowLayout: Layout {
     var columns = DayColumns(count: 7)
     /// Horizontal inset applied to non-continuing lane edges.
     var lineInset: CGFloat = Theme.Grid.gap / 2
+    /// Horizontal inset applied to continuing lane edges; by default they reach the column edge.
+    var continuingInset: CGFloat = 0
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
@@ -54,8 +56,8 @@ nonisolated struct WeekRowLayout: Layout {
                     x: edge(day), y: 0, width: edge(day + 1) - edge(day),
                     height: bounds.height)
             case .line(let line, let days, let flushLeading, let flushTrailing):
-                let left = edge(days.lowerBound) + (flushLeading ? 0 : lineInset)
-                let right = edge(days.upperBound + 1) - (flushTrailing ? 0 : lineInset)
+                let left = edge(days.lowerBound) + (flushLeading ? continuingInset : lineInset)
+                let right = edge(days.upperBound + 1) - (flushTrailing ? continuingInset : lineInset)
                 frame = CGRect(
                     x: left, y: metrics.header + CGFloat(line) * (metrics.line + metrics.spacing),
                     width: max(0, right - left), height: metrics.line)

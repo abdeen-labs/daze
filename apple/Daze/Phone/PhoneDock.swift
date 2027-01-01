@@ -1,8 +1,8 @@
 #if os(iOS)
     import SwiftUI
 
-    /// Floating bottom view switcher and new-event button (embedded in the header in compact
-    /// vertical height).
+    /// View switcher and new-event button at the bottom of the screen, or in the header in compact
+    /// vertical height.
     struct PhoneDock: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
@@ -14,28 +14,26 @@
             Group {
                 if isInHeader {
                     HStack(spacing: Theme.Space.m) {
-                        today.fixedSize()
                         views.frame(width: Theme.Phone.shortDockWidth)
                         newEvent
                     }
                 } else {
-                    HStack(spacing: 2 * Theme.Phone.dockRing) {
+                    HStack(spacing: Theme.Space.m) {
                         views
                         newEvent
                     }
                     .frame(maxWidth: Theme.Phone.dockWidth)
                     .padding(.horizontal, Theme.Space.xl)
-                    .padding(.top, Theme.Space.m)
+                    .padding(.top, Theme.Phone.dockFade)
                     // Tuck closer to the bottom home indicator.
                     .padding(.bottom, -Theme.Space.m)
                     .frame(maxWidth: .infinity)
-                    .overlay(alignment: .top) {
-                        today.offset(y: -Theme.Control.smallHeight - Theme.Space.xs)
-                    }
+                    .background { DockFade() }
                 }
             }
-            // Cap Dynamic Type size and rely on Large Content Viewer for accessibility scaling.
-            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            // Cap Dynamic Type size so all four names stay whole, and rely on Large Content Viewer
+            // beyond it.
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .sensoryFeedback(.selection, trigger: phone.position.mode)
         }
 
@@ -71,7 +69,7 @@
             Icon(.plus, size: isInHeader ? 20 : 24)
                 .foregroundStyle(.dazeOnAccent)
                 .frame(width: height, height: height)
-                .background { DockBackground() }
+                .background(.dazeAccent, in: .circle)
                 .contentShape(.circle)
         }
 
@@ -79,9 +77,9 @@
             HStack(spacing: 0) {
                 ForEach(PhoneViewMode.allCases) { button(for: $0) }
             }
-            .padding(isInHeader ? Theme.Space.xs : Theme.Space.s)
+            .padding(Theme.Space.xs)
             .frame(height: height)
-            .background { DockBackground() }
+            .background(.dazeAccent, in: Pill())
             .motion(Theme.Motion.slide, value: phone.position.mode)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("View")
@@ -90,26 +88,24 @@
 
         private func button(for mode: PhoneViewMode) -> some View {
             let isSelected = mode == phone.position.mode
-            let label = Text(mode.label(isWide: phone.position.isWide))
+            let label = Text(mode.label)
             return Button {
                 if isSelected { phone.goToToday() } else { phone.setMode(mode) }
             } label: {
-                HStack(spacing: Theme.Space.s) {
-                    Icon(mode.icon, size: 20)
-                    if isSelected { label.lineLimit(1).fixedSize() }
-                }
-                .font(Theme.Typeface.text(11, .semibold))
-                .foregroundStyle(isSelected ? .dazeAccent : .dazeOnAccent)
-                .opacity(isSelected ? 1 : 0.85)
-                .padding(.horizontal, isSelected ? 19 : 0)
-                .frame(maxWidth: isSelected ? nil : .infinity, maxHeight: .infinity)
-                .background {
-                    if isSelected {
-                        Pill().fill(.dazeOnAccent)
-                            .matchedGeometryEffect(id: "selection", in: namespace)
+                label
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .font(Theme.Typeface.text(isInHeader ? 10 : 11, .semibold))
+                    .foregroundStyle(isSelected ? .dazeAccent : .dazeOnAccent)
+                    .padding(.horizontal, Theme.Space.xxs)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        if isSelected {
+                            Pill().fill(.dazeOnAccent)
+                                .matchedGeometryEffect(id: "selection", in: namespace)
+                        }
                     }
-                }
-                .contentShape(Pill())
+                    .contentShape(Pill())
             }
             .buttonStyle(DockButtonStyle())
             .accessibilityLabel(label)
@@ -120,28 +116,22 @@
                 label
             }
         }
-
-        /// Floating "Today" pill shown when today is outside the visible page.
-        @ViewBuilder private var today: some View {
-            let clock = model.clock
-            let isAway = !phone.position.page(in: clock.context).contains(clock.today)
-            ZStack {
-                if isAway {
-                    Button("Today") { phone.goToToday() }
-                        .buttonStyle(.dazeSmall)
-                        .background { Pill().inset(by: -Theme.Phone.dockRing).fill(.dazeWindow) }
-                        .transition(.grow)
-                }
-            }
-            .animation(Theme.Motion.slide, value: isAway)
-        }
     }
 
-    /// Accent-filled pill with a window-colored outer halo.
-    private struct DockBackground: View {
+    /// Fades content into the window color behind the dock and hides it down to the screen edge.
+    private struct DockFade: View {
         var body: some View {
-            Pill().inset(by: -Theme.Phone.dockRing).fill(.dazeWindow)
-            Pill().fill(.dazeAccent)
+            Rectangle()
+                .fill(.dazeWindow)
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: Theme.Phone.dockFade)
+                        Rectangle()
+                    }
+                }
+                .ignoresSafeArea(edges: [.horizontal, .bottom])
         }
     }
 

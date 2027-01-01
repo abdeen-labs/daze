@@ -180,6 +180,7 @@ struct FittingScroll<Content: View>: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
+        .fadesScrollEdges()
         .frame(maxHeight: min(height ?? maxHeight, maxHeight))
     }
 }

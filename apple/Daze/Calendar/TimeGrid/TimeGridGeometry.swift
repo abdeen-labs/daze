@@ -17,6 +17,7 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
     var isRightToLeft = false
     /// Day receiving a wider column when present in `days`.
     var wideDay: Day?
+    var density = GridDensity.regular
 
     /// Minimum rendered block height (one line of text).
     static let minimumBlockHeight: CGFloat = 20
@@ -51,19 +52,40 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
         return days.lowerBound + columns.index(at: x, in: width)
     }
 
-    /// Computes a block's frame, leaving a trailing click gutter in each day column.
+    /// The part of a day's column that its events share, leaving a trailing click gutter.
+    private func room(on day: Day) -> Range<CGFloat> {
+        let index = days.lowerBound.distance(to: day)
+        let left = edge(index) + density.gap / 2 + density.leadingInset
+        return left..<max(left, edge(index + 1) - density.gap / 2 - density.trailingInset)
+    }
+
+    /// How many events fit side by side on `day` at a readable width.
+    func mostColumns(on day: Day) -> Int {
+        let room = room(on: day)
+        return max(2, Int((room.upperBound - room.lowerBound) / density.leastBlockWidth))
+    }
+
+    /// Where a block or reminder is across, given its columns of the day's `columnCount`.
+    func span(on day: Day, column: Int, width: Int, columnCount: Int) -> (x: CGFloat, width: CGFloat) {
+        let room = room(on: day)
+        let share = (room.upperBound - room.lowerBound) / CGFloat(columnCount)
+        let isLast = column + width >= columnCount
+        return (
+            room.lowerBound + share * CGFloat(column),
+            max(0, share * CGFloat(width) - (isLast ? 0 : density.blockGap))
+        )
+    }
+
+    /// Computes a block's frame.
     func frame(of placed: OverlapLayout.Placed) -> CGRect {
-        let index = days.lowerBound.distance(to: placed.piece.day)
-        let margin = Theme.Grid.gap / 2
-        let left = edge(index) + margin + 4
-        let column = max(0, edge(index + 1) - margin - 8 - left) / CGFloat(placed.columnCount)
+        let across = span(
+            on: placed.piece.day, column: placed.column, width: placed.width,
+            columnCount: placed.columnCount)
         let minutes = OverlapLayout.drawnMinutes(
             of: placed.piece, minimum: Self.minimumMinutes(hourHeight: hourHeight))
-        let isLast = placed.column + placed.width >= placed.columnCount
         // Inset vertically by 1 pt on each side to visually separate adjacent blocks.
         return CGRect(
-            x: left + column * CGFloat(placed.column), y: y(minute: minutes.lowerBound) + 1,
-            width: max(0, column * CGFloat(placed.width) - (isLast ? 0 : 3)),
+            x: across.x, y: y(minute: minutes.lowerBound) + 1, width: across.width,
             height: blockHeight(of: placed.piece))
     }
 

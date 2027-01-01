@@ -19,6 +19,7 @@ nonisolated struct TimeGridLayout: Layout {
     let days: Range<Day>
     let hourHeight: CGFloat
     var wideDay: Day?
+    var density = GridDensity.regular
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         CGSize(width: proposal.width ?? 0, height: hourHeight * 24)
@@ -28,7 +29,8 @@ nonisolated struct TimeGridLayout: Layout {
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
     ) {
         let geometry = TimeGridGeometry(
-            days: days, width: bounds.width, hourHeight: hourHeight, wideDay: wideDay)
+            days: days, width: bounds.width, hourHeight: hourHeight, wideDay: wideDay,
+            density: density)
         for subview in subviews {
             let frame: CGRect
             switch subview[SlotKey.self] {

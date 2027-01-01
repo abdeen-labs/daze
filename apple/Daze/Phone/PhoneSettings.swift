@@ -37,6 +37,7 @@
                         .padding(.horizontal, Theme.Phone.margin)
                         .padding(.vertical, Theme.Space.l)
                     }
+                    .fadesScrollEdges()
                 }
                 .phonePage()
                 .phoneSettingsPages(commands: commands, path: $path)
@@ -267,6 +268,7 @@
                 .padding(.horizontal, Theme.Phone.margin)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .fadesScrollEdges()
             .settingsTitle("Calendars")
             .onChange(of: model.calendars.map(\.id), initial: true) { _, ids in
                 if let list {
@@ -384,6 +386,7 @@
                     .padding(.horizontal, Theme.Phone.margin)
                 }
             }
+            .fadesScrollEdges()
             .settingsTitle("Accounts")
             .recheckingICloud(iCloud)
         }

@@ -294,8 +294,24 @@ struct EventFormTests {
         form.alertRows.map(\.id).forEach(form.removeAlert)
         #expect(form.alertChoice == .none)
         #expect(form.draft.alerts == [])
+        form.addAlert()
+        #expect(form.draft.alerts == [.before(minutes: 10)], "an alert can be added again")
         form.setAlertChoice(.standard)
         #expect(form.draft.alerts == nil)
+    }
+
+    @Test func alertsCanGoBackToHowTheyWere() {
+        let form = Self.form(Self.draft(alerts: [.before(minutes: 5)]))
+        form.setAllDay(true)
+        let draft = form.draft
+        let saved = form.alertState
+        form.addAlert()
+        form.alertRows.map(\.id).forEach(form.removeAlert)
+        #expect(form.draft != draft)
+        form.alertState = saved
+        #expect(form.draft == draft)
+        form.setAllDay(false)
+        #expect(!form.isChanged, "undoing the switch still brings the old alerts back")
     }
 
     // MARK: Changes and calendars

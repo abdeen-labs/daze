@@ -94,21 +94,32 @@ private struct WeekRows<Row: View>: View {
             default: break
             }
         }
+        .fadesRowEdges(rowHeight: rowHeight)
         .onChange(of: top) { if top != place.week { go(to: top) } }
         .onChange(of: requests) { go(to: top) }
         .onChange(of: destination) { if destination == nil { settle() } }
         .task(id: destination) {
-            guard destination != nil else { return }
+            guard let week = destination else { return }
             try? await Task.sleep(for: .milliseconds(600))
-            if !Task.isCancelled { destination = nil }
+            guard !Task.isCancelled else { return }
+            if place.week != week {
+                // A change of height stops a scroll partway.
+                scroll.scrollTo(y: column.offset(of: week, rowHeight: place.rowHeight))
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+            }
+            destination = nil
         }
     }
 
     private func moved(to new: Place) {
         guard new.rowHeight == place.rowHeight else {
-            // Preserve the top week when viewport height changes.
+            // Preserve the top week when viewport height changes. It counts as a programmatic scroll,
+            // because the old offset can be reported once more afterward.
+            let week = destination ?? place.week
             place.rowHeight = new.rowHeight
-            scroll.scrollTo(y: column.offset(of: destination ?? place.week, rowHeight: new.rowHeight))
+            destination = week
+            scroll.scrollTo(y: column.offset(of: week, rowHeight: new.rowHeight))
             return
         }
         place.week = new.week

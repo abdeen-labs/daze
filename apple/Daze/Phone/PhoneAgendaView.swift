@@ -2,70 +2,129 @@
     import DazeFFI
     import SwiftUI
 
-    /// iOS chronological agenda list with inline event expansion and incremental earlier/later loading.
+    /// iOS chronological agenda list. It loads more days by itself near either end.
     struct PhoneAgendaView: View {
+        /// Ends of the loaded days that are close to the screen.
+        private struct NearEnds: Equatable {
+            var start = false
+            var end = false
+        }
+
+        private struct LoadTrigger: Equatable {
+            let ends: NearEnds
+            let isMoving: Bool
+            let reloads: Int
+        }
+
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
-        @State private var position = ScrollPosition()
-        /// Tracks whether the initial scroll to the anchor day has completed.
-        @State private var isInPlace = false
+        @Environment(\.verticalSizeClass) private var height
+        @State private var position = ScrollPosition(idType: Day.self)
+        @State private var nearEnds = NearEnds()
+        @State private var isMoving = false
+        /// Whether the list has moved since it was last sent to a day.
+        @State private var wasScrolled = false
 
         var body: some View {
             let context = model.clock.context
-            let first = phone.position.day
             let reminders = Set(model.reminderEntries.map(\.day))
             let agenda = Agenda(
                 of: model.occurrences, on: phone.agendaDays,
-                always: reminders.union([first, model.clock.today]), in: context)
-            let startsAtTitle = phone.agendaDays.lowerBound == first
+                always: reminders.union([phone.agendaAnchor, model.clock.today]), in: context)
+            let firstOfMonths = Set(
+                Dictionary(grouping: agenda.sections.map(\.day), by: \.firstOfMonth)
+                    .values.compactMap(\.first))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    Button("Earlier events") { phone.showEarlierEvents() }
-                        .buttonStyle(.dazeSmall)
-                        .padding(.leading, Theme.Agenda.margin)
-                        .padding(.bottom, Theme.Space.m)
                     ForEach(agenda.sections) { section in
-                        VStack(alignment: .leading, spacing: 0) {
-                            if section.day != first || !startsAtTitle {
-                                Text(context.name(of: section.day, near: first))
-                                    .font(Theme.Typeface.heading(17, relativeTo: .title3))
-                                    .accessibilityAddTraits(.isHeader)
-                                    .padding(.horizontal, Theme.Agenda.margin)
-                                    .padding(.top, 14)
-                                    .padding(.bottom, Theme.Space.s)
-                            }
-                            if section.rows.isEmpty {
-                                if !reminders.contains(section.day) {
-                                    Text("No events")
-                                        .foregroundStyle(.dazeMuted)
-                                        .padding(.horizontal, Theme.Agenda.margin)
-                                        .frame(minHeight: Theme.Agenda.row)
-                                }
-                            } else {
-                                AgendaDay(section: section, anchor: .list(day: section.day))
-                            }
-                            AgendaReminders(day: section.day, anchor: .list(day: section.day))
-                        }
-                        .id(section.day)
+                        PhoneAgendaSection(
+                            section: section, isFirstOfMonth: firstOfMonths.contains(section.day),
+                            hasReminders: reminders.contains(section.day))
+                            .id(section.day)
                     }
-                    Button("Later events") { phone.showLaterEvents() }
-                        .buttonStyle(.dazeSmall)
-                        .padding(.leading, Theme.Agenda.margin)
-                        .padding(.vertical, Theme.Space.xl)
                 }
                 .scrollTargetLayout()
-                .animatesAgenda(animatesReloads: false)
                 .padding(.horizontal, 10)
+                .padding(.bottom, Theme.Space.xl)
             }
             .gesture(SidewaysSwipe())
             .scrollPosition($position, anchor: .top)
-            // Scroll past the "Earlier events" button to start at the anchor day once loaded.
-            .task(id: model.occurrences.isEmpty) {
-                guard !isInPlace, !model.occurrences.isEmpty else { return }
-                isInPlace = true
-                position.scrollTo(id: first, anchor: .top)
+            .onScrollTargetVisibilityChange(idType: Day.self, threshold: 0.01) { days in
+                guard wasScrolled, let first = days.min(), let last = days.max()
+                else { return }
+                phone.listed(first...last)
             }
-            .onChange(of: phone.revealRequests) { position.scrollTo(id: phone.position.day, anchor: .top) }
+            .onScrollPhaseChange { _, phase in
+                isMoving = phase != .idle
+                if isMoving { wasScrolled = true }
+            }
+            .onScrollGeometryChange(for: NearEnds.self) { geometry in
+                let screen = geometry.containerSize.height
+                let top = geometry.contentOffset.y
+                return NearEnds(
+                    start: top < 2 * screen, end: geometry.contentSize.height - top < 3 * screen)
+            } action: { _, new in
+                nearEnds = new
+            }
+            .onChange(
+                of: LoadTrigger(ends: nearEnds, isMoving: isMoving, reloads: model.reloads)
+            ) {
+                // Before the first load there is nothing to be near the end of.
+                guard model.reloads > 0 else { return }
+                if nearEnds.end { phone.showLaterEvents() }
+                // Days added above would stop a moving list.
+                if nearEnds.start, !isMoving { phone.showEarlierEvents() }
+            }
+            // The dock fades the bottom, except on a phone on its side.
+            .fadesScrollEdges(height == .compact ? .all : .top)
+            .onChange(of: phone.revealRequests, initial: true, showAnchor)
+            // Keep the day in place while events load around it.
+            .onChange(of: model.reloads + model.reminders.reloads) {
+                if !wasScrolled { showAnchor() }
+            }
+        }
+
+        private func showAnchor() {
+            wasScrolled = false
+            position.scrollTo(id: phone.agendaAnchor, anchor: .top)
+        }
+    }
+
+    /// One day's heading, events, and reminders.
+    private struct PhoneAgendaSection: View {
+        @Environment(AppModel.self) private var model
+        @Environment(PhoneCalendar.self) private var phone
+
+        let section: Agenda.Section
+        /// Whether this is the month's first listed day, which names the month.
+        let isFirstOfMonth: Bool
+        let hasReminders: Bool
+
+        var body: some View {
+            let context = model.clock.context
+            let isToday = section.day == model.clock.today
+            VStack(alignment: .leading, spacing: 0) {
+                Text(context.heading(of: section.day, namingMonth: isFirstOfMonth))
+                    .font(Theme.Typeface.heading(17, relativeTo: .title3))
+                    .foregroundStyle(isToday ? .dazeAccent : .dazeInk)
+                    .accessibilityLabel(
+                        PhoneDayWording.name(of: section.day, isToday: isToday, in: context))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, Theme.Agenda.margin)
+                    .padding(.top, 14)
+                    .padding(.bottom, Theme.Space.s)
+                if !section.rows.isEmpty {
+                    AgendaDay(section: section, anchor: .list(day: section.day)) { phone.open($0) }
+                } else if !hasReminders {
+                    Text("No events")
+                        .foregroundStyle(.dazeMuted)
+                        .padding(.horizontal, Theme.Agenda.margin)
+                        .frame(minHeight: Theme.Agenda.row)
+                }
+                AgendaReminders(day: section.day, anchor: .list(day: section.day)) {
+                    phone.open($0)
+                }
+            }
         }
     }
 #endif

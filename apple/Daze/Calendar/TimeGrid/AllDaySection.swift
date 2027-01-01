@@ -32,7 +32,10 @@
                 header: Theme.Space.xxs, line: line, spacing: Theme.Grid.barSpacing)
             let height =
                 metrics.header + CGFloat(lines) * (metrics.line + metrics.spacing) + Theme.Space.xs
-            WeekRowLayout(start: row.start, metrics: metrics, columns: columns) {
+            WeekRowLayout(
+                start: row.start, metrics: metrics, columns: columns,
+                continuingInset: Theme.Grid.gap / 2
+            ) {
                 ForEach(row.days) { day in
                     AllDayCell(day: day)
                         .weekSlot(.day(day))
@@ -63,6 +66,7 @@
             // Preserve a minimal hit target when empty so users can create all-day events.
             .frame(height: height)
             .clipped()
+            .environment(\.fadesContinuingBars, true)
             .coordinateSpace(.allDaySection)
             .onChange(of: isCurrentPage ? height : nil, initial: true) { _, height in
                 if let height { session.allDayHeight = height }

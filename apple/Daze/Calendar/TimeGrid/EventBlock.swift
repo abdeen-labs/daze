@@ -6,6 +6,7 @@ import SwiftUI
 struct EventBlock: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.gridDensity) private var density
 
     let title: String
     let hex: String
@@ -19,23 +20,26 @@ struct EventBlock: View {
     var continuesBefore = false
     var continuesAfter = false
 
-    /// True when `height` fits at least two lines (title + time).
-    static func hasTimeLine(height: CGFloat) -> Bool { lines(height: height) >= 2 }
+    /// True when `height` fits at least two lines (title + time). Compact columns are too narrow
+    /// for the time.
+    static func hasTimeLine(height: CGFloat, density: GridDensity) -> Bool {
+        density == .regular && lines(height: height, density: density) >= 2
+    }
 
-    private static func lines(height: CGFloat) -> Int {
-        max(1, Int((height - 2 * Theme.Event.inset.height) / Theme.Event.textLine))
+    private static func lines(height: CGFloat, density: GridDensity) -> Int {
+        max(1, Int((height - 2 * density.eventInset.height) / density.textLine))
     }
 
     var body: some View {
         let palette = EventPalette(hex: hex, colorScheme, contrast)
         let face = EventFace(palette, treatment: treatment, isPast: isPast, isSelected: isSelected)
-        let lines = Self.lines(height: height)
-        SideInsets(leading: Theme.Event.inset.width, trailing: Theme.Space.xs) {
+        let lines = Self.lines(height: height, density: density)
+        SideInsets(leading: density.eventInset.width, trailing: trailingInset) {
             if lines >= 2 { tall(lines: lines) } else { short }
         }
-        .font(Theme.Typeface.event)
+        .font(density.eventFont)
         .foregroundStyle(face.inkStyle)
-        .padding(.vertical, lines >= 2 ? Theme.Event.inset.height : 0)
+        .padding(.vertical, lines >= 2 ? density.eventInset.height : 0)
         .frame(
             maxWidth: .infinity, maxHeight: .infinity,
             alignment: lines >= 2 ? .topLeading : .leading
@@ -52,32 +56,32 @@ struct EventBlock: View {
     private func tall(lines: Int) -> some View {
         let place = lines >= 3 ? location.flatMap { $0.isEmpty ? nil : $0 } : nil
         return ViewThatFits(in: .horizontal) {
-            VStack(alignment: .leading, spacing: 0) {
-                widestWord
-                titleText
-                    .lineLimit(max(1, min(lines - (place == nil ? 1 : 2), 3)))
-                    // Let the time label and widest word drive ViewThatFits width measurement.
-                    .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
-                Text(time)
-                    .monospacedDigit()
-                    .fixedSize()
-                if let place {
-                    Text(place)
-                        .lineLimit(1)
+            if density == .regular {
+                VStack(alignment: .leading, spacing: 0) {
+                    widestWord
+                    titleText
+                        .lineLimit(max(1, min(lines - (place == nil ? 1 : 2), 3)))
+                        // Let the time label and widest word drive ViewThatFits width measurement.
                         .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    Text(time)
+                        .monospacedDigit()
+                        .fixedSize()
+                    if let place {
+                        Text(place)
+                            .lineLimit(1)
+                            .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
                 widestWord
                 cut(titleText, lines: lines)
                     .frame(
-                        minWidth: 0, idealWidth: Theme.Event.legibleWidth, maxWidth: .infinity,
+                        minWidth: 0, idealWidth: legibleWidth ?? 0, maxWidth: .infinity,
                         alignment: .leading)
             }
             // Too narrow to wrap cleanly without mid-word breaks: stack one word per line.
-            cut(oneWordPerLine.fixedSize(), lines: lines)
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .fadesOut()
+            cut(oneWordPerLine.fixedSize(), lines: lines).fadesEnd(of: title)
         }
     }
 
@@ -95,13 +99,13 @@ struct EventBlock: View {
     private func cut(_ text: some View, lines: Int) -> some View {
         text
             .fixedSize(horizontal: false, vertical: true)
-            .frame(height: CGFloat(lines) * Theme.Event.textLine, alignment: .top)
+            .frame(height: CGFloat(lines) * density.textLine, alignment: .top)
             .clipped()
     }
 
     private var short: some View {
         ViewThatFits(in: .horizontal) {
-            if !time.isEmpty {
+            if !time.isEmpty, density == .regular {
                 HStack(spacing: Theme.Space.s) {
                     titleText
                     Text(time).monospacedDigit()
@@ -109,16 +113,21 @@ struct EventBlock: View {
                 .fixedSize()
             }
             titleText
+                .fixedSize(horizontal: legibleWidth == nil, vertical: false)
                 .frame(
-                    minWidth: Theme.Event.legibleWidth, idealWidth: Theme.Event.legibleWidth,
-                    maxWidth: .infinity, alignment: .leading)
-            titleText
-                .fixedSize()
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .fadesOut()
+                    minWidth: legibleWidth, idealWidth: legibleWidth, maxWidth: .infinity,
+                    alignment: .leading)
+            titleText.fadesEnd(of: title)
         }
         .lineLimit(1)
     }
+
+    /// From this width a cut title ends in an ellipsis. Compact columns have no room for one.
+    private var legibleWidth: CGFloat? {
+        density == .compact ? nil : Theme.Event.legibleWidth
+    }
+
+    private var trailingInset: CGFloat { density == .compact ? 1 : Theme.Space.xs }
 
     private var titleText: some View { titleText(title) }
 
@@ -129,25 +138,12 @@ struct EventBlock: View {
     }
 
     private var shape: UnevenRoundedRectangle {
-        let radius = min(Theme.Radius.block, height / 2)
+        let radius = min(density.blockRadius, height / 2)
         let top = continuesBefore ? 0 : radius
         let bottom = continuesAfter ? 0 : radius
         return UnevenRoundedRectangle(
             topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom,
             topTrailingRadius: top)
-    }
-}
-
-extension View {
-    /// Applies a trailing horizontal fade mask for overflowing text.
-    fileprivate func fadesOut() -> some View {
-        mask {
-            HStack(spacing: 0) {
-                Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: 14)
-            }
-        }
     }
 }
 

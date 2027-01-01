@@ -15,11 +15,6 @@
             @Bindable var model = phone.model
             @Bindable var reminders = phone.model.reminders
             PhoneMainScreen()
-                .onGeometryChange(for: Bool.self) {
-                    $0.size.width >= PhonePosition.wideWidth
-                } action: {
-                    phone.setWide($0)
-                }
                 .editScopePrompt(model.scopePrompter)
                 .reminderDeletion(model)
                 // Defer root alerts while a sheet or editor covers the screen.
@@ -177,7 +172,12 @@
         @ViewBuilder private func calendar(for mode: PhoneViewMode) -> some View {
             switch mode {
             case .month: PhoneMonthView()
-            case .days, .day: PhoneTimeGrid(position: phone.position, state: grid)
+            case .week: PhoneTimeGrid(position: phone.position, state: grid)
+            case .day:
+                VStack(spacing: 0) {
+                    PhoneWeekStrip(day: phone.position.day)
+                    PhoneTimeGrid(position: phone.position, state: grid)
+                }
             case .agenda: PhoneAgendaView()
             }
         }

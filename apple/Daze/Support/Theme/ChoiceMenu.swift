@@ -11,16 +11,19 @@ struct ChoiceMenu<Value: Hashable, Choices: View>: View {
     let current: Text
     /// Optional calendar color hex shown as a leading dot.
     var hex: String?
+    /// Shows the label before the value and makes the whole line the button.
+    var isRow = false
     @ViewBuilder let choices: Choices
 
     init(
         _ label: LocalizedStringKey, selection: Binding<Value>, current: Text, hex: String? = nil,
-        @ViewBuilder choices: () -> Choices
+        isRow: Bool = false, @ViewBuilder choices: () -> Choices
     ) {
         self.label = label
         _selection = selection
         self.current = current
         self.hex = hex
+        self.isRow = isRow
         self.choices = choices()
     }
 
@@ -33,10 +36,10 @@ struct ChoiceMenu<Value: Hashable, Choices: View>: View {
                 current
             }
         }
-        .buttonStyle(.dazeChoice)
+        .buttonStyle(ChoiceButtonStyle(label: isRow ? label : nil))
         .accessibilityLabel(label)
         .accessibilityValue(current)
-        .floating(isPresented: $isOpen) {
+        .floating(isPresented: $isOpen, edge: isRow ? .trailing : .leading) {
             ChoiceList(selection: $selection, close: { isOpen = false }) { choices }
         }
     }

@@ -3,25 +3,19 @@ import SwiftUI
 
 extension View {
     /// Animates row expansion, collapse, and reload updates across an agenda list so rows below
-    /// an expanded item shift smoothly. Pass `false` for `animatesReloads` on infinitely scrolling
-    /// lists that append days on scroll.
-    func animatesAgenda(animatesReloads: Bool = true) -> some View {
-        modifier(AgendaMotion(animatesReloads: animatesReloads))
-    }
+    /// an expanded item shift smoothly.
+    func animatesAgenda() -> some View { modifier(AgendaMotion()) }
 }
 
 private struct AgendaMotion: ViewModifier {
     @Environment(AppModel.self) private var model
 
-    let animatesReloads: Bool
-
     func body(content: Content) -> some View {
-        let reloading = animatesReloads ? Theme.Motion.slide : nil
         content
             .motion(Theme.Motion.slide, value: model.openDetail)
             .motion(Theme.Motion.slide, value: model.reminders.openDetail)
-            .motion(reloading, value: model.reloads)
-            .motion(reloading, value: model.reminders.reloads)
+            .motion(Theme.Motion.slide, value: model.reloads)
+            .motion(Theme.Motion.slide, value: model.reminders.reloads)
     }
 }
 
@@ -38,6 +32,8 @@ struct AgendaDay: View {
 
     let section: Agenda.Section
     var anchor = DetailPresentation.Anchor.agenda
+    /// Opens an event elsewhere instead of expanding its row.
+    var opening: ((OccurrenceView) -> Void)?
 
     var body: some View {
         TimelineView(.everyMinute) { timeline in
@@ -46,7 +42,7 @@ struct AgendaDay: View {
             VStack(spacing: 0) {
                 ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, row in
                     if index == nowIndex { AgendaNowLine(nowMs: nowMs) }
-                    AgendaEventRow(row: row, anchor: anchor, nowMs: nowMs)
+                    AgendaEventRow(row: row, anchor: anchor, nowMs: nowMs, opening: opening)
                 }
                 if nowIndex == section.rows.count { AgendaNowLine(nowMs: nowMs) }
             }
@@ -83,7 +79,7 @@ private struct AgendaTime: View {
         Text(text)
             .monospacedDigit()
             .lineLimit(1)
-            .minimumScaleFactor(0.75)
+            .minimumScaleFactor(0.6)
             .frame(width: Theme.Agenda.timeColumn(in: model.clock.context) * scale, alignment: .leading)
     }
 }
@@ -97,13 +93,14 @@ extension Theme.Agenda {
     }
 }
 
-/// Single agenda row that expands inline when opened.
+/// Single agenda row that expands inline when opened unless an `opening` handler is provided.
 struct AgendaEventRow: View {
     @Environment(AppModel.self) private var model
 
     let row: Agenda.Row
     let anchor: DetailPresentation.Anchor
     var nowMs: Int64?
+    var opening: ((OccurrenceView) -> Void)?
 
     var body: some View {
         let occurrence = row.occurrence
@@ -149,6 +146,7 @@ struct AgendaEventRow: View {
     }
 
     private func open() {
+        if let opening { return opening(row.occurrence) }
         model.select(row.occurrence, on: row.day)
         model.openDetail = DetailPresentation(occurrenceID: row.occurrence.id, anchor: anchor)
     }
@@ -156,12 +154,20 @@ struct AgendaEventRow: View {
 
 private struct AgendaEventLine: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isHovered = false
 
     let row: Agenda.Row
     let isSelected: Bool
     let isPast: Bool
     let isJoinable: Bool
+
+    /// Large text leaves no room for Join beside the title.
+    private var titleLayout: AnyLayout {
+        typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.s))
+            : AnyLayout(HStackLayout(spacing: 10))
+    }
 
     var body: some View {
         let occurrence = row.occurrence
@@ -173,17 +179,19 @@ private struct AgendaEventLine: View {
                 hex: occurrence.color, size: Theme.Event.dot,
                 isHollow: occurrence.treatment == .tentative)
                 .opacity(isDeclined ? 0.4 : 1)
-            Text(occurrence.displayTitle)
-                .fontWeight(.semibold)
-                .strikethrough(isDeclined)
-                .giftForBirthday(occurrence.isBirthday)
-                .foregroundStyle(isPast || isDeclined ? .dazeMuted : .dazeInk)
-                #if os(macOS)
-                    .lineLimit(1)
-                    .help(occurrence.displayTitle)
-                #endif
-            Spacer(minLength: 0)
-            if isJoinable { JoinCallButton(occurrence: occurrence) }
+            titleLayout {
+                Text(occurrence.displayTitle)
+                    .fontWeight(.semibold)
+                    .strikethrough(isDeclined)
+                    .giftForBirthday(occurrence.isBirthday)
+                    .foregroundStyle(isPast || isDeclined ? .dazeMuted : .dazeInk)
+                    #if os(macOS)
+                        .lineLimit(1)
+                        .help(occurrence.displayTitle)
+                    #endif
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if isJoinable { JoinCallButton(occurrence: occurrence) }
+            }
         }
         .padding(.horizontal, Theme.Agenda.margin)
         .padding(.vertical, 3)
@@ -212,18 +220,15 @@ private struct OpenAgendaEvent: View {
         let palette = EventPalette(hex: occurrence.color, colorScheme, contrast)
         EventDetailReader(occurrence: occurrence, animatesLoading: true) { detail, more, failure in
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: Theme.Space.s) {
+                TitleWithActions {
                     Text(occurrence.displayTitle)
                         .font(Theme.Typeface.openTitle)
                         .strikethrough(occurrence.treatment == .declined)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
-                    if occurrence.canEdit {
-                        BesideTitle(font: Theme.Typeface.openTitle) {
-                            EventActionsMenu(occurrence: occurrence, palette: palette)
-                        }
-                    }
+                } actions: {
+                    EventCardActions(
+                        occurrence: occurrence, palette: palette, font: Theme.Typeface.openTitle)
                 }
                 Text(time(detail)).padding(.top, 3)
                 if let place = place(detail) {

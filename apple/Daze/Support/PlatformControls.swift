@@ -280,6 +280,15 @@ extension View {
 
 /// Form row pairing a label with a styled `TextField`.
 struct LabeledTextField: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// The same for every field, so that fields below each other line up whatever their labels.
+    #if os(macOS)
+        private static let width: CGFloat = 280
+    #else
+        private static let width: CGFloat = 220
+    #endif
+
     private let label: LocalizedStringKey
     @Binding private var text: String
     private let prompt: Text?
@@ -291,14 +300,27 @@ struct LabeledTextField: View {
     }
 
     var body: some View {
-        LabeledContent {
-            TextField(label, text: $text, prompt: prompt)
-                .labelsHidden()
-                .fieldSurface(label)
-                .foregroundStyle(.dazeInk)
-                .frame(minWidth: 150, maxWidth: 280)
-        } label: {
-            Text(label).accessibilityHidden(true)
+        // Stacks every field at these sizes, rather than only those with a long label.
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: Theme.Space.m) {
+                title
+                field
+            }
+        } else {
+            LabeledContent {
+                field.frame(width: Self.width)
+            } label: {
+                title
+            }
         }
+    }
+
+    private var title: some View { Text(label).accessibilityHidden(true) }
+
+    private var field: some View {
+        TextField(label, text: $text, prompt: prompt)
+            .labelsHidden()
+            .fieldSurface(label)
+            .foregroundStyle(.dazeInk)
     }
 }

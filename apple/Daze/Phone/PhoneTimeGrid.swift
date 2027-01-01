@@ -2,7 +2,7 @@
     import DazeFFI
     import SwiftUI
 
-    /// iOS day, 3-day, and week time grid; the hour gutter stays fixed while horizontal swipes
+    /// iOS day and week time grid; the hour gutter stays fixed while horizontal swipes
     /// page the day columns.
     struct PhoneTimeGrid: View {
         @Environment(AppModel.self) private var model
@@ -16,10 +16,13 @@
         private var hourHeight: CGFloat { min(scaledHour, Theme.Grid.hourHeight * 1.4) }
 
         var body: some View {
-            PhoneGridPages(
-                position: position, state: state, hourHeight: hourHeight,
-                openingOffset: openingOffset)
-                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            GeometryReader { proxy in
+                PhoneGridPages(
+                    position: position, isWide: proxy.size.width >= PhonePosition.wideWidth,
+                    state: state, hourHeight: hourHeight,
+                    openingOffset: openingOffset)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
 
         private var openingOffset: CGFloat {
@@ -36,22 +39,29 @@
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
         @Environment(\.layoutDirection) private var layoutDirection
-        @ScaledMetric(relativeTo: .caption) private var labelWidth = Theme.Grid.labelWidth
+        @Environment(\.verticalSizeClass) private var verticalSize
+        @ScaledMetric(relativeTo: .caption) private var labelScale: CGFloat = 1
         @State private var session = GridDragSession()
         @State private var scroll: ScrollPosition
         @State private var edges = GridEdges()
+        /// Width of the day columns.
+        @State private var gridWidth: CGFloat = 0
+        /// Height of the whole grid, with the all-day events.
+        @State private var height: CGFloat = 0
 
         let position: PhonePosition
+        let isWide: Bool
         let state: PhoneGridState
         let hourHeight: CGFloat
         /// Default vertical scroll offset used on initial load and after explicit day navigation.
         let openingOffset: CGFloat
 
         init(
-            position: PhonePosition, state: PhoneGridState, hourHeight: CGFloat,
+            position: PhonePosition, isWide: Bool, state: PhoneGridState, hourHeight: CGFloat,
             openingOffset: CGFloat
         ) {
             self.position = position
+            self.isWide = isWide
             self.state = state
             self.hourHeight = hourHeight
             self.openingOffset = openingOffset
@@ -61,35 +71,43 @@
         }
 
         var body: some View {
-            let context = model.clock.context
-            let days = position.page(in: context)
-            // Single-day view reserves trailing width for the adjacent day peek.
-            let isAlone = position.columnCount == 1
-            let peek = isAlone ? Theme.Phone.peek : 0
+            let days = position.page(in: model.clock.context)
+            let columns = DayColumns(count: days.count)
+            let width = density.labelWidth * labelScale
             VStack(spacing: 0) {
                 VStack(spacing: Theme.Space.xxs) {
-                    pages(peek: peek) { PhoneAllDayRow(days: $0) }
-                    pages(peek: peek) { PhoneGridHeader(days: $0, isAlone: isAlone) }
+                    // A single day is named above the grid already.
+                    if days.count > 1 { pages { PhoneGridHeader(days: $0) } }
+                    pages { PhoneAllDayRow(days: $0, fewLines: fewLines, tallest: height * 0.4) }
                 }
                 // Shared coordinate space so all-day drag gestures span both the bars and day headers.
                 .coordinateSpace(.allDaySection)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) {
                     session.allDayHeight = $0
                 }
-                .padding(.leading, labelWidth)
+                .padding(.leading, width)
+                .overlay(alignment: .bottomLeading) {
+                    if isShort { PhoneAllDayGutter(days: days, fewLines: fewLines).frame(width: width) }
+                }
                 ScrollView {
                     HStack(alignment: .top, spacing: 0) {
                         HourLabels(
                             hourHeight: hourHeight, showsNow: days.contains(model.clock.today)
                         )
-                        .frame(width: labelWidth)
-                        pages(peek: peek) {
-                            PhoneGridDays(days: $0, hourHeight: hourHeight, edges: edges) { y in
+                        .frame(width: width)
+                        pages {
+                            PhoneGridDays(
+                                geometry: TimeGridGeometry(
+                                    days: $0, width: gridWidth, hourHeight: hourHeight,
+                                    density: density),
+                                edges: edges
+                            ) { y in
                                 scroll.scrollTo(y: y)
                             }
                         }
                         .onGeometryChange(for: CGFloat.self, of: \.size.width) {
-                            session.geometry.width = $0 - peek
+                            gridWidth = $0
+                            session.geometry.width = $0
                         }
                     }
                 }
@@ -108,23 +126,19 @@
                     if phase == .interacting { state.offset = context.geometry.contentOffset.y }
                 }
                 .scrollIndicators(.hidden)
-                // Mask top corners of day columns during vertical scrolling so corners move with
-                // each page.
-                .mask {
-                    HStack(spacing: 0) {
-                        Rectangle().frame(width: labelWidth)
-                        pages(peek: peek) {
-                            LaneTops(
-                                columns: DayColumns(
-                                    count: $0.lowerBound.distance(to: $0.upperBound)))
-                                .flipsForRightToLeftLayoutDirection(true)
-                        }
-                    }
-                    // Ignore vertical safe area only; ignoring horizontal edges would misalign the cutouts with the columns.
-                    .ignoresSafeArea(edges: .vertical)
+                // The bottom runs under the floating dock, which has its own fade.
+                // The dock fades the bottom, except on a phone on its side.
+                .fadesScrollEdges(isShort ? .all : .top)
+                .background {
+                    pages { DayLanes(days: $0, columns: columns) }
+                        .padding(.leading, width)
+                        .ignoresSafeArea(edges: .bottom)
                 }
             }
-            .swipesPages(of: phone.travel, margin: labelWidth + peek) {
+            .padding(.trailing, density == .compact ? Theme.Space.xxs : Theme.Space.m)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+            .environment(\.gridDensity, density)
+            .swipesPages(of: phone.travel, margin: width) {
                 !session.isActive && session.drag == nil
             } turn: {
                 phone.turn(by: $0)
@@ -139,11 +153,14 @@
             .environment(state)
             .onChange(of: days, initial: true) {
                 session.cancel()
+                state.showsAllAllDay = false
                 session.geometry.days = days
+                session.geometry.density = density
                 session.geometry.isRightToLeft = layoutDirection == .rightToLeft
             }
             .onChange(of: hourHeight, initial: true) { session.geometry.hourHeight = hourHeight }
             .onChange(of: phone.revealRequests) {
+                if state.keepsOffset { return }
                 state.offset = nil
                 Theme.Motion.run(Theme.Motion.page) { scroll.scrollTo(y: openingOffset) }
             }
@@ -155,20 +172,33 @@
             }
         }
 
+        /// Seven days leave narrow columns, except on a wide screen.
+        private var density: GridDensity {
+            position.columnCount == 1 || isWide ? .regular : .compact
+        }
+
+        /// A phone on its side.
+        private var isShort: Bool { verticalSize == .compact }
+
+        /// How many lines of all-day events show before the rest is behind "+N more".
+        private var fewLines: Int { isShort ? 1 : 3 }
+
         private func pages(
-            peek: CGFloat, @ViewBuilder content: @escaping (Range<Day>) -> some View
+            @ViewBuilder content: @escaping (Range<Day>) -> some View
         ) -> some View {
-            Pages(travel: phone.travel, peek: peek, open: { phone.turn(by: $0) }) { offset in
+            Pages(travel: phone.travel) { offset in
                 content(position.turned(by: offset).page(in: model.clock.context))
             }
         }
     }
 
-    /// Shared state preserved across iOS day, 3-day, and week time-grid views.
+    /// Shared state preserved across iOS day and week time-grid views.
     @Observable
     final class PhoneGridState {
         /// User-adjusted vertical scroll offset, or nil while using the default opening offset.
         @ObservationIgnored var offset: CGFloat?
+        /// True while a day opens from a week at the hours that were on screen.
+        @ObservationIgnored var keepsOffset = false
         var newEventMinutes = 60
         var showsAllAllDay = false
     }
@@ -180,34 +210,40 @@
 
     // MARK: - Headers & all-day
 
-    /// Day header row; tapping a day in multi-day view switches to single-day view.
+    /// Names of a week's days; tapping one shows only that day.
     private struct PhoneGridHeader: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
-        @Environment(\.isCurrentPage) private var isCurrentPage
-        @ScaledMetric(relativeTo: .callout) private var height = Theme.Grid.headerHeight
+        @Environment(\.gridDensity) private var density
+        @ScaledMetric(relativeTo: .callout) private var scale: CGFloat = 1
 
         let days: Range<Day>
-        let isAlone: Bool
 
         var body: some View {
+            let height = (density == .compact ? 48 : Theme.Grid.headerHeight) * scale
             WeekRowLayout(
                 start: days.lowerBound, metrics: WeekRowMetrics(header: 0, line: height),
-                columns: DayColumns(count: days.lowerBound.distance(to: days.upperBound))
+                columns: DayColumns(count: days.count)
             ) {
                 ForEach(days) { day in
-                    let slot = WeekRowLayout.Slot.day(day)
-                    if isAlone {
-                        name(of: day).accessibilityAddTraits(.isHeader).weekSlot(slot)
-                    } else {
-                        name(of: day)
-                            .contentShape(.rect)
-                            .onTapGesture { phone.openDay(day) }
-                            .accessibilityAddTraits([.isHeader, .isButton])
-                            .accessibilityHint("Shows only this day")
-                            .accessibilityAction { phone.openDay(day) }
-                            .weekSlot(slot)
+                    let isToday = day == model.clock.today
+                    Group {
+                        if density == .compact {
+                            compactName(of: day, isToday: isToday)
+                        } else {
+                            name(of: day, isToday: isToday)
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(.rect)
+                    .onTapGesture { phone.openDay(day) }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(
+                        PhoneDayWording.name(of: day, isToday: isToday, in: model.clock.context))
+                    .accessibilityAddTraits([.isHeader, .isButton])
+                    .accessibilityHint("Shows only this day")
+                    .accessibilityAction { phone.openDay(day) }
+                    .weekSlot(.day(day))
                 }
             }
             .frame(height: height)
@@ -216,128 +252,190 @@
             .accessibilityElement(children: .contain)
         }
 
-        private func name(of day: Day) -> some View {
+        /// The weekday's initial above the day of the month.
+        private func compactName(of day: Day, isToday: Bool) -> some View {
             let context = model.clock.context
-            let today = model.clock.today
-            let isToday = day == today
-            let weekday = Text(context.format(day, context.style.weekday(.abbreviated)))
-            return Group {
-                if isAlone, !isCurrentPage {
-                    // Peeking adjacent pages have limited width, so show only the abbreviated weekday.
-                    weekday.foregroundStyle(.dazeMuted)
-                } else if isAlone {
-                    Group {
-                        switch day {
-                        case today: Text("Today")
-                        case today + 1: Text("Tomorrow")
-                        case today - 1: Text("Yesterday")
-                        default: weekday
-                        }
-                    }
-                    .font(Theme.Typeface.text(14, .bold, relativeTo: .callout))
-                } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(context.format(day, context.style.day()))
-                            .font(Theme.Typeface.gridDay)
-                            .foregroundStyle(isToday ? .dazeAccent : .dazeInk)
-                        weekday
-                            .fontWeight(isToday ? .bold : .medium)
-                            .foregroundStyle(isToday ? .dazeInk : .dazeMuted)
-                    }
-                }
+            return VStack(spacing: 1) {
+                Text(context.format(day, context.style.weekday(.narrow)))
+                    .font(Theme.Typeface.text(9, .semibold, relativeTo: .callout))
+                    .foregroundStyle(isToday ? .dazeAccent : .dazeMuted)
+                Text(context.format(day, context.style.day()))
+                    .font(Theme.Typeface.heading(15, relativeTo: .callout))
+                    .foregroundStyle(isToday ? .dazeOnAccent : .dazeInk)
+                    .frame(width: 30 * scale, height: 28 * scale)
+                    .background { Pill().fill(.dazeAccent).opacity(isToday ? 1 : 0) }
             }
-            .font(Theme.Typeface.text(12, .semibold, relativeTo: .callout))
+            .fixedSize()
+        }
+
+        private func name(of day: Day, isToday: Bool) -> some View {
+            let context = model.clock.context
+            return HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(context.format(day, context.style.day()))
+                    .font(Theme.Typeface.gridDay)
+                    .foregroundStyle(isToday ? .dazeAccent : .dazeInk)
+                Text(context.format(day, context.style.weekday(.abbreviated)))
+                    .font(Theme.Typeface.text(12, isToday ? .bold : .medium, relativeTo: .callout))
+                    .foregroundStyle(isToday ? .dazeInk : .dazeMuted)
+            }
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .padding(.leading, Theme.Grid.gap / 2 + Theme.Event.barInset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(PhoneDayWording.name(of: day, isToday: isToday, in: context))
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    /// Expandable all-day/multi-day bar strip above the iOS time grid supporting touch-hold
-    /// creation and dragging.
-    private struct PhoneAllDayRow: View {
-        private static let fewLines = 3
+    extension AppModel {
+        /// The all-day events and reminders of some days, in lines.
+        fileprivate func allDayRow(on days: Range<Day>) -> WeekLayout {
+            let context = clock.context
+            return WeekLayout(
+                start: days.lowerBound, dayCount: days.count,
+                items: occurrences.map { LayoutItem($0, in: context) }.filter(\.isBar)
+                    + reminderEntries.filter { $0.minute == nil }.map { LayoutItem($0, in: context) })
+        }
+    }
 
+    /// "+N" beside the all-day events of a phone on its side, where one line of them shows.
+    private struct PhoneAllDayGutter: View {
+        @Environment(AppModel.self) private var model
+        @Environment(PhoneGridState.self) private var state
+        @Environment(\.gridDensity) private var density
+        @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
+
+        let days: Range<Day>
+        let fewLines: Int
+
+        var body: some View {
+            let hidden = model.allDayRow(on: days).segments.count { $0.lane >= fewLines }
+            if hidden > 0, !state.showsAllAllDay {
+                Button {
+                    Theme.Motion.run { state.showsAllAllDay = true }
+                } label: {
+                    Text(verbatim: "+\(hidden)")
+                        .font(density.eventFont)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.dazeMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.trailing, Theme.Grid.labelGap)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .frame(height: density.bar * scale)
+                .padding(.bottom, density.barSpacing)
+                .accessibilityLabel(
+                    Text(
+                        "^[\(hidden) more item](inflect: true)",
+                        comment: "VoiceOver: count of hidden events and reminders on a day."))
+            }
+        }
+    }
+
+    /// All-day and multi-day bars above the iOS time grid, supporting touch-hold creation and
+    /// dragging. "+N more" shows the rest, which scrolls when it gets tall.
+    private struct PhoneAllDayRow: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneGridState.self) private var state
         @Environment(GridDragSession.self) private var session
-        @ScaledMetric(relativeTo: .subheadline) private var line = Theme.Grid.bar
+        @Environment(\.gridDensity) private var density
+        @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
         let days: Range<Day>
+        let fewLines: Int
+        /// The height from which the expanded bars scroll.
+        let tallest: CGFloat
 
         var body: some View {
-            let context = model.clock.context
             let occurrences = Dictionary(
                 model.occurrences.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let entries = model.reminderEntries.filter { $0.minute == nil }
             let reminders = Dictionary(
-                entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let row = WeekLayout(
-                start: days.lowerBound, dayCount: days.count,
-                items: model.occurrences.map { LayoutItem($0, in: context) }.filter(\.isBar)
-                    + entries.map { LayoutItem($0, in: context) })
-            let lines = state.showsAllAllDay ? row.laneCount : min(row.laneCount, Self.fewLines)
-            let fitted = row.fitted(lines: lines)
+                model.reminderEntries.filter { $0.minute == nil }.map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first })
+            let row = model.allDayRow(on: days)
+            let isExpanded = state.showsAllAllDay && row.laneCount > fewLines
+            let lines = isExpanded ? row.laneCount : min(row.laneCount, fewLines)
+            let fitted = fitted(row, lines: lines)
             let metrics = WeekRowMetrics(
-                header: 0, line: line, spacing: Theme.Grid.barSpacing)
+                header: 0, line: density.bar * scale, spacing: density.barSpacing)
+            let step = metrics.line + metrics.spacing
             // Reserve an extra lane while dragging an all-day event.
             // Keep the extra all-day lane while dragging an all-day reminder over the grid so the
             // layout does not shift under the gesture.
             let isMoving = session.reminderDrag.map { $0.startedInAllDay || $0.shown.minute == nil }
             let room = lines + (session.dayDrag == nil && isMoving != true ? 0 : 1)
-            WeekRowLayout(
-                start: row.start, metrics: metrics, columns: DayColumns(count: days.count)
-            ) {
-                ForEach(fitted.segments) { segment in
-                    if let occurrence = occurrences[segment.id] {
-                        // Always round the leading edge because the hour gutter sits to the left
-                        // rather than the screen edge.
-                        PhoneEventChip(
-                            occurrence: occurrence, segment: segment.startingHere)
-                            .opacity(
-                                occurrence.id == session.occurrence?.id
-                                    ? Theme.Event.draggedOpacity : 1)
-                            .touchDragsDays(of: occurrence, isEnabled: occurrence.canEdit)
-                            .weekSlot(row.slot(of: segment.startingHere))
-                    } else if let entry = reminders[segment.id] {
-                        CalendarReminder(entry: entry, place: .allDay)
-                            .touchDragsReminder(entry)
-                            .weekSlot(row.slot(of: segment))
-                    }
-                }
-                ForEach(row.days) { day in
-                    let column = row.start.distance(to: day)
-                    if fitted.hiddenCounts[column] > 0 {
-                        PhoneMoreButton(
-                            count: fitted.hiddenCounts[column], inset: Theme.Event.barInset
-                        ) {
-                            Theme.Motion.run { state.showsAllAllDay = true }
+            let height = CGFloat(room) * step
+            VStack(spacing: 0) {
+                ScrollView {
+                    WeekRowLayout(
+                        start: row.start, metrics: metrics, columns: DayColumns(count: days.count),
+                        lineInset: density.gap / 2, continuingInset: density.gap / 2
+                    ) {
+                        ForEach(fitted.segments) { segment in
+                            if let occurrence = occurrences[segment.id] {
+                                PhoneEventChip(occurrence: occurrence, segment: segment)
+                                    .opacity(
+                                        occurrence.id == session.occurrence?.id
+                                            ? Theme.Event.draggedOpacity : 1)
+                                    .touchDragsDays(of: occurrence, isEnabled: occurrence.canEdit)
+                                    .weekSlot(row.slot(of: segment))
+                            } else if let entry = reminders[segment.id] {
+                                CalendarReminder(entry: entry, place: .allDay)
+                                    .touchDragsReminder(entry)
+                                    .weekSlot(row.slot(of: segment))
+                            }
                         }
-                        .weekSlot(.line(lines - 1, on: day))
+                        ForEach(row.days) { day in
+                            let count = fitted.hiddenCounts[row.start.distance(to: day)]
+                            if count > 0 {
+                                PhoneMoreButton(count: count, inset: density.barInset) {
+                                    Theme.Motion.run { state.showsAllAllDay = true }
+                                }
+                                .weekSlot(.line(lines - 1, on: day))
+                            }
+                        }
+                        AllDayDragPreview(row: row, lastLane: lines)
+                        AllDayReminderPreview(row: row, lastLane: lines)
                     }
+                    .frame(height: height)
+                    // Background touch-drag target for creating new all-day events on empty space.
+                    .background {
+                        Color.clear.contentShape(.rect).touchDragsDays(of: nil)
+                    }
+                    // On the scroll view, the label would hide the bars from VoiceOver.
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("All-day events")
                 }
-                AllDayDragPreview(row: row, lastLane: lines)
-                AllDayReminderPreview(row: row, lastLane: lines)
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .fadesScrollEdges()
+                .frame(height: isExpanded ? min(height, tallest) : height)
+                if isExpanded {
+                    Button {
+                        Theme.Motion.run { state.showsAllAllDay = false }
+                    } label: {
+                        Text("Show less")
+                            .font(density.eventFont)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.dazeMuted)
+                            .padding(.leading, density.gap / 2 + density.barInset)
+                            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            .frame(height: CGFloat(room) * (metrics.line + metrics.spacing))
-            // Background touch-drag target for creating new all-day events on empty space.
-            .background {
-                Color.clear.contentShape(.rect).touchDragsDays(of: nil)
-            }
+            .environment(\.fadesContinuingBars, true)
             .motion(Theme.Motion.slide, value: room)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("All-day events")
         }
-    }
 
-    nonisolated extension WeekLayout.Segment {
-        fileprivate var startingHere: Self {
-            var segment = self
-            segment.continuesBefore = false
-            return segment
+        /// With a single line, `PhoneAllDayGutter` counts the rest, so the line keeps its events.
+        private func fitted(_ row: WeekLayout, lines: Int) -> WeekLayout.Fitted {
+            guard fewLines == 1, lines == 1 else { return row.fitted(lines: lines) }
+            return WeekLayout.Fitted(
+                segments: row.segments.filter { $0.lane == 0 },
+                hiddenCounts: Array(repeating: 0, count: row.dayCount))
         }
     }
 
@@ -360,22 +458,21 @@
         /// Incremented when a drag begins to trigger haptic feedback.
         @State private var grips = 0
 
-        let days: Range<Day>
-        let hourHeight: CGFloat
+        let geometry: TimeGridGeometry
         let edges: GridEdges
         /// Scrolls the enclosing ScrollView to a new vertical offset during edge scrolling.
         let scroll: (CGFloat) -> Void
 
         var body: some View {
             let clock = model.clock
-            let blocks = GridBlock.blocks(
-                of: model.occurrences, on: days, hourHeight: hourHeight, in: clock.context)
-            let reminders = ReminderStacks.place(
-                model.reminderEntries, over: blocks.map(\.placed),
-                in: TimeGridGeometry(days: days, width: 0, hourHeight: hourHeight))
-            TimeGridLayout(days: days, hourHeight: hourHeight) {
+            let (days, hourHeight) = (geometry.days, geometry.hourHeight)
+            let contents = GridContents(
+                model.occurrences, model.reminderEntries, in: geometry, context: clock.context,
+                keeping: model.keptInGrid)
+            let blocks = contents.blocks
+            TimeGridLayout(days: days, hourHeight: hourHeight, density: geometry.density) {
                 ForEach(days) { day in
-                    PhoneGridColumn(day: day, hasLines: days.count == 1)
+                    PhoneGridColumn(hasLines: days.count == 1)
                         .timeGridSlot(.column(day))
                 }
                 if days.contains(clock.today) {
@@ -393,9 +490,12 @@
                     }
                     .transition(.grow)
                     .timeGridSlot(.block(block.placed))
-                    .accessibilitySortPriority(priority(block.placed.piece))
+                    .accessibilitySortPriority(geometry.priority(of: block.placed.piece))
                 }
-                ReminderGridChips(placed: reminders, days: days)
+                ReminderGridChips(placed: contents.reminders, days: days)
+                MoreBlocks(
+                    more: contents.more, geometry: geometry,
+                    open: days.count == 1 ? nil : { openDay($0.day) })
                 TimeDragPreview(days: days, hourHeight: hourHeight)
                 ReminderDragPreview(days: days, hourHeight: hourHeight)
                 if session.occurrence == nil {
@@ -406,12 +506,13 @@
             }
             .contentShape(.rect)
             .gesture(
-                TouchDrag(minimumDuration: TouchDrag.hold) { hold(at: $0, among: blocks, reminders) } moved: {
+                TouchDrag(minimumDuration: TouchDrag.hold) { hold(at: $0, among: contents) } moved: {
                     move(to: $0)
                 } ended: {
                     letGo($0)
                 }
             )
+            .motion(Theme.Motion.slide, value: contents.more.map { $0.occurrences.map(\.id) })
             .coordinateSpace(.timeGrid)
             .accessibilityElement(children: .contain)
             .task(id: grip != nil) {
@@ -426,20 +527,32 @@
             }
         }
 
+        /// Shows only this day, at the hours that are on screen now.
+        private func openDay(_ day: Day) {
+            state.offset = edges.scroll.visible.lowerBound
+            state.keepsOffset = true
+            phone.openDay(day)
+            // The day has appeared by then.
+            Task { state.keepsOffset = false }
+        }
+
         // MARK: Dragging
 
-        private func hold(
-            at location: CGPoint, among blocks: [GridBlock], _ reminders: [ReminderStacks.Placed]
-        ) {
+        private func hold(at location: CGPoint, among contents: GridContents) {
+            guard session.geometry.block(at: location, among: contents.more.map(\.placed)) == nil
+            else { return }
             // Hit-test reminders first since they render above event blocks.
-            if let placed = session.geometry.reminder(at: location, among: reminders) {
+            if let placed = session.geometry.reminder(at: location, among: contents.reminders) {
                 let entry = placed.entries[0]
                 guard !placed.isMore, entry.reminder.canEdit else { return }
-                take(Grip(kind: .move(WallSpan(start: 0, end: 0)), occurrence: nil, reminder: entry, start: location))
+                take(
+                    Grip(
+                        kind: .move(WallSpan(start: 0, end: 0)), occurrence: nil, reminder: entry,
+                        start: location))
                 return
             }
-            let placed = session.geometry.block(at: location, among: blocks.map(\.placed))
-            guard let block = blocks.first(where: { $0.placed == placed }) else {
+            let placed = session.geometry.block(at: location, among: contents.blocks.map(\.placed))
+            guard let block = contents.blocks.first(where: { $0.placed == placed }) else {
                 take(.createByTouch(minutes: state.newEventMinutes), nil, at: location)
                 return
             }
@@ -453,7 +566,7 @@
         private func take(_ grip: Grip) {
             self.grip = grip
             grips += 1
-            edges.scroll.contentHeight = 24 * hourHeight
+            edges.scroll.contentHeight = 24 * geometry.hourHeight
             edges.scroll.take(at: grip.start)
             report(grip.start)
         }
@@ -533,22 +646,16 @@
                         letGo($0)
                     })
         }
-
-        /// VoiceOver sort priority: left-to-right by day, then top-to-bottom by start minute.
-        private func priority(_ piece: WallSpan.Piece) -> Double {
-            Double(piece.day.distance(to: days.upperBound) * 10_000 - piece.start)
-        }
     }
 
+    /// The empty part of a day. `DayLanes` draws the column itself.
     private struct PhoneGridColumn: View {
         @Environment(AppModel.self) private var model
 
-        let day: Day
         let hasLines: Bool
 
         var body: some View {
-            Rectangle()
-                .fill(day == model.clock.today ? .dazeToday : .dazeLane)
+            Color.clear
                 .overlay { if hasLines { HourLines() } }
                 .padding(.horizontal, Theme.Grid.gap / 2)
                 .contentShape(.rect)

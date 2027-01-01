@@ -4,6 +4,7 @@ import SwiftUI
 struct AddCalendarSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model: AddCalendarModel
+    @FocusState private var focus: AddCalendarFields.Field?
 
     /// Gets the new calendar's ID, or nil when nothing was added.
     let onFinish: (String?) -> Void
@@ -31,9 +32,11 @@ struct AddCalendarSheet: View {
             } footer: {
                 Text(explanation)
             }
-            AddCalendarFields(model: model, submit: submit)
+            AddCalendarFields(model: model, focus: $focus, submit: submit)
         }
         .formStyle(.daze)
+        .defaultFocus($focus, model.firstField)
+        .onChange(of: model.kind) { focus = model.firstField }
         .disabled(model.isWorking)
     }
 
@@ -104,10 +107,10 @@ struct AddCalendarSheet: View {
 }
 
 private struct AddCalendarFields: View {
-    private enum Field { case name, address }
+    enum Field { case name, address }
 
-    @FocusState private var focus: Field?
     @Bindable var model: AddCalendarModel
+    @FocusState.Binding var focus: Field?
     let submit: () -> Void
 
     var body: some View {
@@ -129,8 +132,6 @@ private struct AddCalendarFields: View {
             if model.kind != .link { problem }
             ColorField(hex: model.color) { model.color = $0 }
         }
-        .defaultFocus($focus, model.kind == .link ? .address : .name)
-        .onChange(of: model.kind) { focus = model.kind == .link ? .address : .name }
     }
 
     @ViewBuilder private var problem: some View {
@@ -138,4 +139,8 @@ private struct AddCalendarFields: View {
             SettingsWarning(message: Text(failure))
         }
     }
+}
+
+extension AddCalendarModel {
+    fileprivate var firstField: AddCalendarFields.Field { kind == .link ? .address : .name }
 }

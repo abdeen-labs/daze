@@ -83,7 +83,7 @@
                 .onKeyPress(.escape) {
                     if onEscape() { return .handled }
                     if model.openDetail != nil || model.openDayList != nil
-                        || model.reminders.openDetail != nil
+                        || model.openMore != nil || model.reminders.openDetail != nil
                     {
                         model.closePopovers()
                         return .handled

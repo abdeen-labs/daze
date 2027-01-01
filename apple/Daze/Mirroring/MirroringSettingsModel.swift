@@ -57,13 +57,6 @@ final class MirroringSettingsModel {
         }
     }
 
-    /// Confirms the candidate calendar as the source calendar for a rule synced from another device.
-    func confirm(calendarID: String, ruleID: String) async {
-        await commands.perform(.changeMirroring) {
-            try $0.confirmMirroringSource(ruleId: ruleID, calendarId: calendarID)
-        }
-    }
-
     func setShowsCopies(_ shows: Bool) async {
         await showsCopies.change(to: shows) {
             await commands.perform(.changeMirroring) {

@@ -68,6 +68,7 @@
                 content.onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
+            .fadesScrollEdges()
             .presentationDetents([.height(height)])
             .presentationDragIndicator(.hidden)
         }

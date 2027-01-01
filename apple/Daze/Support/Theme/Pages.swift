@@ -58,40 +58,29 @@ final class Travel {
 // MARK: - Pages
 
 extension EnvironmentValues {
-    /// False for adjacent peeking or off-center pages; true only for the active page.
+    /// True only for the active page.
     @Entry var isCurrentPage = true
     /// Continuous page index at the leading edge (fractional while animating or swiping).
     @Entry fileprivate var pagePosition: CGFloat = 0
 }
 
-/// Displays the active calendar page alongside adjacent pages during swipes or peeks.
+/// Displays the active calendar page alongside adjacent pages during swipes.
 ///
 /// `content` receives the integer offset from the active page (`0` for current, `1` for next,
 /// `-1` for previous) and must derive its days from that offset and value-typed inputs so
 /// outgoing pages retain their content while animating off screen.
 struct Pages<Content: View>: View {
     let travel: Travel
-    /// Trailing width reserved to preview the start of the next page.
-    var peek: CGFloat = 0
-    /// Invoked with the page offset when a peeking adjacent page is tapped.
-    var open: ((Int) -> Void)?
     @ViewBuilder let content: (Int) -> Content
 
     var body: some View {
-        PagesFrame(travel: travel, peek: peek) {
+        PagesFrame(travel: travel) {
             ForEach(shown, id: \.self) { page in
                 let offset = page - travel.page
                 content(offset)
                     .environment(\.isCurrentPage, offset == 0)
                     .allowsHitTesting(offset == 0)
                     .accessibilityHidden(offset != 0)
-                    .overlay {
-                        if offset != 0, let open {
-                            Color.clear.contentShape(.rect)
-                                .onTapGesture { open(offset) }
-                                .accessibilityHidden(true)
-                        }
-                    }
                     .modifier(PagePlace(page: page))
                     .transition(StayTransition())
                     .layoutValue(key: PagesLayout.Page.self, value: page)
@@ -102,9 +91,7 @@ struct Pages<Content: View>: View {
 
     private var shown: [Int] {
         let first = min(0, travel.neighbor)
-        // While peeking, also mount one extra trailing page so it enters smoothly during forward
-        // swipes.
-        let last = max(0, travel.neighbor) + (peek > 0 ? 1 : 0)
+        let last = max(0, travel.neighbor)
         return (first...last).map { travel.page + $0 }
     }
 }
@@ -112,11 +99,10 @@ struct Pages<Content: View>: View {
 /// Observes per-frame `travel.swipe` updates without invalidating the enclosing page builders.
 private struct PagesFrame<Content: View>: View {
     let travel: Travel
-    let peek: CGFloat
     @ViewBuilder let content: Content
 
     var body: some View {
-        MovingPages(position: CGFloat(travel.page) + travel.swipe, peek: peek, content: content)
+        MovingPages(position: CGFloat(travel.page) + travel.swipe, content: content)
     }
 }
 
@@ -124,7 +110,6 @@ private struct PagesFrame<Content: View>: View {
 /// without separating when a fast swipe ends.
 private struct MovingPages<Content: View>: View, Animatable {
     var position: CGFloat
-    let peek: CGFloat
     let content: Content
 
     var animatableData: CGFloat {
@@ -133,7 +118,7 @@ private struct MovingPages<Content: View>: View, Animatable {
     }
 
     var body: some View {
-        PagesLayout(position: position, peek: peek) { content }
+        PagesLayout(position: position) { content }
             .environment(\.pagePosition, position)
     }
 }
@@ -145,32 +130,25 @@ private nonisolated struct PagesLayout: Layout {
     }
 
     let position: CGFloat
-    let peek: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let page = pageProposal(proposal)
         func size(_ number: CGFloat) -> CGSize? {
-            subviews.first { CGFloat($0[Page.self]) == number }?.sizeThatFits(page)
+            subviews.first { CGFloat($0[Page.self]) == number }?.sizeThatFits(proposal)
         }
         let (before, after) = (size(position.rounded(.down)), size(position.rounded(.up)))
         guard let from = before ?? after, let to = after ?? before else {
-            return subviews.last?.sizeThatFits(page) ?? .zero
+            return subviews.last?.sizeThatFits(proposal) ?? .zero
         }
         let share = position - position.rounded(.down)
         return CGSize(
-            width: max(from.width, to.width) + peek,
+            width: max(from.width, to.width),
             height: from.height + (to.height - from.height) * share)
     }
 
     func placeSubviews(
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
     ) {
-        let page = pageProposal(proposal)
-        for subview in subviews { subview.place(at: bounds.origin, proposal: page) }
-    }
-
-    private func pageProposal(_ proposal: ProposedViewSize) -> ProposedViewSize {
-        ProposedViewSize(width: proposal.width.map { max(0, $0 - peek) }, height: proposal.height)
+        for subview in subviews { subview.place(at: bounds.origin, proposal: proposal) }
     }
 }
 

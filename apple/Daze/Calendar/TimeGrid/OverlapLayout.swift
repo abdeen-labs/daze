@@ -33,18 +33,34 @@ nonisolated enum OverlapLayout {
         return start..<start + length
     }
 
+    /// Events that do not fit beside the others, behind one "+N more" block in the last column.
+    struct More: Equatable, Identifiable, Sendable {
+        /// The block's place. Its piece spans everything hidden and names no event.
+        let placed: Placed
+        /// IDs of the hidden events, by start time.
+        let hidden: [String]
+
+        var id: String { placed.id }
+    }
+
+    struct Arrangement: Equatable, Sendable {
+        var shown: [Placed] = []
+        var more: [More] = []
+    }
+
     /// Places one day's pieces. Events that overlap, directly or through others, form a
     /// group. Each takes the first free column of its group and widens over the columns
     /// beside it that stay free. An event that overlaps nothing gets the full width.
     ///
     /// `minimum` is the fewest minutes a block is drawn with, so that short events that
     /// would touch on screen count as overlapping.
-    static func place(_ pieces: [WallSpan.Piece], minimum: Int) -> [Placed] {
-        struct Item {
-            let piece: WallSpan.Piece
-            let range: Range<Int>
-            var column = 0
-        }
+    ///
+    /// A group has at most `most` columns, never fewer than two. Where more events overlap than
+    /// that, the ones that would be in the last column or past it go behind a "+N more" block,
+    /// but never the event called `kept`.
+    static func place(
+        _ pieces: [WallSpan.Piece], minimum: Int, most: Int = .max, keeping kept: String? = nil
+    ) -> Arrangement {
         let items = pieces.map { Item(piece: $0, range: drawnMinutes(of: $0, minimum: minimum)) }
             .sorted { a, b in
                 // The longer of two that start together goes first; the ID settles ties.
@@ -56,37 +72,91 @@ nonisolated enum OverlapLayout {
                 }
                 return a.piece.occurrenceID < b.piece.occurrenceID
             }
-
-        var placed: [Placed] = []
-        var group: [Item] = []
-        var groupEnd = 0
-        /// When each of the group's columns is free again.
-        var columnEnds: [Int] = []
-
-        func closeGroup() {
-            for item in group {
-                let next =
-                    group.filter { $0.column > item.column && $0.range.overlaps(item.range) }
-                    .map(\.column).min() ?? columnEnds.count
-                placed.append(
-                    Placed(
-                        piece: item.piece, column: item.column, width: next - item.column,
-                        columnCount: columnEnds.count))
+        var arrangement = Arrangement()
+        for group in groups(of: items) {
+            var own = arrange(group, most: max(most, 2))
+            if let kept, own.more.contains(where: { $0.hidden.contains(kept) }) {
+                own = arrange(group, most: max(most, 2), keeping: kept)
             }
-            group = []
-            columnEnds = []
+            arrangement.shown += own.shown
+            arrangement.more += own.more
+        }
+        return arrangement
+    }
+
+    private struct Item {
+        let piece: WallSpan.Piece
+        let range: Range<Int>
+        var column = 0
+    }
+
+    /// Splits sorted items where nothing overlaps.
+    private static func groups(of items: [Item]) -> [[Item]] {
+        var groups: [[Item]] = []
+        var end = Int.min
+        for item in items {
+            if item.range.lowerBound >= end || groups.isEmpty { groups.append([]) }
+            groups[groups.count - 1].append(item)
+            end = max(end, item.range.upperBound)
+        }
+        return groups
+    }
+
+    /// Places one group. The event called `kept` takes the last column before "+N more" ahead of
+    /// the others, so that the columns before it stay as they are.
+    private static func arrange(
+        _ group: [Item], most: Int, keeping kept: String? = nil
+    ) -> Arrangement {
+        var items: [Item] = []
+        var columns: [[Range<Int>]] = []
+        if var item = group.first(where: { $0.piece.occurrenceID == kept }) {
+            item.column = most - 2
+            columns = Array(repeating: [], count: most - 1)
+            columns[item.column].append(item.range)
+            items.append(item)
+        }
+        for var item in group where item.piece.occurrenceID != kept {
+            item.column =
+                columns.firstIndex { !$0.contains { $0.overlaps(item.range) } } ?? columns.count
+            if item.column == columns.count { columns.append([]) }
+            columns[item.column].append(item.range)
+            items.append(item)
         }
 
-        for var item in items {
-            if item.range.lowerBound >= groupEnd { closeGroup() }
-            item.column =
-                columnEnds.firstIndex { $0 <= item.range.lowerBound } ?? columnEnds.count
-            if item.column == columnEnds.count { columnEnds.append(0) }
-            columnEnds[item.column] = item.range.upperBound
-            group.append(item)
-            groupEnd = max(groupEnd, item.range.upperBound)
+        // Events in the last column stay where nothing else would need a column past it.
+        let last = min(columns.count, most) - 1
+        var more: [(range: Range<Int>, hidden: [String])] = []
+        if columns.count > most {
+            let crowd = items.filter { $0.column >= last }
+                .sorted { $0.range.lowerBound < $1.range.lowerBound }
+            let crowds = groups(of: crowd).filter { $0.count > 1 }
+            let hidden = Set(crowds.joined().map(\.piece.occurrenceID))
+            items.removeAll { hidden.contains($0.piece.occurrenceID) }
+            more = crowds.map { crowd in
+                let end = crowd.map(\.range.upperBound).max() ?? 0
+                return (crowd[0].range.lowerBound..<end, crowd.map(\.piece.occurrenceID))
+            }
         }
-        closeGroup()
-        return placed
+
+        let shown = items.map { item in
+            let next =
+                items.filter { $0.column > item.column && $0.range.overlaps(item.range) }
+                .map(\.column).min()
+                ?? (more.contains { $0.range.overlaps(item.range) } ? last : last + 1)
+            return Placed(
+                piece: item.piece, column: item.column, width: next - item.column,
+                columnCount: last + 1)
+        }
+        let day = group[0].piece.day
+        return Arrangement(
+            shown: shown,
+            more: more.map { range, hidden in
+                let piece = WallSpan.Piece(
+                    occurrenceID: "more/\(range.lowerBound)", day: day, start: range.lowerBound,
+                    end: range.upperBound, continuesBefore: false, continuesAfter: false)
+                return More(
+                    placed: Placed(piece: piece, column: last, width: 1, columnCount: last + 1),
+                    hidden: hidden)
+            })
     }
 }

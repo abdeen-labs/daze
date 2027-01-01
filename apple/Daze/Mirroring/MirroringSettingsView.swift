@@ -36,8 +36,26 @@ struct MirroringSettingsView: View {
         .sheet(item: $editor) { editor in
             MirroringEditorSheet(
                 model: editor, calendars: app.calendars, destinations: Set(model.destinations)
-            )
+            ) { rule, keepingCopies in
+                Task { await model.delete(ruleID: rule.id, keepingCopies: keepingCopies) }
+            }
             .dazeSheet()
+        }
+    }
+}
+
+extension View {
+    /// Asks whether to keep a mirroring rule's copies before deleting it.
+    func deletesMirroringRule(
+        _ rule: Binding<MirroringRuleView?>,
+        delete: @escaping (_ rule: MirroringRuleView, _ keepingCopies: Bool) -> Void
+    ) -> some View {
+        question({ Text("Delete “\(MirroringWording.title(of: $0))”?") }, presenting: rule) { rule in
+            CommandButton("Delete rule and copies", role: .destructive) { delete(rule, false) }
+            CommandButton("Delete rule, keep copies") { delete(rule, true) }
+            CommandButton("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Kept copies become regular editable events.")
         }
     }
 }
@@ -71,19 +89,8 @@ private struct RulesSection: View {
             Button("Add rule", icon: .plus) { edit(nil) }
                 .buttonStyle(.dazeSmall)
                 .disabled(calendars.count < 2 || model.destinations.isEmpty)
-                .question(
-                    { Text("Delete “\(MirroringWording.title(of: $0))”?") },
-                    presenting: $pendingDeletion
-                ) { rule in
-                    CommandButton("Delete rule and copies", role: .destructive) {
-                        Task { await model.delete(ruleID: rule.id, keepingCopies: false) }
-                    }
-                    CommandButton("Delete rule, keep copies") {
-                        Task { await model.delete(ruleID: rule.id, keepingCopies: true) }
-                    }
-                    CommandButton("Cancel", role: .cancel) {}
-                } message: { _ in
-                    Text("Kept copies become regular editable events.")
+                .deletesMirroringRule($pendingDeletion) { rule, keepingCopies in
+                    Task { await model.delete(ruleID: rule.id, keepingCopies: keepingCopies) }
                 }
         }
     }
@@ -99,36 +106,27 @@ private struct MirroringRow: View {
 
     var body: some View {
         WordsBetweenControls {
-            VStack(alignment: .leading, spacing: Theme.Space.m) {
-                words
-                if rule.enabled, let candidate = rule.candidate {
-                    MirroringConfirmation(rule: rule, candidate: candidate) {
-                        Task {
-                            await model.confirm(calendarID: candidate.calendarId, ruleID: rule.id)
-                        }
-                    }
-                }
+            Button(action: edit) {
+                LinkLine { words }
+                    .padding(.vertical, Self.space)
+                    .contentShape(.rect)
             }
+            .buttonStyle(PressStyle())
+            .focusRing(.rect(cornerRadius: Theme.Radius.field))
+            .accessibilityHint("Opens the rule")
         } leading: {
+        } trailing: {
             Toggle(
+                title,
                 isOn: Binding(
                     get: { rule.enabled },
                     set: { on in Task { await model.setEnabled(on, ruleID: rule.id) } })
-            ) {
-                Text(title)
-            }
-            .toggleStyle(DazeCheckStyle(showsLabel: false))
-        } trailing: {
-            Button("Edit", action: edit)
-                .buttonStyle(.dazeSmall)
-                .accessibilityLabel(
-                    Text("Edit \(title)", comment: "Button. The variable is a mirroring rule's name."))
-            Button("Delete \(title)", icon: .trash, action: delete)
-                .buttonStyle(.dazeIcon)
-                .help("Delete")
+            )
+            .toggleStyle(.dazeBareSwitch)
         }
-        .padding(.top, isFirst ? 0 : 9)
-        .padding(.bottom, isLast ? 0 : 9)
+        // The form already spaces the outer rows.
+        .padding(.top, isFirst ? -Self.space : 0)
+        .padding(.bottom, isLast ? -Self.space : 0)
         .overlay(alignment: .bottom) {
             if !isLast { Rectangle().fill(.dazeLine).frame(height: 1).accessibilityHidden(true) }
         }
@@ -139,6 +137,7 @@ private struct MirroringRow: View {
         }
     }
 
+    private static let space: CGFloat = 9
     private var title: String { MirroringWording.title(of: rule) }
 
     private var words: some View {
@@ -176,38 +175,6 @@ private struct MirroringStatusLine: View {
             }
             .font(Theme.Typeface.note)
         }
-    }
-}
-
-/// Prompts the user to confirm a candidate iCloud source calendar for a synced rule.
-private struct MirroringConfirmation: View {
-    let rule: MirroringRuleView
-    let candidate: MirroringCandidateView
-    let confirm: () -> Void
-
-    var body: some View {
-        let question = MirroringWording.question(about: candidate, for: rule)
-        VStack(alignment: .leading, spacing: Theme.Space.m) {
-            WrappingLine(spacing: Theme.Space.m) {
-                HStack(spacing: Theme.Space.m) {
-                    CalendarDot(hex: candidate.color)
-                    Text(candidate.name).lineLimit(2)
-                }
-                if let facts = question.facts { Text(facts).foregroundStyle(.dazeMuted) }
-            }
-            .accessibilityElement(children: .combine)
-            ForEach(question.warnings, id: \.self) { warning in
-                SettingsWarning(message: Text(warning)).font(Theme.Typeface.note)
-            }
-            FormNote(Text(question.purpose))
-            Button("Use this calendar", action: confirm)
-                .buttonStyle(.dazeSmall)
-                .accessibilityLabel(
-                    Text(
-                        "Use this calendar for \(MirroringWording.title(of: rule))",
-                        comment: "Button. The variable is a mirroring rule's name."))
-        }
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

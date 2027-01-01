@@ -248,6 +248,7 @@ private struct TitleField: View {
                             form: form, others: others, padding: Theme.Editor.largePadding)
                     }
                     .scrollBounceBehavior(.basedOnSize)
+                    .fadesScrollEdges()
                     .reveals(form.reveal)
                     .disabled(form.isSaving)
                     EditorActions(form: form, save: save)
@@ -363,6 +364,7 @@ private struct TitleField: View {
                     .padding(.trailing, Theme.Space.m)
                 }
                 .scrollPosition($position)
+                .fadesScrollEdges()
                 .accessibilityHidden(true)
             }
             .onAppear {
@@ -452,14 +454,15 @@ private struct TitleField: View {
                         EditorFields(form: form, others: others)
                     }
                     .padding(.horizontal, Theme.Phone.margin)
-                    .padding(.bottom, 32)
+                    .padding(.bottom, Theme.Space.l)
                     .frame(maxWidth: 640)
                     .frame(maxWidth: .infinity)
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .fadesFormEdges()
                 .reveals(form.reveal)
                 .disabled(form.isSaving)
             }
+            .closesKeyboard()
             .background(.dazeWindow)
         }
     }

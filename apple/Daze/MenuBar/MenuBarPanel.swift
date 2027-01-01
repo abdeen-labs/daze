@@ -55,6 +55,7 @@
                                 }
                             }
                             .scrollBounceBehavior(.basedOnSize)
+                            .fadesScrollEdges()
                             .scrollIndicatorsFlash(onAppear: true)
                             .frame(height: min(listHeight, Self.mostListHeight))
                         }

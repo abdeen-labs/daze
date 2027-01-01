@@ -34,6 +34,7 @@ struct ProblemsView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .animation(.easeOut(duration: 0.2), value: problems.map(\.id))
         }
+        .fadesScrollEdges()
     }
 }
 

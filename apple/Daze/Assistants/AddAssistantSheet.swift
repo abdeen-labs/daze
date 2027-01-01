@@ -188,6 +188,7 @@
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .fadesScrollEdges()
                 .frame(maxHeight: 250)
                 .fixedSize(horizontal: false, vertical: true)
                 .privacySensitive()

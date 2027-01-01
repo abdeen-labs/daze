@@ -105,6 +105,7 @@ private struct ZoneChooser: View {
                     .padding(.horizontal, 6)
                     .padding(.bottom, 6)
                 }
+                .fadesScrollEdges()
                 .onChange(of: highlighted) { proxy.scrollTo(highlighted) }
             }
             .overlay {

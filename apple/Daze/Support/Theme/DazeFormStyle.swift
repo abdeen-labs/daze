@@ -12,6 +12,7 @@ struct DazeFormStyle: FormStyle {
             .padding(.bottom, Theme.Space.xxl)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .fadesScrollEdges()
         .toggleStyle(.dazeSwitch)
         .labeledContentStyle(FormLineStyle())
     }

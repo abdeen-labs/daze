@@ -4,6 +4,8 @@ import SwiftUI
 struct DazeSwitchStyle: ToggleStyle {
     /// When true, renders the label leading and the switch trailing.
     var showsLabel = true
+    /// Extra room to click or tap around a switch that stands alone.
+    private var reach: CGFloat { showsLabel ? 0 : 10 }
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
@@ -17,9 +19,11 @@ struct DazeSwitchStyle: ToggleStyle {
                 }
                 SwitchFace(isOn: configuration.isOn)
             }
+            .padding(reach)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .padding(-reach)
         .focusRing(Pill())
         .motion(Theme.Motion.slide, value: configuration.isOn)
         .accessibilityRepresentation {

@@ -15,6 +15,8 @@
         @State private var visible = VisibleRange()
         /// Effective hour height; expands beyond `baseHourHeight` to fill tall windows.
         @State private var hourHeight = Theme.Grid.hourHeight
+        /// Width of the day columns, in steps so that resizing the window rarely redraws the grid.
+        @State private var gridWidth: CGFloat = 0
         /// Width reserved for a persistent classic scroll bar, if shown.
         @State private var scrollBarWidth: CGFloat = 0
 
@@ -66,8 +68,9 @@
                             .frame(width: labelWidth)
                         Pages(travel: model.travel) { offset in
                             TimeGridDays(
-                                days: days(onPage: offset), hourHeight: hourHeight,
-                                wideDay: wideDay)
+                                geometry: TimeGridGeometry(
+                                    days: days(onPage: offset), width: gridWidth,
+                                    hourHeight: hourHeight, wideDay: wideDay))
                         }
                         .passesSidewaysWheel()
                         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
@@ -92,18 +95,15 @@
                     hourHeight = $0
                     session.geometry.hourHeight = $0
                 }
-                // Mask top corners of day columns during vertical scrolling so corners move with
-                // each page.
-                .mask {
-                    HStack(spacing: 0) {
-                        Rectangle().frame(width: labelWidth)
-                        Pages(travel: model.travel) { offset in
-                            LaneTops(columns: columns(of: days(onPage: offset), wideDay: wideDay))
-                                .flipsForRightToLeftLayoutDirection(true)
-                        }
-                        Rectangle().frame(width: scrollBarWidth)
+                .fadesScrollEdges()
+                .background {
+                    Pages(travel: model.travel) { offset in
+                        let days = days(onPage: offset)
+                        DayLanes(days: days, columns: columns(of: days, wideDay: wideDay))
                     }
-                    // Keep the outgoing page aligned with its mask if the all-day header height
+                    .padding(.leading, labelWidth)
+                    .padding(.trailing, scrollBarWidth)
+                    // Keep the outgoing page aligned with its columns if the all-day header height
                     // changes.
                     .geometryGroup()
                 }
@@ -164,6 +164,7 @@
 
         private func updateGeometry(width: CGFloat) {
             session.geometry.width = width
+            gridWidth = (width / 20).rounded(.down) * 20
             session.geometry.isRightToLeft = layoutDirection == .rightToLeft
         }
 
@@ -333,33 +334,32 @@
     private struct TimeGridDays: View {
         @Environment(AppModel.self) private var model
 
-        let days: Range<Day>
-        let hourHeight: CGFloat
-        let wideDay: Day?
+        /// Its width is only accurate enough to decide how many events fit side by side.
+        let geometry: TimeGridGeometry
 
         var body: some View {
-            let blocks = GridBlock.blocks(
-                of: model.occurrences, on: days, hourHeight: hourHeight, in: model.clock.context)
-            TimeGridLayout(days: days, hourHeight: hourHeight, wideDay: wideDay) {
+            let (days, hourHeight) = (geometry.days, geometry.hourHeight)
+            let contents = GridContents(
+                model.occurrences, model.reminderEntries, in: geometry,
+                context: model.clock.context, keeping: model.keptInGrid)
+            TimeGridLayout(days: days, hourHeight: hourHeight, wideDay: geometry.wideDay) {
                 ForEach(days) { day in
-                    TimeGridColumn(
-                        day: day, isToday: day == model.clock.today, hasLines: days.count == 1)
+                    TimeGridColumn(day: day, hasLines: days.count == 1)
                         .timeGridSlot(.column(day))
                 }
                 if days.contains(model.clock.today) {
                     NowLine(hourHeight: hourHeight)
                         .timeGridSlot(.column(model.clock.today))
                 }
-                TimeGridBlocks(blocks: blocks, days: days, hourHeight: hourHeight)
-                ReminderGridChips(
-                    placed: ReminderStacks.place(
-                        model.reminderEntries, over: blocks.map(\.placed),
-                        in: TimeGridGeometry(days: days, width: 0, hourHeight: hourHeight)),
-                    days: days)
+                TimeGridBlocks(blocks: contents.blocks, days: days, hourHeight: hourHeight)
+                ReminderGridChips(placed: contents.reminders, days: days)
+                MoreBlocks(more: contents.more, geometry: geometry)
                 ReminderDragPreview(days: days, hourHeight: hourHeight)
                 TimeDragPreview(days: days, hourHeight: hourHeight)
                 EditedEventPreview(days: days, hourHeight: hourHeight)
             }
+            // Selecting an event behind "+N more" brings it out.
+            .motion(Theme.Motion.slide, value: contents.more.map { $0.occurrences.map(\.id) })
             .coordinateSpace(.timeGrid)
             .accessibilityElement(children: .contain)
         }
@@ -386,28 +386,22 @@
                         == DetailPresentation(occurrenceID: id, anchor: .block(day: piece.day)))
                     .transition(.grow)
                     .timeGridSlot(.block(block.placed))
-                    .accessibilitySortPriority(priority(piece))
+                    .accessibilitySortPriority(geometry.priority(of: piece))
             }
-        }
-
-        /// VoiceOver sort priority: left-to-right by day, then top-to-bottom by start minute.
-        private func priority(_ piece: WallSpan.Piece) -> Double {
-            Double(piece.day.distance(to: days.upperBound) * 10_000 - piece.start)
         }
     }
 
-    /// Background column for a day supporting drag-to-create and double-click event creation.
+    /// The empty part of a day, supporting drag-to-create and double-click event creation.
+    /// `DayLanes` draws the column itself.
     private struct TimeGridColumn: View {
         @Environment(AppModel.self) private var model
         @Environment(GridDragSession.self) private var session
 
         let day: Day
-        let isToday: Bool
         let hasLines: Bool
 
         var body: some View {
-            Rectangle()
-                .fill(isToday ? .dazeToday : .dazeLane)
+            Color.clear
                 .overlay { if hasLines { HourLines() } }
                 .padding(.horizontal, Theme.Grid.gap / 2)
                 .contentShape(.rect)

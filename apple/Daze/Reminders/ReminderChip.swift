@@ -41,6 +41,8 @@ enum ReminderPlace {
 /// Single-line reminder chip with checkbox, title, and optional time/date note.
 /// Intentionally uncolored so it remains visually distinct from calendar events.
 struct ReminderChip: View {
+    @Environment(\.gridDensity) private var density
+
     let entry: ReminderEntry
     let isDone: Bool
     let isOverdue: Bool
@@ -54,12 +56,16 @@ struct ReminderChip: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            line(note: note, isFixed: true)
-            line(note: nil, isFixed: false)
+            if density == .regular {
+                line(note: note, isFixed: true)
+                line(note: nil, isFixed: false)
+            }
+            narrowLine
+            check(before: 0, after: 0).frame(maxWidth: .infinity)
         }
-        .font(Theme.Typeface.event)
+        .font(density.eventFont)
         .lineLimit(1)
-        .padding(.trailing, Theme.Space.s)
+        .padding(.trailing, density == .compact ? 0 : Theme.Space.s)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .opacity(isDone ? Theme.Reminder.doneOpacity : 1)
         .animation(Theme.Motion.slide, value: isDone)
@@ -78,12 +84,13 @@ struct ReminderChip: View {
 
     private func line(note: String?, isFixed: Bool) -> some View {
         HStack(spacing: 0) {
-            check
+            check(before: place.beforeCheck, after: place.afterCheck)
             Text(entry.reminder.displayTitle)
                 .fontWeight(.semibold)
                 .strikethrough(isDone)
                 .foregroundStyle(isDone ? .dazeMuted : .dazeInk)
                 .fixedSize(horizontal: isFixed, vertical: false)
+                .frame(idealWidth: isFixed ? nil : Theme.Event.legibleWidth, alignment: .leading)
             Spacer(minLength: isFixed ? Theme.Space.s : 0)
             if isOverdue {
                 Icon(.alert, size: 13)
@@ -100,14 +107,32 @@ struct ReminderChip: View {
         }
     }
 
-    /// Expands the tap target to the full leading padding around the checkbox.
-    private var check: some View {
-        ReminderCheck(hex: entry.reminder.color, isOn: isDone)
-            .padding(.leading, place.beforeCheck)
-            .padding(.trailing, place.afterCheck)
+    /// As much of the title as fits beside the checkbox, fading out. Narrower still, such as next to
+    /// another event in a phone's week, there is room for the checkbox alone.
+    private var narrowLine: some View {
+        HStack(spacing: 0) {
+            check(
+                before: density == .compact ? 3 : place.beforeCheck,
+                after: density == .compact ? 3 : place.afterCheck)
+            Text(entry.reminder.displayTitle)
+                .fontWeight(.semibold)
+                .strikethrough(isDone)
+                .foregroundStyle(isDone ? .dazeMuted : isOverdue ? .dazeDanger : .dazeInk)
+                .fadesEnd(of: entry.reminder.displayTitle, leastWidth: 2 * GridDensity.textFade)
+        }
+    }
+
+    /// Expands the tap target to the full padding around the checkbox. In compact columns a tap
+    /// anywhere opens the reminder, because the checkbox is too small to hit on purpose.
+    private func check(before: CGFloat, after: CGFloat) -> some View {
+        ReminderCheck(hex: entry.reminder.color, isOn: isDone, size: density.check)
+            .padding(.leading, before)
+            .padding(.trailing, after)
             .frame(maxHeight: .infinity)
             .contentShape(.rect)
-            .onTapGesture { toggle?() }
+            .gesture(
+                TapGesture().onEnded { toggle?() },
+                isEnabled: density == .regular && toggle != nil)
     }
 }
 

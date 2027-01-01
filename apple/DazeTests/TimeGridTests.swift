@@ -1,6 +1,7 @@
 import CoreGraphics
 import DazeFFI
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Daze
@@ -169,7 +170,7 @@ struct OverlapLayoutTests {
                 continuesAfter: false)
         }
         return Dictionary(
-            uniqueKeysWithValues: OverlapLayout.place(pieces, minimum: minimum).map {
+            uniqueKeysWithValues: OverlapLayout.place(pieces, minimum: minimum).shown.map {
                 ($0.piece.occurrenceID, [$0.column, $0.width, $0.columnCount])
             })
     }
@@ -215,8 +216,50 @@ struct OverlapLayoutTests {
         #expect(OverlapLayout.drawnMinutes(of: late, minimum: 23) == 1417..<1440)
     }
 
-    /// No two blocks ever cover each other, whatever the events.
-    @Test func blocksNeverOverlap() {
+    private func piece(_ id: String, _ start: Int, _ end: Int) -> WallSpan.Piece {
+        WallSpan.Piece(
+            occurrenceID: id, day: day, start: start, end: end, continuesBefore: false,
+            continuesAfter: false)
+    }
+
+    @Test func whatDoesNotFitGoesBehindMore() throws {
+        let crowd = [
+            piece("a", 540, 720), piece("b", 550, 600), piece("c", 560, 620), piece("d", 570, 640),
+        ]
+        #expect(OverlapLayout.place(crowd, minimum: 23, most: 4).more.isEmpty)
+        let placed = OverlapLayout.place(crowd, minimum: 23, most: 3)
+        #expect(placed.shown.map(\.piece.occurrenceID) == ["a", "b"])
+        #expect(placed.shown.map(\.columnCount) == [3, 3])
+        let more = try #require(placed.more.first)
+        #expect(more.hidden == ["c", "d"])
+        // It takes the place of what it hides.
+        #expect(more.placed.column == 2)
+        #expect(more.placed.piece.start == 560 && more.placed.piece.end == 640)
+    }
+
+    @Test func onlyTheCrowdedPartOfADayHidesEvents() {
+        // "late" overlaps "long" alone, so it fits although the morning does not.
+        let placed = OverlapLayout.place(
+            [
+                piece("long", 540, 900), piece("x", 540, 600), piece("y", 540, 600),
+                piece("late", 700, 760), piece("evening", 1080, 1140),
+            ], minimum: 23, most: 2)
+        #expect(Set(placed.shown.map(\.piece.occurrenceID)) == ["long", "late", "evening"])
+        #expect(placed.more.map(\.hidden) == [["x", "y"]])
+    }
+
+    @Test(arguments: ["a", "b", "c", "d"])
+    func aKeptEventIsNeverHidden(id: String) {
+        let crowd = ["a", "b", "c", "d"].map { piece($0, 540, 600) }
+        let placed = OverlapLayout.place(crowd, minimum: 23, most: 2, keeping: id)
+        #expect(placed.shown.map(\.piece.occurrenceID) == [id])
+        #expect(placed.more.map(\.hidden.count) == [3])
+    }
+
+    /// Whatever the events and however narrow the day, no two blocks cover each other and every
+    /// event is either shown or counted.
+    @Test(arguments: [2, 3, 5, .max])
+    func blocksNeverOverlap(most: Int) {
         var random = SeededRandom(state: 7)
         for _ in 0..<50 {
             let pieces = (0..<40).map { index in
@@ -227,10 +270,13 @@ struct OverlapLayoutTests {
                     continuesBefore: false, continuesAfter: false)
             }
             let geometry = TimeGridGeometry(days: day..<day + 1, width: 2000, hourHeight: 48)
-            let frames = OverlapLayout.place(
-                pieces, minimum: TimeGridGeometry.minimumMinutes(hourHeight: 48)
-            ).map(geometry.frame)
-            #expect(frames.count == 40)
+            let placed = OverlapLayout.place(
+                pieces, minimum: TimeGridGeometry.minimumMinutes(hourHeight: 48), most: most,
+                keeping: "20")
+            #expect(placed.shown.contains { $0.piece.occurrenceID == "20" })
+            #expect(
+                Set(placed.shown.map(\.piece.occurrenceID) + placed.more.flatMap(\.hidden)).count == 40)
+            let frames = (placed.shown + placed.more.map(\.placed)).map(geometry.frame)
             for (index, frame) in frames.enumerated() {
                 #expect(!frames[(index + 1)...].contains { $0.intersects(frame) })
             }
@@ -278,6 +324,27 @@ struct TimeGridGeometryTests {
             occurrenceID: "a", day: day, start: 600, end: 605, continuesBefore: false,
             continuesAfter: false)
         #expect(week.blockHeight(of: short) >= 17)
+    }
+
+    @Test(arguments: [
+        ("Team standup", LayoutDirection.leftToRight), ("פגישה", .rightToLeft),
+        ("🎉 حفلة at 5", .rightToLeft), ("5 km נסיעה", .leftToRight), ("10:30 🎉", nil),
+    ] as [(String, LayoutDirection?)])
+    func aTitleReadsTheWayItsFirstLetterDoes(title: String, direction: LayoutDirection?) {
+        #expect(title.readingDirection == direction)
+    }
+
+    @Test func aWiderDayFitsMoreEventsSideBySide() {
+        func most(_ width: CGFloat, days count: Int = 1, _ density: GridDensity = .regular) -> Int {
+            TimeGridGeometry(
+                days: day..<day + count, width: width, hourHeight: 48, density: density
+            ).mostColumns(on: day)
+        }
+        #expect(most(900) > most(300))
+        #expect(most(300) > most(300, days: 7))
+        // However narrow, one event stays beside "+N more".
+        #expect(most(300, days: 7) == 2)
+        #expect(most(350, days: 7, .compact) == 2)
     }
 
     @Test func scrolling() {

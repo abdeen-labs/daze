@@ -42,6 +42,7 @@ import SwiftUI
                     .padding(.bottom, Theme.Space.l)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .fadesScrollEdges()
             .focusRing(.rect(cornerRadius: Theme.Radius.panel))
             .focusable(interactions: .activate)
             .onMoveCommand { direction in

@@ -107,6 +107,15 @@ struct AgendaReminders: View {
 
     let day: Day
     var anchor = DetailPresentation.Anchor.agenda
+    /// Keeps the heading in view and scrolls to it when clicked; nil for an ordinary heading.
+    var pin: Pin?
+
+    struct Pin {
+        @Binding var position: PinnedHeading?
+        let scroll: () -> Void
+    }
+    /// Opens a reminder elsewhere instead of expanding its row.
+    var opening: ((ReminderView) -> Void)?
 
     var body: some View {
         let reminders = model.reminders
@@ -116,8 +125,14 @@ struct AgendaReminders: View {
         if !dated.isEmpty || !undated.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 if !dated.isEmpty {
-                    heading("Reminders")
-                    ForEach(dated) { ReminderRow(entry: $0, anchor: anchor) }
+                    let count = dated.count { !reminders.isCompleted($0.reminder) }
+                    if let pin, count > 0 {
+                        PinnedRemindersHeading(
+                            count: count, position: pin.$position, scroll: pin.scroll)
+                    } else {
+                        heading("Reminders")
+                    }
+                    ForEach(dated) { row($0) }
                 }
                 if !undated.isEmpty {
                     Button {
@@ -139,10 +154,8 @@ struct AgendaReminders: View {
                     .accessibilityLabel("Reminders without a due date")
                     .accessibilityValue(reminders.showsUndated ? Text("Shown") : Text("Hidden"))
                     if reminders.showsUndated {
-                        ForEach(undated.map { ReminderEntry($0, on: day) }) {
-                            ReminderRow(entry: $0, anchor: anchor)
-                        }
-                        .transition(.opacity)
+                        ForEach(undated.map { ReminderEntry($0, on: day) }) { row($0) }
+                            .transition(.opacity)
                     }
                 }
             }
@@ -150,6 +163,12 @@ struct AgendaReminders: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Reminders")
         }
+    }
+
+    private func row(_ entry: ReminderEntry) -> some View {
+        ReminderRow(
+            entry: entry, anchor: anchor,
+            opening: opening.map { open in { open(entry.reminder) } })
     }
 
     private func heading(_ title: LocalizedStringKey) -> some View {

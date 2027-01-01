@@ -119,6 +119,8 @@ extension View {
                         }
                 }
         }
+        // An outer host must not render the same cards again.
+        .transformPreference(FloatingKey.self) { $0 = [] }
     }
 
     /// Presents a modal confirmation dialog over a dimmed backdrop while `subject` is non-nil.

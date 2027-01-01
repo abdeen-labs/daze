@@ -35,8 +35,7 @@
         }
 
         func createReminder() {
-            model.createReminder(
-                on: position.dayForNewEvent(today: model.clock.today, in: model.clock.context))
+            model.createReminder(on: dayForNewEvent)
         }
     }
 #endif

@@ -5,6 +5,8 @@
     /// Sidebar panel showing today's agenda, sync alerts, and calendar/settings controls.
     struct AgendaPanel: View {
         @Environment(AppModel.self) private var model
+        /// Nil when there are no reminders left to do.
+        @State private var remindersHeading: PinnedHeading?
 
         var body: some View {
             let context = model.clock.context
@@ -21,12 +23,20 @@
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             AgendaDay(section: section)
-                            AgendaReminders(day: today)
+                            AgendaReminders(
+                                day: today,
+                                pin: .init(position: $remindersHeading) {
+                                    Theme.Motion.run(Theme.Motion.page) {
+                                        proxy.scrollTo(
+                                            PinnedRemindersHeading.scrollTarget, anchor: .top)
+                                    }
+                                })
                         }
                         .animatesAgenda()
                         .padding(.bottom, Theme.Space.l)
                     }
                     .scrollBounceBehavior(.basedOnSize)
+                    .fadesScrollEdges(bottomLimit: remindersHeading?.edgeFadeLimit ?? 1)
                     // Scroll to reminders opened from search, which may be below the fold.
                     .onChange(of: model.reminders.openDetail) { _, detail in
                         if let detail, detail.anchor == .agenda {

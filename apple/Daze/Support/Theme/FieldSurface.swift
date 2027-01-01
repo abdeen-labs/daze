@@ -31,6 +31,7 @@ struct FieldSurface: ViewModifier {
             // Make the entire padded surface focus the field on tap.
             .contentShape(.rect)
             .onTapGesture { isFocused = true }
+            .typingArea()
     }
 }
 

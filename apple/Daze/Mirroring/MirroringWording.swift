@@ -1,22 +1,13 @@
 import DazeFFI
 import Foundation
 
-/// User-facing strings for mirroring rule status and source confirmation.
+/// User-facing strings for mirroring rules and their status.
 nonisolated struct MirroringWording {
     /// Formatted status line for a mirroring rule.
     struct Status: Equatable {
         let text: String
         /// True when the status represents a warning or actionable problem.
         var isWarning = false
-    }
-
-    /// Details and warnings displayed when confirming a candidate source calendar.
-    struct Question: Equatable {
-        /// Calendar metadata summary (account name, read-only, subscribed).
-        let facts: String?
-        /// Explanation of what confirming this calendar will do.
-        let purpose: String
-        let warnings: [String]
     }
 
     let locale: Locale
@@ -30,37 +21,6 @@ nonisolated struct MirroringWording {
         String(
             localized: "\(source) to \(destination)",
             comment: "Mirroring rule route from source calendar to destination calendar.")
-    }
-
-    /// Builds confirmation copy for a candidate source calendar. EventKit does not expose sharing
-    /// metadata, so shared-calendar origin is omitted.
-    static func question(
-        about candidate: MirroringCandidateView, for rule: MirroringRuleView
-    ) -> Question {
-        let facts = [
-            candidate.accountName,
-            candidate.isReadOnly ? String(localized: "read-only") : nil,
-            candidate.isSubscribed ? String(localized: "subscribed") : nil,
-        ].compactMap(\.self)
-        var warnings: [String] = []
-        if candidate.name != rule.source.name {
-            warnings.append(
-                String(
-                    localized:
-                        "The rule copies from “\(rule.source.name)”, but this calendar is named “\(candidate.name)”."
-                ))
-        }
-        if let namesake = candidate.namesake {
-            warnings.append(
-                String(localized: "You have another iCloud calendar named “\(namesake)”."))
-        }
-        return Question(
-            facts: facts.isEmpty ? nil : facts.joined(separator: ", "),
-            purpose: String(
-                localized:
-                    "“\(title(of: rule))” will copy events from this calendar to “\(rule.destination.name)”."
-            ),
-            warnings: warnings)
     }
 
     func status(of rule: MirroringRuleView, now: Date) -> Status {

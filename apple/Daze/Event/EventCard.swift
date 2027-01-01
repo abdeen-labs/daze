@@ -114,7 +114,7 @@ private struct CardHeader: View {
         let time = EventTimeWording(
             occurrence, time: detail?.time, today: model.clock.today, in: model.clock.context)
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            HStack(alignment: .top, spacing: Theme.Space.s) {
+            TitleWithActions {
                 VStack(alignment: .leading, spacing: Theme.Space.m) {
                     if occurrence.isBirthday {
                         Icon(.gift, size: 30)
@@ -130,12 +130,9 @@ private struct CardHeader: View {
                         .textSelection(.enabled)
                         .accessibilityAddTraits(.isHeader)
                 }
-                Spacer(minLength: 0)
-                if occurrence.canEdit {
-                    BesideTitle(font: Theme.Typeface.cardTitle) {
-                        EventActionsMenu(occurrence: occurrence, palette: palette)
-                    }
-                }
+            } actions: {
+                EventCardActions(
+                    occurrence: occurrence, palette: palette, font: Theme.Typeface.cardTitle)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(time.oneLine).font(Theme.Typeface.text(14, .medium)).monospacedDigit()
@@ -221,21 +218,20 @@ struct EventActions: View {
     }
 }
 
-/// Overflow menu ("…") with edit and delete actions.
-struct EventActionsMenu: View {
+/// Edit and delete actions beside an event's title in `font`.
+struct EventCardActions: View {
     @Environment(AppModel.self) private var model
 
     let occurrence: OccurrenceView
     let palette: EventPalette
+    let font: Font
 
     var body: some View {
         if occurrence.canEdit {
-            ActionMenu(style: EventButtonStyle(palette: palette, isIcon: true)) {
-                Label("Event options", icon: .more)
-            } rows: {
-                CommandButton("Edit", icon: .pencil) { model.edit(occurrence) }
-                CommandButton("Delete", icon: .trash, role: .destructive) { model.delete(occurrence) }
-            }
+            CardActions(
+                options: "Event options", font: font,
+                style: EventButtonStyle(palette: palette, isIcon: true),
+                edit: { model.edit(occurrence) }, delete: { model.delete(occurrence) })
         }
     }
 }

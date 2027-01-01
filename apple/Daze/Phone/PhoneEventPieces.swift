@@ -2,55 +2,6 @@
     import DazeFFI
     import SwiftUI
 
-    /// Tinted event bar row used in the selected-day list under compact month view.
-    struct PhoneEventBar: View {
-        @Environment(AppModel.self) private var model
-        @Environment(PhoneCalendar.self) private var phone
-        @Environment(\.colorScheme) private var colorScheme
-        @Environment(\.colorSchemeContrast) private var contrast
-        @Environment(\.dynamicTypeSize) private var typeSize
-
-        let row: Agenda.Row
-
-        var body: some View {
-            let occurrence = row.occurrence
-            let face = EventFace(
-                EventPalette(hex: occurrence.color, colorScheme, contrast),
-                treatment: occurrence.treatment,
-                isPast: occurrence.isPast(nowMs: model.clock.now().ms))
-            let layout =
-                typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.xxs))
-                : AnyLayout(HStackLayout(spacing: Theme.Space.m))
-            Button {
-                phone.open(occurrence)
-            } label: {
-                layout {
-                    Text(occurrence.displayTitle)
-                        .font(Theme.Typeface.text(13, .bold))
-                        .strikethrough(occurrence.treatment == .declined)
-                        .giftForBirthday(occurrence.isBirthday)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(row.time.wording(in: model.clock.context))
-                        .font(Theme.Typeface.text(11, .medium, relativeTo: .subheadline))
-                        .monospacedDigit()
-                }
-                .multilineTextAlignment(.leading)
-                .foregroundStyle(face.inkStyle)
-                .padding(.horizontal, Theme.Space.xl)
-                .padding(.vertical, 10)
-                .frame(minHeight: 44)
-                .background {
-                    EventFaceBackground(face: face, shape: RoundedRectangle(cornerRadius: 20))
-                }
-                .contentShape(.rect(cornerRadius: 20))
-            }
-            .buttonStyle(.plain)
-            .phoneEventAccessibility(occurrence)
-            .contextMenu { EventMenuItems(occurrence: occurrence) { phone.open(occurrence) } }
-        }
-    }
-
     /// Event chip wrapper used in wide month view and the iOS time-grid all-day row.
     struct PhoneEventChip: View {
         @Environment(AppModel.self) private var model
@@ -78,6 +29,8 @@
     }
 
     struct PhoneMoreButton: View {
+        @Environment(\.gridDensity) private var density
+
         let count: Int
         /// Leading inset that aligns the label with the items above it.
         let inset: CGFloat
@@ -85,16 +38,55 @@
 
         var body: some View {
             Button(action: action) {
-                Text("+\(count) more")
-                    .font(Theme.Typeface.event)
-                    .foregroundStyle(.dazeMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.leading, inset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .contentShape(.rect)
+                ViewThatFits(in: .horizontal) {
+                    Text("+\(count) more")
+                    Text(verbatim: "+\(count)")
+                }
+                .font(density.eventFont)
+                .foregroundStyle(.dazeMuted)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.leading, inset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(
+                Text(
+                    "^[\(count) more item](inflect: true)",
+                    comment: "VoiceOver: count of hidden events and reminders on a day."))
+        }
+    }
+
+    /// The events and reminders behind "+N more" in the day view.
+    struct PhoneMoreList: View {
+        @Environment(AppModel.self) private var model
+        @Environment(PhoneCalendar.self) private var phone
+
+        let more: GridContents.More
+
+        var body: some View {
+            FittingScroll(maxHeight: 420) {
+                VStack(spacing: Theme.Space.xs) {
+                    ForEach(
+                        Agenda(
+                            of: more.occurrences, on: more.day..<more.day + 1,
+                            in: model.clock.context
+                        ).sections.flatMap(\.rows)
+                    ) {
+                        AgendaEventRow(
+                            row: $0, anchor: .list(day: more.day), opening: { phone.open($0) })
+                    }
+                    ForEach(more.reminders) { entry in
+                        ReminderRow(entry: entry, anchor: .list(day: more.day)) {
+                            phone.open(entry.reminder)
+                        }
+                    }
+                }
+                .padding(Theme.Space.m)
+            }
+            .frame(width: Theme.Agenda.width)
+            .background(.dazeCard)
         }
     }
 

@@ -44,6 +44,7 @@ struct SharingSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .fadesScrollEdges()
             }
         #endif
     }

@@ -43,16 +43,15 @@ struct MirroringTests {
     }
 
     private static func rule(
-        name: String? = nil, enabled: Bool = true, _ status: MirroringStatusView,
-        candidate: MirroringCandidateView? = nil
+        enabled: Bool = true, _ status: MirroringStatusView
     ) -> MirroringRuleView {
         func end(_ name: String) -> MirroredCalendarView {
             MirroredCalendarView(id: name, name: name, color: nil, accountName: nil)
         }
         return MirroringRuleView(
-            id: "rule", name: name, enabled: enabled, source: end("Work"),
+            id: "rule", name: nil, enabled: enabled, source: end("Work"),
             destination: end("Personal"), options: defaultMirroringOptions(), status: status,
-            candidate: candidate)
+            candidate: nil)
     }
 
     private static func status(
@@ -82,32 +81,6 @@ struct MirroringTests {
         let waiting = Self.status(waiting: .failed(calendar: "Work"))
         #expect(wording.status(of: Self.rule(waiting), now: now).isWarning)
         #expect(!wording.status(of: Self.rule(enabled: false, waiting), now: now).isWarning)
-    }
-
-    @Test func theQuestionAboutACalendarSaysWhatIsUnusualAboutIt() {
-        func question(
-            _ name: String, isReadOnly: Bool = false, isSubscribed: Bool = false,
-            namesake: String? = nil
-        ) -> MirroringWording.Question {
-            let candidate = MirroringCandidateView(
-                calendarId: "work", name: name, color: "#336699", accountName: "iCloud",
-                isReadOnly: isReadOnly, isSubscribed: isSubscribed, namesake: namesake)
-            let rule = Self.rule(
-                name: "Mornings", Self.status(waiting: .unconfirmed(calendar: name, calendarId: "work")),
-                candidate: candidate)
-            return MirroringWording.question(about: candidate, for: rule)
-        }
-        let plain = question("Work")
-        #expect(plain.facts == "iCloud" && plain.warnings.isEmpty)
-        #expect(plain.purpose.hasPrefix("“Mornings” will copy events from this calendar to “Personal”."))
-
-        let odd = question("Job", isReadOnly: true, isSubscribed: true, namesake: "work")
-        #expect(odd.facts == "iCloud, read-only, subscribed")
-        #expect(
-            odd.warnings == [
-                "The rule copies from “Work”, but this calendar is named “Job”.",
-                "You have another iCloud calendar named “work”.",
-            ])
     }
 
     // MARK: Editor

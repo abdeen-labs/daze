@@ -65,23 +65,14 @@ struct ReminderDragTests {
 struct ReminderStacksTests {
     let geometry = TimeGridGeometry(days: day..<day + 2, width: 600, hourHeight: 60)
 
-    private func place(
-        _ minutes: [Int], over blocks: [OverlapLayout.Placed] = []
-    ) -> [ReminderStacks.Placed] {
-        let entries = minutes.enumerated().map {
+    private func entries(_ minutes: [Int]) -> [ReminderEntry] {
+        minutes.enumerated().map {
             ReminderEntry(.test("\($0.offset)", minute: $0.element), on: day)
         }
-        return ReminderStacks.place(entries, over: blocks, in: geometry, height: 20)
     }
 
-    private func block(
-        _ span: ClosedRange<Int>, column: Int = 0, of count: Int = 1
-    ) -> OverlapLayout.Placed {
-        OverlapLayout.Placed(
-            piece: WallSpan.Piece(
-                occurrenceID: "\(span)", day: day, start: span.lowerBound, end: span.upperBound,
-                continuesBefore: false, continuesAfter: false),
-            column: column, width: 1, columnCount: count)
+    private func place(_ minutes: [Int]) -> [ReminderStacks.Placed] {
+        ReminderStacks.place(entries(minutes), in: geometry, height: 20)
     }
 
     @Test func remindersAtOneTimeStackAndTheRestGoBehindMore() {
@@ -106,25 +97,6 @@ struct ReminderStacksTests {
         }
     }
 
-    @Test func itLeavesTheTitleOfAnEventReadable() throws {
-        // Two adjacent events where the second starts later.
-        let blocks = [block(540...720, column: 0, of: 2), block(600...720, column: 1, of: 2)]
-        let beside = try #require(place([540], over: blocks).first)
-        let first = geometry.frame(of: blocks[0])
-        #expect(geometry.frame(of: beside).minX >= first.maxX)
-
-        // Below an event's header, the reminder can overlap most of the event's body.
-        let long = block(540...900)
-        let over = geometry.frame(of: try #require(place([780], over: [long]).first))
-        let body = geometry.frame(of: long)
-        #expect(over.minX > body.minX)
-        #expect(over.width > 0.8 * body.width)
-
-        // At the start of a full-width event, offset the reminder so the event title remains legible.
-        let atStart = geometry.frame(of: try #require(place([540], over: [long]).first))
-        #expect(atStart.minX > body.minX + 0.3 * body.width)
-    }
-
     @Test func aFingerFindsTheReminderUnderIt() throws {
         let placed = place([540, 720])
         let target = try #require(placed.last)
@@ -132,6 +104,63 @@ struct ReminderStacksTests {
         let found = geometry.reminder(at: CGPoint(x: frame.midX, y: frame.midY), among: placed)
         #expect(found == target)
         #expect(geometry.reminder(at: CGPoint(x: frame.midX, y: 5), among: placed) == nil)
+    }
+}
+
+/// Events and reminders sharing a day.
+struct GridContentsTests {
+    private let context = DateContext.test()
+
+    private func event(_ id: String, _ start: Int, _ end: Int) -> OccurrenceView {
+        func ms(_ minute: Int) -> Int64 {
+            context.date(on: day, hour: minute / 60, minute: minute % 60).ms
+        }
+        return OccurrenceView(
+            id: id, eventId: id, seriesId: nil, key: "k", calendarId: "c", title: id, location: nil,
+            color: "#1A73E8", startMs: ms(start), endMs: ms(end), allDay: nil, isRecurring: false,
+            isOverride: false, status: .confirmed, isFree: false, rsvp: nil, hasGuests: false,
+            hasConference: false, hasNotes: false, isBirthday: false, canEdit: true)
+    }
+
+    private func contents(
+        _ events: [OccurrenceView], _ minutes: [Int], width: CGFloat = 400, keeping kept: String? = nil
+    ) -> (GridContents, TimeGridGeometry) {
+        let geometry = TimeGridGeometry(days: day..<day + 1, width: width, hourHeight: 60)
+        let entries = minutes.map { ReminderEntry(.test("r\($0)", minute: $0), on: day) }
+        return (
+            GridContents(events, entries, in: geometry, context: context, keeping: kept), geometry
+        )
+    }
+
+    /// At the start, in the middle, and near the end of an event.
+    @Test(arguments: [540, 600, 690])
+    func aReminderSitsBesideAnOverlappingEvent(minute: Int) throws {
+        let (contents, geometry) = contents([event("long", 540, 700)], [minute])
+        let block = geometry.frame(of: try #require(contents.blocks.first).placed)
+        let chip = geometry.frame(of: try #require(contents.reminders.first))
+        #expect(!chip.intersects(block))
+        #expect(chip.width > 0.4 * (chip.width + block.width))
+        #expect(chip.minY == geometry.y(minute: minute))
+    }
+
+    @Test func aReminderThatOnlyTouchesAnEventLeavesItsWidth() throws {
+        let (contents, geometry) = contents([event("before", 540, 600)], [600])
+        let block = geometry.frame(of: try #require(contents.blocks.first).placed)
+        let chip = geometry.frame(of: try #require(contents.reminders.first))
+        #expect(block.width == chip.width)
+    }
+
+    @Test func aCrowdCountsRemindersAndKeepsTheSelectedOne() throws {
+        let events = ["a", "b", "c"].map { event($0, 540, 660) }
+        let (crowded, _) = contents(events, [540], width: 100)
+        let more = try #require(crowded.more.first)
+        #expect(crowded.blocks.map(\.occurrence.id) == ["a"])
+        #expect(more.occurrences.map(\.id) == ["b", "c"] && more.reminders.count == 1)
+
+        let id = more.reminders[0].id
+        let (selected, _) = contents(events, [540], width: 100, keeping: id)
+        #expect(selected.reminders.map { $0.entries[0].id } == [id])
+        #expect(selected.more.first?.count == 3)
     }
 }
 

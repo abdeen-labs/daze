@@ -46,13 +46,7 @@ private struct MoreReminders: View {
             model.closePopovers()
             isOpen = true
         } label: {
-            Text("\(entries.count) more", comment: "Overflow indicator for hidden reminders on a day.")
-                .font(Theme.Typeface.event)
-                .fontWeight(.semibold)
-                .foregroundStyle(.dazeInk)
-                .lineLimit(1)
-                .padding(.horizontal, Theme.Space.m)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            MoreLabel(count: entries.count)
                 .background {
                     let isSelected = entries.contains { $0.id == model.reminders.selectedID }
                     Pill().fill(.dazeCard).strokeBorder(
@@ -88,6 +82,7 @@ private struct MoreReminders: View {
 struct ReminderDragPreview: View {
     @Environment(AppModel.self) private var model
     @Environment(GridDragSession.self) private var session
+    @Environment(\.gridDensity) private var density
 
     let days: Range<Day>
     let hourHeight: CGFloat
@@ -97,7 +92,7 @@ struct ReminderDragPreview: View {
             let minute = shown.minute, days.contains(shown.day)
         {
             let moved = ReminderEntry(entry.reminder, on: shown.day)
-            let height = Theme.Reminder.gridChip
+            let height = density.reminderChip
             let y = min(
                 TimeGridGeometry(days: days, width: 0, hourHeight: hourHeight).y(minute: minute),
                 24 * hourHeight - height)

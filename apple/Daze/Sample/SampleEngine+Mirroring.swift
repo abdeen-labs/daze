@@ -10,8 +10,7 @@
         mutating func fill(now: Date) {
             func rule(
                 _ id: String, from source: (String?, String), to destination: (String, String),
-                name: String? = nil, enabled: Bool = true, waiting: MirroringWaitView? = nil,
-                candidate: MirroringCandidateView? = nil
+                name: String? = nil, enabled: Bool = true, waiting: MirroringWaitView? = nil
             ) -> MirroringRuleView {
                 MirroringRuleView(
                     id: id, name: name, enabled: enabled,
@@ -23,17 +22,11 @@
                     status: MirroringStatusView(
                         lastRunMs: waiting == nil && enabled ? now.ms - 4 * 60_000 : nil,
                         waiting: waiting, refused: 0, problem: nil, isWorking: false),
-                    candidate: candidate)
+                    candidate: nil)
             }
             rules = [
                 rule("mirror-1", from: ("work", "Work"), to: ("home", "Home")),
-                rule(
-                    "mirror-2", from: (nil, "Home"), to: ("training", "Training"),
-                    waiting: .unconfirmed(calendar: "Home", calendarId: "home"),
-                    candidate: MirroringCandidateView(
-                        calendarId: "home", name: "Home", color: "#33B679",
-                        accountName: "iCloud", isReadOnly: false, isSubscribed: false,
-                        namesake: nil)),
+                rule("mirror-2", from: ("home", "Home"), to: ("training", "Training")),
                 rule(
                     "mirror-3", from: ("league", "Riverside Soccer League"),
                     to: ("family", "Family"), name: "Soccer",

@@ -36,6 +36,8 @@ struct ReminderDetails: View {
     @Environment(AppModel.self) private var model
     @State private var detail: ReminderDetail?
     @State private var failure: String?
+    /// The width the checkbox takes at the current text size.
+    @ScaledMetric(relativeTo: .body) private var checkWidth = Self.check
 
     private static let check = Theme.Reminder.listCheck + 3
 
@@ -70,44 +72,43 @@ struct ReminderDetails: View {
     private var header: some View {
         TimelineView(.everyMinute) { timeline in
             let look = ReminderLook(reminder, in: model, at: timeline.date)
-            HStack(alignment: .top, spacing: 11) {
-                BesideTitle(font: font, width: Self.check) {
-                    Button {
-                        model.reminders.toggle(reminder)
-                    } label: {
-                        ReminderCheck(hex: reminder.color, isOn: look.isDone, size: Self.check)
-                            .contentShape(.circle.inset(by: -10))
+            TitleWithActions {
+                HStack(alignment: .top, spacing: 11) {
+                    check(look)
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                        Text(reminder.displayTitle)
+                            .font(font)
+                            .strikethrough(look.isDone)
+                            .foregroundStyle(look.isDone ? .dazeMuted : .dazeInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .accessibilityAddTraits(.isHeader)
+                        due(look)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!reminder.canEdit)
-                    .accessibilityLabel("Completed")
-                    .accessibilityValue(look.isDone ? Text("On") : Text("Off"))
-                    .accessibilityAddTraits(.isToggle)
                 }
-                VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                    Text(reminder.displayTitle)
-                        .font(font)
-                        .strikethrough(look.isDone)
-                        .foregroundStyle(look.isDone ? .dazeMuted : .dazeInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .accessibilityAddTraits(.isHeader)
-                    due(look)
-                }
-                Spacer(minLength: 0)
+            } actions: {
                 if reminder.canEdit {
-                    BesideTitle(font: font) {
-                        ActionMenu(style: DazeButtonStyle(kind: .quiet, isIcon: true)) {
-                            Label("Reminder options", icon: .more)
-                        } rows: {
-                            CommandButton("Edit", icon: .pencil) { model.edit(reminder) }
-                            CommandButton("Delete", icon: .trash, role: .destructive) {
-                                model.delete(reminder)
-                            }
-                        }
-                    }
+                    CardActions(
+                        options: "Reminder options", font: font, style: .dazeIcon,
+                        edit: { model.edit(reminder) }, delete: { model.delete(reminder) })
                 }
             }
+        }
+    }
+
+    private func check(_ look: ReminderLook) -> some View {
+        BesideTitle(font: font, width: checkWidth) {
+            Button {
+                model.reminders.toggle(reminder)
+            } label: {
+                ReminderCheck(hex: reminder.color, isOn: look.isDone, size: Self.check)
+                    .contentShape(.circle.inset(by: -10))
+            }
+            .buttonStyle(.plain)
+            .disabled(!reminder.canEdit)
+            .accessibilityLabel("Completed")
+            .accessibilityValue(look.isDone ? Text("On") : Text("Off"))
+            .accessibilityAddTraits(.isToggle)
         }
     }
 
@@ -130,30 +131,30 @@ struct ReminderDetails: View {
         let context = model.clock.context
         return VStack(alignment: .leading, spacing: 11) {
             if let start = reminder.due?.day, let repeats = detail.repeat.wording(from: start, in: context) {
-                DetailRow("Repeats", icon: .repeat, iconWidth: Self.check) { Text(repeats) }
+                DetailRow("Repeats", icon: .repeat, iconWidth: checkWidth) { Text(repeats) }
             }
             if reminder.priority != .none {
-                DetailRow("Priority", icon: .tag, iconWidth: Self.check) { Text(reminder.priority.sentence) }
+                DetailRow("Priority", icon: .tag, iconWidth: checkWidth) { Text(reminder.priority.sentence) }
             }
             if let url = WebLink.url(detail.url) {
-                DetailRow("Link", icon: .link, iconWidth: Self.check) {
+                DetailRow("Link", icon: .link, iconWidth: checkWidth) {
                     Link(WebLink.displayName(url), destination: url)
                         .underline()
                         .help(url.absoluteString)
                 }
             }
             if let list = model.reminders.list(id: reminder.listId) {
-                DetailRow("List", icon: .list, iconWidth: Self.check) { Text(list.title) }
+                DetailRow("List", icon: .list, iconWidth: checkWidth) { Text(list.title) }
             }
             if let completed = detail.completedMs {
-                DetailRow("Completed", icon: .done, iconWidth: Self.check) {
+                DetailRow("Completed", icon: .done, iconWidth: checkWidth) {
                     Text(context.format(
                         context.day(atMs: completed),
                         context.style.weekday(.abbreviated).month(.abbreviated).day()))
                 }
             }
             if let notes = detail.notes, !notes.isEmpty {
-                DetailRow("Notes", icon: .notes, iconWidth: Self.check) {
+                DetailRow("Notes", icon: .notes, iconWidth: checkWidth) {
                     Text(WebLink.linked(notes)).textSelection(.enabled)
                 }
             }

@@ -13,9 +13,17 @@ struct EditorFields: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Editor.sectionSpacing) {
             WhenFields(form: form, others: others).showsProblem(of: EventForm.Field.time)
-            CalendarChoice(form: form)
-            RepeatFields(form: form).showsProblem(of: EventForm.Field.repeats)
-            AlertFields(form: form).showsProblem(of: EventForm.Field.alerts)
+            #if os(macOS)
+                CalendarChoice(form: form)
+                RepeatFields(form: form).showsProblem(of: EventForm.Field.repeats)
+                AlertFields(form: form).showsProblem(of: EventForm.Field.alerts)
+            #else
+                EditorRows {
+                    CalendarChoice(form: form)
+                    RepeatRow(form: form).showsProblem(of: EventForm.Field.repeats)
+                    EventAlertRow(form: form).showsProblem(of: EventForm.Field.alerts)
+                }
+            #endif
             ExtraFields(form: form, opened: $opened)
         }
         .onChange(of: form.showsProblems) {
@@ -165,33 +173,38 @@ private struct CalendarChoice: View {
 
     var body: some View {
         let calendars = form.availableCalendars
-        EditorSection("Calendar") {
-            if calendars.count <= Theme.Editor.mostPills {
-                ChoicePills(
-                    label: "Calendar", selection: $form.calendarID,
-                    choices: calendars.map { .init(value: $0.id, title: $0.name, hex: $0.color) })
-            } else {
-                let groups = CalendarGroup.groups(of: calendars)
-                ChoiceMenu(
-                    "Calendar", selection: $form.calendarID,
-                    current: Text(form.calendar?.name ?? ""), hex: form.calendar?.color
-                ) {
-                    ForEach(groups) { group in
-                        Section {
-                            ForEach(group.calendars, id: \.id) { calendar in
-                                HStack(spacing: Theme.Space.m) {
-                                    CalendarDot(hex: calendar.color)
-                                    Text(calendar.name)
-                                }
-                                .tag(calendar.id)
-                            }
-                        } header: {
-                            if groups.count > 1 { Text(group.title) }
+        let current = Text(form.calendar?.name ?? "")
+        let note = MoveWording.note(for: effects).map { FormNote(Text($0)) }
+        Group {
+            #if os(macOS)
+                EditorSection("Calendar") {
+                    if calendars.count <= Theme.Editor.mostPills {
+                        ChoicePills(
+                            label: "Calendar", selection: $form.calendarID,
+                            choices: calendars.map {
+                                .init(value: $0.id, title: $0.name, hex: $0.color)
+                            })
+                    } else {
+                        ChoiceMenu(
+                            "Calendar", selection: $form.calendarID, current: current,
+                            hex: form.calendar?.color
+                        ) {
+                            CalendarChoices(calendars: calendars)
                         }
                     }
+                    note
                 }
-            }
-            if let note = MoveWording.note(for: effects) { FormNote(Text(note)) }
+            #else
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    ChoiceMenu(
+                        "Calendar", selection: $form.calendarID, current: current,
+                        hex: form.calendar?.color, isRow: true
+                    ) {
+                        CalendarChoices(calendars: calendars)
+                    }
+                    note
+                }
+            #endif
         }
         .task(id: form.pendingMove) {
             guard let move = form.pendingMove else {
@@ -204,6 +217,28 @@ private struct CalendarChoice: View {
                     eventId: move.eventID, key: move.key, destinationId: move.destinationID)
             }
             if !Task.isCancelled { effects = loaded ?? [] }
+        }
+    }
+}
+
+/// Picker options for calendars, grouped by account when there are several.
+private struct CalendarChoices: View {
+    let calendars: [CalendarView]
+
+    var body: some View {
+        let groups = CalendarGroup.groups(of: calendars)
+        ForEach(groups) { group in
+            Section {
+                ForEach(group.calendars, id: \.id) { calendar in
+                    HStack(spacing: Theme.Space.m) {
+                        CalendarDot(hex: calendar.color)
+                        Text(calendar.name)
+                    }
+                    .tag(calendar.id)
+                }
+            } header: {
+                if groups.count > 1 { Text(group.title) }
+            }
         }
     }
 }
@@ -245,6 +280,13 @@ enum ExtraField: CaseIterable {
 
     /// Extra-field chips shown by default; remaining fields appear under "More".
     static let common: Set<ExtraField> = [.place, .guests, .meeting, .notes]
+
+    /// Fields shown without a button to add them.
+    #if os(iOS)
+        static let always: Set<ExtraField> = [.place, .notes]
+    #else
+        static let always: Set<ExtraField> = []
+    #endif
 
     /// Whether this field is supported for the current event and calendar.
     @MainActor func isOffered(by form: EventForm) -> Bool {
@@ -289,7 +331,8 @@ private struct ExtraFields: View {
     var body: some View {
         let offered = ExtraField.allCases.filter { $0.isOffered(by: form) }
         let shown = offered.filter {
-            opened.contains($0) || kept.contains($0) || $0.isFilled(in: form)
+            ExtraField.always.contains($0) || opened.contains($0) || kept.contains($0)
+                || $0.isFilled(in: form)
         }
         let chips = offered.filter { !shown.contains($0) }
         let hidden = chips.filter { !ExtraField.common.contains($0) && !isOn($0) }

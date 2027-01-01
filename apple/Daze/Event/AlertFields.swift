@@ -1,89 +1,169 @@
 import DazeFFI
 import SwiftUI
 
-/// Editor controls for event alerts (calendar default, none, presets, or custom list).
-struct AlertFields: View {
-    private enum Choice: Hashable {
-        case standard, none, custom
-        case only(AlertSpecView)
+#if os(macOS)
+    /// Editor controls for event alerts (calendar default, none, presets, or custom list).
+    struct AlertFields: View {
+        /// Tracks explicit selection of "Custom" even when the single configured alert matches a preset pill.
+        @State private var isCustom = false
+
+        let form: EventForm
+
+        var body: some View {
+            EditorSection("Alert") {
+                ChoicePills(
+                    label: "Alert", selection: option,
+                    choices: form.alertOptions.map { .init(value: $0, title: title(of: $0)) })
+                if option.wrappedValue == .custom { CustomAlerts(form: form) }
+                AlertNotes(form: form)
+            }
+        }
+
+        private var option: Binding<AlertOption> {
+            Binding {
+                isCustom && form.alertChoice == .custom ? .custom : form.alertOption
+            } set: {
+                isCustom = $0 == .custom
+                form.alertOption = $0
+            }
+        }
+
+        private func title(of option: AlertOption) -> String {
+            switch option {
+            case .standard, .none, .custom: option.name
+            case .only(.before(let minutes)):
+                AlertSpecView.length(minutes: Int(minutes), in: form.context)
+            case .only(.onDay(let days, _)):
+                days == 0 ? String(localized: "Same day") : String(localized: "Day before")
+            }
+        }
+    }
+#else
+    /// Event alerts on one line, with a page for custom ones.
+    struct EventAlertRow: View {
+        @Environment(\.dynamicTypeSize) private var typeSize
+        @State private var edit: CustomEdit<EventForm.AlertState>?
+
+        @Bindable var form: EventForm
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                ChoiceMenu("Alert", selection: option, current: Text(current), isRow: true) {
+                    ForEach(form.alertOptions, id: \.self) { option in
+                        Text(option == .custom ? String(localized: "Custom…") : title(of: option))
+                            .tag(option)
+                    }
+                }
+                AlertNotes(form: form)
+            }
+            .customPage("Custom alerts", editing: $form.alertState, edit: $edit) {
+                CustomAlerts(form: form)
+            }
+        }
+
+        private var option: Binding<AlertOption> {
+            Binding {
+                form.alertOption
+            } set: { option in
+                let saved = form.alertState
+                form.alertOption = option
+                if option == .custom { edit = CustomEdit(saved: saved, opened: form.alertState) }
+            }
+        }
+
+        private var current: String {
+            form.alertChoice == .custom
+                ? form.alertRows.map { unbroken(description(of: $0.spec)) }
+                    .formatted(
+                        .list(type: .and, width: .narrow)
+                            .locale(form.context.calendar.locale ?? .current))
+                : title(of: form.alertOption)
+        }
+
+        /// Wraps the list between alerts instead of within one. At accessibility sizes one alert
+        /// can need several lines.
+        private func unbroken(_ text: String) -> String {
+            typeSize.isAccessibilitySize ? text : text.replacing(" ", with: "\u{A0}")
+        }
+
+        private func title(of option: AlertOption) -> String {
+            if case .only(let spec) = option { return description(of: spec) }
+            return option.name
+        }
+
+        private func description(of spec: AlertSpecView) -> String {
+            spec.description(isAllDay: form.isAllDay, in: form.context)
+        }
+    }
+#endif
+
+private enum AlertOption: Hashable {
+    case standard, none, custom
+    case only(AlertSpecView)
+
+    var name: String {
+        switch self {
+        case .standard: String(localized: "Default", comment: "Use the calendar’s default alerts.")
+        case .none: String(localized: "None", comment: "No alerts.")
+        case .custom, .only: String(localized: "Custom")
+        }
+    }
+}
+
+extension EventForm {
+    fileprivate var alertOptions: [AlertOption] {
+        [.standard, .none] + commonAlerts.map(AlertOption.only) + [.custom]
     }
 
-    /// Tracks explicit selection of "Custom" even when the single configured alert matches a preset pill.
-    @State private var isCustom = false
+    fileprivate var alertOption: AlertOption {
+        get {
+            switch alertChoice {
+            case .standard: return .standard
+            case .none: return .none
+            case .custom:
+                guard alertRows.count == 1, let spec = alertRows.first?.spec,
+                    commonAlerts.contains(spec)
+                else { return .custom }
+                return .only(spec)
+            }
+        }
+        set {
+            switch newValue {
+            case .standard: setAlertChoice(.standard)
+            case .none: setAlertChoice(.none)
+            case .custom: setAlertChoice(.custom)
+            case .only(let spec): setOnlyAlert(spec)
+            }
+        }
+    }
 
+    private var commonAlerts: [AlertSpecView] {
+        isAllDay
+            ? [0, 1].map {
+                .onDay(daysBefore: $0, minuteOfDay: AlertSpecView.defaultMinuteOfDay)
+            }
+            : [10, 60, 1440].map { .before(minutes: $0) }
+    }
+}
+
+/// What to know about the chosen alerts, and any problem with them.
+private struct AlertNotes: View {
     let form: EventForm
 
     var body: some View {
-        EditorSection("Alert") {
-            ChoicePills(label: "Alert", selection: choice, choices: choices)
-            if choice.wrappedValue == .custom { rows }
-            if form.alertsWereConverted {
-                Text(
-                    form.isAllDay
-                        ? "Switched to all-day alerts."
-                        : "Switched to timed alerts."
-                )
-                .font(Theme.Typeface.note)
-                .foregroundStyle(.dazeMuted)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            if form.isCalendarMuted {
-                Text("Alerts are off for this calendar.")
-                    .font(Theme.Typeface.note)
-                    .foregroundStyle(.dazeMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let problem = form.problem(in: .alerts) { ProblemText(problem) }
+        if form.alertsWereConverted {
+            FormNote(form.isAllDay ? "Switched to all-day alerts." : "Switched to timed alerts.")
         }
+        if form.isCalendarMuted { FormNote("Alerts are off for this calendar.") }
+        if let problem = form.problem(in: .alerts) { ProblemText(problem) }
     }
+}
 
-    private var choice: Binding<Choice> {
-        Binding {
-            switch form.alertChoice {
-            case .standard: .standard
-            case .none: .none
-            case .custom:
-                if !isCustom, form.alertRows.count == 1, let spec = form.alertRows.first?.spec,
-                    common.contains(where: { $0.spec == spec })
-                {
-                    .only(spec)
-                } else {
-                    .custom
-                }
-            }
-        } set: { choice in
-            isCustom = choice == .custom
-            switch choice {
-            case .standard: form.setAlertChoice(.standard)
-            case .none: form.setAlertChoice(.none)
-            case .custom: form.setAlertChoice(.custom)
-            case .only(let spec): form.setOnlyAlert(spec)
-            }
-        }
-    }
+/// Custom alerts, each of which can be changed and removed.
+private struct CustomAlerts: View {
+    let form: EventForm
 
-    private var choices: [ChoicePills<Choice>.Choice] {
-        [
-            .init(value: .standard, title: String(localized: "Default", comment: "Use the calendar’s default alerts.")),
-            .init(value: .none, title: String(localized: "None", comment: "No alerts.")),
-        ] + common.map { .init(value: .only($0.spec), title: $0.title) }
-            + [.init(value: .custom, title: String(localized: "Custom"))]
-    }
-
-    private var common: [(spec: AlertSpecView, title: String)] {
-        if form.isAllDay {
-            let minute = AlertSpecView.defaultMinuteOfDay
-            return [
-                (.onDay(daysBefore: 0, minuteOfDay: minute), String(localized: "Same day")),
-                (.onDay(daysBefore: 1, minuteOfDay: minute), String(localized: "Day before")),
-            ]
-        }
-        return [10, 60, 1440].map {
-            (.before(minutes: $0), AlertSpecView.length(minutes: Int($0), in: form.context))
-        }
-    }
-
-    private var rows: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             ForEach(form.alertRows) { row in
                 AlertRowFields(

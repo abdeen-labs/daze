@@ -87,6 +87,8 @@ final class AppModel {
     var openCard: OccurrenceView?
     /// The day whose "+N more" list is open.
     var openDayList: Day?
+    /// The time grid's open "+N more" list.
+    var openMore: OpenMore?
     /// Non-nil while the event editor is open.
     var editorRequest: EditorRequest? {
         didSet {
@@ -451,6 +453,7 @@ final class AppModel {
         openDetail = nil
         openCard = nil
         openDayList = nil
+        openMore = nil
         reminders.closeCards()
     }
 

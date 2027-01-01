@@ -38,6 +38,8 @@ nonisolated enum Theme {
         static let menu: CGFloat = 16
         static let menuRow: CGFloat = 11
         static let panel: CGFloat = 18
+        /// Day cells in a narrow iPhone month.
+        static let cell: CGFloat = 8
         /// Floating event and editor cards.
         static let card: CGFloat = 22
         static let window: CGFloat = 26
@@ -107,8 +109,6 @@ nonisolated enum Theme {
             static let listCheck: CGFloat = 22
             static let gridChip: CGFloat = 27
         #endif
-        /// Minimum width reserved for a timed reminder beside an event title.
-        static let leastWidth: CGFloat = 96
         static let stackGap: CGFloat = 2
         static let checkLine: CGFloat = 1.6
         /// Opacity for completed reminders.
@@ -155,7 +155,8 @@ nonisolated enum Theme {
         /// Default hour row height (expands if the window is taller).
         #if os(macOS)
             static let hourHeight: CGFloat = 53
-            static let labelWidth: CGFloat = 55
+            /// Fits a bold “10:52 PM” with a margin before it.
+            static let labelWidth: CGFloat = 64
             /// Gap between hour labels and day columns.
             static let labelGap: CGFloat = 12
             static let headerHeight: CGFloat = 38
@@ -197,6 +198,8 @@ nonisolated enum Theme {
         static let padding: CGFloat = 22
         static let largePadding: CGFloat = 28
         static let sectionSpacing: CGFloat = 15
+        /// Height of a one-line row on iPhone.
+        static let row: CGFloat = 56
         static let trackHeight: CGFloat = 52
         /// Hit-target reach near an event edge on the time ribbon for resize drags.
         #if os(macOS)
@@ -212,18 +215,18 @@ nonisolated enum Theme {
 
     enum Phone {
         static let margin: CGFloat = 20
-        /// Visible peek width of the adjacent day column on iPhone.
-        static let peek: CGFloat = 46
         static let dock: CGFloat = 60
-        /// Window-colored halo separating the floating dock from scrolled content beneath it.
-        static let dockRing: CGFloat = 5
+        /// Height over which content fades out above the dock.
+        static let dockFade: CGFloat = 20
         /// Maximum floating dock width in landscape orientation.
         static let dockWidth: CGFloat = 400
         /// Compact dock height used inside the header on landscape/short screens.
         static let shortDock: CGFloat = 40
-        static let shortDockWidth: CGFloat = 280
-        static let monthTile: CGFloat = 58
+        static let shortDockWidth: CGFloat = 250
         static let monthGap: CGFloat = 4
+        /// Side margin of the month.
+        static let monthMargin: CGFloat = 8
+        static let monthEventRadius: CGFloat = 4
     }
 
     /// Bundled Figtree (body) and Gabarito (heading) typography.
@@ -243,7 +246,10 @@ nonisolated enum Theme {
         #else
             static let event = text(11, .medium, relativeTo: .subheadline)
         #endif
+        /// Events in the narrow columns of a week on a phone.
+        static let compactEvent = text(8, .medium, relativeTo: .subheadline)
         static let hour = text(11, .medium, relativeTo: .caption).monospacedDigit()
+        static let compactHour = text(8, .medium, relativeTo: .caption).monospacedDigit()
         static let weekday = text(13, .medium, relativeTo: .callout)
 
         static let windowTitle = heading(27, relativeTo: .title)
@@ -252,6 +258,10 @@ nonisolated enum Theme {
         static let editorTitle = heading(27, relativeTo: .title)
         static let largeEditorTitle = heading(30, relativeTo: .largeTitle)
         static let phoneTitle = heading(31, relativeTo: .largeTitle)
+        /// The month in the iPhone header, small enough to fit beside three buttons.
+        static let phoneMonth = heading(25, relativeTo: .title)
+        /// Events in a narrow iPhone month cell.
+        static let phoneMonthEvent = text(7.5, .semibold, relativeTo: .subheadline)
         static let gridDay = heading(21, relativeTo: .title3)
         static let monthDay = heading(16, relativeTo: .headline)
         static let openTitle = heading(19, relativeTo: .title3)

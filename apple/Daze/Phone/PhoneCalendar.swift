@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// iOS navigation state and presentation coordinator. Drives `AppModel`'s loaded day range and
-/// persists view mode and selected day across launches.
+/// persists the view mode across launches. Every launch opens on today.
 @Observable
 final class PhoneCalendar {
     /// Active non-event modal sheet.
@@ -17,10 +17,16 @@ final class PhoneCalendar {
     private(set) var monthTop: Day
     /// Loaded day range for agenda view.
     private(set) var agendaDays: Range<Day>
+    /// Day the agenda was last sent to, listed even when it has no events.
+    private(set) var agendaAnchor: Day
+    /// Days on screen in agenda view: what the user scrolled to, or the day it was sent to.
+    private var listedDays: Range<Day>
     /// Incremented when views should scroll back to the anchor day or current time.
     private(set) var revealRequests = 0
     /// Most recent calendar navigation motion, driving page and zoom transitions.
     let travel = Travel()
+    /// The same for the week strip above day view, one page per week.
+    let weekTravel = Travel()
     var sheet: Sheet?
     /// Currently presented event detail sheet; dismissed automatically by prompt-producing commands.
     var openEvent: OccurrenceView? { model.openCard }
@@ -33,10 +39,12 @@ final class PhoneCalendar {
         self.model = model
         self.defaults = defaults
         let mode = defaults.string(forKey: Self.modeKey).flatMap(PhoneViewMode.init) ?? .month
-        let day = (defaults.object(forKey: Self.dayKey) as? Int).map(Day.init(number:))
-        position = PhonePosition(mode: mode, day: day ?? model.clock.today)
-        monthTop = MonthScroll.top(for: day ?? model.clock.today, in: model.clock.context)
-        agendaDays = Self.agendaDays(from: day ?? model.clock.today)
+        let today = model.clock.today
+        position = PhonePosition(mode: mode, day: today)
+        monthTop = MonthScroll.top(for: today, in: model.clock.context)
+        agendaDays = Self.agendaDays(around: today)
+        agendaAnchor = today
+        listedDays = today..<today + 1
     }
 
     /// Initializes `AppModel`'s paged day range for iOS.
@@ -62,10 +70,8 @@ final class PhoneCalendar {
         }
         let context = model.clock.context
         let top = old == .month ? monthTop : MonthScroll.top(for: day, in: context)
-        var center = MonthScroll.center(of: day, inWeekOf: day, from: top)
-        // On compact screens, the month occupies the top half above the selected day's event list.
-        if !position.isWide { center.y /= 2 }
-        travel.zoom(in: old == .month, at: center)
+        travel.zoom(
+            in: old == .month, at: MonthScroll.center(of: day, inWeekOf: day, from: top))
     }
 
     /// Navigates to `day` within the current view mode.
@@ -82,30 +88,26 @@ final class PhoneCalendar {
 
     /// Triggers a page-turn transition from `old` to the current position.
     private func turnPage(from old: PhonePosition) {
-        guard let columnCount = position.columnCount else { return }
+        guard position.mode.showsGrid else { return }
         let context = model.clock.context
-        let distance = old.page(in: context).lowerBound
-            .distance(to: position.page(in: context).lowerBound)
-        guard distance != 0 else { return }
-        // In single-day view, the adjacent day is already peeking on screen; advancing by two
-        // pages when jumping farther lets the peeking day slide out cleanly instead of morphing
-        // into the target.
-        let isFar = columnCount == 1 && abs(distance) > 1
-        travel.turnPage(by: distance.signum() * (isFar ? 2 : 1))
+        func turn(_ travel: Travel, from old: Day, to new: Day) {
+            if old != new { travel.turnPage(by: old < new ? 1 : -1) }
+        }
+        turn(
+            travel, from: old.page(in: context).lowerBound,
+            to: position.page(in: context).lowerBound)
+        if position.mode == .day {
+            turn(
+                weekTravel, from: context.startOfWeek(containing: old.day),
+                to: context.startOfWeek(containing: position.day))
+        }
     }
 
     func goToToday() {
         go(to: model.clock.today)
     }
 
-    /// Updates the selected day in month view without triggering a scroll reveal.
-    func select(_ day: Day) {
-        guard day != position.day else { return }
-        position.day = day
-        moved()
-    }
-
-    /// Updates month scroll position when the top visible week changes, selecting today or the
+    /// Updates month scroll position when the top visible week changes, moving to today or the
     /// month's first visible day when crossing into a new month.
     func scrolled(to top: Day) {
         guard top != monthTop else { return }
@@ -116,6 +118,15 @@ final class PhoneCalendar {
         moved()
     }
 
+    /// Follows the user's own scrolling in agenda view. `days` are those on screen.
+    func listed(_ days: ClosedRange<Day>) {
+        guard position.mode == .agenda else { return }
+        listedDays = days.lowerBound..<days.upperBound + 1
+        guard position.day != days.lowerBound else { return }
+        position.day = days.lowerBound
+        moved()
+    }
+
     /// Switches to single-day view for `day`.
     func openDay(_ day: Day) {
         let isInDayView = position.mode == .day
@@ -123,19 +134,16 @@ final class PhoneCalendar {
         go(to: day, turnsPage: isInDayView)
     }
 
-    /// Advances or rewinds by whole pages (used after a horizontal swipe or peeking-day tap).
-    func turn(by pages: Int) {
+    /// Advances or rewinds by whole pages after a horizontal swipe.
+    func turn(by pages: Int) { move(to: position.turned(by: pages).day) }
+
+    /// Moves to another page without scrolling back to the current time.
+    func move(to day: Day) {
+        guard day != position.day else { return }
         let old = position
-        position = position.turned(by: pages)
+        position.day = day
         Theme.Motion.run(Theme.Motion.page) { turnPage(from: old) }
         model.selectedOccurrenceID = nil
-        moved()
-    }
-
-    func setWide(_ isWide: Bool) {
-        guard isWide != position.isWide else { return }
-        position.isWide = isWide
-        if position.mode == .month { arrange() }
         moved()
     }
 
@@ -151,22 +159,36 @@ final class PhoneCalendar {
         load()
     }
 
+    /// Loads more of the past, until `agendaReach` days go by without an event.
     func showEarlierEvents() {
+        let first = model.occurrences.first.map { model.clock.context.day(atMs: $0.startMs) }
+        guard agendaDays.lowerBound > min(first ?? agendaAnchor, agendaAnchor) - Self.agendaReach
+        else { return }
         agendaDays = agendaDays.lowerBound - Self.agendaStep..<agendaDays.upperBound
         load()
     }
 
+    /// Loads more of the future, until `agendaReach` days go by without an event.
     func showLaterEvents() {
+        let last = model.occurrences.last.map { model.clock.context.day(atMs: $0.startMs) }
+        guard agendaDays.upperBound < max(last ?? agendaAnchor, agendaAnchor) + Self.agendaReach
+        else { return }
         agendaDays = agendaDays.lowerBound..<agendaDays.upperBound + Self.agendaStep
         load()
     }
 
     /// Aligns month or agenda scroll state to the current day.
     private func arrange() {
+        let day = position.day
         switch position.mode {
-        case .month: monthTop = MonthScroll.top(for: position.day, in: model.clock.context)
-        case .agenda: agendaDays = Self.agendaDays(from: position.day)
-        case .day, .days: break
+        case .month: monthTop = MonthScroll.top(for: day, in: model.clock.context)
+        case .agenda:
+            agendaAnchor = day
+            listedDays = day..<day + 1
+            if !agendaDays.contains(day) || !model.loadedDays.contains(day) {
+                agendaDays = Self.agendaDays(around: day)
+            }
+        case .day, .week: break
         }
     }
 
@@ -174,12 +196,6 @@ final class PhoneCalendar {
         // Navigating elsewhere cancels any pending notification lookup.
         search?.cancel()
         defaults.set(position.mode.rawValue, forKey: Self.modeKey)
-        // Clear stored day when on today so the next launch opens on the current day.
-        if position.day == model.clock.today {
-            defaults.removeObject(forKey: Self.dayKey)
-        } else {
-            defaults.set(position.day.number, forKey: Self.dayKey)
-        }
         load()
     }
 
@@ -189,7 +205,7 @@ final class PhoneCalendar {
             case .month: MonthScroll.daysToLoad(
                 around: MonthScroll.visibleDays(from: monthTop), loaded: model.loadedDays)
             case .agenda: agendaDays
-            case .day, .days: daysForGrid
+            case .day, .week: daysForGrid
             }
         model.show(days, around: position.day)
     }
@@ -203,13 +219,33 @@ final class PhoneCalendar {
             ? loaded : days
     }
 
-    private static func agendaDays(from day: Day) -> Range<Day> {
-        day..<day + agendaStep
+    private static func agendaDays(around day: Day) -> Range<Day> {
+        day - agendaStep / 2..<day + agendaStep
     }
 
     private static let agendaStep = 120
+    private static let agendaReach = 730
     private static let modeKey = "PhoneViewMode"
-    private static let dayKey = "PhoneDay"
+
+    // MARK: What is on screen
+
+    var visibleDays: Range<Day> {
+        switch position.mode {
+        case .month: MonthScroll.visibleDays(from: monthTop)
+        case .agenda: listedDays
+        case .day, .week: position.page(in: model.clock.context)
+        }
+    }
+
+    var showsToday: Bool { visibleDays.contains(model.clock.today) }
+
+    /// Default day for a new event: today when visible, otherwise the first day on screen of the
+    /// shown month in month view, or the current day.
+    var dayForNewEvent: Day {
+        if showsToday { return model.clock.today }
+        return position.mode == .month
+            ? MonthScroll.focus(at: monthTop, today: model.clock.today) : position.day
+    }
 
     // MARK: Events
 
@@ -272,8 +308,7 @@ final class PhoneCalendar {
     }
 
     func createEvent() {
-        model.createEvent(
-            on: position.dayForNewEvent(today: model.clock.today, in: model.clock.context))
+        model.createEvent(on: dayForNewEvent)
     }
 
     /// Reconciles the open detail sheet after an occurrence reload, closing it if deleted.

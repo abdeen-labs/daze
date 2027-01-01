@@ -33,6 +33,7 @@ struct SyncSheetFrame<Content: View>: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
+            .fadesScrollEdges()
         #endif
     }
 }

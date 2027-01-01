@@ -19,44 +19,33 @@ struct PhonePositionTests {
 
     @Test func eachViewTurnsByItsOwnPage() {
         #expect(PhonePosition(mode: .day, day: today).turned(by: 1).day == day(1, 14))
-        #expect(PhonePosition(mode: .days, day: today).turned(by: -1).day == day(1, 10))
-        let week = PhonePosition(mode: .days, day: today, isWide: true)
+        let week = PhonePosition(mode: .week, day: today)
         #expect(week.page(in: context) == day(1, 10)..<day(1, 17))
         #expect(week.turned(by: 2).day == day(1, 27))
     }
 
     @Test func thePagesOnBothSidesAreLoaded() {
-        for mode in [PhoneViewMode.days, .day] {
-            for isWide in [false, true] {
-                let position = PhonePosition(mode: mode, day: today, isWide: isWide)
-                let loaded = position.daysToLoad(in: context)
-                for offset in -1...1 {
-                    let page = position.turned(by: offset).page(in: context)
-                    #expect(loaded.lowerBound <= page.lowerBound && loaded.upperBound >= page.upperBound)
-                }
+        for mode in [PhoneViewMode.week, .day] {
+            let position = PhonePosition(mode: mode, day: today)
+            let loaded = position.daysToLoad(in: context)
+            for offset in -1...1 {
+                let page = position.turned(by: offset).page(in: context)
+                #expect(loaded.lowerBound <= page.lowerBound && loaded.upperBound >= page.upperBound)
             }
         }
     }
 
-    @Test func aNewEventGoesOnTodayWhenItIsOnScreenAndOnTheChosenDayInAMonth() {
-        let days = PhonePosition(mode: .days, day: day(1, 12))
-        #expect(days.dayForNewEvent(today: today, in: context) == today)
-        #expect(days.turned(by: 1).dayForNewEvent(today: today, in: context) == day(1, 15))
-        let month = PhonePosition(mode: .month, day: day(1, 20))
-        #expect(month.dayForNewEvent(today: today, in: context) == day(1, 20))
-    }
-
-    @Test func aTitleNamesTheYearOnlyWhenItIsNotThisOne() {
-        func title(_ mode: PhoneViewMode, _ day: Day) -> String {
-            PhonePosition(mode: mode, day: day).title(today: today, in: context)
+    @Test func aTitleNamesTheMonthAndHasAShorterFormForNarrowHeaders() {
+        func titles(_ mode: PhoneViewMode, _ day: Day) -> [String] {
+            PhonePosition(mode: mode, day: day).titles(today: today, in: context)
         }
-        #expect(title(.day, today) == "Wednesday 13")
-        #expect(title(.month, day(3, 1)) == "March")
-        #expect(title(.month, day(3, 1, 2028)) == "March 2028")
-        #expect(title(.days, day(1, 28)) == "January")
-        #expect(title(.days, day(1, 30)) == "Jan – Feb")
-        let newYear = title(.days, day(12, 30, 2026))
-        #expect(newYear.contains("Dec 2026") && newYear.contains("Jan 2027"))
+        #expect(titles(.day, today) == ["January", "Jan"])
+        #expect(titles(.month, day(3, 1, 2028)) == ["March 2028", "Mar 2028"])
+        #expect(titles(.week, day(1, 20)) == ["January", "Jan"])
+        #expect(titles(.week, day(2, 1)) == ["Jan – Feb"])
+        let newYear = titles(.week, day(12, 30, 2026))
+        #expect(newYear[0].contains("Dec 2026") && newYear[0].contains("Jan 2027"))
+        #expect(newYear.last == "Dec – Jan")
     }
 }
 
@@ -78,24 +67,54 @@ struct PhoneCalendarTests {
         return phone
     }
 
-    @Test func turningThePhoneAndChangingTheViewKeepTheDay() async {
+    @Test func changingTheViewKeepsTheDay() async {
         let phone = await started()
-        phone.select(today + 2)
-        phone.setMode(.days)
-        phone.setWide(true)
+        phone.go(to: today + 2)
+        phone.setMode(.week)
         #expect(phone.position.page(in: phone.model.clock.context) == today - 3..<today + 4)
-        phone.setWide(false)
-        #expect(phone.position.page(in: phone.model.clock.context) == today + 2..<today + 5)
         phone.setMode(.agenda)
         phone.setMode(.month)
         #expect(phone.position.day == today + 2)
     }
 
-    @Test func scrollingTheMonthSelectsADayOfTheNextOneAndLoadsIt() async {
+    @Test func aNewEventGoesOnTodayWhenItIsOnScreen() async {
+        let phone = await started()
+        phone.setMode(.week)
+        phone.go(to: today - 1)
+        #expect(phone.dayForNewEvent == today)
+        phone.turn(by: 1)
+        #expect(phone.dayForNewEvent == today + 6)
+        // A month without today offers its first day.
+        phone.setMode(.month)
+        phone.go(to: Day(year: 2027, month: 4, day: 20))
+        #expect(phone.dayForNewEvent == Day(year: 2027, month: 4, day: 1))
+        phone.goToToday()
+        #expect(phone.dayForNewEvent == today)
+    }
+
+    @Test func todayIsOfferedOnlyWhileItIsOffScreen() async {
+        let phone = await started()
+        for mode in PhoneViewMode.allCases {
+            phone.setMode(mode)
+            #expect(phone.showsToday)
+            phone.go(to: today + 60)
+            #expect(!phone.showsToday)
+            phone.goToToday()
+            #expect(phone.showsToday)
+        }
+        // In the list it depends on what was scrolled to.
+        phone.setMode(.agenda)
+        phone.listed(today + 3...today + 6)
+        #expect(!phone.showsToday && phone.position.day == today + 3)
+        phone.listed(today - 1...today + 2)
+        #expect(phone.showsToday)
+    }
+
+    @Test func scrollingTheMonthMovesToTheNextOneAndLoadsIt() async {
         let phone = await started()
         let march = Day(year: 2027, month: 3, day: 1)
-        phone.select(today + 2)
-        // Two weeks down, the top row is still in January, so the selected day is preserved.
+        phone.go(to: today + 2)
+        // Two weeks down, the top row is still in January, so the day is preserved.
         phone.scrolled(to: phone.monthTop + 14)
         #expect(phone.position.day == today + 2)
         phone.scrolled(to: march - 1)
@@ -108,33 +127,20 @@ struct PhoneCalendarTests {
         #expect(phone.model.visibleDays.contains(today))
     }
 
-    @Test func aRelaunchOpensTheSameViewAndDay() async {
+    @Test func aRelaunchOpensTheSameViewOnToday() async {
         let phone = await started()
-        phone.setMode(.days)
+        phone.setMode(.week)
         phone.go(to: today + 40)
         let next = await started()
-        #expect(next.position.mode == .days)
-        #expect(next.position.day == today + 40)
-        #expect(next.model.visibleDays.contains(today + 40))
-    }
-
-    @Test func aRelaunchFromTodayOpensOnWhateverIsTodayThen() async {
-        let phone = await started()
-        phone.go(to: today + 40)
-        phone.goToToday()
-        let context = DateContext.test()
-        let tomorrow = context.date(on: today + 1, hour: 9)
-        let model = AppModel(
-            engine: EngineClient { SampleEngine(today: tomorrow, context: context) },
-            clock: SystemClock(now: tomorrow, context: context), defaults: defaults)
-        #expect(PhoneCalendar(model: model, defaults: defaults).position.day == today + 1)
+        #expect(next.position == PhonePosition(mode: .week, day: today))
+        #expect(next.model.visibleDays.contains(today))
     }
 
     @Test func midnightMovesOnlySomeoneLookingAtToday() async {
         let phone = await started()
         phone.todayChanged(from: today, to: today + 1)
         #expect(phone.position.day == today + 1)
-        phone.select(today + 5)
+        phone.go(to: today + 5)
         phone.todayChanged(from: today + 1, to: today + 2)
         #expect(phone.position.day == today + 5)
     }
@@ -143,7 +149,7 @@ struct PhoneCalendarTests {
         let phone = await started()
         phone.setMode(.agenda)
         let before = phone.agendaDays
-        #expect(before.lowerBound == today)
+        #expect(before.contains(today))
         phone.showEarlierEvents()
         phone.showLaterEvents()
         #expect(phone.agendaDays.lowerBound < today && phone.agendaDays.upperBound > before.upperBound)
@@ -153,7 +159,21 @@ struct PhoneCalendarTests {
         })
     }
 
-    @Test func turningPagesMovesByAPageAndGoingFarLeavesTheNextDayBehind() async {
+    @Test func theAgendaStopsLoadingWhereThereIsNothingMore() async {
+        let phone = await started()
+        phone.setMode(.agenda)
+        // The list asks for more as long as it is near an end, which an empty calendar always is.
+        for _ in 0..<50 {
+            phone.showEarlierEvents()
+            phone.showLaterEvents()
+        }
+        let days = phone.agendaDays
+        phone.showEarlierEvents()
+        phone.showLaterEvents()
+        #expect(phone.agendaDays == days)
+    }
+
+    @Test func everyMoveTurnsOnePage() async {
         let phone = await started()
         phone.setMode(.day)
         let (day, page) = (phone.position.day, phone.travel.page)
@@ -162,15 +182,26 @@ struct PhoneCalendarTests {
         #expect(phone.travel.page == page + 1)
         phone.go(to: day)
         #expect(phone.travel.page == page)
-        // The adjacent day page is already mounted, so jumping to a non-adjacent day advances to a fresh page.
         phone.go(to: day + 9)
-        #expect(phone.travel.page == page + 2)
-        phone.setMode(.days)
-        phone.go(to: day)
         #expect(phone.travel.page == page + 1)
+        phone.setMode(.week)
+        phone.go(to: day)
+        #expect(phone.travel.page == page)
         // Opening a day zooms into day view without changing the pager index.
         phone.openDay(day + 2)
-        #expect(phone.travel.page == page + 1)
+        #expect(phone.travel.page == page)
+    }
+
+    @Test func theWeekStripTurnsOnlyWhenTheDayLeavesItsWeek() async {
+        let phone = await started()
+        phone.setMode(.day)
+        let (day, page) = (phone.position.day, phone.weekTravel.page)
+        phone.move(to: day + 2)
+        #expect(phone.weekTravel.page == page)
+        phone.move(to: day + 7)
+        #expect(phone.weekTravel.page == page + 1)
+        phone.goToToday()
+        #expect(phone.weekTravel.page == page)
     }
 
     @Test func openDetailsFollowTheirEventAndCloseWhenItIsDeleted() async throws {

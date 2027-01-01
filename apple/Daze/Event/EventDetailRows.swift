@@ -244,20 +244,38 @@ extension AttendeeView {
     }
 }
 
+/// A guest's name with the role or reply beside it, or below it at accessibility text sizes.
 struct GuestLine: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     let guest: AttendeeView
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
-            Text(guest.displayName)
-                .fontWeight(.semibold)
-                .shortenedOnMac(.middle)
-                .help(guest.email ?? guest.displayName)
-            Spacer(minLength: 0)
-            Text(role).opacity(0.78).fixedSize()
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 0) {
+                    name
+                    status
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
+                    name
+                    Spacer(minLength: 0)
+                    status.fixedSize()
+                }
+            }
         }
         .accessibilityElement(children: .combine)
     }
+
+    private var name: some View {
+        Text(guest.displayName)
+            .fontWeight(.semibold)
+            .shortenedOnMac(.middle)
+            .help(guest.email ?? guest.displayName)
+    }
+
+    private var status: some View { Text(role).opacity(0.78) }
 
     private var role: String {
         if guest.isOrganizer { return String(localized: "Organizer") }

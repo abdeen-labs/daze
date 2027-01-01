@@ -103,6 +103,13 @@ final class EventForm: RepeatEditing {
         count == 1 ? LocalizedStringResource("event") : LocalizedStringResource("events")
     }
 
+    /// The chosen alerts, for going back to them.
+    struct AlertState: Equatable, Sendable {
+        fileprivate let choice: AlertChoice
+        fileprivate let rows: [AlertRow]
+        fileprivate let wereConverted: Bool
+    }
+
     private(set) var alertChoice: AlertChoice
     private(set) var alertRows: [AlertRow]
     /// Says that the alerts were changed to suit an all-day or a timed event.
@@ -369,6 +376,15 @@ final class EventForm: RepeatEditing {
 
     // MARK: Alerts
 
+    var alertState: AlertState {
+        get { AlertState(choice: alertChoice, rows: alertRows, wereConverted: alertsWereConverted) }
+        set {
+            alertChoice = newValue.choice
+            alertRows = newValue.rows
+            alertsWereConverted = newValue.wereConverted
+        }
+    }
+
     func setAlertChoice(_ choice: AlertChoice) {
         guard choice != alertChoice else { return }
         alertsWereConverted = false
@@ -385,6 +401,7 @@ final class EventForm: RepeatEditing {
     }
 
     func addAlert() {
+        alertChoice = .custom
         let used = Set(alertRows.map(\.spec))
         let choices: [AlertSpecView] =
             isAllDay
