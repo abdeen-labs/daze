@@ -3,13 +3,14 @@
     import Sparkle
     import os
 
-    /// Runs Sparkle with Daze's update pill instead of Sparkle's windows.
+    /// Sparkle-backed `Updater` that reports update state to `UpdateModel` instead of presenting
+    /// Sparkle's default UI.
     ///
-    /// Sparkle checks once a day, verifies the appcast and the update against `SUPublicEDKey`, and
-    /// installs from outside the sandbox. `Info.plist` holds its settings.
+    /// Configured via `Info.plist` (daily checks, EdDSA verification via `SUPublicEDKey`, and
+    /// out-of-sandbox installation).
     final class SparkleUpdater: NSObject, Updater {
         private weak var model: UpdateModel?
-        /// Replaces the feed in `Info.plist`; only debug builds set it.
+        /// Overrides the `Info.plist` appcast feed URL (used in debug builds).
         private let feed: String?
         private var updater: SPUUpdater?
         private var observations: [NSKeyValueObservation] = []
@@ -21,10 +22,10 @@
             let updater = SPUUpdater(
                 hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
             self.updater = updater
-            // Sparkle also allows a check while it shows an update, but ignores the request.
+            // Sparkle keeps `canCheckForUpdates` true during an active session but ignores check requests.
             observations = [\SPUUpdater.canCheckForUpdates, \.sessionInProgress].map {
                 updater.observe($0, options: .initial) { [weak self] updater, _ in
-                    // Sparkle changes both on the main thread.
+                    // Sparkle updates both properties on the main thread.
                     MainActor.assumeIsolated {
                         self?.model?.canCheck =
                             updater.canCheckForUpdates && !updater.sessionInProgress
@@ -42,7 +43,7 @@
             do {
                 try updater?.start()
             } catch {
-                Self.logger.error("Updates are off: \(error.localizedDescription, privacy: .public)")
+                Self.logger.error("Failed to start updater: \(error.localizedDescription, privacy: .public)")
             }
         }
 
@@ -56,7 +57,7 @@
     }
 
     extension SparkleUpdater: SPUUserDriver {
-        /// Not called, because `Info.plist` sets `SUEnableAutomaticChecks`.
+        /// Unused when `SUEnableAutomaticChecks` is set in `Info.plist`.
         func show(_ request: SPUUpdatePermissionRequest) async -> SUUpdatePermissionResponse {
             SUUpdatePermissionResponse(automaticUpdateChecks: true, sendSystemProfile: false)
         }
@@ -75,7 +76,7 @@
             model?.found(update, byUser: state.userInitiated) { reply($0.choice) }
         }
 
-        // The appcast embeds its notes, so Sparkle never downloads them separately.
+        // Release notes are embedded in the appcast feed, so separate downloads are unused.
         func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {}
         func showUpdateReleaseNotesFailedToDownloadWithError(_ error: any Error) {}
 

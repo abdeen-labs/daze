@@ -3,8 +3,8 @@ import UserNotifications
 
 /// Notification action categories shared across platforms.
 nonisolated extension AlertCategory {
-    /// The Mac lists every action in one Options menu, so the snoozes stay together from shortest to
-    /// longest, with Dismiss after them.
+    /// Registers all notification categories. On macOS, actions appear in a single Options menu, so
+    /// snooze options are grouped in ascending duration order before Dismiss.
     static var all: Set<UNNotificationCategory> {
         func action(
             _ response: AlertResponse, _ title: String, options: UNNotificationActionOptions = []

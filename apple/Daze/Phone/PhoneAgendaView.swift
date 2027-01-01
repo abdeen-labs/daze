@@ -2,9 +2,10 @@
     import DazeFFI
     import SwiftUI
 
-    /// iOS chronological agenda list. It loads more days by itself near either end.
+    /// iOS chronological agenda list that automatically loads additional days near either scroll
+    /// boundary.
     struct PhoneAgendaView: View {
-        /// Ends of the loaded days that are close to the screen.
+        /// Tracks whether the viewport is near the leading or trailing edge of loaded days.
         private struct NearEnds: Equatable {
             var start = false
             var end = false
@@ -22,7 +23,7 @@
         @State private var position = ScrollPosition(idType: Day.self)
         @State private var nearEnds = NearEnds()
         @State private var isMoving = false
-        /// Whether the list has moved since it was last sent to a day.
+        /// True once the user has scrolled away from the last programmatic anchor day.
         @State private var wasScrolled = false
 
         var body: some View {
@@ -69,16 +70,17 @@
             .onChange(
                 of: LoadTrigger(ends: nearEnds, isMoving: isMoving, reloads: model.reloads)
             ) {
-                // Before the first load there is nothing to be near the end of.
+                // Skip boundary pagination before the initial event load completes.
                 guard model.reloads > 0 else { return }
                 if nearEnds.end { phone.showLaterEvents() }
-                // Days added above would stop a moving list.
+                // Defer prepending earlier days until scrolling stops to avoid interrupting momentum.
                 if nearEnds.start, !isMoving { phone.showEarlierEvents() }
             }
-            // The dock fades the bottom, except on a phone on its side.
+            // In compact vertical height (landscape), the dock moves to the header, so fade both
+            // edges.
             .fadesScrollEdges(height == .compact ? .all : .top)
             .onChange(of: phone.revealRequests, initial: true, showAnchor)
-            // Keep the day in place while events load around it.
+            // Keep the anchor day pinned at the top while surrounding events finish loading.
             .onChange(of: model.reloads + model.reminders.reloads) {
                 if !wasScrolled { showAnchor() }
             }
@@ -96,7 +98,8 @@
         @Environment(PhoneCalendar.self) private var phone
 
         let section: Agenda.Section
-        /// Whether this is the month's first listed day, which names the month.
+        /// True for the first displayed day of a month, which includes the month name in its
+        /// heading.
         let isFirstOfMonth: Bool
         let hasReminders: Bool
 

@@ -2,13 +2,13 @@
     import DazeFFI
     import SwiftUI
 
-    /// How much room a month cell has for its events.
+    /// Density mode for month grid cells based on available width and height.
     private enum MonthCells {
-        /// Small event titles that are part of the day: a tap anywhere in the cell opens the day.
+        /// Compact event titles; tapping anywhere in the cell opens the day.
         case compact
-        /// The same in the low rows of landscape.
+        /// Reduced-height compact rows used in landscape orientation.
         case low
-        /// Full-sized events that open on their own.
+        /// Full-sized interactive event chips on wide screens.
         case full
 
         var isSmall: Bool { self != .full }
@@ -37,7 +37,8 @@
                     PhoneMonth(cells: cells)
                 }
             }
-            // Cells cannot grow, so cap their text; day and list views support larger sizes.
+            // Cap Dynamic Type inside fixed-height month cells; day and list views support larger
+            // sizes.
             .dynamicTypeSize(...(height == .compact ? DynamicTypeSize.large : .xxLarge))
         }
     }
@@ -190,13 +191,13 @@
     }
 
     extension View {
-        /// Leaves taps and VoiceOver to the day cell behind.
+        /// Disables hit testing and accessibility so taps and VoiceOver target the parent day cell.
         fileprivate func isPartOfDay() -> some View {
             allowsHitTesting(false).accessibilityHidden(true)
         }
     }
 
-    // MARK: - Pieces
+    // MARK: - Cell Views
 
     private struct PhoneDayCell: View {
         @Environment(AppModel.self) private var model
@@ -242,7 +243,7 @@
         }
     }
 
-    /// An event's title on its color, filling the width of its days.
+    /// Compact colored event bar spanning its day columns.
     private struct CompactEvent: View {
         @Environment(AppModel.self) private var model
         @Environment(\.colorScheme) private var colorScheme
@@ -292,7 +293,7 @@
         }
     }
 
-    /// One line that fades out at its end instead of giving up letters for an ellipsis.
+    /// Single-line label that fades at its trailing edge instead of truncating with an ellipsis.
     private struct CompactTitle<Content: View>: View {
         let title: String
         @ViewBuilder let content: Content

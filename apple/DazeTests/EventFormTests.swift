@@ -295,7 +295,9 @@ struct EventFormTests {
         #expect(form.alertChoice == .none)
         #expect(form.draft.alerts == [])
         form.addAlert()
-        #expect(form.draft.alerts == [.before(minutes: 10)], "an alert can be added again")
+        #expect(
+            form.draft.alerts == [.before(minutes: 10)],
+            "Expected addAlert() to append a default 10-minute alert after clearing all alerts")
         form.setAlertChoice(.standard)
         #expect(form.draft.alerts == nil)
     }
@@ -311,7 +313,10 @@ struct EventFormTests {
         form.alertState = saved
         #expect(form.draft == draft)
         form.setAllDay(false)
-        #expect(!form.isChanged, "undoing the switch still brings the old alerts back")
+        #expect(
+            !form.isChanged,
+            "Expected toggling all-day back off to restore the original timed alerts without marking the form changed"
+        )
     }
 
     // MARK: Changes and calendars

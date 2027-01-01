@@ -17,15 +17,15 @@ final class PhoneCalendar {
     private(set) var monthTop: Day
     /// Loaded day range for agenda view.
     private(set) var agendaDays: Range<Day>
-    /// Day the agenda was last sent to, listed even when it has no events.
+    /// Anchor day last navigated to in agenda view; always shown even when empty.
     private(set) var agendaAnchor: Day
-    /// Days on screen in agenda view: what the user scrolled to, or the day it was sent to.
+    /// Visible day range in agenda view, updated from scrolling or navigation.
     private var listedDays: Range<Day>
     /// Incremented when views should scroll back to the anchor day or current time.
     private(set) var revealRequests = 0
     /// Most recent calendar navigation motion, driving page and zoom transitions.
     let travel = Travel()
-    /// The same for the week strip above day view, one page per week.
+    /// Navigation motion for the weekly header strip above day view (one page per week).
     let weekTravel = Travel()
     var sheet: Sheet?
     /// Currently presented event detail sheet; dismissed automatically by prompt-producing commands.
@@ -118,7 +118,7 @@ final class PhoneCalendar {
         moved()
     }
 
-    /// Follows the user's own scrolling in agenda view. `days` are those on screen.
+    /// Updates `listedDays` and the active day from the visible range during agenda scrolling.
     func listed(_ days: ClosedRange<Day>) {
         guard position.mode == .agenda else { return }
         listedDays = days.lowerBound..<days.upperBound + 1
@@ -159,7 +159,7 @@ final class PhoneCalendar {
         load()
     }
 
-    /// Loads more of the past, until `agendaReach` days go by without an event.
+    /// Extends the agenda range backward until `agendaReach` consecutive empty days are reached.
     func showEarlierEvents() {
         let first = model.occurrences.first.map { model.clock.context.day(atMs: $0.startMs) }
         guard agendaDays.lowerBound > min(first ?? agendaAnchor, agendaAnchor) - Self.agendaReach
@@ -168,7 +168,7 @@ final class PhoneCalendar {
         load()
     }
 
-    /// Loads more of the future, until `agendaReach` days go by without an event.
+    /// Extends the agenda range forward until `agendaReach` consecutive empty days are reached.
     func showLaterEvents() {
         let last = model.occurrences.last.map { model.clock.context.day(atMs: $0.startMs) }
         guard agendaDays.upperBound < max(last ?? agendaAnchor, agendaAnchor) + Self.agendaReach
@@ -227,7 +227,7 @@ final class PhoneCalendar {
     private static let agendaReach = 730
     private static let modeKey = "PhoneViewMode"
 
-    // MARK: What is on screen
+    // MARK: Visible range
 
     var visibleDays: Range<Day> {
         switch position.mode {
@@ -239,8 +239,8 @@ final class PhoneCalendar {
 
     var showsToday: Bool { visibleDays.contains(model.clock.today) }
 
-    /// Default day for a new event: today when visible, otherwise the first day on screen of the
-    /// shown month in month view, or the current day.
+    /// Default day for a new event: today if visible, otherwise the focused month day in month
+    /// view or the active day.
     var dayForNewEvent: Day {
         if showsToday { return model.clock.today }
         return position.mode == .month

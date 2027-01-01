@@ -81,9 +81,9 @@ nonisolated enum EngineBootstrap {
     }
 
     #if os(macOS)
-        /// Updates come only to release builds: a debug build has its own bundle ID, and Sparkle
-        /// would replace it with the released app. To test updating, launch a debug build with
-        /// `-DazeLocalUpdateFeed http://localhost:8000/appcast.xml`; see docs/releasing.md.
+        /// Configures Sparkle updates for release builds only; debug builds use a separate bundle
+        /// ID and would be replaced by the release app. To test updates in debug, pass
+        /// `-DazeLocalUpdateFeed http://localhost:8000/appcast.xml` (see docs/releasing.md).
         @MainActor static func makeUpdates() -> UpdateModel {
             let updates = UpdateModel()
             #if DEBUG
@@ -94,7 +94,7 @@ nonisolated enum EngineBootstrap {
                 } else if let feed = arguments["DazeLocalUpdateFeed"] as? String {
                     precondition(
                         URL(string: feed)?.host().map(isOnThisComputer) ?? false,
-                        "DazeLocalUpdateFeed must be on this computer")
+                        "DazeLocalUpdateFeed must use a localhost URL")
                     updates.connect(SparkleUpdater(reportingTo: updates, feed: feed))
                 } else if UserDefaults.standard.bool(forKey: "DazeSampleData") {
                     updates.connect(SampleUpdater(reportingTo: updates))
@@ -102,7 +102,7 @@ nonisolated enum EngineBootstrap {
             #else
                 let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String ?? ""
                 let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
-                // `https://` alone when the build setting `DAZE_UPDATE_FEED` is empty.
+                // Empty `DAZE_UPDATE_FEED` expands to a bare `https://` scheme without a host.
                 if URL(string: feed)?.host()?.isEmpty == false, !key.isEmpty {
                     updates.connect(SparkleUpdater(reportingTo: updates))
                 }
@@ -125,7 +125,7 @@ nonisolated enum EngineBootstrap {
                 let host = UserDefaults.standard.volatileDomain(
                     forName: UserDefaults.argumentDomain)["DazeLocalSyncHost"] as? String
             else { return nil }
-            precondition(isOnThisComputer(host), "DazeLocalSyncHost must be on this computer")
+            precondition(isOnThisComputer(host), "DazeLocalSyncHost must point to localhost")
             return host
         }
 

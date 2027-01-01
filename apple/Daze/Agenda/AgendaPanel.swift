@@ -5,7 +5,7 @@
     /// Sidebar panel showing today's agenda, sync alerts, and calendar/settings controls.
     struct AgendaPanel: View {
         @Environment(AppModel.self) private var model
-        /// Nil when there are no reminders left to do.
+        /// Nil when there are no incomplete reminders.
         @State private var remindersHeading: PinnedHeading?
 
         var body: some View {

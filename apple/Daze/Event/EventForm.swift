@@ -7,15 +7,15 @@ import Foundation
 /// distinguish untouched repeat rules or times from edited ones.
 @Observable
 final class EventForm: RepeatEditing {
-    /// Where a problem is shown.
+    /// Form field that displays a validation or save error.
     nonisolated enum Field: Hashable, Sendable {
         case time, repeats, url, alerts, guests, attachments
-        /// At the top of the form.
+        /// Banner error shown at the top of the form.
         case form
     }
 
     enum AlertChoice: Hashable, Sendable {
-        /// Follow the rules and the calendar's defaults.
+        /// Use the calendar's default alert rules.
         case standard
         case none
         case custom
@@ -28,12 +28,12 @@ final class EventForm: RepeatEditing {
 
     /// An attendee other than the current user and the organizer.
     struct Guest: Identifiable, Equatable, Sendable {
-        /// Their address, which is how Google tells guests apart.
+        /// Lowercased email address, matching Google's guest key.
         var id: String
         var view: AttendeeView
     }
 
-    /// What an existing event has beyond its draft.
+    /// Additional loaded metadata for an existing event beyond `EventDraft`.
     struct Existing: Sendable {
         var detail: EventDetail
         var more: EventMoreView
@@ -45,7 +45,7 @@ final class EventForm: RepeatEditing {
     }
 
     let original: EventDraft
-    /// The event repeats already, so saving needs a scope.
+    /// True for existing recurring events, which require an edit scope on save.
     let isRecurring: Bool
     let context: DateContext
     private let calendars: [CalendarView]
@@ -61,18 +61,18 @@ final class EventForm: RepeatEditing {
 
     var visibility: VisibilityView
 
-    /// The current user and the organizer, who cannot be removed here.
+    /// Current user and organizer entries, which cannot be removed.
     let fixedGuests: [AttendeeView]
     private(set) var guests: [Guest]
     var newGuest = "" { didSet { if newGuest != oldValue { guestProblem = nil } } }
-    /// Whether Google emails the guests when the event is saved.
+    /// Whether Google emails guests when the event is saved.
     var notifiesGuests = true
-    /// The event has a video call, or gets one when it is saved.
+    /// True if the event has a conference link or will create one on save.
     var hasMeeting: Bool
-    /// The name of the video call the event has already.
+    /// Display label of an existing conference link, if any.
     let meetingLabel: String?
     var attachments: AttachmentEdits
-    /// Chosen for a new event only: one kind can't become another.
+    /// Event type, selectable only when creating a new event.
     var kind: EventTypeView
     var kindSettings: KindSettings
     private var guestProblem: String?
@@ -81,18 +81,18 @@ final class EventForm: RepeatEditing {
     private let originalKindSettings: KindSettings
 
     private(set) var isAllDay: Bool
-    /// The start and end of a timed event, each on its own zone's clock.
+    /// Timed event start and end wall times, each interpreted in its respective time zone.
     private(set) var start: WallTime
     private(set) var end: WallTime
-    /// The first and last dates of an all-day event, both inclusive.
+    /// Inclusive first and last days of an all-day event.
     private(set) var firstDay: Day
     private(set) var lastDay: Day
-    /// Nil is a floating time.
+    /// Time zone identifiers; nil represents floating local time.
     private(set) var startZone: String?
     private(set) var endZone: String?
-    /// How long an all-day event becomes when it gets a time.
+    /// Default duration in minutes when converting an all-day event to a timed event.
     @ObservationIgnored var defaultMinutes = 60
-    /// The dates an all-day event got from its times, so turning it back restores them.
+    /// Cached timed span saved before switching to all-day so toggling back restores it.
     @ObservationIgnored private var beforeAllDay: (span: TimedSpan, first: Day, last: Day)?
 
     var repeats: RepeatState
@@ -103,7 +103,7 @@ final class EventForm: RepeatEditing {
         count == 1 ? LocalizedStringResource("event") : LocalizedStringResource("events")
     }
 
-    /// The chosen alerts, for going back to them.
+    /// Snapshot of alert settings used to restore state when canceling custom alert edits.
     struct AlertState: Equatable, Sendable {
         fileprivate let choice: AlertChoice
         fileprivate let rows: [AlertRow]
@@ -112,9 +112,9 @@ final class EventForm: RepeatEditing {
 
     private(set) var alertChoice: AlertChoice
     private(set) var alertRows: [AlertRow]
-    /// Says that the alerts were changed to suit an all-day or a timed event.
+    /// True when alerts were automatically converted between all-day and timed formats.
     private(set) var alertsWereConverted = false
-    /// The alerts from before a conversion, and what they became.
+    /// Pre-conversion and post-conversion alert specs, enabling lossless round-tripping.
     @ObservationIgnored private var beforeConversion: (old: [AlertSpecView], new: [AlertSpecView])?
     @ObservationIgnored private var nextRowID = 0
 
@@ -164,7 +164,7 @@ final class EventForm: RepeatEditing {
             first = Day(start)
             isAllDay = true
             lastDay = max(first, Day(afterLast) - 1)
-            // Used only once the event gets a time.
+            // Default times used if the event is switched from all-day to timed.
             self.start = WallTime(day: first, minuteOfDay: 9 * 60)
             self.end = WallTime(day: first, minuteOfDay: 9 * 60)
             startZone = deviceZone
@@ -213,7 +213,7 @@ final class EventForm: RepeatEditing {
         let destinationID: String
     }
 
-    /// Nil until the calendars are known; then nothing is hidden and the engine decides.
+    /// Nil until calendars load; in that case controls stay visible and the engine validates.
     private var capabilities: CalendarCapabilities? {
         calendars.first { $0.id == calendarID }?.capabilities
     }
@@ -228,34 +228,34 @@ final class EventForm: RepeatEditing {
 
     // MARK: Guests, video call, attachments and kind
 
-    // These are only offered where the calendar is known to have them.
+    // Only expose capabilities explicitly supported by the selected calendar.
     var showsGuests: Bool { capabilities?.guests == true && savedKind.isOrdinary }
     var showsMeeting: Bool { capabilities?.conference == true && savedKind.isOrdinary }
     var showsAttachments: Bool { capabilities?.attachments == true && savedKind.isOrdinary }
     var showsVisibility: Bool {
-        // Google shows a working location to everyone who may see the calendar.
+        // Google exposes working locations to anyone with calendar read access.
         capabilities?.visibility == true && savedKind != .workingLocation
             && savedKind != .birthday
     }
-    /// Google keeps “confidential” for old events, so it is only offered to one that has it.
+    /// Google retains "confidential" only for legacy events, so include it only when already set.
     var visibilities: [VisibilityView] {
         [.default, .public, .private]
             + (original.visibility == .confidential ? [.confidential] : [])
     }
     var canChooseKind: Bool { isNew && capabilities?.eventTypes == true }
 
-    /// The chosen kind, unless the chosen calendar has no kinds.
+    /// Effective event type, falling back to `.default` when the calendar does not support types.
     private var savedKind: EventTypeView { isNew && !canChooseKind ? .default : kind }
 
-    /// The video call is only asked for when the event is saved.
+    /// True when a new conference link will be requested on save.
     var isMeetingNew: Bool { hasMeeting && !hadMeeting }
 
-    /// There is someone Google could send an email to, or just was.
+    /// True when guests are present or were removed, so email notification applies.
     var asksAboutEmails: Bool {
         showsGuests && !(guests.isEmpty && originalGuests.isEmpty)
     }
 
-    /// Invites the typed address. Returns whether it was valid.
+    /// Validates and adds `newGuest` to the attendee list, returning true on success.
     @discardableResult
     func addGuest() -> Bool {
         guard let address = EmailAddress.checked(newGuest) else {
@@ -267,7 +267,7 @@ final class EventForm: RepeatEditing {
             guests.contains { $0.id == id }
             || fixedGuests.contains { EmailAddress.areSame($0.email, address) }
         if !isInvited {
-            // Someone who was removed a moment ago comes back with their reply.
+            // Preserve the existing attendee record and RSVP status if re-adding a removed guest.
             let known = originalGuests.first { $0.id == id }
             guests.append(
                 known
@@ -314,10 +314,10 @@ final class EventForm: RepeatEditing {
 
     // MARK: Time
 
-    /// The date the event starts on, which names the repeat choices.
+    /// Event start date, used to generate contextual repeat presets.
     var startDay: Day { isAllDay ? firstDay : start.day }
 
-    /// Moves the start and takes the end along, so the event stays as long as it was.
+    /// Shifts `start` while preserving event duration by adjusting `end` by the same delta.
     func setStart(_ time: WallTime) {
         end = end + (time - start)
         start = time
@@ -336,7 +336,7 @@ final class EventForm: RepeatEditing {
         guard allDay != isAllDay else { return }
         if allDay {
             firstDay = start.day
-            // An event that ends at midnight doesn't reach into the next day.
+            // An event ending at midnight belongs to the preceding day.
             lastDay = max(start.day, (end + -1).day)
             beforeAllDay = (TimedSpan(start: start, end: end), firstDay, lastDay)
         } else if let before = beforeAllDay {
@@ -353,11 +353,11 @@ final class EventForm: RepeatEditing {
         convertAlerts()
     }
 
-    /// The start and end are in different places, as for a flight.
+    /// True when start and end use different time zones.
     var hasTwoZones: Bool { startZone != endZone }
 
-    /// Changes the zone and keeps the time on the clock. The end follows unless it has a
-    /// zone of its own.
+    /// Updates the start time zone without changing wall-clock time; also updates `endZone` unless
+    /// already distinct.
     func setStartZone(_ zone: String?) {
         if !hasTwoZones { endZone = zone }
         startZone = zone
@@ -392,7 +392,7 @@ final class EventForm: RepeatEditing {
         if choice == .custom, alertRows.isEmpty { addAlert() }
     }
 
-    /// Makes this the only alert.
+    /// Replaces all alerts with a single `spec`.
     func setOnlyAlert(_ spec: AlertSpecView) {
         alertsWereConverted = false
         alertChoice = .custom
@@ -438,7 +438,7 @@ final class EventForm: RepeatEditing {
             alertsWereConverted = false
             return
         }
-        // Several alerts within a day all become one on the day itself.
+        // Deduplicate multiple intra-day alerts that collapse to the same all-day alert.
         var new: [AlertSpecView] = []
         for spec in old.map({ $0.converted(toAllDay: isAllDay) }) where !new.contains(spec) {
             new.append(spec)
@@ -464,7 +464,7 @@ final class EventForm: RepeatEditing {
 
     // MARK: Saving
 
-    /// The event as the form has it now.
+    /// Current `EventDraft` reflecting the form's edits.
     var draft: EventDraft {
         var draft = original
         draft.calendarId = calendarID
@@ -479,7 +479,7 @@ final class EventForm: RepeatEditing {
         draft.repeat = repeatView
         draft.alerts = alerts
         draft.availability = showsAvailability ? availability : original.availability
-        // Nil means the engine leaves it alone, which isn't the same as the default.
+        // Keep visibility nil when unchanged so the engine preserves the existing server value.
         if showsVisibility, visibility != original.visibility ?? .default {
             draft.visibility = visibility
         }
@@ -495,15 +495,15 @@ final class EventForm: RepeatEditing {
     }
 
     var isChanged: Bool {
-        // Whether to email people says how to save, not what.
+        // Exclude `notifyGuests` from dirty checks; it is a save option rather than event content.
         var extras = extras
         extras.notifyGuests = true
         return draft != original || extras != EventExtras() || !newGuest.isEmpty
             || attachments.hasTyped
     }
 
-    /// Which occurrences a save can apply to. One occurrence can't have a repeat rule or a
-    /// calendar of its own.
+    /// Valid edit scopes for saving. Changing recurrence or calendar requires updating multiple
+    /// occurrences.
     var scopes: [EditScope] {
         isRepeatChanged || calendarID != original.calendarId
             ? [.thisAndFollowing, .allEvents] : [.thisEvent, .thisAndFollowing, .allEvents]
@@ -511,7 +511,7 @@ final class EventForm: RepeatEditing {
 
     /// Validation or save error message for `field`, or nil.
     func problem(in field: Field) -> String? {
-        // A failed save stays on show until the form changes.
+        // Keep displaying a save failure until the form payload changes.
         if let failure, failure.field == field, failure.draft == draft,
             failure.extras == extras
         {
@@ -535,7 +535,8 @@ final class EventForm: RepeatEditing {
         case .guests: return showsGuests ? guestProblem : nil
         case .attachments: return showsAttachments ? attachments.problem : nil
         case .repeats:
-            // For a series, the edited occurrence isn't the first, so only the engine knows.
+            // For existing series, defer end-date validation to the engine because the first
+            // occurrence may differ.
             guard !isRecurring, case .until(let last) = rule?.end, Day(last) < startDay else {
                 return nil
             }
@@ -553,7 +554,7 @@ final class EventForm: RepeatEditing {
     /// when the form can be saved.
     func checkForSaving() -> Field? {
         showsProblems = true
-        // An address that was typed but not added is meant as a guest.
+        // Commit any pending typed guest or attachment before validating.
         if showsGuests, !newGuest.isEmpty { addGuest() }
         if showsAttachments, attachments.hasTyped { attachments.add() }
         let invalid = [Field.time, .repeats, .guests, .url, .attachments]
@@ -567,8 +568,7 @@ final class EventForm: RepeatEditing {
         failure = nil
     }
 
-    /// Ends a save that failed and puts the error next to the field it is about, as far as
-    /// the engine's error and the form's state tell.
+    /// Records a save failure and maps it to the relevant form field when possible.
     func saveFailed(_ error: any Error, scope: EditScope) {
         isSaving = false
         let draft = draft

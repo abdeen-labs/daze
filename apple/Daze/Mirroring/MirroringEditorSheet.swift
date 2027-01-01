@@ -10,9 +10,9 @@ struct MirroringEditorSheet: View {
     let calendars: [CalendarView]
     /// Calendar IDs eligible to act as mirroring destinations.
     let destinations: Set<String>
-    /// Whether this device is in an account, so that rules can sync at all.
+    /// Whether the device is signed in to an account that supports rule syncing.
     let canSync: Bool
-    /// Called after the sheet closes, once the user has confirmed deleting its rule.
+    /// Invoked after the sheet dismisses once the user confirms rule deletion.
     let delete: (_ rule: MirroringRuleView, _ keepingCopies: Bool) -> Void
 
     var body: some View {
@@ -35,7 +35,7 @@ struct MirroringEditorSheet: View {
                 if canSync {
                     Toggle(isOn: $model.synced) {
                         LabelWithNote(
-                            "Sync this rule", note: "When off, the rule is only on this device.")
+                            "Sync this rule", note: "When off, this rule applies only to this device.")
                     }
                 }
             }

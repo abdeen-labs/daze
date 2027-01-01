@@ -271,8 +271,8 @@ fn second_device(signed: &Signed, folder: &Folder) -> Bench {
     device_with(signed, folder, rule)
 }
 
-/// Creates a second device on the same Google account with a rule of its own for the same
-/// calendars.
+/// Creates a second device on the same Google account with an independent mirroring rule for the
+/// same calendars.
 fn separate_device(signed: &Signed, folder: &Folder, id: &str) -> Bench {
     let mut rule = signed.engine.mirroring_rules().unwrap().remove(0).rule;
     rule.id = id.into();
@@ -331,7 +331,7 @@ fn two_devices_make_one_copy() {
     assert_eq!(copies(&signed.fake, ME).len(), 2);
 }
 
-/// Lets both devices sync and mirror in turns, for longer than either waits for the other.
+/// Alternates sync and mirroring passes across both devices past the backoff window.
 fn take_turns(signed: &Signed, phone: &Bench) {
     for _ in 0..8 {
         signed.sync();
@@ -362,7 +362,7 @@ fn a_rule_leaves_events_alone_that_another_devices_rule_has_copied() {
     assert_eq!(lines(&signed.writes()), [""; 0]);
     assert_eq!(copies(&signed.fake, ME).len(), 2);
 
-    // The phone treats them like its own: hidden beside their source, and read-only when shown.
+    // The phone treats twins like its own copies: hidden when the source is visible, read-only when shown.
     let shown = |phone: &Bench| {
         let mut shown = phone.show("2027-01-05", "2027-01-06");
         shown.retain(|one| one.title == "Busy");
@@ -404,7 +404,7 @@ fn a_rule_takes_over_when_the_other_devices_rule_stops() {
     let phone = separate_device(&signed, &folder, "phone");
     take_turns(&signed, &phone);
 
-    // A rule that is off leaves its copy where it was, so the phone replaces it.
+    // A disabled rule stops updating its copy, so the phone replaces the stale twin after backoff.
     let id = signed.engine.mirroring_rules().unwrap().remove(0).rule.id;
     signed
         .engine
@@ -419,7 +419,7 @@ fn a_rule_takes_over_when_the_other_devices_rule_stops() {
     take_turns(&signed, &phone);
     assert_eq!(starts(&signed.fake), ["2027-01-06T11:00:00"]);
 
-    // Back on, the first rule leaves the phone's copy alone. It copies again once that is gone.
+    // Once re-enabled, the first rule defers to the phone's twin until that rule is deleted.
     signed.engine.set_mirroring_rule_enabled(&id, true).unwrap();
     signed.fake.take_seen();
     take_turns(&signed, &phone);
@@ -465,7 +465,7 @@ fn people_who_mirror_to_a_shared_calendar_keep_their_own_copies() {
     };
     assert_eq!(starts(), ["2027-01-05T09:00:00"; 2]);
 
-    // A copy that one person stopped updating is not the other's to replace.
+    // A stale copy created by another user must not be replaced by this user's rule.
     signed
         .engine
         .set_mirroring_rule_enabled(&rule, false)

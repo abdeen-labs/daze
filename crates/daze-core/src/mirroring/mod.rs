@@ -20,9 +20,9 @@
 //! never written to a calendar or log. External observers cannot forge a valid copy `uid`,
 //! because each `uid` ends with an HMAC seal computed from the rule ID.
 //!
-//! The source hash does not depend on the rule, so that separate rules can recognize each other's
-//! copies (see below). Someone who can read the destination and already knows a source event's
-//! `uid`, such as a fellow guest, can therefore tell which copy belongs to it.
+//! The source hash is unkeyed so independent rules can match copies of the same source event (see
+//! `# Twins`). An observer with read access to the destination who already knows a source event's
+//! `uid` (for example, another attendee) can correlate the two.
 //!
 //! # Trust model
 //!
@@ -33,24 +33,28 @@
 //! bearing a marker is treated as a regular event (including copies on a device that does not
 //! have the rule yet or deleted it), though it still keeps its empty alert list.
 //!
-//! An unverified marker has two effects. It prevents an event from being mirrored again, which
-//! stops loops between mutually mirroring rules even when each rule is only known to a different
-//! device; at worst, an external sender can suppress mirroring of their own invite. It can also
-//! make the event a twin (see below). In a Google calendar, a twin must also have been created by
-//! the user's own account, so nobody else who can write to a shared calendar can make one.
+//! An unverified marker has two effects:
+//! 1. Loop prevention: the event will not be mirrored again, preventing cycles across rules known
+//!    only to different devices (at worst, an external sender can suppress mirroring of their own
+//!    invite).
+//! 2. Twin matching: the event can act as a twin for another rule targeting the same destination.
+//!    On Google calendars, twins also require the event creator email to match the destination
+//!    account, preventing other collaborators on a shared calendar from spoofing twins.
 //!
-//! # Twins: the same event copied by separate rules
+//! # Twins
 //!
-//! Two devices can each have a rule of their own for the same calendars, without sharing it. They
-//! do not know each other's rule ID, but their copies of one event have the same source hash. Such
-//! a copy from another rule is a twin, and the event is copied only once:
+//! Independent rules (for example, local-only rules on two devices) have distinct rule IDs but
+//! compute the same source hash for a given source event. When a rule sees an existing copy from
+//! another rule with a matching source hash (a "twin"), it avoids creating a duplicate:
 //!
-//! - A rule that finds a twin at the right times creates nothing and remembers the twin, which is
-//!   then hidden and read-only like a copy of its own. The twin keeps the other rule's options.
-//! - If both rules created a copy at once, the one whose `uid` sorts last is deleted by its rule.
-//! - If the twin disappears or no longer matches the source for [`plan::Settings::patience`], its
-//!   rule is probably gone, so this rule replaces it.
-//! - Copies that the user kept as regular events also count, but are never hidden or deleted.
+//! - If a twin matches the expected event times, this rule skips creation and records the twin's
+//!   `uid` so the twin is hidden and read-only locally, preserving the other rule's options.
+//! - If two rules concurrently create copies, the rule whose copy `uid` sorts later deletes its
+//!   copy.
+//! - If a twin is deleted or diverges from the source for [`plan::Settings::patience`], this rule
+//!   assumes the other rule stopped updating it and replaces it.
+//! - Detached copies retained as regular events still prevent duplicate creation, but are never
+//!   hidden or deleted.
 //!
 //! # Recurring series
 //!
@@ -192,8 +196,8 @@ fn is_invitation(event: &Event) -> bool {
         .any(|one| one.is_self && !one.is_organizer)
 }
 
-/// Returns whether `event` has the form of a copy made by a rule other than `rule`. This cannot be
-/// verified, because the other rule's ID is not known here.
+/// Returns whether `event` matches the `uid` and marker format of a copy created by a rule other
+/// than `rule`. Authenticity cannot be verified because the other rule's secret ID is unknown.
 pub fn may_be_twin(rule: &MirroringRuleId, event: &Event) -> bool {
     !is_invitation(event)
         && mark_in(&event.uid).is_some_and(|mark| {

@@ -391,7 +391,7 @@ impl<'a> Mirror<'a> {
         let rules = self.tx.mirroring_rules()?;
         match rules.into_iter().find(|rule| rule.id.as_str() == id) {
             Some(rule) if rule.synced => self.put_mirroring_rule(rule),
-            // Deleted, or kept to this device from now on.
+            // Rule was deleted or switched to local-only (`synced == false`).
             _ => self.delete::<MirroringRuleRecord>(id),
         }
     }
@@ -746,12 +746,12 @@ impl<'a> Mirror<'a> {
     fn apply_mirroring_rule(&mut self, record: MirroringRuleRecord) -> Result<()> {
         let rules = self.tx.mirroring_rules()?;
         let present = rules.into_iter().find(|rule| rule.id == record.id);
-        // Another device may have changed the rule before it learned that this one keeps it.
+        // Ignore remote updates if this device switched the rule to local-only concurrently.
         if present.as_ref().is_some_and(|rule| !rule.synced) {
             return Ok(());
         }
-        // A rule's source never changes, so a calendar already bound here stays bound even when
-        // its key changes or another calendar takes the same name.
+        // Rule endpoints are immutable; preserve an existing local source binding even if the
+        // calendar's sync key changed or another calendar now shares its name.
         let source = present
             .and_then(|rule| rule.source.id)
             .filter(|id| self.keys.calendar(id).is_some())

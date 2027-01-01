@@ -15,7 +15,8 @@
         @State private var visible = VisibleRange()
         /// Effective hour height; expands beyond `baseHourHeight` to fill tall windows.
         @State private var hourHeight = Theme.Grid.hourHeight
-        /// Width of the day columns, in steps so that resizing the window rarely redraws the grid.
+        /// Quantized width of the day columns to avoid redundant grid relayout during live window
+        /// resizing.
         @State private var gridWidth: CGFloat = 0
         /// Width reserved for a persistent classic scroll bar, if shown.
         @State private var scrollBarWidth: CGFloat = 0
@@ -334,7 +335,7 @@
     private struct TimeGridDays: View {
         @Environment(AppModel.self) private var model
 
-        /// Its width is only accurate enough to decide how many events fit side by side.
+        /// Geometry carrying quantized width used only to compute side-by-side column capacity.
         let geometry: TimeGridGeometry
 
         var body: some View {
@@ -358,7 +359,7 @@
                 TimeDragPreview(days: days, hourHeight: hourHeight)
                 EditedEventPreview(days: days, hourHeight: hourHeight)
             }
-            // Selecting an event behind "+N more" brings it out.
+            // Animate grid reflow when selecting an item promotes it out of a "+N more" block.
             .motion(Theme.Motion.slide, value: contents.more.map { $0.occurrences.map(\.id) })
             .coordinateSpace(.timeGrid)
             .accessibilityElement(children: .contain)
@@ -391,8 +392,8 @@
         }
     }
 
-    /// The empty part of a day, supporting drag-to-create and double-click event creation.
-    /// `DayLanes` draws the column itself.
+    /// Interactive day-column background supporting drag-to-create and double-click event creation.
+    /// Visual lane chrome is rendered separately by `DayLanes`.
     private struct TimeGridColumn: View {
         @Environment(AppModel.self) private var model
         @Environment(GridDragSession.self) private var session

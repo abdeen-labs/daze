@@ -48,7 +48,7 @@
 			<key>Port</key>
 			<string>443</string>
 			<key>Purpose</key>
-			<string>Checks for a new version of Daze once a day, or when you ask, and downloads it when you choose to update. Sends only the version of Daze you have.</string>
+			<string>Checks for Daze updates daily or on demand and downloads approved updates. Sends only the installed app version.</string>
 			<key>DenyConsequences</key>
 			<string>If denied, Daze cannot update itself.</string>
 		</dict>

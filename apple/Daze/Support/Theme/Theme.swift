@@ -38,7 +38,7 @@ nonisolated enum Theme {
         static let menu: CGFloat = 16
         static let menuRow: CGFloat = 11
         static let panel: CGFloat = 18
-        /// Day cells in a narrow iPhone month.
+        /// Day cells in compact iPhone month view.
         static let cell: CGFloat = 8
         /// Floating event and editor cards.
         static let card: CGFloat = 22
@@ -155,7 +155,7 @@ nonisolated enum Theme {
         /// Default hour row height (expands if the window is taller).
         #if os(macOS)
             static let hourHeight: CGFloat = 53
-            /// Fits a bold “10:52 PM” with a margin before it.
+            /// Width accommodating a bold "10:52 PM" label with leading margin.
             static let labelWidth: CGFloat = 64
             /// Gap between hour labels and day columns.
             static let labelGap: CGFloat = 12
@@ -198,7 +198,7 @@ nonisolated enum Theme {
         static let padding: CGFloat = 22
         static let largePadding: CGFloat = 28
         static let sectionSpacing: CGFloat = 15
-        /// Height of a one-line row on iPhone.
+        /// Single-line row height on iPhone.
         static let row: CGFloat = 56
         static let trackHeight: CGFloat = 52
         /// Hit-target reach near an event edge on the time ribbon for resize drags.
@@ -224,7 +224,7 @@ nonisolated enum Theme {
         static let shortDock: CGFloat = 40
         static let shortDockWidth: CGFloat = 250
         static let monthGap: CGFloat = 4
-        /// Side margin of the month.
+        /// Horizontal margin for the iPhone month grid.
         static let monthMargin: CGFloat = 8
         static let monthEventRadius: CGFloat = 4
     }
@@ -240,13 +240,13 @@ nonisolated enum Theme {
         static let body = text(13, .medium)
         static let strong = text(13, .semibold)
         static let note = text(12, .medium, relativeTo: .callout)
-        /// Titles and times on events.
+        /// Event titles and timestamps.
         #if os(macOS)
             static let event = text(12, .medium, relativeTo: .subheadline)
         #else
             static let event = text(11, .medium, relativeTo: .subheadline)
         #endif
-        /// Events in the narrow columns of a week on a phone.
+        /// Event labels in compact iPhone week columns.
         static let compactEvent = text(8, .medium, relativeTo: .subheadline)
         static let hour = text(11, .medium, relativeTo: .caption).monospacedDigit()
         static let compactHour = text(8, .medium, relativeTo: .caption).monospacedDigit()
@@ -258,9 +258,9 @@ nonisolated enum Theme {
         static let editorTitle = heading(27, relativeTo: .title)
         static let largeEditorTitle = heading(30, relativeTo: .largeTitle)
         static let phoneTitle = heading(31, relativeTo: .largeTitle)
-        /// The month in the iPhone header, small enough to fit beside three buttons.
+        /// Compact month title in the iPhone header beside navigation controls.
         static let phoneMonth = heading(25, relativeTo: .title)
-        /// Events in a narrow iPhone month cell.
+        /// Event labels in compact iPhone month cells.
         static let phoneMonthEvent = text(7.5, .semibold, relativeTo: .subheadline)
         static let gridDay = heading(21, relativeTo: .title3)
         static let monthDay = heading(16, relativeTo: .headline)

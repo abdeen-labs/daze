@@ -11,7 +11,7 @@ nonisolated enum PhoneViewMode: String, CaseIterable, Identifiable, Sendable {
 
     var showsGrid: Bool { self == .day || self == .week }
 
-    /// Orders the views by how much time they show, for zooming between them.
+    /// Relative time span order used to determine zoom-in vs. zoom-out transitions.
     var reach: Int {
         switch self {
         case .day: 0
@@ -43,7 +43,7 @@ nonisolated enum PhoneViewMode: String, CaseIterable, Identifiable, Sendable {
 /// Current navigation state in the calendar: view mode and anchor day.
 /// `day` is on the current page, and switching views preserves it.
 nonisolated struct PhonePosition: Equatable, Sendable {
-    /// Width from which the month has room for full-sized events.
+    /// Minimum container width that switches month view and week grid to regular density.
     static let wideWidth: CGFloat = 600
 
     var mode: PhoneViewMode
@@ -69,7 +69,7 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         }
     }
 
-    /// The position `pages` pages later, on the same column.
+    /// Returns the position shifted by `pages`, preserving the column index.
     func turned(by pages: Int) -> PhonePosition {
         var turned = self
         turned.day = day + pages * (columnCount ?? 1)
@@ -83,8 +83,8 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         return page.lowerBound - 2 * count..<page.upperBound + 2 * count
     }
 
-    /// Header titles naming the month or months on the page, longest first. The year is left out
-    /// when it is the current one, and from the shortest title.
+    /// Candidate header titles for the current page, ordered longest to shortest. Omits the year
+    /// when it matches `today` and in the shortest fallback.
     func titles(today: Day, in context: DateContext) -> [String] {
         let page = page(in: context)
         let (first, last) = (page.lowerBound, page.upperBound - 1)
@@ -106,7 +106,8 @@ nonisolated struct PhonePosition: Equatable, Sendable {
 }
 
 nonisolated extension DateContext {
-    /// "Wednesday 13", or "Wednesday, January 13" when naming the month.
+    /// Formats a day heading as "Wednesday 13", or "Wednesday, January 13" when `namingMonth` is
+    /// true.
     func heading(of day: Day, namingMonth: Bool) -> String {
         if namingMonth { return format(day, style.weekday(.wide).month(.wide).day()) }
         let (weekday, number) = (format(day, style.weekday(.wide)), format(day, style.day()))

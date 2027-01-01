@@ -31,8 +31,8 @@
                     .background { DockFade() }
                 }
             }
-            // Cap Dynamic Type size so all four names stay whole, and rely on Large Content Viewer
-            // beyond it.
+            // Cap Dynamic Type so all four tab labels fit without truncation; rely on Large Content
+            // Viewer at larger accessibility sizes.
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .sensoryFeedback(.selection, trigger: phone.position.mode)
         }
@@ -118,7 +118,7 @@
         }
     }
 
-    /// Fades content into the window color behind the dock and hides it down to the screen edge.
+    /// Gradient backdrop behind the floating dock extending into the bottom safe area.
     private struct DockFade: View {
         var body: some View {
             Rectangle()

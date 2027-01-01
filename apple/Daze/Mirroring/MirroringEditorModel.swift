@@ -23,7 +23,7 @@ final class MirroringEditorModel: Identifiable {
     let rule: MirroringRuleView?
     var name: String
     var enabled: Bool
-    /// Whether the account's other devices get the rule too.
+    /// Whether this rule syncs across other devices signed in to the same account.
     var synced: Bool
     var sourceID: String? {
         didSet { if destinationID == sourceID { destinationID = nil } }

@@ -6,10 +6,10 @@
     @testable import Daze
 
     extension EventQueueTests {
-        /// Uses the sidebar the way VoiceOver does, in a window too short to show the reminders.
+        /// Verifies sidebar accessibility elements in a short window where reminders start below the viewport.
         @MainActor
         struct SidebarRemindersTests {
-            /// AppKit has no constant for a heading's role.
+            /// AppKit does not define a constant for the heading accessibility role.
             private static let heading = NSAccessibility.Role(rawValue: "AXHeading")
 
             @Test func theHeadingIsAButtonOnlyWhileItsRemindersAreBelow() async throws {
@@ -41,7 +41,7 @@
                 #expect(window.frame.contains(frame))
             }
 
-            /// Waits for the heading to have a role.
+            /// Polls until the "Reminders" heading appears with the expected accessibility role.
             private func heading(
                 _ role: NSAccessibility.Role, in window: NSWindow
             ) async throws -> NSObject {
@@ -51,7 +51,7 @@
                     let root = try #require(window.contentView)
                     if let found = element(role, under: root) { return found }
                 }
-                return try #require(nil, "No heading with the role \(role.rawValue)")
+                return try #require(nil, "Missing Reminders heading with accessibility role \(role.rawValue)")
             }
 
             private func element(_ role: NSAccessibility.Role, under parent: NSObject) -> NSObject? {
@@ -76,7 +76,7 @@
                 return element.value(forKey: key) as? Value
             }
 
-            /// SwiftUI builds no accessibility elements until an assistive technology runs.
+            /// Enables the AppKit enhanced UI flag so SwiftUI materializes accessibility elements.
             private func setAssistiveTechnologyIsRunning(_ isRunning: Bool) {
                 NSApp.perform(
                     NSSelectorFromString("accessibilitySetValue:forAttribute:"),

@@ -232,13 +232,13 @@ struct OverlapLayoutTests {
         #expect(placed.shown.map(\.columnCount) == [3, 3])
         let more = try #require(placed.more.first)
         #expect(more.hidden == ["c", "d"])
-        // It takes the place of what it hides.
+        // The overflow indicator occupies the column and combined time span of the hidden events.
         #expect(more.placed.column == 2)
         #expect(more.placed.piece.start == 560 && more.placed.piece.end == 640)
     }
 
     @Test func onlyTheCrowdedPartOfADayHidesEvents() {
-        // "late" overlaps "long" alone, so it fits although the morning does not.
+        // "late" only overlaps "long", so it fits in its own column even though the morning cluster overflows.
         let placed = OverlapLayout.place(
             [
                 piece("long", 540, 900), piece("x", 540, 600), piece("y", 540, 600),
@@ -256,8 +256,8 @@ struct OverlapLayoutTests {
         #expect(placed.more.map(\.hidden.count) == [3])
     }
 
-    /// Whatever the events and however narrow the day, no two blocks cover each other and every
-    /// event is either shown or counted.
+    /// Fuzz test: across arbitrary event sets and column limits, placed blocks and overflow
+    /// indicators never overlap, and every event is either shown or accounted for in overflow.
     @Test(arguments: [2, 3, 5, .max])
     func blocksNeverOverlap(most: Int) {
         var random = SeededRandom(state: 7)
@@ -342,7 +342,7 @@ struct TimeGridGeometryTests {
         }
         #expect(most(900) > most(300))
         #expect(most(300) > most(300, days: 7))
-        // However narrow, one event stays beside "+N more".
+        // Even at narrow widths, reserve at least two columns so one event fits beside the overflow indicator.
         #expect(most(300, days: 7) == 2)
         #expect(most(350, days: 7, .compact) == 2)
     }

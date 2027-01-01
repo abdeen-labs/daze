@@ -4,7 +4,7 @@
 
     @testable import Daze
 
-    /// Records requests; tests report back through the model as Sparkle would.
+    /// Test double that counts update checks while tests drive `UpdateModel` callbacks directly.
     private final class FakeUpdater: Updater {
         var checksAutomatically = true
         private(set) var checks = 0
@@ -25,7 +25,7 @@
             return model
         }
 
-        /// Reports an update and returns Daze's answer.
+        /// Delivers an available update callback and returns the model's response.
         private func find(_ update: AvailableUpdate, byUser: Bool, in model: UpdateModel)
             -> UpdateAnswer?
         {
@@ -51,7 +51,7 @@
             model.checking {}
             #expect(model.stage == .downloading(0))
 
-            // Something newer came out since the offer.
+            // A newer version became available after the initial offer.
             let newer = AvailableUpdate(version: "1.2", notes: update.notes)
             #expect(find(newer, byUser: true, in: model) == .install)
             #expect(model.update == newer)
@@ -108,7 +108,7 @@
             model.downloading { cancellations += 1 }
             model.close()
             model.close()
-            // Data already on its way must not bring the pill back.
+            // Late download progress callbacks must not reopen the dismissed update banner.
             model.expects(bytes: 100)
             model.received(bytes: 50)
             #expect(cancellations == 1)

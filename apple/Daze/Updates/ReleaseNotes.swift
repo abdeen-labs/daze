@@ -1,7 +1,7 @@
 #if os(macOS)
     import SwiftUI
 
-    /// Release notes in the Markdown that `CHANGELOG.md` uses: headings, bullets, and paragraphs.
+    /// Parsed release notes supporting headings, bullet items, and paragraphs from `CHANGELOG.md`.
     nonisolated struct ReleaseNotes: Equatable, Sendable {
         enum Kind: Sendable { case heading, item, paragraph }
 
@@ -14,7 +14,7 @@
 
         init(markdown: String) {
             var blocks: [(kind: Kind, text: String)] = []
-            /// Whether the next plain line continues the last block.
+            // Whether the next plain line continues the previous block.
             var isOpen = false
             for line in markdown.split(separator: /\r?\n/, omittingEmptySubsequences: false) {
                 let line = line.trimmingCharacters(in: .whitespaces)
@@ -36,7 +36,8 @@
             self.blocks = blocks.map { Block(kind: $0.kind, text: Self.inline($0.text)) }
         }
 
-        /// Bold, italics, code, and links; shows the text as written if it isn't valid Markdown.
+        /// Parses inline Markdown (bold, italics, code, links), falling back to plain text on
+        /// invalid syntax.
         private static func inline(_ markdown: String) -> AttributedString {
             let options = AttributedString.MarkdownParsingOptions(
                 interpretedSyntax: .inlineOnlyPreservingWhitespace)

@@ -46,7 +46,7 @@ struct MirroringSettingsView: View {
 }
 
 extension View {
-    /// Asks whether to keep a mirroring rule's copies before deleting it.
+    /// Presents a confirmation dialog asking whether to keep copies before deleting a rule.
     func deletesMirroringRule(
         _ rule: Binding<MirroringRuleView?>,
         delete: @escaping (_ rule: MirroringRuleView, _ keepingCopies: Bool) -> Void
@@ -125,7 +125,7 @@ private struct MirroringRow: View {
             )
             .toggleStyle(.dazeBareSwitch)
         }
-        // The form already spaces the outer rows.
+        // Negate outer padding already provided by the parent form section.
         .padding(.top, isFirst ? -Self.space : 0)
         .padding(.bottom, isLast ? -Self.space : 0)
         .overlay(alignment: .bottom) {

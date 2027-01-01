@@ -84,7 +84,7 @@ struct PhoneCalendarTests {
         #expect(phone.dayForNewEvent == today)
         phone.turn(by: 1)
         #expect(phone.dayForNewEvent == today + 6)
-        // A month without today offers its first day.
+        // A month that does not contain today defaults to its first day.
         phone.setMode(.month)
         phone.go(to: Day(year: 2027, month: 4, day: 20))
         #expect(phone.dayForNewEvent == Day(year: 2027, month: 4, day: 1))
@@ -102,7 +102,7 @@ struct PhoneCalendarTests {
             phone.goToToday()
             #expect(phone.showsToday)
         }
-        // In the list it depends on what was scrolled to.
+        // In agenda mode, visibility depends on the currently scrolled date range.
         phone.setMode(.agenda)
         phone.listed(today + 3...today + 6)
         #expect(!phone.showsToday && phone.position.day == today + 3)
@@ -162,7 +162,7 @@ struct PhoneCalendarTests {
     @Test func theAgendaStopsLoadingWhereThereIsNothingMore() async {
         let phone = await started()
         phone.setMode(.agenda)
-        // The list asks for more as long as it is near an end, which an empty calendar always is.
+        // Agenda pagination repeatedly requests more days when empty; verify it hits a bounded limit.
         for _ in 0..<50 {
             phone.showEarlierEvents()
             phone.showLaterEvents()

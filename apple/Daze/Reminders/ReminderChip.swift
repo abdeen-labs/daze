@@ -107,8 +107,8 @@ struct ReminderChip: View {
         }
     }
 
-    /// As much of the title as fits beside the checkbox, fading out. Narrower still, such as next to
-    /// another event in a phone's week, there is room for the checkbox alone.
+    /// Compact chip showing the checkbox and a trailing-faded title. When even narrower, the outer
+    /// `ViewThatFits` falls back to rendering only the checkbox.
     private var narrowLine: some View {
         HStack(spacing: 0) {
             check(
@@ -122,8 +122,8 @@ struct ReminderChip: View {
         }
     }
 
-    /// Expands the tap target to the full padding around the checkbox. In compact columns a tap
-    /// anywhere opens the reminder, because the checkbox is too small to hit on purpose.
+    /// Expands the checkbox tap target to its surrounding padding. Disabled in compact columns
+    /// where the checkbox is too small for reliable toggling, so taps open the reminder instead.
     private func check(before: CGFloat, after: CGFloat) -> some View {
         ReminderCheck(hex: entry.reminder.color, isOn: isDone, size: density.check)
             .padding(.leading, before)

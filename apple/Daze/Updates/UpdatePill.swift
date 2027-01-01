@@ -1,7 +1,7 @@
 #if os(macOS)
     import SwiftUI
 
-    /// Shows an update from the check to the relaunch in the corner of the main window.
+    /// Corner status pill displaying software update progress and actions in the main window.
     struct UpdatePill: View {
         @Environment(AppModel.self) private var model
 
@@ -9,7 +9,7 @@
             let updates = model.updates
             ZStack(alignment: .bottomTrailing) {
                 if updates.stage != .idle {
-                    // Takes values, so the pill keeps its text while it fades out.
+                    // Pass value snapshots so the capsule retains its text during the removal transition.
                     UpdateCapsule(
                         stage: updates.stage, title: updates.title, update: updates.update,
                         action: updates.action, canAct: updates.canAct,
@@ -33,7 +33,7 @@
     }
 
     extension AppModel {
-        /// Opens the main window, where the update pill is, and checks for updates.
+        /// Opens the main window to display the update pill and starts an update check.
         func checkForUpdates(_ openWindow: OpenWindowAction) {
             openWindow(id: MainWindow.id)
             updates.check()
@@ -51,7 +51,7 @@
         let close: () -> Void
 
         @State private var showsDetails = false
-        /// Width of the current step. The pill follows it, not the old step that is fading out.
+        // Measured width of the active row so the capsule animates smoothly across stage transitions.
         @State private var width: CGFloat?
 
         var body: some View {
@@ -88,7 +88,7 @@
                     } else {
                         Button(title) { showsDetails.toggle() }
                             .buttonStyle(UpdateTitleStyle())
-                            .help(problem == nil ? "What’s new" : "What went wrong")
+                            .help(problem == nil ? "What’s new" : "Error details")
                     }
                 }
                 if case .downloading(let fraction) = stage {
@@ -97,10 +97,10 @@
                         .foregroundStyle(.dazeMuted)
                         .contentTransition(.numericText(value: fraction))
                         .motion(Theme.Motion.slide, value: fraction)
-                        // Fits "100%", so the pill keeps its width.
+                        // Reserve width for "100%" to prevent layout jitter.
                         .frame(minWidth: 36, alignment: .trailing)
                 }
-                // Every step with an action can also be closed.
+                // Stages with a primary action are always dismissible.
                 if canClose {
                     HStack(spacing: Theme.Space.xxs) {
                         if let action {
@@ -161,7 +161,7 @@
             switch stage {
             case .checking, .downloading: "Cancel"
             case .available: "Not now"
-            case .ready: "Update when I quit Daze"
+            case .ready: "Install when Daze quits"
             default: "Close"
             }
         }
@@ -198,7 +198,7 @@
                 .hoverPill()
                 .focusRing(Pill())
                 .pressEffect(configuration.isPressed)
-                // Keeps the title where the other steps have theirs.
+                // Offset horizontal padding so clickable titles align with static text rows.
                 .padding(.horizontal, -Theme.Space.s)
         }
     }

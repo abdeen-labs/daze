@@ -400,8 +400,8 @@ async fn a_record_under_anothers_id_doesnt_replace_the_real_one() {
     assert_eq!(rule_name(&new, "r1").unwrap(), "Meetings");
 }
 
-/// Verifies that if a commit response is lost and another device adds a new member before
-/// catch-up, the newly added device is still flagged as new.
+/// Verifies that if a commit response is lost and another device adds a member before catch-up,
+/// the newly added device remains in the device list once removal completes.
 #[tokio::test]
 async fn a_device_added_after_an_unfinished_removal_stays() {
     let server = Server::start().await;

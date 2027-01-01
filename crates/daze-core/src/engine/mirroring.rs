@@ -112,7 +112,7 @@ pub struct MirroringDraft {
     pub source: CalendarId,
     pub destination: CalendarId,
     pub options: MirroringOptions,
-    /// Whether the rule is shared with the account's other devices.
+    /// Whether the rule syncs to other devices on the account.
     pub synced: bool,
 }
 
@@ -135,7 +135,7 @@ impl Mirroring {
 pub(super) struct Copies {
     /// Indexed by the rule tag portion of the copy marker.
     rules: HashMap<String, KnownRule>,
-    /// Rule tag for each copy made by another device's rule, by `uid`.
+    /// Maps a twin copy's `uid` to the local rule tag that defers to it.
     twins: HashMap<String, String>,
 }
 
@@ -836,8 +836,9 @@ impl Core {
         self.copies_matching(destination, &rule_tag(rule), |row| is_copy_of(rule, row))
     }
 
-    /// Returns possible copies made by other rules of the same user. Someone who shares a Google
-    /// calendar can mirror the same meeting to it, and their copy is not the user's.
+    /// Returns candidate twin copies created by other rules owned by the same user.
+    /// For shared Google calendars, filters by event creator email so copies created by other
+    /// users are not treated as twins.
     fn twins(&self, destination: &Calendar, rule: &MirroringRuleId) -> Result<Vec<Existing>> {
         let account = destination.account_id.as_ref();
         let email = account.and_then(|id| self.google.auth.email(id));
@@ -848,8 +849,8 @@ impl Core {
         self.copies_matching(destination, "", |row| may_be_twin(rule, row) && is_own(row))
     }
 
-    /// Returns copy-formatted events in `destination` with the given rule tag (any if empty) that
-    /// satisfy `is_wanted`, with their overrides.
+    /// Returns copy-formatted events in `destination` matching `rule_tag` (or any rule when empty)
+    /// and `is_wanted`, along with their overrides.
     fn copies_matching(
         &self,
         destination: &Calendar,

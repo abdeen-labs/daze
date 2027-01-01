@@ -10,7 +10,7 @@ nonisolated struct GridBlock: Identifiable {
 
     var id: String { placed.id }
 
-    /// Computes overlap-resolved blocks for timed occurrences within `days`, however many overlap.
+    /// Computes overlap-resolved blocks for timed occurrences within `days` without an overflow cap.
     static func blocks(
         of occurrences: [OccurrenceView], on days: Range<Day>, hourHeight: CGFloat,
         in context: DateContext
@@ -22,10 +22,10 @@ nonisolated struct GridBlock: Identifiable {
     }
 }
 
-/// Everything timed on some days of the grid. Events and reminders share the width of their day,
-/// and where too many overlap to be readable, the rest is behind "+N more".
+/// Laid-out timed events and reminders for a range of grid days. Items share column width per day,
+/// collapsing overflow beyond the readable column limit into "+N more" blocks.
 nonisolated struct GridContents {
-    /// The events and reminders behind one "+N more" block.
+    /// Events and reminders collapsed into a single "+N more" overflow block.
     struct More: Identifiable {
         let placed: OverlapLayout.Placed
         var occurrences: [OccurrenceView] = []
@@ -40,8 +40,8 @@ nonisolated struct GridContents {
     private(set) var reminders: [ReminderStacks.Placed] = []
     private(set) var more: [More] = []
 
-    /// `geometry` needs the real width, which decides how many events fit side by side. `kept` is
-    /// the ID of an event or reminder that stays out of "+N more".
+    /// `geometry` must have the actual grid width to determine the maximum side-by-side columns.
+    /// `kept` specifies an event or reminder ID pinned outside "+N more" overflow blocks.
     init(
         _ occurrences: [OccurrenceView], _ entries: [ReminderEntry], in geometry: TimeGridGeometry,
         context: DateContext, keeping kept: String? = nil, hidesCrowds: Bool = true
@@ -91,27 +91,26 @@ nonisolated struct GridContents {
     }
 }
 
-/// The time grid's open "+N more" list, and what was kept out of the block when it opened, so
-/// that choosing a row in the list moves nothing behind it.
+/// State for an open "+N more" popover, preserving the pinned item ID so selecting a row does not
+/// reflow the underlying grid columns.
 nonisolated struct OpenMore: Equatable, Sendable {
     let id: String
     let kept: String?
 }
 
 extension AppModel {
-    /// The event or reminder that the time grid always shows, even where others are behind
-    /// "+N more".
+    /// Event or reminder ID kept visible in the time grid instead of collapsing into "+N more".
     var keptInGrid: String? {
         if let openMore { return openMore.kept }
         return editedOccurrenceID ?? selectedOccurrenceID ?? reminders.selectedID
     }
 }
 
-/// The "+N more" blocks of some days, placed inside a `TimeGridLayout`.
+/// Renders "+N more" overflow blocks inside a `TimeGridLayout`.
 struct MoreBlocks: View {
     let more: [GridContents.More]
     let geometry: TimeGridGeometry
-    /// Replaces opening the list.
+    /// Custom tap handler overriding the default overflow popover.
     var open: ((GridContents.More) -> Void)?
 
     var body: some View {
@@ -133,7 +132,7 @@ extension TimeGridGeometry {
     }
 }
 
-/// "+N more", or "+N" where that does not fit.
+/// Displays "+N more", falling back to "+N" when horizontal space is constrained.
 struct MoreLabel: View {
     @Environment(\.gridDensity) private var density
 
@@ -156,14 +155,15 @@ struct MoreLabel: View {
     }
 }
 
-/// "+N more" in the place of events that do not fit side by side. Pressing it lists them.
+/// Overflow tile replacing timed items that exceed the column limit; tapping reveals the hidden
+/// items.
 private struct MoreBlock: View {
     @Environment(AppModel.self) private var model
     @Environment(\.gridDensity) private var density
 
     let more: GridContents.More
     let height: CGFloat
-    /// Replaces opening the list.
+    /// Custom tap handler overriding the default overflow popover.
     var open: (() -> Void)?
 
     var body: some View {

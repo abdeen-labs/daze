@@ -92,7 +92,7 @@ pub struct MirroringRuleView {
     pub source: MirroredCalendarView,
     pub destination: MirroredCalendarView,
     pub options: MirroringOptionsView,
-    /// Whether the rule is shared with the account's other devices.
+    /// Whether the rule syncs to other devices on the account.
     pub synced: bool,
     pub status: MirroringStatusView,
 }
@@ -107,8 +107,8 @@ pub struct MirroringRuleDraft {
     pub source_id: String,
     pub destination_id: String,
     pub options: MirroringOptionsView,
-    /// Whether the rule is shared with the account's other devices. Turning this off removes the
-    /// rule from them; it keeps running here, and existing copies stay.
+    /// Whether the rule syncs to other devices on the account. Disabling sync removes the rule
+    /// from other devices while keeping it active locally and preserving existing copies.
     pub synced: bool,
 }
 

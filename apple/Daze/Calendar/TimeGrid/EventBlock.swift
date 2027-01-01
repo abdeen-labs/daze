@@ -20,8 +20,8 @@ struct EventBlock: View {
     var continuesBefore = false
     var continuesAfter = false
 
-    /// True when `height` fits at least two lines (title + time). Compact columns are too narrow
-    /// for the time.
+    /// True when `height` fits at least two lines (title and time). Always false in compact
+    /// columns.
     static func hasTimeLine(height: CGFloat, density: GridDensity) -> Bool {
         density == .regular && lines(height: height, density: density) >= 2
     }
@@ -122,7 +122,8 @@ struct EventBlock: View {
         .lineLimit(1)
     }
 
-    /// From this width a cut title ends in an ellipsis. Compact columns have no room for one.
+    /// Minimum width at which truncated titles use an ellipsis instead of fading; nil in compact
+    /// columns.
     private var legibleWidth: CGFloat? {
         density == .compact ? nil : Theme.Event.legibleWidth
     }

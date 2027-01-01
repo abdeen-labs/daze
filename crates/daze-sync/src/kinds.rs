@@ -270,8 +270,8 @@ pub struct MirroringRuleRecord {
     /// Custom rule name; `None` derives the display name from the source and destination calendars.
     pub name: Option<String>,
     pub enabled: bool,
-    /// Stable calendar key. An iCloud key names a calendar by title, so a receiving device uses it
-    /// only to find the source the first time.
+    /// Stable calendar key. For iCloud calendars (keyed by title/color), receiving devices use
+    /// this key only for initial binding and preserve the bound local calendar ID thereafter.
     pub source: String,
     /// Stable calendar key of a local or Google destination calendar.
     pub destination: String,

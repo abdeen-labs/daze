@@ -29,7 +29,9 @@
             expectValues(
                 ["Calendar": calendar.name, "Repeat": "Never", "Alert": "Default"], in: controls)
             for name in ["Location", "Notes"] {
-                #expect(controls.contains { $0.name == name }, "No \(name) among \(controls)")
+                #expect(
+                    controls.contains { $0.name == name },
+                    "Missing accessibility element \"\(name)\" in \(controls)")
             }
         }
 
@@ -51,17 +53,23 @@
             expectButtons(["Cancel", "Add reminder", "Due date", "Due time"], in: controls)
             expectValues(["Repeat": "Never", "List": "Home", "Priority": "None"], in: controls)
             for name in ["Date", "Time"] {
-                #expect(controls.contains { $0.name == name }, "No \(name) among \(controls)")
+                #expect(
+                    controls.contains { $0.name == name },
+                    "Missing accessibility element \"\(name)\" in \(controls)")
             }
         }
 
         private func expectButtons(_ names: [String], in controls: [Control]) {
-            #expect(!controls.contains { $0.name.isEmpty }, "Without a name among \(controls)")
+            #expect(
+                !controls.contains { $0.name.isEmpty },
+                "Found unlabeled accessibility element in \(controls)")
             for name in names {
                 let row = controls.first { $0.name == name }
-                #expect(row != nil, "No \(name) among \(controls)")
+                #expect(row != nil, "Missing button \"\(name)\" in \(controls)")
                 #expect(row?.traits.contains(.button) == true)
-                #expect(row?.traits.contains(.image) == false, "\(name) reads as a picture")
+                #expect(
+                    row?.traits.contains(.image) == false,
+                    "Button \"\(name)\" unexpectedly has the .image accessibility trait")
             }
         }
 
@@ -80,14 +88,14 @@
             let scene = try #require(
                 UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             let window = UIWindow(windowScene: scene)
-            // Tall enough for the form to make all of its rows.
+            // Size window tall enough for SwiftUI to instantiate all form rows.
             window.frame = CGRect(x: 0, y: 0, width: 400, height: 4000)
             window.rootViewController = UIHostingController(
                 rootView: editor.dynamicTypeSize(size))
             window.isHidden = false
             defer { window.isHidden = true }
             var found: [Control] = []
-            // The tree fills in over a few updates. Take it once it stops growing.
+            // Wait until the accessibility tree count stabilizes across layout passes.
             for _ in 0..<100 {
                 window.layoutIfNeeded()
                 try await Task.sleep(for: .milliseconds(50))
@@ -115,7 +123,7 @@
             return children.flatMap { controls(under: $0) }
         }
 
-        /// Does what VoiceOver does when it starts. SwiftUI builds no elements until then.
+        /// Enables the iOS accessibility flag so SwiftUI materializes accessibility elements.
         private static func setAssistiveTechnologyIsRunning(_ isRunning: Bool) throws {
             typealias Set = @convention(c) (Int32) -> Void
             let library = try #require(dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW))

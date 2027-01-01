@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A card's title with its actions beside the first line, or above it at accessibility text
-/// sizes, where words need the full width.
+/// Lays out a card title beside its action buttons, stacking actions above the title at
+/// accessibility text sizes.
 struct TitleWithActions<Title: View, Actions: View>: View {
     #if os(iOS)
         @Environment(\.dynamicTypeSize) private var typeSize
@@ -37,12 +37,12 @@ struct TitleWithActions<Title: View, Actions: View>: View {
     }
 }
 
-/// Edit and delete actions for an event or reminder, aligned with a title in `font`. On iPhone,
-/// Edit is a button of its own; on the Mac both are in the "…" menu.
+/// Edit and delete controls for an event or reminder card, baseline-aligned with `font`. On iOS,
+/// Edit is a standalone button; on macOS, both actions live in the overflow menu.
 struct CardActions<Style: ButtonStyle>: View {
     @ScaledMetric(relativeTo: .body) private var icon: CGFloat = 18
 
-    /// Names the menu for VoiceOver.
+    /// Accessibility label for the overflow menu.
     let options: LocalizedStringKey
     let font: Font
     let style: Style
@@ -51,7 +51,7 @@ struct CardActions<Style: ButtonStyle>: View {
 
     var body: some View {
         #if os(iOS)
-            // `BesideTitle` reserves only an icon's width, so the gap keeps the buttons apart.
+            // `BesideTitle` sizes to the icon width, so add spacing for touch-target separation.
             HStack(spacing: max(Theme.Control.height - icon, Theme.Space.m)) {
                 BesideTitle(font: font) {
                     Button("Edit", icon: .pencil, action: edit).buttonStyle(style)

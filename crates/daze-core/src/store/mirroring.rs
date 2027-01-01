@@ -136,10 +136,10 @@ impl Store {
         self.write(|tx| delete_rule(tx, id))
     }
 
-    /// Returns all events in `calendar` whose `uid` starts like a copy by the rule with the tag
-    /// `rule`, or by any rule if it is empty. Caller must verify
-    /// authenticity via [`crate::mirroring::is_copy_of`]. Includes copies whose marker was
-    /// stripped and copies kept after rule deletion.
+    /// Returns all events in `calendar` whose `uid` matches the prefix for `rule` (or any rule
+    /// when `rule` is empty). Caller must verify authenticity via [`crate::mirroring::is_copy_of`]
+    /// or [`crate::mirroring::may_be_twin`]. Includes copies whose marker was stripped and copies
+    /// kept after rule deletion.
     pub fn mirrored_events(&self, calendar: &CalendarId, rule: &str) -> Result<Vec<Event>> {
         let from = uid_prefix(rule);
         // Exclusive upper bound for the prefix range: '~' sorts after all base32hex ID characters.
@@ -154,7 +154,7 @@ impl Store {
         })
     }
 
-    /// Returns the rule tag for each copy that stands in for a rule's own, by the copy's `uid`.
+    /// Maps each recorded twin copy's `uid` to the rule tag that defers to it.
     pub fn mirror_twins(&self) -> Result<HashMap<String, String>> {
         self.read(|tx| {
             let mut statement = tx.prepare_cached(

@@ -107,7 +107,7 @@ struct ReminderStacksTests {
     }
 }
 
-/// Events and reminders sharing a day.
+/// Tests for combined event and reminder layout within a day column.
 struct GridContentsTests {
     private let context = DateContext.test()
 
@@ -132,7 +132,7 @@ struct GridContentsTests {
         )
     }
 
-    /// At the start, in the middle, and near the end of an event.
+    /// Tests reminder placement at the start, middle, and near the end of an overlapping event.
     @Test(arguments: [540, 600, 690])
     func aReminderSitsBesideAnOverlappingEvent(minute: Int) throws {
         let (contents, geometry) = contents([event("long", 540, 700)], [minute])

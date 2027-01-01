@@ -214,7 +214,7 @@ fn live(device: &Device) -> CalendarId {
 #[tokio::test(flavor = "multi_thread")]
 async fn two_devices_that_share_a_rule_make_one_copy_of_an_icloud_event() {
     let server = Server::start().await;
-    // Each device has its own identifier for the same iCloud calendar.
+    // Each device assigns a distinct local identifier to the same iCloud calendar.
     let (mac, on_mac) = device_with_icloud(&server, ThisDevice::Mac, "a-work");
     mac.create_account(&server).await;
     let (phone, on_phone) = device_with_icloud(&server, ThisDevice::Iphone, "b-work");
@@ -227,7 +227,7 @@ async fn two_devices_that_share_a_rule_make_one_copy_of_an_icloud_event() {
         let end = "2027-01-05T11:00";
         system.add(system_event(calendar, "real", "Meeting", TUESDAY, end));
     }
-    // Both copy the event before either hears from the other.
+    // Both devices mirror the event before syncing with each other.
     mac.engine.run_mirroring().await.unwrap();
     phone.engine.run_mirroring().await.unwrap();
     for device in [&mac, &phone, &mac] {
@@ -239,7 +239,7 @@ async fn two_devices_that_share_a_rule_make_one_copy_of_an_icloud_event() {
     }
 }
 
-/// Turns syncing of the device's only rule on or off.
+/// Updates the `synced` flag on the device's single mirroring rule.
 fn set_synced(device: &Device, synced: bool) {
     let rule = rules(device).remove(0).rule;
     let change = MirroringDraft {
@@ -267,13 +267,13 @@ async fn a_rule_can_be_kept_to_one_device_and_shared_again() {
     mirror(&phone).await;
     assert!(rules(&phone).is_empty());
     assert_eq!(rules(&mac).len(), 1);
-    // It keeps running on the Mac, and its copies still reach the phone with the calendar.
+    // The local rule remains active on the Mac, and new copies still sync via the shared calendar.
     mac.add("Lunch", timed("2027-01-06T12:00", "2027-01-06T13:00"));
     mirror(&mac).await;
     phone.sync().await;
     assert_eq!(shown_in(&phone, &shared).len(), 5);
 
-    // A device that joins later does not get it either.
+    // A newly joined device does not receive the local-only rule.
     let second = server.mac();
     second.join(&phone).await;
     assert!(rules(&second).is_empty());
@@ -320,7 +320,7 @@ async fn separate_rules_on_two_devices_make_one_copy() {
     mac.add_weekly("Standup", timed(TUESDAY, "2027-01-05T11:00"));
     mac.sync().await;
     phone.sync().await;
-    // Both copy the series before either hears from the other.
+    // Both devices mirror the series before syncing with each other.
     mac.engine.run_mirroring().await.unwrap();
     phone.engine.run_mirroring().await.unwrap();
     for _ in 0..3 {

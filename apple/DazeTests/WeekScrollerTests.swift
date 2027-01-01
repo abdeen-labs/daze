@@ -25,7 +25,7 @@
             }
         }
 
-        /// The header above the month changes height in an animation.
+        /// Verifies that animated container height changes do not trigger `onScroll` callbacks.
         @Test func aChangeOfHeightIsNotTakenForScrolling() async throws {
             let scene = try #require(
                 UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -40,7 +40,7 @@
                 try await Task.sleep(for: .milliseconds(200))
                 withAnimation(.smooth(duration: 0.3)) { month.height = height }
             }
-            // Longer than the scroller waits before it reports where it came to rest.
+            // Exceeds the scroller's settle debounce window.
             try await Task.sleep(for: .milliseconds(1000))
             #expect(month.reported.isEmpty)
         }

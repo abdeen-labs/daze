@@ -2,8 +2,8 @@ import CoreGraphics
 import DazeFFI
 import Foundation
 
-/// Stacks timed reminders inside day columns. Reminders due at about the same time go below each
-/// other; `GridContents` then shares the day's width between them and the events.
+/// Vertically stacks timed reminders within day columns. Overlapping reminders stack sequentially;
+/// `GridContents` then lays them out horizontally alongside timed events.
 nonisolated enum ReminderStacks {
     struct Placed: Equatable, Identifiable, Sendable {
         /// Single reminder entry, or grouped entries collapsed into an overflow chip.
@@ -13,7 +13,7 @@ nonisolated enum ReminderStacks {
         /// Vertical offset from the top of the time grid.
         var y: CGFloat
         let height: CGFloat
-        /// Its share of the day's width, counted as in `OverlapLayout.Placed`.
+        /// Horizontal column placement matching `OverlapLayout.Placed` conventions.
         var column = 0
         var width = 1
         var columnCount = 1
@@ -31,7 +31,8 @@ nonisolated enum ReminderStacks {
     /// Maximum row offset a stacked reminder can shift below its due time before collapsing into "more".
     private static let mostRows: CGFloat = 2
 
-    /// Stacks the timed entries of each day in `geometry`, at the full width.
+    /// Vertically stacks timed reminders for each day in `geometry` prior to horizontal overlap
+    /// layout.
     static func place(
         _ entries: [ReminderEntry], in geometry: TimeGridGeometry, height: CGFloat
     ) -> [Placed] {
@@ -81,9 +82,9 @@ nonisolated extension TimeGridGeometry {
         return CGRect(x: across.x, y: placed.y, width: across.width, height: placed.height)
     }
 
-    /// The minutes a reminder takes up as drawn, as a piece that overlaps events.
+    /// Converts a placed reminder chip into a `WallSpan.Piece` for horizontal overlap layout.
     func piece(of placed: ReminderStacks.Placed) -> WallSpan.Piece {
-        // The tolerance keeps a rounding error from counting as a minute.
+        // Small epsilon prevents floating-point rounding from inflating the minute span.
         let start = Int((placed.y / hourHeight * 60 + 0.01).rounded(.down))
         let end = Int(((placed.y + placed.height) / hourHeight * 60 - 0.01).rounded(.up))
         return WallSpan.Piece(

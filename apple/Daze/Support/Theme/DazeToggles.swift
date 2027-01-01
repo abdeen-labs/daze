@@ -4,12 +4,12 @@ import SwiftUI
 struct DazeSwitchStyle: ToggleStyle {
     /// When true, renders the label leading and the switch trailing.
     var showsLabel = true
-    /// Extra room to click or tap around a switch that stands alone.
+    /// Extra hit-target padding around a standalone switch.
     private var reach: CGFloat { showsLabel ? 0 : 10 }
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
-            // Animated because other rows often depend on the choice.
+            // Animate toggle changes because dependent form rows may appear or disappear.
             Theme.Motion.run { configuration.isOn.toggle() }
         } label: {
             HStack(spacing: Theme.Space.l) {
@@ -80,7 +80,7 @@ struct CheckFace<Line: ShapeStyle, Fill: ShapeStyle, Mark: ShapeStyle>: View {
     }
 }
 
-/// Plain button style that only responds to being pressed.
+/// Minimal button style applying only the press feedback effect.
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.pressEffect(configuration.isPressed)
@@ -96,7 +96,7 @@ struct DazeCheckStyle: ToggleStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
-            // Animated because other rows often depend on the choice.
+            // Animate toggle changes because dependent form rows may appear or disappear.
             Theme.Motion.run { configuration.isOn.toggle() }
         } label: {
             HStack(spacing: 9) {
@@ -135,7 +135,7 @@ struct CalendarPillStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         let palette = EventPalette(hex: hex, colorScheme, contrast)
         Button {
-            // Animated because other rows often depend on the choice.
+            // Animate toggle changes because dependent form rows may appear or disappear.
             Theme.Motion.run { configuration.isOn.toggle() }
         } label: {
             configuration.label

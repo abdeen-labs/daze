@@ -1,7 +1,7 @@
 # Changelog
 
-Changes to Daze for Mac, written for the people who use it. The update pill shows a version's section
-before it installs. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+User-facing changes to Daze for Mac. Each version's section is displayed in the in-app update
+preview before installation. Based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
@@ -9,27 +9,26 @@ before it installs. The format follows [Keep a Changelog](https://keepachangelog
 
 ### Changed
 
-- A notification's options list the snoozes together, from shortest to longest, with Dismiss last.
-- Adding a device no longer puts a "New device" notice on your other devices. Settings > Sync still
-  lists every device and when it was added.
-- A mirroring rule from another device starts working without asking you to confirm its calendar.
-- Each mirroring rule can sync with your other devices or stay on the one you made it on. Two devices
-  with their own rules for the same calendars no longer copy an event twice.
-- Mirroring rules have a switch in the list, and clicking a rule opens it. Delete is inside the rule.
-- Scrolling lists, the month view, the time grid, and the editors fade where they continue instead of being cut off,
-  and so do events that go on past the days on screen.
-- Reminders in the sidebar stay within reach: while they are further down, their heading and count
-  stay at the bottom, and clicking it scrolls to them.
-- Reminders sit beside overlapping events instead of covering them. When many events overlap, Daze
-  shows as many as fit and lists the rest under "+N more".
+- Notification actions now group snooze durations from shortest to longest, with Dismiss last.
+- Adding a device no longer shows a "New device" banner on other devices. Settings > Sync lists
+  every device and when it was added.
+- Synced mirroring rules activate automatically without prompting to confirm the source calendar.
+- Mirroring rules can be synced across devices or kept local to one device. Separate rules targeting
+  the same calendars on different devices no longer create duplicate copies.
+- Mirroring rules now include an inline enable switch in the list; select a rule to edit or delete it.
+- Scrolling lists, month view, the time grid, editors, and multi-day events extending beyond the
+  visible range now fade smoothly at clipped edges.
+- When reminders are scrolled below the visible area in the sidebar, their heading and remaining
+  count remain pinned at the bottom; clicking it scrolls to the reminders section.
+- Reminders now share horizontal space with overlapping events instead of covering them. When too
+  many items overlap to fit cleanly, excess items collapse into "+N more".
 
 ### Fixed
 
-- The description under a calendar's Alerts switch now says what turning it off does. It used to read
-  as if turning alerts on silenced them.
-- The current time beside the day is no longer cut off at its left edge.
-- Month view no longer jumps to another year when its height changes.
-- The Address and Name fields line up when you add a calendar from a link.
+- Clarified the description under a calendar's Alerts switch so it accurately describes disabling alerts.
+- Fixed clipping on the left edge of the current-time label next to the day column.
+- Fixed month view jumping to another year when the window height changes.
+- Fixed horizontal alignment of the Address and Name fields when adding a subscribed calendar.
 
 ## [1.0] - 2026-12-31
 

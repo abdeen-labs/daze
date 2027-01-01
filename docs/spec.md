@@ -119,10 +119,10 @@ A mirroring rule performs one-way replication of events from a source calendar t
 - Copies default to the title "Busy" unless configured otherwise in the rule. Location and notes are optional. Guests, call links, attachments, and colors are never copied; declined and canceled events are skipped.
 - Recurring series are copied as series. Event times are copied as wall-clock time plus time zone.
 - Copies never trigger alerts, are never re-mirrored, are read-only in Daze, and are hidden while their source calendar is visible unless the user enables showing copies.
-- Each copy's ID is derived from the rule's random ID and authenticated with an HMAC, ensuring deterministic IDs across devices and preventing forgery. It also carries a hash of the source event's ID. Someone who can read the destination and already knows that ID, such as a fellow guest, can tell which copy belongs to the event.
+- Each copy's ID is derived from the rule's random ID and authenticated with an HMAC, ensuring deterministic IDs across devices and preventing forgery. The copy also stores a hash of the source event ID; a reader with access to the destination calendar who already knows the source event ID (such as another guest) can correlate the copy with the source event.
 - A rule executes only when both calendars are present, authorized, and recently refreshed. Otherwise it pauses, reports the reason, and deletes nothing.
-- Each rule has a switch for syncing, on by default. A synced rule is an encrypted record and runs on every device without asking; with an iCloud source, it finds its calendar by name on each device, then stays with that calendar through renames. Turning syncing off removes the rule from the other devices. It keeps running on this one, and existing copies stay.
-- Separate rules on different devices copy an event only once. The first copy stands for both rules and keeps the options of the rule that made it. If that rule stops updating it, the other one replaces it after 10 minutes (60 for an iCloud source). In a Google calendar, this applies only to copies created by the same Google account, so people who share a calendar never affect each other's copies.
+- Each rule has a sync toggle, enabled by default. Synced rules are stored as encrypted records and run automatically on all devices without prompting; for iCloud sources, each device resolves the calendar by name on initial binding and tracks it across subsequent renames. Disabling sync removes the rule from other devices while keeping it active locally and leaving existing copies intact.
+- Separate rules targeting the same calendars on different devices copy each event only once. The first copy created serves both rules and retains its originating rule's options; if that rule stops updating it, the other rule takes over after 10 minutes (60 minutes for an iCloud source). On Google calendars, deduplication is scoped to copies created by the same Google account so collaborators sharing a calendar do not interfere with each other's copies.
 - Disabling a rule leaves existing copies intact. Deleting a rule either deletes its copies or converts them into ordinary events.
 
 ## Video calls
@@ -214,13 +214,13 @@ On macOS, Daze can expose calendars to AI assistants via the Model Context Proto
 
 ## Updates
 
-On macOS, Daze updates itself from a signed feed. [`releasing.md`](releasing.md) describes the feed and how to publish a release.
+On macOS, Daze checks for and installs updates from a signed Sparkle feed. See [`releasing.md`](releasing.md) for feed configuration and release procedures.
 
-- Daze checks once a day unless turned off in Settings, and whenever the user chooses Check for updates. A check sends only the installed version of Daze.
-- A new version is offered in the main window and the menu bar popover. Nothing downloads until the user chooses Update.
-- After the download, the user chooses when to relaunch. An update that is ready but not relaunched installs when Daze quits.
-- Closing an offer hides that version until Daze restarts or the user checks again. A newer version is still offered.
-- Builds without a configured feed never check and show no update controls.
+- Daze checks daily unless disabled in Settings, and on demand via Check for updates. Update checks transmit only the installed app version.
+- Available updates appear in the main window and the menu bar popover. Nothing downloads until the user selects Update.
+- After downloading, the user chooses when to relaunch. A staged update that has not been relaunched installs on quit.
+- Dismissing an update hides that version until Daze restarts or the user manually checks again; newer versions are still surfaced.
+- Builds without a configured update feed never perform checks and hide all update controls.
 
 ## Encryption, pairing, and recovery
 
@@ -252,7 +252,7 @@ Pairing codes expire after five minutes and are single-use.
 ### Device list
 
 - Every device-list update is signed by an existing member device and hash-chained to the previous entry. Each device stores its last verified state, preventing the server from adding devices, rolling back history, or tampering with the list.
-- Settings > Sync lists every device with when and how it was added. Adding a device raises no notice on the others.
+- Settings > Sync lists all devices along with when and how each was added. Adding a device does not notify other devices.
 - A device that can no longer sync with the account presents a single generic signed-out state regardless of cause—whether it was removed, the account was deleted, its history fell too far behind, or the server's device list failed verification. Sync halts in this state. Recovery requires signing out and rejoining, unless a valid device list subsequently arrives, which clears the state automatically.
 
 ### Recovery key

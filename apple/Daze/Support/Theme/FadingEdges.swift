@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// How strongly each edge of a scroll view fades, from 0 (nothing more in that direction) to 1.
+/// Edge fade strengths in `0...1` for the top and bottom of a scroll view.
 nonisolated struct EdgeFade: Equatable, Sendable {
-    /// Height of the faded strip at an edge.
+    /// Height of the edge fade gradient.
     static let length: CGFloat = 20
 
     var top: CGFloat = 0
@@ -10,16 +10,15 @@ nonisolated struct EdgeFade: Equatable, Sendable {
 
     init() {}
 
-    /// Each fade grows with the distance to its end, so an edge is crisp when the content stops
-    /// there and nothing jumps as scrolling starts.
+    /// Computes edge fade strengths linearly over `length` from the remaining overflow on each side.
     init(offset: CGFloat, contentHeight: CGFloat, visibleHeight: CGFloat) {
         func strength(_ hidden: CGFloat) -> CGFloat { min(max(hidden / Self.length, 0), 1) }
         top = strength(offset)
         bottom = strength(contentHeight - visibleHeight - offset)
     }
 
-    /// For rows that fill the view when it rests on a row boundary: nothing is cut off there, and
-    /// both edges cut through a row in between.
+    /// Computes symmetric fade strengths for uniform-height rows based on offset from the nearest
+    /// row boundary.
     init(offset: CGFloat, rowHeight: CGFloat) {
         let past = offset - (offset / rowHeight).rounded(.down) * rowHeight
         let cut = min(past, rowHeight - past)
@@ -35,15 +34,17 @@ nonisolated struct EdgeFade: Equatable, Sendable {
 }
 
 extension View {
-    /// Fades a vertical scroll view's content wherever more of it continues past an edge, so it is
-    /// never cut off abruptly. Attach it directly to the scroll view, before any background, which
-    /// must not fade. Lower `bottomLimit` while something at the bottom edge must stay crisp.
+    /// Applies a mask fading vertical scroll edges when overflow content extends past them.
+    ///
+    /// Apply directly to the scroll view before any background modifier. Set `bottomLimit` below
+    /// `1` to reduce bottom fading when bottom-edge content must remain unobstructed.
     func fadesScrollEdges(_ edges: VerticalEdge.Set = .all, bottomLimit: CGFloat = 1) -> some View {
-        // Content also draws under the status bar and the home indicator. It ends at the keyboard.
+        // Extend mask into container safe areas (status bar and home indicator) while keeping keyboard bounds.
         modifier(FadingEdges(edges: edges, bottomLimit: bottomLimit, outside: .all) { EdgeFade($0) })
     }
 
-    /// Fades both edges of a scroll view of equal rows while they cut through one.
+    /// Fades both vertical edges of a uniform-row scroll view whenever scroll offset sits between
+    /// row boundaries.
     func fadesRowEdges(rowHeight: CGFloat) -> some View {
         modifier(
             FadingEdges(edges: .all, outside: []) {
@@ -58,7 +59,7 @@ private struct FadingEdges: ViewModifier {
 
     let edges: VerticalEdge.Set
     var bottomLimit: CGFloat = 1
-    /// Safe areas the content draws into.
+    /// Container safe-area edges the mask extends into.
     let outside: Edge.Set
     let measure: (ScrollGeometry) -> EdgeFade
 

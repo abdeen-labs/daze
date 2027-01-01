@@ -84,7 +84,7 @@ pub fn read_mirror(resource: &Value) -> Option<Mirror> {
     })
 }
 
-/// Returns whether the account with the address `email` created the event, as Google reports it.
+/// Returns whether `event`'s raw Google payload reports `email` as the creator (case-insensitive).
 pub fn is_created_by(event: &Event, email: &str) -> bool {
     let raw = event.raw.as_deref();
     let raw: Option<Value> = raw.and_then(|raw| serde_json::from_str(raw).ok());

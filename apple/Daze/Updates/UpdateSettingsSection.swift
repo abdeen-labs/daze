@@ -1,7 +1,7 @@
 #if os(macOS)
     import SwiftUI
 
-    /// Shows the same step as the update pill, so a check made in Settings is answered there.
+    /// Settings section mirroring `UpdateModel` state and triggering update actions.
     struct UpdateSettingsSection: View {
         @Environment(AppModel.self) private var model
 
@@ -30,7 +30,7 @@
     }
 
     nonisolated extension Bundle {
-        /// Version shown to the user, such as "1.2".
+        /// Marketing version string from `CFBundleShortVersionString` (for example, "1.2").
         fileprivate var version: String {
             object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         }

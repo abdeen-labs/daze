@@ -110,7 +110,7 @@ struct RibbonScaleTests {
     }
 }
 
-/// Fading at the edges of scrolling areas.
+/// Tests for scroll-container edge fade calculations.
 struct EdgeFadeTests {
     @Test func anEdgeFadesOnlyWhereContentContinues() {
         func fade(at offset: CGFloat) -> EdgeFade {
@@ -120,7 +120,7 @@ struct EdgeFadeTests {
         #expect(fade(at: 150).top == 1 && fade(at: 150).bottom == 1)
         #expect(fade(at: 300).top == 1 && fade(at: 300).bottom == 0)
         #expect(fade(at: 290).bottom > 0 && fade(at: 290).bottom < 1)
-        // Pulled past either end.
+        // Overscrolled past top and bottom bounds.
         #expect(fade(at: -40).top == 0 && fade(at: 340).bottom == 0)
     }
 
@@ -134,20 +134,20 @@ struct EdgeFadeTests {
         for between: CGFloat in [-50, 50, 340] {
             #expect(fade(at: between).top == 1 && fade(at: between).bottom == 1)
         }
-        // Nearly at rest from either side.
+        // Near a row boundary from either direction; fade is symmetric.
         #expect(fade(at: 205).top > 0 && fade(at: 205).top < 1)
         #expect(abs(fade(at: 205).top - fade(at: 195).top) < 0.001)
     }
 }
 
-/// The agenda's reminders heading, which stays at the bottom while its reminders are below.
+/// Tests for pinning the agenda reminders heading to the bottom edge while reminders are below the viewport.
 struct PinnedHeadingTests {
-    /// A 33-point heading, 400 points into a list showing 200 points.
+    /// Computes pinning state for a 33pt heading positioned at y = 400 inside a 200pt viewport.
     private func heading(scrolledTo offset: CGFloat) -> PinnedHeading {
         PinnedHeading(below: 433 - offset - 200)
     }
 
-    /// Where the heading's bottom is drawn, measured from the top of the visible part.
+    /// Rendered y-coordinate of the heading's bottom edge relative to the top of the viewport.
     private func bottom(scrolledTo offset: CGFloat) -> CGFloat {
         433 - offset - heading(scrolledTo: offset).lift
     }

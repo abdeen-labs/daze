@@ -1,22 +1,22 @@
 import SwiftUI
 
-/// Where a section heading sits relative to the bottom of its scroll view. While its natural place
-/// is below the visible part, it is drawn at the bottom edge instead.
+/// Position of a section heading relative to the bottom of its scroll view. While its layout
+/// position is below the viewport, it pins to the bottom edge.
 nonisolated struct PinnedHeading: Equatable, Sendable {
-    /// Distance from the bottom of the visible part down to the bottom of the heading's natural
-    /// place; negative once the heading has scrolled into view.
+    /// Distance from the bottom of the viewport to the bottom of the heading's layout position;
+    /// negative once the heading scrolls into view.
     var below: CGFloat
 
-    /// How far to raise the heading from its natural place.
+    /// Upward offset applied to pin the heading to the bottom edge.
     var lift: CGFloat { max(below, 0) }
     var isPinned: Bool { below > 0 }
 
-    /// Strength of the fade above the pinned heading, over the content that continues behind it.
-    /// It ends as the heading reaches its natural place.
+    /// Opacity of the gradient mask above the pinned heading over scrolling content. Reaches 0 as
+    /// the heading returns to its layout position.
     var fadeAbove: CGFloat { min(lift / EdgeFade.length, 1) }
 
-    /// Limit on the scroll view's own bottom fade, so the heading stays crisp while pinned and the
-    /// fade returns as the heading moves up.
+    /// Scale factor for the scroll view's bottom edge fade, suppressing it while pinned and
+    /// restoring it as the heading scrolls up.
     var edgeFadeLimit: CGFloat { min(max(-below / EdgeFade.length, 0), 1) }
 }
 
@@ -25,22 +25,22 @@ nonisolated extension PinnedHeading {
         below = proxy.bounds(of: .scrollView).map { proxy.size.height - $0.maxY } ?? 0
     }
 
-    /// The same position with distances that no longer change the appearance cut off, so that
-    /// scrolling far from the heading causes no updates.
+    /// Clamped copy of the position so scrolling beyond the fade range avoids redundant state
+    /// updates.
     var rounded: Self {
         Self(below: min(max(below, -EdgeFade.length), EdgeFade.length))
     }
 }
 
-/// "Reminders 7" above the agenda's reminders. While it is below the visible part of the list, it
-/// stays at the bottom and scrolls to the reminders when clicked.
+/// Section heading above the agenda's reminders (e.g., "Reminders 7"). Pins to the bottom edge
+/// while below the viewport and scrolls to the reminders section when clicked.
 struct PinnedRemindersHeading: View {
-    /// Layout position that leaves room above the heading for the list's top fade.
+    /// Scroll anchor offset above the heading to clear the list's top edge fade.
     nonisolated static let scrollTarget = "reminders"
 
     @State private var isHovered = false
 
-    /// Reminders still to do.
+    /// Number of incomplete reminders.
     let count: Int
     @Binding var position: PinnedHeading?
     let scroll: () -> Void
@@ -77,7 +77,7 @@ struct PinnedRemindersHeading: View {
                     .accessibilityAddTraits(.isHeader)
             }
         }
-        // Covers the events that continue behind the pinned heading.
+        // Opaque backing to mask scrolling events behind the pinned heading.
         .background(.dazeToday)
         .background(alignment: .top) {
             Rectangle().fill(.dazeToday)

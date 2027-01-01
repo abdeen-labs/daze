@@ -43,7 +43,7 @@ pub struct Memory {
     pub since: Option<Timestamp>,
     /// Number of times this device has corrected external divergence.
     pub tries: u32,
-    /// `uid` of the copy made by another rule that stands in for this rule's own copy.
+    /// `uid` of a twin copy created by another rule that this rule defers to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub twin: Option<String>,
 }
@@ -320,8 +320,9 @@ fn dressed(copy: &Copy, existing: Option<&Existing>, settings: &Settings<'_>) ->
 
 /// Computes the writes needed so the destination matches `copies` for this rule.
 ///
-/// `others` holds possible copies made by other rules ([`super::may_be_twin`]). `unread` holds
-/// source hashes of source events that could not be read; their copies are left untouched. Re-running on the resulting state with the updated memories produces an empty plan.
+/// `others` holds candidate twin copies from other rules ([`super::may_be_twin`]). `unread` holds
+/// source hashes of source events that could not be read; their copies are left untouched.
+/// Re-running on the resulting state with the updated memories produces an empty plan.
 pub fn plan(
     copies: Vec<Copy>,
     unread: &HashSet<String>,
@@ -384,8 +385,8 @@ pub fn plan(
     plan
 }
 
-/// Groups copies by source hash, in the same order on every device so each of them keeps the same
-/// copy when there are several.
+/// Groups copies by source hash with deterministic ordering so all devices retain the same copy
+/// when duplicates exist.
 fn by_source(copies: Vec<Existing>) -> BTreeMap<String, Vec<Existing>> {
     let mut groups: BTreeMap<String, Vec<Existing>> = BTreeMap::new();
     for one in copies {
@@ -408,8 +409,9 @@ struct One<'a> {
 }
 
 impl One<'_> {
-    /// Leaves the event to a copy made by another rule, if there is one. Returns whether that
-    /// settles this copy. See "Twins" in [`super`].
+    /// Defers to an existing twin copy created by another rule when applicable. Returns `true` if
+    /// this source event is fully handled (including backoff or takeover). See "Twins" in
+    /// [`super`].
     fn defer(
         &self,
         copy: Option<&Copy>,
@@ -421,7 +423,7 @@ impl One<'_> {
         let settings = self.settings;
         let history_before = settings.due.start;
         let Some(copy) = copy else {
-            // A twin that is history stays known after its source leaves the window.
+            // Retain a historical twin in memory after its source leaves the active window.
             return Ok(current.is_none()
                 && twins.iter().any(|twin| {
                     memory.twin.as_ref() == Some(&twin.event.uid)
@@ -481,7 +483,7 @@ impl One<'_> {
             return Ok(memory.twin.is_some());
         }
 
-        // The other rule gets time to update its copy before this one replaces it.
+        // Wait for the owning rule to update its twin before taking over.
         let since = memory.since.unwrap_or(settings.now).min(settings.now);
         let wait = settings.patience * (1 << memory.tries.min(MOST_DOUBLINGS));
         let due = since.checked_add(wait).unwrap_or(Timestamp::MAX);
@@ -499,7 +501,7 @@ impl One<'_> {
         }
         let event = dressed(copy, None, settings)?;
         let at = event.time.start_instant(settings.zone)?;
-        // Deletions come first, so a cut-off batch never leaves both copies.
+        // Emit deletions before creation so a truncated batch does not leave duplicate copies.
         let deletions = outdated.into_iter().map(|twin| Step {
             action: Action::Delete(twin),
             at,

@@ -11,7 +11,7 @@ struct ChoiceMenu<Value: Hashable, Choices: View>: View {
     let current: Text
     /// Optional calendar color hex shown as a leading dot.
     var hex: String?
-    /// Shows the label before the value and makes the whole line the button.
+    /// Renders as a full-width row button with the label leading and current value trailing.
     var isRow = false
     @ViewBuilder let choices: Choices
 

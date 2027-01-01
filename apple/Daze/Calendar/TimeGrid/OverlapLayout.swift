@@ -1,18 +1,18 @@
-/// Shares a day's width between events that overlap.
+/// Resolves horizontal column placement for overlapping events within a day.
 nonisolated enum OverlapLayout {
     struct Placed: Equatable, Identifiable, Sendable {
         let piece: WallSpan.Piece
-        /// Counted from 0 at the leading edge.
+        /// Zero-based leading column index.
         let column: Int
-        /// How many columns wide the block is.
+        /// Number of columns spanned by this block.
         let width: Int
-        /// How many columns the block's group of overlapping events has.
+        /// Total columns in this block's overlap cluster.
         let columnCount: Int
 
-        /// Unique among all blocks on screen.
+        /// Stable identifier unique across visible days.
         var id: String { "\(piece.occurrenceID)@\(piece.day.number)" }
 
-        /// A piece that has its day to itself.
+        /// Creates a full-width placement for a non-overlapping piece.
         init(alone piece: WallSpan.Piece) {
             self.init(piece: piece, column: 0, width: 1, columnCount: 1)
         }
@@ -25,19 +25,19 @@ nonisolated enum OverlapLayout {
         }
     }
 
-    /// The minutes a block takes up as drawn. A short one is drawn taller than it lasts, and
-    /// moves up when it would run past the end of the day.
+    /// Rendered minute range for a piece, expanded to `minimum` duration and clamped within the
+    /// day.
     static func drawnMinutes(of piece: WallSpan.Piece, minimum: Int) -> Range<Int> {
         let length = max(piece.end - piece.start, minimum)
         let start = max(0, min(piece.start, WallSpan.minutesPerDay - length))
         return start..<start + length
     }
 
-    /// Events that do not fit beside the others, behind one "+N more" block in the last column.
+    /// Overflow group represented by a "+N more" block in the final column.
     struct More: Equatable, Identifiable, Sendable {
-        /// The block's place. Its piece spans everything hidden and names no event.
+        /// Grid placement for the overflow block; its synthetic piece spans all hidden items.
         let placed: Placed
-        /// IDs of the hidden events, by start time.
+        /// Hidden occurrence IDs sorted by start time.
         let hidden: [String]
 
         var id: String { placed.id }
@@ -48,22 +48,21 @@ nonisolated enum OverlapLayout {
         var more: [More] = []
     }
 
-    /// Places one day's pieces. Events that overlap, directly or through others, form a
-    /// group. Each takes the first free column of its group and widens over the columns
-    /// beside it that stay free. An event that overlaps nothing gets the full width.
+    /// Computes column placements for a single day's pieces. Connected overlapping items form a
+    /// cluster; each item takes the first available column and expands into adjacent free columns.
+    /// Non-overlapping items span the full width.
     ///
-    /// `minimum` is the fewest minutes a block is drawn with, so that short events that
-    /// would touch on screen count as overlapping.
+    /// `minimum` sets the minimum rendered duration in minutes so visually touching short blocks
+    /// are treated as overlapping.
     ///
-    /// A group has at most `most` columns, never fewer than two. Where more events overlap than
-    /// that, the ones that would be in the last column or past it go behind a "+N more" block,
-    /// but never the event called `kept`.
+    /// Each cluster is capped at `max(most, 2)` columns. Excess overlapping items in or beyond the
+    /// final column collapse into a "+N more" block, except for the item matching `kept`.
     static func place(
         _ pieces: [WallSpan.Piece], minimum: Int, most: Int = .max, keeping kept: String? = nil
     ) -> Arrangement {
         let items = pieces.map { Item(piece: $0, range: drawnMinutes(of: $0, minimum: minimum)) }
             .sorted { a, b in
-                // The longer of two that start together goes first; the ID settles ties.
+                // Sort by start time ascending, then end time descending, then ID for determinism.
                 if a.range.lowerBound != b.range.lowerBound {
                     return a.range.lowerBound < b.range.lowerBound
                 }
@@ -90,7 +89,7 @@ nonisolated enum OverlapLayout {
         var column = 0
     }
 
-    /// Splits sorted items where nothing overlaps.
+    /// Partitions sorted items into connected overlap clusters.
     private static func groups(of items: [Item]) -> [[Item]] {
         var groups: [[Item]] = []
         var end = Int.min
@@ -102,8 +101,8 @@ nonisolated enum OverlapLayout {
         return groups
     }
 
-    /// Places one group. The event called `kept` takes the last column before "+N more" ahead of
-    /// the others, so that the columns before it stay as they are.
+    /// Places a single overlap cluster. When `kept` is specified, reserves the penultimate column
+    /// for it before placing other items so earlier columns do not shift.
     private static func arrange(
         _ group: [Item], most: Int, keeping kept: String? = nil
     ) -> Arrangement {
@@ -123,7 +122,7 @@ nonisolated enum OverlapLayout {
             items.append(item)
         }
 
-        // Events in the last column stay where nothing else would need a column past it.
+        // Keep items in the final column visible unless another item overlaps them past the column cap.
         let last = min(columns.count, most) - 1
         var more: [(range: Range<Int>, hidden: [String])] = []
         if columns.count > most {

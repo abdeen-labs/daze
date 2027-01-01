@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Wraps a long value beside its label, and moves it below at accessibility text sizes.
+/// Places a label and value horizontally, stacking them vertically at accessibility text sizes.
 private struct EditorRow<Name: View, Value: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -24,7 +24,7 @@ private struct EditorRow<Name: View, Value: View>: View {
     }
 }
 
-/// A menu's pill, with its label on the same line when there is one.
+/// Renders a choice pill, optionally paired with a leading row label.
 struct ChoiceButtonStyle: ButtonStyle {
     let label: LocalizedStringKey?
 
@@ -39,7 +39,7 @@ struct ChoiceButtonStyle: ButtonStyle {
 }
 
 #if os(iOS)
-    /// Editor settings on one line each, with the label leading and the value trailing.
+    /// Stacked iOS editor rows separated by hairlines, with leading labels and trailing controls.
     struct EditorRows<Content: View>: View {
         @ViewBuilder let content: Content
 
@@ -68,17 +68,17 @@ struct ChoiceButtonStyle: ButtonStyle {
 
     // MARK: - Custom values
 
-    /// An open page for a custom value, with what it takes to go back.
+    /// Snapshot tracking state for a modal custom-value editor sheet.
     struct CustomEdit<Value: Equatable>: Equatable {
-        /// Restored when the page is canceled.
+        /// Value restored if the user cancels the sheet.
         let saved: Value
-        /// What the page started with, which shows whether anything was changed on it.
+        /// Initial value when the sheet opened, used to detect unsaved edits.
         let opened: Value
     }
 
     extension View {
-        /// Edits `value` in place on a page of its own while `edit` is set. Canceling or swiping the
-        /// page away restores the value, and a `problem` keeps Done from closing it.
+        /// Presents a modal sheet to edit `value` in place while `edit` is non-nil. Canceling or
+        /// dismissing restores `edit.saved`, and a non-nil `problem` blocks confirmation.
         func customPage<Value: Equatable>(
             _ title: LocalizedStringKey, editing value: Binding<Value>,
             edit: Binding<CustomEdit<Value>?>, problem: String? = nil,

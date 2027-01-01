@@ -1,36 +1,36 @@
 #if os(macOS)
     import Foundation
 
-    /// A newer version of Daze.
+    /// Metadata for an available app update.
     nonisolated struct AvailableUpdate: Equatable, Sendable {
         let version: String
         let notes: ReleaseNotes
     }
 
-    /// The user's answer to an update that was found or is ready to install.
+    /// User decision for an available or staged update.
     nonisolated enum UpdateAnswer: Sendable {
         case install, later
     }
 
-    /// Finds and installs updates, reporting to an `UpdateModel`.
+    /// Backend interface for checking and installing app updates.
     protocol Updater: AnyObject {
         var checksAutomatically: Bool { get set }
         func start()
-        /// Starts a check that the user asked for.
+        /// Starts a user-initiated update check.
         func check()
     }
 
-    /// The step an update is at, shown by the update pill and in Settings.
+    /// Observable state for software updates, shared by the update pill and Settings.
     @Observable
     final class UpdateModel {
         enum Stage: Equatable {
             case idle
             case checking
             case available
-            /// Fraction downloaded, from 0 to 1.
+            /// Download progress in `0...1`.
             case downloading(Double)
             case preparing
-            /// Installs when the user relaunches or quits Daze.
+            /// Staged and ready to install on relaunch or quit.
             case ready
             case installing
             case upToDate
@@ -40,25 +40,25 @@
         private(set) var stage = Stage.idle {
             didSet { if stage != oldValue { hideResultLater() } }
         }
-        /// The update being offered or installed. Nil until a check finds one.
+        /// Currently offered or active update, or `nil` if none is available.
         private(set) var update: AvailableUpdate?
-        /// False while the updater can't take a request, such as during a background check.
+        /// Whether the updater can accept a new check request.
         var canCheck = false
         var checksAutomatically = false {
             didSet { updater?.checksAutomatically = checksAutomatically }
         }
 
-        /// Nil in builds and launches that don't update themselves.
+        /// Connected updater backend, or `nil` when self-updating is disabled.
         private var updater: (any Updater)?
-        /// Set once the user chooses to update, so the check that follows doesn't ask again.
+        /// Set after the user initiates installation so the follow-up check proceeds automatically.
         @ObservationIgnored private var isUpdating = false
-        /// The version the user closed. Background checks don't show it again until Daze restarts.
+        /// Dismissed version suppressed from subsequent background checks during this launch.
         @ObservationIgnored private var closedVersion: String?
         @ObservationIgnored private var answer: ((UpdateAnswer) -> Void)?
         @ObservationIgnored private var cancel: (() -> Void)?
         @ObservationIgnored private var expectedBytes: UInt64 = 0
         @ObservationIgnored private var receivedBytes: UInt64 = 0
-        /// How long "Daze is up to date" stays on screen.
+        /// Display duration for the up-to-date notice before auto-dismissing.
         @ObservationIgnored private let resultTime: Duration
         @ObservationIgnored private var hiding: Task<Void, Never>?
 
@@ -77,7 +77,7 @@
 
         func start() { updater?.start() }
 
-        /// Looks for an update. Does nothing while one is being offered or installed.
+        /// Starts an update check if no update flow is currently active.
         func check() {
             switch stage {
             case .idle, .upToDate, .failed: break
@@ -89,7 +89,7 @@
             updater.check()
         }
 
-        /// Installs the update. An offer is answered with a new check, because it may be days old.
+        /// Begins installing the update by triggering a fresh check in case the cached offer is stale.
         func install() {
             guard canCheck, let updater else { return }
             isUpdating = true
@@ -97,11 +97,11 @@
             updater.check()
         }
 
-        /// Quits Daze, installs the update that is ready, and opens Daze again.
+        /// Installs the staged update and relaunches the app.
         func relaunch() { reply(.install) }
 
-        /// Stops a check or download, or hides an offer. An update that is ready still installs
-        /// when Daze quits.
+        /// Cancels an active check or download, or dismisses the current prompt. A staged update
+        /// still installs on quit.
         func close() {
             switch stage {
             case .checking, .downloading, .available, .ready, .upToDate, .failed: break
@@ -116,7 +116,7 @@
             reply(.later)
         }
 
-        /// Answers once; Sparkle doesn't allow a second reply.
+        /// Invokes the pending reply closure at most once, as required by Sparkle.
         private func reply(_ choice: UpdateAnswer) {
             guard let answer else { return }
             self.answer = nil
@@ -132,7 +132,7 @@
             }
         }
 
-        // MARK: Reports from the updater
+        // MARK: Updater callbacks
 
         func checking(cancel: @escaping () -> Void) {
             self.cancel = cancel
@@ -169,7 +169,7 @@
         func received(bytes: UInt64) {
             receivedBytes += bytes
             guard expectedBytes > 0, case .downloading(let shown) = stage else { return }
-            // Whole percents, since data arrives in many small pieces.
+            // Emit updates at whole-percent increments to throttle frequent data callbacks.
             let percent = min(100, receivedBytes * 100 / expectedBytes)
             let fraction = Double(percent) / 100
             if fraction != shown { stage = .downloading(fraction) }
@@ -198,7 +198,7 @@
             stage = .failed(message)
         }
 
-        /// The updater is done. An offer or a result stays on screen.
+        /// Resets active session state while keeping persistent prompts and results visible.
         func finished() {
             answer = nil
             cancel = nil
@@ -210,10 +210,10 @@
         }
     }
 
-    // MARK: - Wording
+    // MARK: - Presentation
 
     extension UpdateModel {
-        /// One short line for the current step.
+        /// Short status label for the current stage.
         var title: String {
             let version = update?.version ?? ""
             return switch stage {
@@ -232,7 +232,7 @@
             }
         }
 
-        /// Whether the current step's button, or a new check, would do anything.
+        /// Whether the primary action or a new check can be triggered in the current stage.
         var canAct: Bool {
             switch stage {
             case .idle, .available, .upToDate, .failed: canCheck
@@ -241,7 +241,7 @@
             }
         }
 
-        /// The button for the current step, if it has one.
+        /// Primary action button title and handler for the current stage, if applicable.
         var action: (title: String, run: () -> Void)? {
             switch stage {
             case .available: (String(localized: "Update"), install)

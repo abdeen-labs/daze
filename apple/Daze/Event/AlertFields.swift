@@ -39,7 +39,7 @@ import SwiftUI
         }
     }
 #else
-    /// Event alerts on one line, with a page for custom ones.
+    /// Compact iOS alert selector row that opens a sheet for custom alerts.
     struct EventAlertRow: View {
         @Environment(\.dynamicTypeSize) private var typeSize
         @State private var edit: CustomEdit<EventForm.AlertState>?
@@ -80,8 +80,7 @@ import SwiftUI
                 : title(of: form.alertOption)
         }
 
-        /// Wraps the list between alerts instead of within one. At accessibility sizes one alert
-        /// can need several lines.
+        /// Prevents line breaks inside individual alert labels except at accessibility text sizes.
         private func unbroken(_ text: String) -> String {
             typeSize.isAccessibilitySize ? text : text.replacing(" ", with: "\u{A0}")
         }
@@ -146,7 +145,7 @@ extension EventForm {
     }
 }
 
-/// What to know about the chosen alerts, and any problem with them.
+/// Displays conversion notices, muted-calendar warnings, and validation errors for event alerts.
 private struct AlertNotes: View {
     let form: EventForm
 
@@ -159,7 +158,7 @@ private struct AlertNotes: View {
     }
 }
 
-/// Custom alerts, each of which can be changed and removed.
+/// Editable list of custom event alerts with add and remove controls.
 private struct CustomAlerts: View {
     let form: EventForm
 

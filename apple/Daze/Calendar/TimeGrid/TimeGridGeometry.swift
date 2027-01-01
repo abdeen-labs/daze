@@ -52,20 +52,21 @@ nonisolated struct TimeGridGeometry: Equatable, Sendable {
         return days.lowerBound + columns.index(at: x, in: width)
     }
 
-    /// The part of a day's column that its events share, leaving a trailing click gutter.
+    /// Usable horizontal range for events inside `day`, excluding gaps and insets.
     private func room(on day: Day) -> Range<CGFloat> {
         let index = days.lowerBound.distance(to: day)
         let left = edge(index) + density.gap / 2 + density.leadingInset
         return left..<max(left, edge(index + 1) - density.gap / 2 - density.trailingInset)
     }
 
-    /// How many events fit side by side on `day` at a readable width.
+    /// Maximum number of side-by-side event columns that fit on `day`.
     func mostColumns(on day: Day) -> Int {
         let room = room(on: day)
         return max(2, Int((room.upperBound - room.lowerBound) / density.leastBlockWidth))
     }
 
-    /// Where a block or reminder is across, given its columns of the day's `columnCount`.
+    /// Horizontal origin and width for an item occupying `width` columns starting at `column` out
+    /// of `columnCount`.
     func span(on day: Day, column: Int, width: Int, columnCount: Int) -> (x: CGFloat, width: CGFloat) {
         let room = room(on: day)
         let share = (room.upperBound - room.lowerBound) / CGFloat(columnCount)

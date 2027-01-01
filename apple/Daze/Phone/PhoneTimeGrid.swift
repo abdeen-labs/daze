@@ -46,7 +46,7 @@
         @State private var edges = GridEdges()
         /// Width of the day columns.
         @State private var gridWidth: CGFloat = 0
-        /// Height of the whole grid, with the all-day events.
+        /// Total container height, including the all-day section.
         @State private var height: CGFloat = 0
 
         let position: PhonePosition
@@ -76,7 +76,7 @@
             let width = density.labelWidth * labelScale
             VStack(spacing: 0) {
                 VStack(spacing: Theme.Space.xxs) {
-                    // A single day is named above the grid already.
+                    // Single-day view already shows the date in the navigation header.
                     if days.count > 1 { pages { PhoneGridHeader(days: $0) } }
                     pages { PhoneAllDayRow(days: $0, fewLines: fewLines, tallest: height * 0.4) }
                 }
@@ -126,8 +126,8 @@
                     if phase == .interacting { state.offset = context.geometry.contentOffset.y }
                 }
                 .scrollIndicators(.hidden)
-                // The bottom runs under the floating dock, which has its own fade.
-                // The dock fades the bottom, except on a phone on its side.
+                // Fade only the top when the floating dock covers the bottom; fade both edges in
+                // compact height.
                 .fadesScrollEdges(isShort ? .all : .top)
                 .background {
                     pages { DayLanes(days: $0, columns: columns) }
@@ -172,15 +172,15 @@
             }
         }
 
-        /// Seven days leave narrow columns, except on a wide screen.
+        /// Uses compact density for narrow 7-day phone layouts and regular density otherwise.
         private var density: GridDensity {
             position.columnCount == 1 || isWide ? .regular : .compact
         }
 
-        /// A phone on its side.
+        /// True in compact vertical size class (landscape on iPhone).
         private var isShort: Bool { verticalSize == .compact }
 
-        /// How many lines of all-day events show before the rest is behind "+N more".
+        /// Maximum visible all-day rows before collapsing the remainder into "+N more".
         private var fewLines: Int { isShort ? 1 : 3 }
 
         private func pages(
@@ -197,7 +197,7 @@
     final class PhoneGridState {
         /// User-adjusted vertical scroll offset, or nil while using the default opening offset.
         @ObservationIgnored var offset: CGFloat?
-        /// True while a day opens from a week at the hours that were on screen.
+        /// Preserves the current scroll offset when drilling into a single day from week view.
         @ObservationIgnored var keepsOffset = false
         var newEventMinutes = 60
         var showsAllAllDay = false
@@ -210,7 +210,7 @@
 
     // MARK: - Headers & all-day
 
-    /// Names of a week's days; tapping one shows only that day.
+    /// Weekday header strip for multi-day grids; tapping a day switches to single-day view.
     private struct PhoneGridHeader: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
@@ -252,7 +252,7 @@
             .accessibilityElement(children: .contain)
         }
 
-        /// The weekday's initial above the day of the month.
+        /// Compact stacked header with narrow weekday symbol above the day number.
         private func compactName(of day: Day, isToday: Bool) -> some View {
             let context = model.clock.context
             return VStack(spacing: 1) {
@@ -286,7 +286,7 @@
     }
 
     extension AppModel {
-        /// The all-day events and reminders of some days, in lines.
+        /// Computes the stacked all-day layout of events and untimed reminders for `days`.
         fileprivate func allDayRow(on days: Range<Day>) -> WeekLayout {
             let context = clock.context
             return WeekLayout(
@@ -296,7 +296,7 @@
         }
     }
 
-    /// "+N" beside the all-day events of a phone on its side, where one line of them shows.
+    /// Overflow count button ("+N") shown in the leading gutter in compact vertical height.
     private struct PhoneAllDayGutter: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneGridState.self) private var state
@@ -333,8 +333,8 @@
         }
     }
 
-    /// All-day and multi-day bars above the iOS time grid, supporting touch-hold creation and
-    /// dragging. "+N more" shows the rest, which scrolls when it gets tall.
+    /// All-day and multi-day bar section above the iOS time grid, supporting touch-drag creation
+    /// and editing. Expands via "+N more" and scrolls once it exceeds `tallest`.
     private struct PhoneAllDayRow: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneGridState.self) private var state
@@ -344,7 +344,7 @@
 
         let days: Range<Day>
         let fewLines: Int
-        /// The height from which the expanded bars scroll.
+        /// Maximum height for the expanded all-day section before enabling vertical scrolling.
         let tallest: CGFloat
 
         var body: some View {
@@ -403,7 +403,8 @@
                     .background {
                         Color.clear.contentShape(.rect).touchDragsDays(of: nil)
                     }
-                    // On the scroll view, the label would hide the bars from VoiceOver.
+                    // Apply the accessibility container to the inner layout so VoiceOver still
+                    // traverses the bars.
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("All-day events")
                 }
@@ -430,7 +431,8 @@
             .motion(Theme.Motion.slide, value: room)
         }
 
-        /// With a single line, `PhoneAllDayGutter` counts the rest, so the line keeps its events.
+        /// In single-line mode, `PhoneAllDayGutter` displays the overflow count so row 0 keeps all
+        /// its items.
         private func fitted(_ row: WeekLayout, lines: Int) -> WeekLayout.Fitted {
             guard fewLines == 1, lines == 1 else { return row.fitted(lines: lines) }
             return WeekLayout.Fitted(
@@ -527,12 +529,13 @@
             }
         }
 
-        /// Shows only this day, at the hours that are on screen now.
+        /// Switches to single-day view for `day` while preserving the current vertical scroll
+        /// offset.
         private func openDay(_ day: Day) {
             state.offset = edges.scroll.visible.lowerBound
             state.keepsOffset = true
             phone.openDay(day)
-            // The day has appeared by then.
+            // Clear after the transition updates the day view's scroll position.
             Task { state.keepsOffset = false }
         }
 
@@ -648,7 +651,7 @@
         }
     }
 
-    /// The empty part of a day. `DayLanes` draws the column itself.
+    /// Interactive day-column background; visual lane chrome is rendered by `DayLanes`.
     private struct PhoneGridColumn: View {
         @Environment(AppModel.self) private var model
 

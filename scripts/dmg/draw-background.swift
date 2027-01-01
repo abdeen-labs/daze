@@ -1,28 +1,27 @@
 #!/usr/bin/env swift
-// Draws the picture behind the icons in the disk image's window: Daze's mark and name, what it is,
-// a headline, an arrow from the app to Applications drawn like a calendar's current time line, and a
-// pill behind each icon's name, over a rising sun.
+// Generates the Finder window background images for the macOS release DMG:
+// Daze mark and title, drag instruction, directional arrow, and label backing pills.
 //
 //   swift scripts/dmg/draw-background.swift
 //
-// Writes background.png and background@2x.png beside this script, in the app's fonts and the colors
-// of its icon. `appIcon` and `applicationsIcon` here must match `icon_locations` in settings.py.
+// Outputs background.png (1x) and background@2x.png (2x) next to this script using the
+// app's bundled fonts and icon palette. `appIcon` and `applicationsIcon` must match
+// `icon_locations` in settings.py.
 //
-// Finder draws the picture from the top left of the window's content and never scales it. It draws
-// the icons' names in black or white to suit the system's appearance, so the pills are a color that
-// both read on.
+// Finder anchors the background at the window's top-left content origin without scaling.
+// Icon labels render in black or white depending on system appearance, so the backing
+// pills use a mid-tone color legible with both.
 
 import AppKit
 import CoreText
 
-// MARK: - Layout, in points from the top left
+// MARK: - Layout (points, top-left origin)
 
-/// Taller than the window's content, so a shorter title bar shows more picture and not white.
+/// Slightly taller than the window content rect to prevent white gaps under shorter title bars.
 let canvas = CGSize(width: 660, height: 420)
-let margin: CGFloat = 44
 let appIcon = CGPoint(x: 180, y: 240)
 let applicationsIcon = CGPoint(x: 480, y: 240)
-/// How far below an icon's center Finder centers its name, at 13 points.
+/// Vertical offset from icon center to Finder's 13pt label center.
 let nameOffset: CGFloat = 84
 
 // MARK: - Colors
@@ -37,7 +36,7 @@ let ink = color(0x2B1712)
 let quietInk = color(0x80574A)
 let skyTop = color(0xFFF6EA)
 let skyBottom = color(0xFFDFC2)
-// The icon's layers, from the sun down.
+// Icon palette layers, top to bottom.
 let sun = color(0xEE4F2E)
 let morning = color(0xF47A4C)
 let afternoon = color(0xF79C6C)
@@ -59,35 +58,41 @@ func font(_ family: String, size: CGFloat, weight: CGFloat) -> NSFont {
     return CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
 }
 
-/// Draws a line with its ink's left edge at `x`, and returns the ink's width.
-@discardableResult
-func draw(_ text: String, _ font: NSFont, _ color: NSColor, tracking: CGFloat = 0, x: CGFloat, baseline: CGFloat) -> CGFloat {
+func makeLine(_ text: String, _ font: NSFont, _ color: NSColor, tracking: CGFloat = 0) -> (CTLine, CGRect) {
     let line = CTLineCreateWithAttributedString(NSAttributedString(
         string: text, attributes: [.font: font, .foregroundColor: color, .kern: tracking * font.pointSize]))
-    let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+    return (line, CTLineGetBoundsWithOptions(line, .useGlyphPathBounds))
+}
+
+/// Draws a text line with its glyph ink left edge at `x` and returns the ink width.
+@discardableResult
+func draw(_ text: String, _ font: NSFont, _ color: NSColor, tracking: CGFloat = 0, x: CGFloat, baseline: CGFloat) -> CGFloat {
+    let (line, bounds) = makeLine(text, font, color, tracking: tracking)
     let context = NSGraphicsContext.current!.cgContext
-    // The context is flipped; text is drawn upright from its baseline.
+    // Context is flipped; restore upright text orientation along the baseline.
     context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
     context.textPosition = CGPoint(x: x - bounds.minX, y: baseline)
     CTLineDraw(line, context)
     return bounds.width
 }
 
-// MARK: - The pieces
+// MARK: - Drawing
 
 func fill(_ color: NSColor, _ rect: CGRect, radius: CGFloat) {
     color.setFill()
     NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
 }
 
-/// The icon's drawing, a sun over three events, `height` tall.
-func drawMark(origin: CGPoint, height: CGFloat) {
-    // The drawing's bounds in the icon's 1024 points.
+/// Renders the app icon mark (sun and three bars) scaled to `height` and returns its rendered width.
+@discardableResult
+func drawMark(origin: CGPoint, height: CGFloat) -> CGFloat {
+    // Mark bounds in the 1024pt icon coordinate space.
     let bounds = CGRect(x: 152, y: 168, width: 720, height: 696)
+    let scale = height / bounds.height
     let context = NSGraphicsContext.current!.cgContext
     context.saveGState()
     context.translateBy(x: origin.x, y: origin.y)
-    context.scaleBy(x: height / bounds.height, y: height / bounds.height)
+    context.scaleBy(x: scale, y: scale)
     context.translateBy(x: -bounds.minX, y: -bounds.minY)
     context.setFillColor(sun.cgColor)
     context.move(to: CGPoint(x: 224, y: 480))
@@ -98,9 +103,10 @@ func drawMark(origin: CGPoint, height: CGFloat) {
     fill(afternoon, CGRect(x: 352, y: 640, width: 520, height: 96), radius: 48)
     fill(late, CGRect(x: 232, y: 768, width: 368, height: 96), radius: 48)
     context.restoreGState()
+    return bounds.width * scale
 }
 
-/// The sky, and a sun rising from the bottom edge in widening rings.
+/// Renders the background gradient and concentric bottom rings.
 func drawSky() {
     let sky = CGRect(origin: .zero, size: canvas)
     NSGradient(starting: skyTop, ending: skyBottom)!.draw(in: sky, angle: 90)
@@ -111,7 +117,7 @@ func drawSky() {
     }
 }
 
-/// A calendar's current time line, with an arrowhead.
+/// Renders a horizontal arrow from `start` to `end` at `y`.
 func drawArrow(from start: CGFloat, to end: CGFloat, y: CGFloat) {
     let head: CGFloat = 12
     let path = NSBezierPath()
@@ -134,24 +140,28 @@ func drawPill(under icon: CGPoint) {
 
 func drawBackground() {
     drawSky()
-    drawMark(origin: CGPoint(x: margin, y: 33), height: 26)
-    let nameWidth = draw("Daze", font("Gabarito", size: 21, weight: 700), ink, x: margin + 35, baseline: 53)
-    draw("A calendar for the Mac", font("Figtree", size: 14, weight: 600), quietInk, x: margin + 35 + nameWidth + 12, baseline: 53)
 
-    // Sized to run from margin to margin.
-    let headline = "Make a day of it."
-    let measure = CTLineCreateWithAttributedString(NSAttributedString(
-        string: headline, attributes: [.font: font("Gabarito", size: 100, weight: 700), .kern: -2.5]))
-    let width = CTLineGetBoundsWithOptions(measure, .useGlyphPathBounds).width
-    let size = 100 * (canvas.width - margin * 2) / width
-    draw(headline, font("Gabarito", size: size, weight: 700), ink, tracking: -0.025, x: margin, baseline: 134)
+    let markHeight: CGFloat = 30
+    let markWidth = markHeight * (720.0 / 696.0)
+    let markGap: CGFloat = 10
+    let titleFont = font("Gabarito", size: 24, weight: 700)
+    let titleWidth = makeLine("Daze", titleFont, ink).1.width
+    let pairWidth = markWidth + markGap + titleWidth
+    let pairX = (canvas.width - pairWidth) / 2
+    drawMark(origin: CGPoint(x: pairX, y: 44), height: markHeight)
+    draw("Daze", titleFont, ink, x: pairX + markWidth + markGap, baseline: 68)
+
+    let instruction = "Drag Daze to Applications"
+    let instructionFont = font("Figtree", size: 15, weight: 600)
+    let instructionWidth = makeLine(instruction, instructionFont, quietInk).1.width
+    draw(instruction, instructionFont, quietInk, x: (canvas.width - instructionWidth) / 2, baseline: 108)
 
     drawArrow(from: appIcon.x + 88, to: applicationsIcon.x - 86, y: appIcon.y)
     drawPill(under: appIcon)
     drawPill(under: applicationsIcon)
 }
 
-// MARK: - Writing
+// MARK: - Output
 
 for scale in [1, 2] {
     let rep = NSBitmapImageRep(
@@ -160,7 +170,7 @@ for scale in [1, 2] {
         bytesPerRow: 0, bitsPerPixel: 0)!
     rep.size = canvas
     let context = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
-    // Top-left origin, as Finder lays the window out.
+    // Flip to top-left origin to match Finder's coordinate system.
     context.translateBy(x: 0, y: canvas.height)
     context.scaleBy(x: 1, y: -1)
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)

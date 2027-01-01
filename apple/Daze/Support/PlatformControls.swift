@@ -282,7 +282,7 @@ extension View {
 struct LabeledTextField: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// The same for every field, so that fields below each other line up whatever their labels.
+    // Fixed field width so stacked inputs align regardless of label length.
     #if os(macOS)
         private static let width: CGFloat = 280
     #else
@@ -300,7 +300,7 @@ struct LabeledTextField: View {
     }
 
     var body: some View {
-        // Stacks every field at these sizes, rather than only those with a long label.
+        // Stack all fields uniformly at accessibility type sizes.
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: Theme.Space.m) {
                 title

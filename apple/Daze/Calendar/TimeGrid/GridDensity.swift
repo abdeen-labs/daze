@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Sizes of the time grid and its events, which are smaller where a phone shows a whole week in
-/// narrow columns.
+/// Layout metrics for the time grid and its items, using compact values for narrow multi-day
+/// columns on iPhone.
 nonisolated enum GridDensity: Sendable {
     case regular, compact
 
@@ -9,17 +9,17 @@ nonisolated enum GridDensity: Sendable {
 
     // MARK: Columns
 
-    /// Space between day columns.
+    /// Horizontal gap between day columns.
     var gap: CGFloat { isCompact ? 3 : Theme.Grid.gap }
     var laneTop: CGFloat { isCompact ? 12 : Theme.Radius.laneTop }
     var labelWidth: CGFloat { isCompact ? 40 : Theme.Grid.labelWidth }
-    /// Space between events and the sides of their column. The trailing side leaves room to click
-    /// the column itself.
+    /// Horizontal insets inside each day column. The trailing inset reserves a click target for
+    /// empty space.
     var leadingInset: CGFloat { isCompact ? 1 : 4 }
     var trailingInset: CGFloat { isCompact ? 1 : 8 }
-    /// Space between events side by side.
+    /// Horizontal gap between adjacent overlapping blocks.
     var blockGap: CGFloat { isCompact ? 1 : 3 }
-    /// The narrowest an event gets before overlapping ones go behind "+N more".
+    /// Minimum block width before overlapping items collapse into a "+N more" block.
     var leastBlockWidth: CGFloat {
         if isCompact { return 20 }
         #if os(macOS)
@@ -33,7 +33,7 @@ nonisolated enum GridDensity: Sendable {
 
     var eventFont: Font { isCompact ? Theme.Typeface.compactEvent : Theme.Typeface.event }
     var hourFont: Font { isCompact ? Theme.Typeface.compactHour : Theme.Typeface.hour }
-    /// How much of a title fades out where it is cut off.
+    /// Width of the trailing fade mask applied to clipped titles.
     static let textFade: CGFloat = 10
     var textLine: CGFloat { isCompact ? 14 : Theme.Event.textLine }
     var eventInset: CGSize { isCompact ? CGSize(width: 4, height: 3) : Theme.Event.inset }
@@ -46,18 +46,19 @@ nonisolated enum GridDensity: Sendable {
     var bar: CGFloat { isCompact ? 21 : Theme.Grid.bar }
     var barSpacing: CGFloat { isCompact ? 3 : Theme.Grid.barSpacing }
     var barInset: CGFloat { isCompact ? 7 : Theme.Event.barInset }
-    /// How much of a bar fades out on a side where it continues.
+    /// Width of the edge fade mask on bars continuing past the visible day range.
     var barFade: CGFloat { isCompact ? 10 : 16 }
 }
 
 extension EnvironmentValues {
     @Entry var gridDensity = GridDensity.regular
-    /// True in the all-day section, where a bar that carries on past the days on screen fades out.
+    /// True in the all-day section so bars extending beyond the visible day range fade at their
+    /// clipped edges.
     @Entry var fadesContinuingBars = false
 }
 
 extension View {
-    /// Fades out the leading and trailing ends of a view over these lengths.
+    /// Applies leading and trailing alpha fade masks of the specified widths.
     func fadesSides(leading: CGFloat = 0, trailing: CGFloat = 0) -> some View {
         mask {
             HStack(spacing: 0) {
@@ -70,7 +71,7 @@ extension View {
 }
 
 extension View {
-    /// Shows as much of a title as fits and fades out the rest.
+    /// Renders a single-line title clipped with a trailing fade instead of an ellipsis.
     func fadesEnd(of title: String, leastWidth: CGFloat = 0) -> some View {
         modifier(FadingEnd(title: title, leastWidth: leastWidth))
     }
@@ -90,16 +91,17 @@ private struct FadingEnd: ViewModifier {
                 alignment: .leading
             )
             .fadesSides(trailing: GridDensity.textFade)
-            // A title can read the other way than the interface, and its start is what must show.
+            // Match the title's script direction so its leading characters remain visible and its
+            // trailing edge fades.
             .environment(\.layoutDirection, title.readingDirection ?? layoutDirection)
     }
 }
 
 extension String {
-    /// The direction of the first letter, or nil without one.
+    /// Writing direction inferred from the first alphabetic scalar, or nil if none exists.
     nonisolated var readingDirection: LayoutDirection? {
         guard let letter = unicodeScalars.first(where: \.properties.isAlphabetic) else { return nil }
-        // Hebrew, Arabic, and the other right-to-left scripts.
+        // Unicode ranges for RTL scripts (Hebrew, Arabic, Syriac, Thaana, etc.).
         let isRightToLeft = switch letter.value {
         case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF:
             true
@@ -109,7 +111,7 @@ extension String {
     }
 }
 
-/// A strip that goes from clear at its leading side to opaque.
+/// Horizontal alpha gradient mask from transparent at the leading edge to opaque.
 private struct FadingSide: View {
     let length: CGFloat
 
