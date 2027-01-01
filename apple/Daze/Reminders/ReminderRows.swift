@@ -13,8 +13,8 @@ struct ReminderRow: View {
     var opening: (() -> Void)?
 
     var body: some View {
-        let isOpen =
-            model.reminders.openDetail == ReminderModel.Detail(entryID: entry.id, anchor: anchor)
+        let detail = ReminderModel.Detail(entryID: entry.id, anchor: anchor)
+        let isOpen = model.reminders.openDetail == detail
         let isSelected = model.reminders.selectedID == entry.id
         Group {
             if isOpen {
@@ -29,6 +29,7 @@ struct ReminderRow: View {
                     .contentShape(.rect(cornerRadius: 20))
                     .onTapGesture { model.reminders.openDetail = nil }
                     .padding(.vertical, 3)
+                    .isOpenRow(detail)
                     .accessibilityElement(children: .contain)
                     .accessibilityAction(.escape) { model.reminders.openDetail = nil }
                     .transition(.opensInPlace)
@@ -114,8 +115,6 @@ struct AgendaReminders: View {
         @Binding var position: PinnedHeading?
         let scroll: () -> Void
     }
-    /// Opens a reminder elsewhere instead of expanding its row.
-    var opening: ((ReminderView) -> Void)?
 
     var body: some View {
         let reminders = model.reminders
@@ -132,7 +131,7 @@ struct AgendaReminders: View {
                     } else {
                         heading("Reminders")
                     }
-                    ForEach(dated) { row($0) }
+                    ForEach(dated) { ReminderRow(entry: $0, anchor: anchor) }
                 }
                 if !undated.isEmpty {
                     Button {
@@ -154,8 +153,10 @@ struct AgendaReminders: View {
                     .accessibilityLabel("Reminders without a due date")
                     .accessibilityValue(reminders.showsUndated ? Text("Shown") : Text("Hidden"))
                     if reminders.showsUndated {
-                        ForEach(undated.map { ReminderEntry($0, on: day) }) { row($0) }
-                            .transition(.opacity)
+                        ForEach(undated.map { ReminderEntry($0, on: day) }) {
+                            ReminderRow(entry: $0, anchor: anchor)
+                        }
+                        .transition(.opacity)
                     }
                 }
             }
@@ -163,12 +164,6 @@ struct AgendaReminders: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Reminders")
         }
-    }
-
-    private func row(_ entry: ReminderEntry) -> some View {
-        ReminderRow(
-            entry: entry, anchor: anchor,
-            opening: opening.map { open in { open(entry.reminder) } })
     }
 
     private func heading(_ title: LocalizedStringKey) -> some View {

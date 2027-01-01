@@ -2,8 +2,8 @@
     import DazeFFI
     import SwiftUI
 
-    /// iOS chronological agenda list that automatically loads additional days near either scroll
-    /// boundary.
+    /// iOS chronological agenda list that expands items in place and automatically loads additional
+    /// days near either scroll boundary.
     struct PhoneAgendaView: View {
         /// Tracks whether the viewport is near the leading or trailing edge of loaded days.
         private struct NearEnds: Equatable {
@@ -25,6 +25,8 @@
         @State private var isMoving = false
         /// True once the user has scrolled away from the last programmatic anchor day.
         @State private var wasScrolled = false
+        /// The expanded row as last scrolled into view, so scrolling past it doesn't jump back.
+        @State private var revealedRow: OpenRow?
 
         var body: some View {
             let context = model.clock.context
@@ -35,18 +37,35 @@
             let firstOfMonths = Set(
                 Dictionary(grouping: agenda.sections.map(\.day), by: \.firstOfMonth)
                     .values.compactMap(\.first))
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(agenda.sections) { section in
-                        PhoneAgendaSection(
-                            section: section, isFirstOfMonth: firstOfMonths.contains(section.day),
-                            hasReminders: reminders.contains(section.day))
-                            .id(section.day)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(agenda.sections) { section in
+                            PhoneAgendaSection(
+                                section: section, isFirstOfMonth: firstOfMonths.contains(section.day),
+                                hasReminders: reminders.contains(section.day))
+                                .id(section.day)
+                        }
                     }
+                    .scrollTargetLayout()
+                    .animatesAgenda(animatesReloads: false)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, Theme.Space.xl)
                 }
-                .scrollTargetLayout()
-                .padding(.horizontal, 10)
-                .padding(.bottom, Theme.Space.xl)
+                .onOpenRow { row in
+                    guard row != revealedRow else { return }
+                    revealedRow = row
+                    // Keeps a reload from scrolling back to the anchor day.
+                    wasScrolled = true
+                    Theme.Motion.run(Theme.Motion.slide) { proxy.scrollTo(row.id) }
+                }
+            }
+            .onChange(of: model.openDetail == nil && model.reminders.openDetail == nil) { _, isClosed in
+                if isClosed { revealedRow = nil }
+            }
+            .onDisappear {
+                model.openDetail = nil
+                model.reminders.openDetail = nil
             }
             .gesture(SidewaysSwipe())
             .scrollPosition($position, anchor: .top)
@@ -124,9 +143,7 @@
                         .padding(.horizontal, Theme.Agenda.margin)
                         .frame(minHeight: Theme.Agenda.row)
                 }
-                AgendaReminders(day: section.day, anchor: .list(day: section.day)) {
-                    phone.open($0)
-                }
+                AgendaReminders(day: section.day, anchor: .list(day: section.day))
             }
         }
     }

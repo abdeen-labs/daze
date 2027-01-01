@@ -51,10 +51,10 @@ struct CardActions<Style: ButtonStyle>: View {
 
     var body: some View {
         #if os(iOS)
-            // `BesideTitle` sizes to the icon width, so add spacing for touch-target separation.
-            HStack(spacing: max(Theme.Control.height - icon, Theme.Space.m)) {
+            HStack(spacing: Self.gap) {
                 BesideTitle(font: font) {
                     Button("Edit", icon: .pencil, action: edit).buttonStyle(style)
+                        .modifier(TouchArea(width: icon + Self.gap))
                 }
                 menu
             }
@@ -62,6 +62,19 @@ struct CardActions<Style: ButtonStyle>: View {
             menu
         #endif
     }
+
+    #if os(iOS)
+        private static var gap: CGFloat { 16 }
+
+        /// Splits the space between the icons evenly, so a tap opens the nearer one.
+        private struct TouchArea: ViewModifier {
+            let width: CGFloat
+
+            func body(content: Content) -> some View {
+                content.frame(width: width, height: Theme.Control.height).contentShape(.rect)
+            }
+        }
+    #endif
 
     private var menu: some View {
         BesideTitle(font: font) {
@@ -73,6 +86,9 @@ struct CardActions<Style: ButtonStyle>: View {
                 #endif
                 CommandButton("Delete", icon: .trash, role: .destructive, action: delete)
             }
+            #if os(iOS)
+                .modifier(TouchArea(width: icon + Self.gap))
+            #endif
         }
     }
 }

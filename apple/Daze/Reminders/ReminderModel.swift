@@ -9,7 +9,7 @@ import SwiftUI
 @Observable
 final class ReminderModel {
     /// Anchor identifying where a reminder detail card is presented.
-    struct Detail: Equatable {
+    struct Detail: Hashable {
         var entryID: ReminderEntry.ID
         var anchor: DetailPresentation.Anchor
     }

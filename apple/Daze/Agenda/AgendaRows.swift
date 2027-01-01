@@ -3,19 +3,52 @@ import SwiftUI
 
 extension View {
     /// Animates row expansion, collapse, and reload updates across an agenda list so rows below
-    /// an expanded item shift smoothly.
-    func animatesAgenda() -> some View { modifier(AgendaMotion()) }
+    /// an expanded item shift smoothly. Pass `false` for `animatesReloads` in a list that adds days
+    /// as it scrolls.
+    func animatesAgenda(animatesReloads: Bool = true) -> some View {
+        modifier(AgendaMotion(animatesReloads: animatesReloads))
+    }
+
+    /// Marks an expanded row so its list can scroll all of it into view with `onOpenRow`.
+    func isOpenRow(_ id: some Hashable) -> some View {
+        self.id(id).background {
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: OpenRow.self, value: OpenRow(id: AnyHashable(id), height: proxy.size.height))
+            }
+        }
+    }
+
+    /// Runs `action` with the expanded row when it opens, again when its details load and make it
+    /// taller, and again when a lazy list brings it back on screen.
+    func onOpenRow(_ action: @escaping (OpenRow) -> Void) -> some View {
+        onPreferenceChange(OpenRow.self) { if let row = $0 { action(row) } }
+    }
+}
+
+struct OpenRow: Equatable, PreferenceKey {
+    static var defaultValue: OpenRow? { nil }
+
+    let id: AnyHashable
+    let height: CGFloat
+
+    static func reduce(value: inout OpenRow?, nextValue: () -> OpenRow?) {
+        value = value ?? nextValue()
+    }
 }
 
 private struct AgendaMotion: ViewModifier {
     @Environment(AppModel.self) private var model
 
+    let animatesReloads: Bool
+
     func body(content: Content) -> some View {
+        let reloading = animatesReloads ? Theme.Motion.slide : nil
         content
             .motion(Theme.Motion.slide, value: model.openDetail)
             .motion(Theme.Motion.slide, value: model.reminders.openDetail)
-            .motion(Theme.Motion.slide, value: model.reloads)
-            .motion(Theme.Motion.slide, value: model.reminders.reloads)
+            .motion(reloading, value: model.reloads)
+            .motion(reloading, value: model.reminders.reloads)
     }
 }
 
@@ -32,8 +65,8 @@ struct AgendaDay: View {
 
     let section: Agenda.Section
     var anchor = DetailPresentation.Anchor.agenda
-    /// Opens an event elsewhere instead of expanding its row.
-    var opening: ((OccurrenceView) -> Void)?
+    /// Opens an event's full card from its expanded row.
+    var showingDetails: ((OccurrenceView) -> Void)?
 
     var body: some View {
         TimelineView(.everyMinute) { timeline in
@@ -42,7 +75,8 @@ struct AgendaDay: View {
             VStack(spacing: 0) {
                 ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, row in
                     if index == nowIndex { AgendaNowLine(nowMs: nowMs) }
-                    AgendaEventRow(row: row, anchor: anchor, nowMs: nowMs, opening: opening)
+                    AgendaEventRow(
+                        row: row, anchor: anchor, nowMs: nowMs, showingDetails: showingDetails)
                 }
                 if nowIndex == section.rows.count { AgendaNowLine(nowMs: nowMs) }
             }
@@ -101,6 +135,8 @@ struct AgendaEventRow: View {
     let anchor: DetailPresentation.Anchor
     var nowMs: Int64?
     var opening: ((OccurrenceView) -> Void)?
+    /// Opens the full card from the expanded row; nil offers no way there.
+    var showingDetails: ((OccurrenceView) -> Void)?
 
     var body: some View {
         let occurrence = row.occurrence
@@ -111,8 +147,11 @@ struct AgendaEventRow: View {
         let isJoinable = occurrence.isJoinable(nowMs: nowMs)
         Group {
             if isOpen {
-                OpenAgendaEvent(row: row) { model.openDetail = nil }
+                OpenAgendaEvent(
+                    row: row, showDetails: showingDetails.map { show in { show(occurrence) } }
+                ) { model.openDetail = nil }
                     .padding(.vertical, 3)
+                    .isOpenRow(presentation)
                     .transition(.opensInPlace)
             } else {
                 AgendaEventLine(
@@ -212,7 +251,12 @@ private struct OpenAgendaEvent: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
+    /// Full and visible heights of the notes, which differ when the line limit cuts them off.
+    @State private var notesHeights = (full: CGFloat.zero, shown: CGFloat.zero)
+
     let row: Agenda.Row
+    /// Opens the full card, for what this one shortens; nil offers no way there.
+    let showDetails: (() -> Void)?
     let close: () -> Void
 
     var body: some View {
@@ -235,9 +279,30 @@ private struct OpenAgendaEvent: View {
                     Text(place).padding(.top, 3)
                 }
                 if let notes = detail?.notes, !notes.isEmpty {
-                    Text(WebLink.linked(notes)).lineLimit(4).padding(.top, 3)
+                    let text = Text(WebLink.linked(notes))
+                    text.lineLimit(4)
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) {
+                            notesHeights.shown = $0
+                        }
+                        .background(alignment: .top) {
+                            text.fixedSize(horizontal: false, vertical: true)
+                                .onGeometryChange(for: CGFloat.self, of: \.size.height) {
+                                    notesHeights.full = $0
+                                }
+                                .hidden()
+                        }
+                        .padding(.top, 3)
                 }
                 if let failure { Text(failure).padding(.top, 3) }
+                if let showDetails, isShortened(detail) {
+                    Button(action: showDetails) {
+                        Text("Show details")
+                            .font(Theme.Typeface.strong)
+                            .contentShape(.rect.inset(by: -12))
+                    }
+                        .buttonStyle(PressStyle())
+                        .padding(.top, Theme.Space.m)
+                }
                 EventActions(
                     occurrence: occurrence, detail: detail, more: more, palette: palette)
                     .padding(.top, Theme.Space.l)
@@ -265,6 +330,16 @@ private struct OpenAgendaEvent: View {
         .accessibilityAction(.escape, close)
     }
 
+    /// Whether the card says more than this row: each guest's reply, or the rest of long notes.
+    private func isShortened(_ detail: EventDetail?) -> Bool {
+        guard let detail else { return false }
+        return !guests(of: detail).isEmpty || notesHeights.full > notesHeights.shown + 1
+    }
+
+    private func guests(of detail: EventDetail?) -> [AttendeeView] {
+        (detail?.attendees ?? []).filter { !$0.isSelf && !$0.isResource }
+    }
+
     private func time(_ detail: EventDetail?) -> String {
         let context = model.clock.context
         let time = row.time.wording(in: context)
@@ -281,7 +356,7 @@ private struct OpenAgendaEvent: View {
     /// "Studio 2 with Priya, Jordan, Morgan"
     private func place(_ detail: EventDetail?) -> String? {
         let location = (detail?.location ?? row.occurrence.location).flatMap { $0.isEmpty ? nil : $0 }
-        let guests = (detail?.attendees ?? []).filter { !$0.isSelf && !$0.isResource }
+        let guests = guests(of: detail)
         guard !guests.isEmpty else { return location }
         let formatter = PersonNameComponentsFormatter()
         formatter.style = .short

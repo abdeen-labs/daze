@@ -79,7 +79,7 @@ The header displays the active month with a chevron that opens a date picker, fo
 - **Day** displays one full-width day beneath a week strip. Tapping a day in the strip selects it; swiping the strip navigates by week.
 - **Week** displays seven days. In portrait orientation, it uses compact metrics and fades overflowing titles instead of truncating with an ellipsis.
 - **Month** fills the screen with event titles per day. Tapping a day opens it.
-- **List** displays events grouped by day and loads additional days automatically near either end.
+- **List** displays events grouped by day and loads additional days automatically near either end. Selecting an event or reminder expands it inline, as in the Mac sidebar, and scrolls the whole row into view. When an event has guests or notes too long for the row, Show details opens its full card.
 
 Daze launches on today. Selecting an event opens a bottom card with Edit and "…" actions (positioned above the title at accessibility text sizes).
 

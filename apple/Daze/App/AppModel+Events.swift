@@ -2,8 +2,8 @@ import DazeFFI
 import Foundation
 
 /// Anchor identifying which view presents the open detail popover.
-nonisolated struct DetailPresentation: Equatable, Sendable {
-    enum Anchor: Equatable, Sendable {
+nonisolated struct DetailPresentation: Hashable, Sendable {
+    enum Anchor: Hashable, Sendable {
         /// Month chip (identified by the week's first day) or all-day bar (identified by the first
         /// visible day).
         case chip(week: Day)
