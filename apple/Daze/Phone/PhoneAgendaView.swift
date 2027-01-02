@@ -113,7 +113,7 @@
     }
 
     /// One day's heading, events, and reminders.
-    private struct PhoneAgendaSection: View {
+    struct PhoneAgendaSection: View {
         @Environment(AppModel.self) private var model
         @Environment(PhoneCalendar.self) private var phone
 

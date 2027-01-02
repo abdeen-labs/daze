@@ -100,6 +100,27 @@ struct PhoneCalendarTests {
         #expect(phone.dayForNewEvent == today)
     }
 
+    @Test func aDaySelectedInTheMonthStaysInPlaceAndGetsTheNewEvent() async {
+        let phone = await started()
+        phone.setMode(.month)
+        phone.monthGridShare = 0.5
+        phone.scrolled(to: phone.monthTop + 7)
+        let top = phone.monthTop
+        phone.select(today + 7)
+        #expect(phone.position == PhonePosition(mode: .month, day: today + 7))
+        #expect(phone.monthTop == top)
+        #expect(phone.dayForNewEvent == today + 7)
+    }
+
+    @Test func selectingADayOfTheNextMonthShowsThatMonth() async {
+        let phone = await started()
+        phone.setMode(.month)
+        let february = Day(year: 2027, month: 2, day: 4)
+        phone.select(february)
+        #expect(phone.position == PhonePosition(mode: .month, day: february))
+        #expect(MonthScroll.month(at: phone.monthTop) == february.firstOfMonth)
+    }
+
     @Test func todayIsOfferedOnlyWhileItIsOffScreen() async {
         let phone = await started()
         for mode in PhoneViewMode.allCases {

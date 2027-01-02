@@ -226,6 +226,8 @@ nonisolated enum Theme {
         static let monthGap: CGFloat = 4
         /// Horizontal margin for the iPhone month grid.
         static let monthMargin: CGFloat = 8
+        /// Row height of the month grid in portrait.
+        static let monthRow: CGFloat = 50
         static let monthEventRadius: CGFloat = 4
     }
 

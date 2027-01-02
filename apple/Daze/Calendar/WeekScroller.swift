@@ -9,6 +9,8 @@ struct WeekScroller<Row: View>: View {
     let requests: Int
     /// Invoked with the new top row start day during user scrolling.
     let onScroll: (Day) -> Void
+    /// Where touch scrolling comes to rest: on whole months, one per flick, or on any week when nil.
+    var monthsToRestOn: DateContext?
     /// Builds the row view for a week given its start day and row height.
     @ViewBuilder let row: (Day, CGFloat) -> Row
 
@@ -18,7 +20,7 @@ struct WeekScroller<Row: View>: View {
             if rowHeight > 0 {
                 WeekRows(
                     top: top, requests: requests, rowHeight: rowHeight, onScroll: onScroll,
-                    row: row)
+                    monthsToRestOn: monthsToRestOn, row: row)
                     // Rebuild when the user's first-day-of-week preference changes.
                     .id(top.weekday)
             }
@@ -44,16 +46,18 @@ private struct WeekRows<Row: View>: View {
     private let requests: Int
     private let rowHeight: CGFloat
     private let onScroll: (Day) -> Void
+    private let monthsToRestOn: DateContext?
     private let row: (Day, CGFloat) -> Row
 
     init(
         top: Day, requests: Int, rowHeight: CGFloat, onScroll: @escaping (Day) -> Void,
-        row: @escaping (Day, CGFloat) -> Row
+        monthsToRestOn: DateContext?, row: @escaping (Day, CGFloat) -> Row
     ) {
         self.top = top
         self.requests = requests
         self.rowHeight = rowHeight
         self.onScroll = onScroll
+        self.monthsToRestOn = monthsToRestOn
         self.row = row
         column = WeekColumn(around: top)
         scroll = ScrollPosition()
@@ -72,7 +76,7 @@ private struct WeekRows<Row: View>: View {
                 }
             }
         }
-        .restingOnWeeks(rowHeight: rowHeight)
+        .restingOnWeeks(of: column, rowHeight: rowHeight, months: monthsToRestOn)
         // Initial anchor is centered because macOS ignores programmatic offsets set before first layout.
         .defaultScrollAnchor(.center, for: .initialOffset)
         .scrollPosition($scroll)
@@ -164,20 +168,31 @@ private struct WeekRows<Row: View>: View {
 private extension View {
     /// Snaps scroll rest positions to week boundaries on iOS. Disabled on macOS because
     /// scroll-target snapping intercepts each mouse-wheel notch and reverts small scrolls.
-    @ViewBuilder func restingOnWeeks(rowHeight: CGFloat) -> some View {
+    @ViewBuilder func restingOnWeeks(
+        of column: WeekColumn, rowHeight: CGFloat, months: DateContext?
+    ) -> some View {
         #if os(macOS)
             self
         #else
-            scrollTargetBehavior(WeekSnap(rowHeight: rowHeight))
+            scrollTargetBehavior(WeekSnap(column: column, rowHeight: rowHeight, months: months))
         #endif
     }
 }
 
 #if os(iOS)
     private nonisolated struct WeekSnap: ScrollTargetBehavior {
+        let column: WeekColumn
         let rowHeight: CGFloat
+        let months: DateContext?
 
         func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+            if let months {
+                let start = column.week(at: context.originalTarget.rect.minY, rowHeight: rowHeight)
+                let end = column.week(at: target.rect.minY, rowHeight: rowHeight)
+                let week = MonthScroll.rest(from: start, to: end, in: months)
+                target.rect.origin.y = column.offset(of: week, rowHeight: rowHeight)
+                return
+            }
             target.rect.origin.y = (target.rect.minY / rowHeight).rounded() * rowHeight
         }
     }

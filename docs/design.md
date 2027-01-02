@@ -78,7 +78,7 @@ The header displays the active month with a chevron that opens a date picker, fo
 
 - **Day** displays one full-width day beneath a week strip. Tapping a day in the strip selects it; swiping the strip navigates by week.
 - **Week** displays seven days. In portrait orientation, it uses compact metrics and fades overflowing titles instead of truncating with an ellipsis.
-- **Month** fills the screen with event titles per day. Tapping a day opens it.
+- **Month** displays short rows of days above a list of the selected day's events. Each day shows up to four dots in its events' calendar colors, because titles are unreadable at that width. A vertical flick moves one month. Tapping a day selects it, and tapping the selected day opens Day view. Selecting an event in the list expands it inline, as in List. Landscape has no room for the list, so it shows titles in the days, and tapping a day opens it.
 - **List** displays events grouped by day and loads additional days automatically near either end. Selecting an event or reminder expands it inline, matching the macOS sidebar, and scrolls the expanded row into view. When an event has guests or notes truncated in the row, Show details opens the full detail card.
 
 Daze launches on today. Selecting an event opens a bottom card with Edit and "…" actions (positioned above the title at accessibility text sizes).

@@ -4,18 +4,15 @@
 
     /// Density mode for month grid cells based on available width and height.
     private enum MonthCells {
-        /// Compact event titles; tapping anywhere in the cell opens the day.
-        case compact
-        /// Reduced-height compact rows used in landscape orientation.
+        /// Small event titles for landscape; tapping anywhere in the cell opens the day.
         case low
         /// Full-sized interactive event chips on wide screens.
         case full
 
-        var isSmall: Bool { self != .full }
+        var isSmall: Bool { self == .low }
 
         var metrics: WeekRowMetrics {
             switch self {
-            case .compact: WeekRowMetrics(header: 20, line: 14, spacing: 1.5)
             case .low: WeekRowMetrics(header: 16, line: 13.5, spacing: 1)
             case .full:
                 WeekRowMetrics(
@@ -24,22 +21,32 @@
         }
     }
 
-    /// Continuous scrolling iOS month view with each day's events by title.
+    /// Continuous scrolling iOS month view: dots and the selected day's list in portrait, and
+    /// event titles where there is no room for a list or plenty for titles.
     struct PhoneMonthView: View {
+        @Environment(PhoneCalendar.self) private var phone
         @Environment(\.verticalSizeClass) private var height
 
         var body: some View {
             GeometryReader { proxy in
                 let isWide = proxy.size.width >= PhonePosition.wideWidth
-                let cells: MonthCells = height == .compact ? .low : isWide ? .full : .compact
                 VStack(spacing: 0) {
                     WeekdayNames(isWide: isWide)
-                    PhoneMonth(cells: cells)
+                        .dynamicTypeSize(...limit)
+                    if height == .compact || isWide {
+                        PhoneMonth(cells: height == .compact ? .low : .full)
+                            .dynamicTypeSize(...limit)
+                            .onAppear { phone.monthGridShare = 1 }
+                    } else {
+                        GeometryReader { PhoneMonthDays(height: $0.size.height) }
+                    }
                 }
             }
-            // Cap Dynamic Type inside fixed-height month cells; day and list views support larger
-            // sizes.
-            .dynamicTypeSize(...(height == .compact ? DynamicTypeSize.large : .xxLarge))
+        }
+
+        /// Caps Dynamic Type inside fixed-height month cells; lists support larger sizes.
+        private var limit: DynamicTypeSize {
+            height == .compact ? .large : .xxLarge
         }
     }
 

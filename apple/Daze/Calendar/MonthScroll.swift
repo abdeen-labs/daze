@@ -18,6 +18,15 @@ nonisolated enum MonthScroll {
     /// Guarantees an opened month matches and transitions as the next month fills most rows.
     static func month(at top: Day) -> Day { (top + 17).firstOfMonth }
 
+    /// Top row that a flick from `start` toward `end` comes to rest on: that of the month it is
+    /// heading for, or of the neighboring month when that is farther.
+    static func rest(from start: Day, to end: Day, in context: DateContext) -> Day {
+        let month = month(at: start)
+        let target = Self.month(at: end)
+        return top(
+            for: min(max(target, month.adding(months: -1)), month.adding(months: 1)), in: context)
+    }
+
     /// Default target day when nothing is selected: today if visible in the dominant month,
     /// otherwise the first visible day of that month.
     static func focus(at top: Day, today: Day) -> Day {

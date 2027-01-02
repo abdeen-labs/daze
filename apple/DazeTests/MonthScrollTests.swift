@@ -29,6 +29,22 @@ struct MonthScrollTests {
         #expect(MonthScroll.focus(at: start, today: today) == today)
     }
 
+    @Test func aFlickRestsOnAWholeMonthAtMostOneAway() {
+        let context = DateContext.test()
+        func top(_ month: Int) -> Day {
+            MonthScroll.top(for: Day(year: 2027, month: month, day: 1), in: context)
+        }
+        func rest(after weeks: Int) -> Day {
+            MonthScroll.rest(from: top(3), to: top(3) + 7 * weeks, in: context)
+        }
+        #expect(rest(after: 0) == top(3))
+        #expect(rest(after: 1) == top(3))
+        #expect(rest(after: 4) == top(4))
+        #expect(rest(after: 30) == top(4))
+        #expect(rest(after: -4) == top(2))
+        #expect(rest(after: -30) == top(2))
+    }
+
     @Test func aDayZoomsFromItsCellAndAWeekFromItsRow() {
         let top = Day(year: 2027, month: 1, day: 3)
         #expect(

@@ -15,6 +15,9 @@ final class PhoneCalendar {
     private(set) var position: PhonePosition
     /// First day of the topmost visible week row in month view.
     private(set) var monthTop: Day
+    /// Share of the month view's height taken by its grid. Below 1, the selected day's events are
+    /// listed under the grid.
+    var monthGridShare: CGFloat = 1
     /// Loaded day range for agenda view.
     private(set) var agendaDays: Range<Day>
     /// Anchor day last navigated to in agenda view; always shown even when empty.
@@ -70,8 +73,9 @@ final class PhoneCalendar {
         }
         let context = model.clock.context
         let top = old == .month ? monthTop : MonthScroll.top(for: day, in: context)
-        travel.zoom(
-            in: old == .month, at: MonthScroll.center(of: day, inWeekOf: day, from: top))
+        var center = MonthScroll.center(of: day, inWeekOf: day, from: top)
+        center.y *= monthGridShare
+        travel.zoom(in: old == .month, at: center)
     }
 
     /// Navigates to `day` within the current view mode.
@@ -124,6 +128,14 @@ final class PhoneCalendar {
         listedDays = days.lowerBound..<days.upperBound + 1
         guard position.day != days.lowerBound else { return }
         position.day = days.lowerBound
+        moved()
+    }
+
+    /// Selects a day in month view, and scrolls to its month if that is not the one shown.
+    func select(_ day: Day) {
+        guard day.firstOfMonth == MonthScroll.month(at: monthTop) else { return go(to: day) }
+        position.day = day
+        model.selectedOccurrenceID = nil
         moved()
     }
 
@@ -235,9 +247,10 @@ final class PhoneCalendar {
 
     var showsToday: Bool { visibleDays.contains(model.clock.today) }
 
-    /// Default day for a new event: today if visible, otherwise the focused month day in month
-    /// view or the active day.
+    /// Default day for a new event: the day listed under the month, or else today if visible, the
+    /// focused month day in month view, or the active day.
     var dayForNewEvent: Day {
+        if position.mode == .month, monthGridShare < 1 { return position.day }
         if showsToday { return model.clock.today }
         return position.mode == .month
             ? MonthScroll.focus(at: monthTop, today: model.clock.today) : position.day
