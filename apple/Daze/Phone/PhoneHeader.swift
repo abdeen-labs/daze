@@ -85,7 +85,9 @@
                 picksDay = true
             } label: {
                 ViewThatFits(in: .horizontal) {
-                    ForEach(titles, id: \.self) { title in
+                    // By position: a month such as May has the same full and short name.
+                    ForEach(titles.indices, id: \.self) { index in
+                        let title = titles[index]
                         HStack(spacing: Theme.Space.xs) {
                             Text(title)
                                 .lineLimit(1)
