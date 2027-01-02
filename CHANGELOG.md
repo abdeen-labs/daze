@@ -7,6 +7,8 @@ preview before installation. Based on [Keep a Changelog](https://keepachangelog.
 
 <!-- Add entries here. At release, put the "## [x.y] - YYYY-MM-DD" heading below this comment. -->
 
+## [1.2] - 2027-01-01
+
 ### Added
 
 - Copy without guests, in an event's menu, creates an independent copy of an event without its
