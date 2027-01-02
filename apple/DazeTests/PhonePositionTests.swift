@@ -24,15 +24,23 @@ struct PhonePositionTests {
         #expect(week.turned(by: 2).day == day(1, 27))
     }
 
-    @Test func thePagesOnBothSidesAreLoaded() {
-        for mode in [PhoneViewMode.week, .day] {
-            let position = PhonePosition(mode: mode, day: today)
-            let loaded = position.daysToLoad(in: context)
+    @Test(arguments: [PhoneViewMode.week, .day])
+    func turningPagesKeepsBothSidesLoadedAndRarelyLoads(mode: PhoneViewMode) {
+        var position = PhonePosition(mode: mode, day: today)
+        var loaded = today..<today + 1
+        var loads = 0
+        for _ in 0..<20 {
+            let days = position.daysToLoad(in: context, loaded: loaded)
+            if days != loaded { loads += 1 }
+            loaded = days
             for offset in -1...1 {
                 let page = position.turned(by: offset).page(in: context)
                 #expect(loaded.lowerBound <= page.lowerBound && loaded.upperBound >= page.upperBound)
             }
+            position = position.turned(by: 1)
         }
+        // A load lays out every page again, which a swipe shows as a stall.
+        #expect(loads <= 5)
     }
 
     @Test func aTitleNamesTheMonthAndHasAShorterFormForNarrowHeaders() {

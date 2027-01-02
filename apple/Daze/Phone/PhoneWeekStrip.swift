@@ -11,7 +11,7 @@
         let day: Day
 
         var body: some View {
-            Pages(travel: phone.weekTravel) { offset in
+            Pages(travel: phone.weekTravel, keepsNeighbors: true) { offset in
                 WeekStrip(
                     day: Binding { day + 7 * offset } set: { phone.move(to: $0) },
                     context: model.clock.context, today: model.clock.today,

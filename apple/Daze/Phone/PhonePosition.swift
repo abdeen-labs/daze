@@ -76,11 +76,18 @@ nonisolated struct PhonePosition: Equatable, Sendable {
         return turned
     }
 
-    /// Preload range covering adjacent swipe pages (month and agenda manage their own range).
-    func daysToLoad(in context: DateContext) -> Range<Day> {
+    /// Range to keep loaded around a page of the time grid (month and agenda manage their own).
+    /// Keeps `loaded` while it covers two pages on each side, and otherwise loads six, because
+    /// every load lays out the pages again and would stall a page turn.
+    func daysToLoad(in context: DateContext, loaded: Range<Day>) -> Range<Day> {
         let page = page(in: context)
-        let count = page.lowerBound.distance(to: page.upperBound)
-        return page.lowerBound - 2 * count..<page.upperBound + 2 * count
+        func days(reaching pages: Int) -> Range<Day> {
+            let reach = pages * page.lowerBound.distance(to: page.upperBound)
+            return page.lowerBound - reach..<page.upperBound + reach
+        }
+        let needed = days(reaching: 2)
+        return loaded.lowerBound <= needed.lowerBound && loaded.upperBound >= needed.upperBound
+            ? loaded : days(reaching: 6)
     }
 
     /// Candidate header titles for the current page, ordered longest to shortest. Omits the year

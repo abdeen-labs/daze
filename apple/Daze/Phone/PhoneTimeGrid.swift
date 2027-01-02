@@ -104,6 +104,7 @@
                             ) { y in
                                 scroll.scrollTo(y: y)
                             }
+                            .equatable()
                         }
                         .onGeometryChange(for: CGFloat.self, of: \.size.width) {
                             gridWidth = $0
@@ -186,7 +187,7 @@
         private func pages(
             @ViewBuilder content: @escaping (Range<Day>) -> some View
         ) -> some View {
-            Pages(travel: phone.travel) { offset in
+            Pages(travel: phone.travel, keepsNeighbors: true) { offset in
                 content(position.turned(by: offset).page(in: model.clock.context))
             }
         }
@@ -291,7 +292,8 @@
             let context = clock.context
             return WeekLayout(
                 start: days.lowerBound, dayCount: days.count,
-                items: occurrences.map { LayoutItem($0, in: context) }.filter(\.isBar)
+                items: occurrences.mayTouch(days, in: context)
+                    .map { LayoutItem($0, in: context) }.filter(\.isBar)
                     + reminderEntries.filter { $0.minute == nil }.map { LayoutItem($0, in: context) })
         }
     }
@@ -443,7 +445,8 @@
 
     // MARK: - Timed grid
 
-    private struct PhoneGridDays: View {
+    /// Equatable so a page turn, which builds every page again, skips pages whose days stay the same.
+    private struct PhoneGridDays: View, Equatable {
         /// Active touch-drag payload.
         private struct Grip {
             let kind: TimeDrag.Kind
@@ -464,6 +467,8 @@
         let edges: GridEdges
         /// Scrolls the enclosing ScrollView to a new vertical offset during edge scrolling.
         let scroll: (CGFloat) -> Void
+
+        nonisolated static func == (a: Self, b: Self) -> Bool { a.geometry == b.geometry }
 
         var body: some View {
             let clock = model.clock
@@ -490,6 +495,7 @@
                         // Ignore tap if a drag gesture is active.
                         if session.drag == nil { phone.open(block.occurrence) }
                     }
+                    .equatable()
                     .transition(.grow)
                     .timeGridSlot(.block(block.placed))
                     .accessibilitySortPriority(geometry.priority(of: block.placed.piece))
@@ -667,7 +673,8 @@
         }
     }
 
-    private struct PhoneGridBlock: View {
+    /// Equatable so a reload redraws only the events that changed.
+    private struct PhoneGridBlock: View, Equatable {
         @Environment(AppModel.self) private var model
 
         let block: GridBlock
@@ -675,6 +682,11 @@
         let isSelected: Bool
         let isDragged: Bool
         let open: () -> Void
+
+        nonisolated static func == (a: Self, b: Self) -> Bool {
+            a.block == b.block && a.hourHeight == b.hourHeight && a.isSelected == b.isSelected
+                && a.isDragged == b.isDragged
+        }
 
         var body: some View {
             let occurrence = block.occurrence

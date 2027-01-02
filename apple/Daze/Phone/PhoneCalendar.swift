@@ -141,8 +141,12 @@ final class PhoneCalendar {
     func move(to day: Day) {
         guard day != position.day else { return }
         let old = position
-        position.day = day
-        Theme.Motion.run(Theme.Motion.page) { turnPage(from: old) }
+        // Change the day and the page in one transaction. Apart, SwiftUI draws the state between them,
+        // where every page shows the wrong days, and so lays out all of them twice.
+        Theme.Motion.run(Theme.Motion.page) {
+            position.day = day
+            turnPage(from: old)
+        }
         model.selectedOccurrenceID = nil
         moved()
     }
@@ -205,18 +209,10 @@ final class PhoneCalendar {
             case .month: MonthScroll.daysToLoad(
                 around: MonthScroll.visibleDays(from: monthTop), loaded: model.loadedDays)
             case .agenda: agendaDays
-            case .day, .week: daysForGrid
+            case .day, .week: position.daysToLoad(
+                in: model.clock.context, loaded: model.loadedDays)
             }
         model.show(days, around: position.day)
-    }
-
-    /// Reuses the previously loaded range when it already covers the target days so outgoing
-    /// views do not lose their events mid-transition.
-    private var daysForGrid: Range<Day> {
-        let days = position.daysToLoad(in: model.clock.context)
-        let loaded = model.loadedDays
-        return loaded.lowerBound <= days.lowerBound && loaded.upperBound >= days.upperBound
-            ? loaded : days
     }
 
     private static func agendaDays(around day: Day) -> Range<Day> {

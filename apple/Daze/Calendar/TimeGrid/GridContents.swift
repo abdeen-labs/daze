@@ -2,7 +2,7 @@ import DazeFFI
 import SwiftUI
 
 /// Precomputed layout and display data for a timed event block.
-nonisolated struct GridBlock: Identifiable {
+nonisolated struct GridBlock: Identifiable, Equatable {
     let placed: OverlapLayout.Placed
     let occurrence: OccurrenceView
     let span: WallSpan
@@ -48,7 +48,8 @@ nonisolated struct GridContents {
     ) {
         var sources: [String: (occurrence: OccurrenceView, span: WallSpan, time: String)] = [:]
         var pieces: [WallSpan.Piece] = []
-        for occurrence in occurrences where !LayoutItem(occurrence, in: context).isBar {
+        for occurrence in occurrences.mayTouch(geometry.days, in: context)
+        where !LayoutItem(occurrence, in: context).isBar {
             let span = occurrence.wallSpan(in: context)
             let own = span.pieces(of: occurrence.id, in: geometry.days)
             guard !own.isEmpty else { continue }
@@ -96,6 +97,16 @@ nonisolated struct GridContents {
 nonisolated struct OpenMore: Equatable, Sendable {
     let id: String
     let kept: String?
+}
+
+nonisolated extension [OccurrenceView] {
+    /// Quickly leaves out occurrences that are nowhere near `days`, because converting each one's
+    /// times to dates is slow. Callers still check the exact days; the extra day on each side covers
+    /// all-day events from another time zone.
+    func mayTouch(_ days: Range<Day>, in context: DateContext) -> Self {
+        let instants = context.instants(in: days.lowerBound - 1..<days.upperBound + 1)
+        return filter { $0.startMs < instants.upperBound && $0.endMs >= instants.lowerBound }
+    }
 }
 
 extension AppModel {

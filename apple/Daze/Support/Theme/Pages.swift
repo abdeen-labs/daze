@@ -9,9 +9,11 @@ final class Travel {
     private(set) var page = 0
     /// Normalized horizontal swipe offset in page units (`1` equals a full page forward).
     fileprivate private(set) var swipe: CGFloat = 0
-    /// Adjacent page revealed during an active swipe (`1` for next, `-1` for previous, `0` for
-    /// none).
-    fileprivate private(set) var neighbor = 0
+    /// Index of the adjacent page revealed during an active swipe. An index rather than a side,
+    /// because `page` changes first when a swipe turns it, and a side would then mean another page.
+    fileprivate private(set) var neighbor: Int?
+    /// True while a swipe holds the page away from its resting place.
+    fileprivate var isSwiping: Bool { neighbor != nil }
     /// True when the last view-mode transition zoomed into fewer days.
     fileprivate private(set) var isZoomingIn = true
     /// Normalized anchor point of the narrower view within the wider view for zoom transitions.
@@ -37,8 +39,8 @@ final class Travel {
         }
         withTransaction(transaction) {
             swipe = pages
-            let side = pages > 0 ? 1 : pages < 0 ? -1 : neighbor
-            if side != neighbor { neighbor = side }
+            let revealed = pages > 0 ? page + 1 : pages < 0 ? page - 1 : neighbor
+            if revealed != neighbor { neighbor = revealed }
         }
     }
 
@@ -46,7 +48,7 @@ final class Travel {
     func letGo() {
         movedAt = .now
         if swipe != 0 { swipe = 0 }
-        if neighbor != 0 { neighbor = 0 }
+        if neighbor != nil { neighbor = nil }
     }
 
     func zoom(in isZoomingIn: Bool, at focus: UnitPoint) {
@@ -60,8 +62,6 @@ final class Travel {
 extension EnvironmentValues {
     /// True only for the active page.
     @Entry var isCurrentPage = true
-    /// Continuous page index at the leading edge (fractional while animating or swiping).
-    @Entry fileprivate var pagePosition: CGFloat = 0
 }
 
 /// Displays the active calendar page alongside adjacent pages during swipes.
@@ -69,8 +69,16 @@ extension EnvironmentValues {
 /// `content` receives the integer offset from the active page (`0` for current, `1` for next,
 /// `-1` for previous) and must derive its days from that offset and value-typed inputs so
 /// outgoing pages retain their content while animating off screen.
+///
+/// With `keepsNeighbors`, the pages on both sides are built ahead of time, while nothing moves, so a
+/// swipe doesn't stall at its start to build the page it reveals.
 struct Pages<Content: View>: View {
+    @Environment(\.layoutDirection) private var layoutDirection
+    /// Page that was current when the pages last came to rest.
+    @State private var restingPage: Int?
+
     let travel: Travel
+    var keepsNeighbors = false
     @ViewBuilder let content: (Int) -> Content
 
     var body: some View {
@@ -81,18 +89,30 @@ struct Pages<Content: View>: View {
                     .environment(\.isCurrentPage, offset == 0)
                     .allowsHitTesting(offset == 0)
                     .accessibilityHidden(offset != 0)
-                    .modifier(PagePlace(page: page))
+                    // Its place in the strip, which only the strip's own movement changes.
+                    .modifier(ShiftEffect(pages: layoutDirection.forward * CGFloat(page)))
                     .transition(StayTransition())
                     .layoutValue(key: PagesLayout.Page.self, value: page)
             }
         }
         .clipped()
+        .task(id: travel.page) {
+            guard keepsNeighbors else { return }
+            // Wait out the page turn, and any swipe that has started since.
+            repeat {
+                try? await Task.sleep(for: .milliseconds(400))
+                if Task.isCancelled { return }
+            } while travel.isSwiping
+            restingPage = travel.page
+        }
     }
 
     private var shown: [Int] {
-        let first = min(0, travel.neighbor)
-        let last = max(0, travel.neighbor)
-        return (first...last).map { travel.page + $0 }
+        (travel.page - 1...travel.page + 1).filter { page in
+            // A page that is already built stays as long as it is next to the current one.
+            page == travel.page || page == travel.neighbor
+                || restingPage.map { abs(page - $0) <= 1 } == true
+        }
     }
 }
 
@@ -106,9 +126,15 @@ private struct PagesFrame<Content: View>: View {
     }
 }
 
-/// Drives all pages from a single animated `position` so adjacent pages stay locked together
-/// without separating when a fast swipe ends.
+/// Slides the whole strip of pages from a single animated `position`, so adjacent pages stay locked
+/// together when a fast swipe ends.
+///
+/// Only this view reads the position. Passing it to the pages, as through the environment, would
+/// make SwiftUI check every view in them on every frame.
 private struct MovingPages<Content: View>: View, Animatable {
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    /// Page index at the leading edge (fractional while animating or swiping).
     var position: CGFloat
     let content: Content
 
@@ -119,7 +145,7 @@ private struct MovingPages<Content: View>: View, Animatable {
 
     var body: some View {
         PagesLayout(position: position) { content }
-            .environment(\.pagePosition, position)
+            .modifier(ShiftEffect(pages: -layoutDirection.forward * position))
     }
 }
 
@@ -152,20 +178,6 @@ private nonisolated struct PagesLayout: Layout {
     }
 }
 
-/// Translates a page horizontally based on its distance from the current `pagePosition`.
-private struct PagePlace: ViewModifier {
-    @Environment(\.pagePosition) private var position
-    @Environment(\.layoutDirection) private var layoutDirection
-
-    let page: Int
-
-    func body(content: Content) -> some View {
-        let distance = CGFloat(page) - position
-        content.modifier(
-            ShiftEffect(pages: layoutDirection == .leftToRight ? distance : -distance))
-    }
-}
-
 /// Identity transition that keeps a removed page mounted until the enclosing page animation
 /// completes.
 private struct StayTransition: Transition {
@@ -183,6 +195,11 @@ private nonisolated struct StayEffect: GeometryEffect {
     }
 
     func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform() }
+}
+
+private extension LayoutDirection {
+    /// Side the next page is on. Effects are not mirrored in right-to-left layouts.
+    var forward: CGFloat { self == .leftToRight ? 1 : -1 }
 }
 
 /// Translates a view horizontally by `pages` multiples of its width.
