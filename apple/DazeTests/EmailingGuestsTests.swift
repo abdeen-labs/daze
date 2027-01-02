@@ -4,14 +4,14 @@ import Testing
 
 @testable import Daze
 
-/// When the app asks before emailing the other people on an event, and copies without them.
+/// Tests attendee email confirmation prompts and guest-free event copying.
 @MainActor
 struct EmailingGuestsTests {
     private func occurrence(_ id: String, in bench: GoogleBench) throws -> OccurrenceView {
         try #require(bench.model.occurrences.first { $0.eventId == id })
     }
 
-    /// Waits for a question that offers `answers`, then answers it.
+    /// Waits for a prompt offering `answers`, then responds with `answer`.
     private func answer(
         _ answer: EditPrompter.Answer?, outOf answers: [EditPrompter.Answer], in bench: GoogleBench
     ) async {
@@ -89,7 +89,7 @@ struct EmailingGuestsTests {
         #expect(bench.model.occurrences.contains { $0.eventId == "g-press" })
     }
 
-    // iCloud tells them whatever the app does, so the only choice is whether to go ahead.
+    // iCloud notifies attendees unconditionally, so the prompt only asks whether to proceed.
     @Test func aChangeThatAlwaysTellsOthersOffersNoEmailChoice() async throws {
         let prompter = EditPrompter()
         let notice = NoticeView(audience: .guests, isOptional: false)

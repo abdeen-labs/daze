@@ -683,7 +683,8 @@ pub(super) fn draft_of(located: &Located) -> EventDraft {
     }
 }
 
-/// Whether saving `draft` would store what is there already. `before` is the event's own draft.
+/// Returns whether saving `draft` would produce no changes relative to `before`, the event's
+/// current draft.
 pub(super) fn is_unchanged(draft: &EventDraft, before: &EventDraft, located: &Located) -> bool {
     let same = EventDraft {
         event_id: before.event_id.clone(),

@@ -1,26 +1,27 @@
 import DazeFFI
 import SwiftUI
 
-/// Asks what a change to an event needs to know first: which occurrences of a repeating event
-/// it applies to, and whether to email the other people on it.
+/// Coordinates pre-mutation confirmation dialogs for events: recurrence scope and attendee
+/// email notification.
 ///
-/// A view that needs the answer owns one of these, attaches `.editPrompt(prompter)`, and awaits
-/// `approval(for:title:isRecurring:scopes:notice:)`. The main window's is `AppModel.prompter`.
-/// A sheet must own its own, because a dialog can't appear on the window beneath a sheet.
+/// Views that initiate event edits own an `EditPrompter`, attach `.editPrompt(prompter)`, and
+/// await `approval(for:title:isRecurring:scopes:notice:)`. The main window uses
+/// `AppModel.prompter`; sheets must own their own instance because alerts cannot present on
+/// the window behind a sheet.
 @Observable
 final class EditPrompter {
     enum Change: Sendable {
         case save, move, delete, reply, copy
     }
 
-    /// An answer that a dialog offers.
+    /// Option presented by an edit prompt dialog.
     enum Answer: Hashable, Sendable {
         case scope(EditScope)
         case proceed(emailing: Bool)
         case copy(replacing: Bool)
     }
 
-    /// What the user agreed to.
+    /// Confirmed edit scope and notification preference.
     struct Approval: Equatable, Sendable {
         let scope: EditScope
         let notifiesGuests: Bool
@@ -30,7 +31,8 @@ final class EditPrompter {
         let id = UUID()
         let change: Change
         let title: String
-        /// Who hears of the change. Nil when nobody does, and while asking for the scope.
+        /// Notification audience for the change, or nil when no one is notified or while prompting
+        /// for scope.
         let notice: NoticeView?
         let answers: [Answer]
     }
@@ -38,10 +40,12 @@ final class EditPrompter {
     fileprivate var request: Request?
     @ObservationIgnored private var answer: CheckedContinuation<Answer?, Never>?
 
-    /// Asks everything a save, move, or deletion needs. Returns nil when canceled.
+    /// Prompts for scope and notification preferences before a save, move, or deletion. Returns
+    /// nil when canceled.
     ///
-    /// `notice` tells who hears of the change in the chosen scope. Nobody is emailed unless the
-    /// user chooses it here. Deleting always asks for confirmation, because it can't be undone.
+    /// `notice` returns the notification audience for the chosen scope. Emails are sent only when
+    /// the user selects an email option. Deletions always require confirmation because they cannot
+    /// be undone.
     func approval(
         for change: Change, title: String, isRecurring: Bool,
         scopes: [EditScope] = [.thisEvent, .thisAndFollowing, .allEvents],
@@ -64,9 +68,9 @@ final class EditPrompter {
         return Approval(scope: scope, notifiesGuests: emailing)
     }
 
-    /// Returns the scope to pass to the engine, or nil when canceled. An event that doesn't
-    /// repeat gets `.allEvents` at once. `scopes` narrows the choices: changing the repeat rule
-    /// itself, for example, can't apply to one occurrence.
+    /// Prompts for an edit scope for recurring events, returning nil when canceled. Non-recurring
+    /// events return `.allEvents` immediately. `scopes` restricts the available options (for
+    /// example, changing the recurrence rule cannot apply to a single occurrence).
     func scope(
         for change: Change, title: String, isRecurring: Bool,
         scopes: [EditScope] = [.thisEvent, .thisAndFollowing, .allEvents]
@@ -79,7 +83,8 @@ final class EditPrompter {
         return scope
     }
 
-    /// Asks whether the user's own copy of an invitation replaces it. Returns nil when canceled.
+    /// Prompts whether a guest-free copy should replace the original invitation. Returns nil when
+    /// canceled.
     func replacesInvitation(title: String, notice: NoticeView) async -> Bool? {
         guard
             case .copy(let replacing) = await ask(
@@ -99,7 +104,7 @@ final class EditPrompter {
         }
     }
 
-    /// The answers that the question on screen offers, apart from canceling.
+    /// Options currently presented by the active dialog, excluding Cancel.
     var offered: [Answer]? { request?.answers }
 
     func respond(_ choice: Answer?) {
@@ -108,8 +113,8 @@ final class EditPrompter {
         answer = nil
     }
 
-    /// The dialog went away. A button's own answer may still be on its way in this same
-    /// turn of the run loop, so wait for it before treating this as a cancel.
+    /// Handles dialog dismissal. Defers cancellation by one task hop so a button action in the
+    /// same run-loop turn can deliver its answer first.
     fileprivate func dismissed(_ id: UUID?) {
         Task {
             if request?.id == id { respond(nil) }
@@ -118,7 +123,7 @@ final class EditPrompter {
 }
 
 extension View {
-    /// Shows `prompter`'s question on this view.
+    /// Presents confirmation dialogs driven by `prompter` on this view.
     func editPrompt(_ prompter: EditPrompter) -> some View {
         modifier(EditPromptModifier(prompter: prompter))
     }
@@ -155,7 +160,7 @@ extension EditPrompter.Request {
             (.move, let notice?) where notice.isOptional:
             notice.audience == .guests
                 ? Text("Email guests about “\(title)”?")
-                : Text("Email the organizer about “\(title)”?")
+                : Text("Email organizer about “\(title)”?")
         case (.move, _): Text("Move “\(title)”?")
         case (.save, _): Text("Save changes to “\(title)”?")
         }
@@ -172,26 +177,26 @@ extension EditPrompter.Request {
         }
     }
 
-    /// What the other people on the event get to know.
+    /// Explanatory message describing who is notified by the change.
     private func effect(of notice: NoticeView) -> Text? {
         switch (change, notice.audience, notice.isOptional) {
         case (.copy, _, true):
-            Text("You can change the copy without anyone knowing. Replacing the invitation declines it without an email.")
+            Text("Edits to the copy don’t notify guests. Replacing the invitation declines it without sending an email.")
         case (.copy, _, false):
-            Text("You can change the copy without anyone knowing. Replacing the invitation declines it, and iCloud tells the organizer.")
+            Text("Edits to the copy don’t notify guests. Replacing the invitation declines it, and iCloud notifies the organizer.")
         case (.delete, .guests, true):
-            Text("Guests who use Google Calendar see this even without an email. This cannot be undone.")
+            Text("Guests using Google Calendar still see the deletion without an email. This cannot be undone.")
         case (.delete, .organizer, true):
             Text("Deleting an invitation declines it. This cannot be undone.")
         case (.delete, .guests, false):
-            Text("iCloud tells the guests. This cannot be undone.")
+            Text("iCloud notifies guests. This cannot be undone.")
         case (.delete, .organizer, false):
-            Text("Deleting an invitation declines it, and iCloud tells the organizer. This cannot be undone.")
+            Text("Deleting an invitation declines it, and iCloud notifies the organizer. This cannot be undone.")
         case (_, .guests, true):
-            Text("Guests who use Google Calendar see the change even without an email.")
+            Text("Guests using Google Calendar still see the change without an email.")
         case (_, .organizer, true): nil
-        case (_, .guests, false): Text("iCloud tells the guests.")
-        case (_, .organizer, false): Text("iCloud tells the organizer.")
+        case (_, .guests, false): Text("iCloud notifies guests.")
+        case (_, .organizer, false): Text("iCloud notifies the organizer.")
         }
     }
 
@@ -201,7 +206,7 @@ extension EditPrompter.Request {
         case .scope(.thisAndFollowing): "This and following events"
         case .scope(.allEvents): "All events"
         case .copy(replacing: false): "Keep both"
-        case .copy(replacing: true): "Replace the invitation"
+        case .copy(replacing: true): "Replace invitation"
         case .proceed(let emailing): proceedLabel(emailing: emailing)
         }
     }

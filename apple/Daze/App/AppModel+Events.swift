@@ -31,7 +31,7 @@ nonisolated struct EditorRequest: Identifiable, Sendable {
 }
 
 /// Event mutations and selection actions. Changes to recurring events prompt for an edit scope
-/// first, and changes that others would hear of prompt for whether to email them.
+/// first, and changes that notify attendees prompt for whether to send an email.
 extension AppModel {
     // MARK: Creating
 
@@ -174,7 +174,7 @@ extension AppModel {
 
     private func openEditor(eventID: String, key: String, isRecurring: Bool) async {
         let request = await perform(.openEvent) {
-            // Google keeps a guest's changes to themselves, so nobody hears of them.
+            // Google keeps a guest's edits local to their calendar without notifying other attendees.
             let isHeard = try $0.shiftNotice(eventId: eventID, key: key, scope: .allEvents) != nil
             return EditorRequest(
                 draft: try $0.draftForEditing(eventId: eventID, key: key),
@@ -199,8 +199,8 @@ extension AppModel {
 
     // MARK: Changing
 
-    /// Prompts for confirmation, recurrence scope, and whether to email anyone, then deletes the
-    /// event.
+    /// Prompts for confirmation, recurrence scope, and whether to email attendees, then deletes
+    /// the event.
     func delete(_ occurrence: OccurrenceView) {
         guard occurrence.canEdit else { return }
         closePopovers()
@@ -218,8 +218,8 @@ extension AppModel {
         }
     }
 
-    /// Makes a copy without guests, which can be changed without anyone hearing of it, and opens
-    /// it in the editor. Asks whether the copy replaces an invitation.
+    /// Creates a guest-free copy that can be edited without notifying attendees and opens it in
+    /// the editor. Prompts whether to replace an invitation.
     @discardableResult
     func copyWithoutGuests(_ occurrence: OccurrenceView) -> Task<Void, Never>? {
         guard occurrence.canCopyWithoutGuests else { return nil }
@@ -251,8 +251,8 @@ extension AppModel {
         }
     }
 
-    /// Asks what a change needs to know first. Returns nil when canceled, or when the engine
-    /// can't tell who would hear of it.
+    /// Prompts for edit scope and attendee notification before applying a change. Returns nil
+    /// when canceled or when determining the notification audience fails.
     private func approval(
         for change: EditPrompter.Change, of occurrence: OccurrenceView,
         during activity: EngineActivity,
@@ -288,8 +288,8 @@ extension AppModel {
         }
     }
 
-    /// Shifts an occurrence's start/end times, prompting for scope if recurring and for whether
-    /// to email anyone who would hear of it. Returns true if saved.
+    /// Shifts an occurrence's start and end times, prompting for scope if recurring and for
+    /// attendee email notification when applicable. Returns true if saved.
     @discardableResult
     func shift(
         _ occurrence: OccurrenceView, startBy startMinutes: Int, endBy endMinutes: Int

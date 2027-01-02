@@ -9,16 +9,16 @@ preview before installation. Based on [Keep a Changelog](https://keepachangelog.
 
 ### Added
 
-- Copy without guests, in an event's menu, makes your own copy of an invitation or other event with
-  guests. Changing the copy never reaches anyone. The copy can sit beside the invitation or replace
-  it.
-- The editor says when your changes to an invitation stay on your own calendar.
+- Copy without guests, in an event's menu, creates an independent copy of an event without its
+  guests. For invitations, the copy can be kept alongside the invitation or replace it.
+- The editor indicates when edits to an invitation apply only to your calendar.
 
 ### Changed
 
 - The update notice now has a What’s new button that shows the release notes.
 - Daze asks before emailing guests or an organizer when you save, drag, or delete an event, and
-  emails nobody unless you choose to. For iCloud events, it warns that iCloud tells them.
+  sends no emails unless you choose to. For iCloud events, it warns that iCloud notifies them
+  automatically.
 
 ### Fixed
 

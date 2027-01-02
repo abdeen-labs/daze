@@ -90,13 +90,13 @@ Devices communicate with Google and iCloud directly. The server never holds cale
 
 **Edits to repeating events** offer three scopes: this event, this and following, or all events.
 
-**Telling other people:**
+**Guest notifications:**
 
-- Saving, moving, or deleting an event emails nobody unless the user chooses it. When others would hear of the change, Daze asks first, after the scope question for a repeating event. Changes that others never see, such as alerts, ask nothing.
-- On Google, guests who use Google Calendar see changes even without an email. iCloud always tells the others and has no way to turn that off, so Daze says so and offers only to continue or cancel.
-- A reply to an invitation always tells the organizer, because that is its purpose.
-- On Google, changes to someone else's invitation stay on the user's own calendar, unless the organizer lets guests modify the event. An update from the organizer can replace them, and the editor says so.
-- **Copy without guests** makes the user's own event from one occurrence or a whole series, in the same calendar. The copy of an invitation can sit beside it or replace it. Replacing it deletes the invitation, which declines it: on Google without an email, while iCloud tells the organizer.
+- Saving, moving, or deleting an event sends no email unless the user chooses to notify recipients. When a change affects guests or an organizer, Daze prompts first (after the scope prompt for a repeating event). Changes that are not shared with others, such as alerts, do not prompt.
+- On Google, guests who use Google Calendar see changes even without an email. iCloud always notifies attendees with no option to suppress email, so Daze warns the user and offers only to continue or cancel.
+- Replying to an invitation always notifies the organizer.
+- On Google, changes to someone else's invitation apply only to the user's calendar unless the organizer allows guests to modify the event. An update from the organizer can overwrite those changes, and the editor displays a note to that effect.
+- **Copy without guests** creates an independent event owned by the user from a single occurrence or an entire series in the same calendar. For an invitation, the copy can be kept alongside the invitation or replace it. Replacing the invitation deletes and declines it: without emailing the organizer on Google, while iCloud notifies the organizer.
 
 Offline edits queue in an outbox and are replayed in order once the device reconnects.
 

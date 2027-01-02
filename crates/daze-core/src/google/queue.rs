@@ -800,9 +800,9 @@ pub(super) fn rehomed(row: &Event, to: &CalendarId) -> Event {
     row
 }
 
-/// Changing the rest of a series creates a new one. When the series is someone else's
-/// invitation, the new one belongs to the user, and would invite all of the organizer's guests
-/// again. Only guests whom the user just added stay on it.
+/// Splitting a recurring series (`ThisAndFollowing`) creates a new series. When the original
+/// series is an external invitation, the new series is owned by the user and would otherwise
+/// re-invite all of the organizer's attendees. Retain only guests newly added by the user.
 fn keep_split_private(changes: &mut Changes, located: &Located) {
     let Some(series) = &located.series else {
         return;
@@ -1262,7 +1262,7 @@ impl GoogleProvider {
                     op: Op::Insert { body },
                     etag: None,
                     server: None,
-                    // What the user chose for the edit that is being restored.
+                    // Preserve the notification setting from the edit being restored.
                     notify: entry.edit.notify,
                     title,
                     mirror: None,

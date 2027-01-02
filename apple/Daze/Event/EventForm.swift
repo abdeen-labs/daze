@@ -37,7 +37,7 @@ final class EventForm: RepeatEditing {
     struct Existing: Sendable {
         var detail: EventDetail
         var more: EventMoreView
-        /// Whether others hear of a change to the event.
+        /// Whether edits to this event notify other attendees.
         var reachesOthers = true
     }
 

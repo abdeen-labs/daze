@@ -227,7 +227,8 @@ pub struct EventExtras {
     pub attachments: Option<Vec<Attachment>>,
     /// Configures focus time, out of office, or working location details.
     pub details: Option<TypeDetails>,
-    /// Whether to send invitation/update emails to guests. Off unless the user asked for it.
+    /// Whether to send invitation/update emails to guests. Defaults to false unless explicitly
+    /// requested by the user.
     pub notify_guests: bool,
 }
 

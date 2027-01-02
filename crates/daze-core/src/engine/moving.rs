@@ -256,8 +256,8 @@ impl Core {
         self.take_in(to, &arrival, context)
     }
 
-    /// Stores an adapted event in `to`, then deletes what it replaces once that is safe. Caller
-    /// must hold the editing lock.
+    /// Stores an adapted event in `to`, then deletes the replaced source event after the
+    /// destination write succeeds. Caller must hold the editing lock.
     pub(super) fn take_in(
         &self,
         to: &Calendar,

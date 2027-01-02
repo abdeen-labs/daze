@@ -28,7 +28,7 @@ pub struct Departure {
     pub key: OccurrenceKey,
     /// When true, only occurrences at or after `key` are moving.
     pub only_following: bool,
-    /// When true, only the occurrence at `key` is leaving its series.
+    /// When true, only the occurrence at `key` is being removed from the series.
     #[serde(default)]
     pub only_this: bool,
     pub notify_guests: bool,

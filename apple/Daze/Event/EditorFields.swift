@@ -14,7 +14,7 @@ struct EditorFields: View {
         VStack(alignment: .leading, spacing: Theme.Editor.sectionSpacing) {
             if form.changesStayPrivate {
                 FormNote(
-                    "Your changes stay on your calendar. An update from the organizer can replace them."
+                    "Changes apply only to your calendar. Updates from the organizer may overwrite them."
                 )
             }
             WhenFields(form: form, others: others).showsProblem(of: EventForm.Field.time)

@@ -1,4 +1,4 @@
-//! Who a change reaches, and copies of events without their guests.
+//! Guest notification queries and guest-free event copies over FFI.
 
 use daze_core::engine as core;
 
@@ -11,18 +11,18 @@ use crate::types::{EditScope, EventDraft};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AudienceView {
     Guests,
-    /// The event is someone else's invitation.
+    /// The event is an invitation organized by someone else.
     Organizer,
 }
 
 same_cases!(core::Audience => AudienceView { Guests, Organizer });
 
-/// A change that can reach other people.
+/// Notification metadata for an event change that may notify other attendees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct NoticeView {
     pub audience: AudienceView,
-    /// `true` when `notify_guests` decides whether they get an email. `false` when the
-    /// provider always tells them, as iCloud does.
+    /// `true` when `notify_guests` controls sending notification emails; `false` when the
+    /// provider always notifies automatically (such as iCloud).
     pub is_optional: bool,
 }
 
@@ -35,7 +35,7 @@ impl From<core::Notice> for NoticeView {
     }
 }
 
-/// A copied event and the occurrence of it to show.
+/// Identifier and occurrence key of a copied event to display.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct EventCopyView {
     pub event_id: String,
@@ -44,8 +44,8 @@ pub struct EventCopyView {
 
 #[uniffi::export]
 impl DazeEngine {
-    /// Who saving the draft can reach, to ask the user before emailing anyone. `None` when
-    /// nobody hears of it.
+    /// Returns who would be notified when saving `draft`, so the caller can prompt the user before
+    /// sending emails. Returns `None` if no notifications are sent.
     pub fn save_notice(
         &self,
         draft: EventDraft,
@@ -58,7 +58,8 @@ impl DazeEngine {
         Ok(notice.map_err(bad_input)?.map(Into::into))
     }
 
-    /// Who moving or resizing the occurrence can reach.
+    /// Returns who would be notified when moving or resizing the occurrence, or `None` if no
+    /// notifications are sent.
     pub fn shift_notice(
         &self,
         event_id: String,
@@ -72,8 +73,8 @@ impl DazeEngine {
         Ok(notice.map_err(bad_input)?.map(Into::into))
     }
 
-    /// Who deleting the event can reach. An `Organizer` audience means the event is someone
-    /// else's invitation.
+    /// Returns who would be notified when deleting the event. An `Organizer` audience indicates
+    /// an invitation organized by someone else.
     pub fn delete_notice(
         &self,
         event_id: String,
@@ -87,9 +88,9 @@ impl DazeEngine {
         Ok(notice.map_err(bad_input)?.map(Into::into))
     }
 
-    /// Creates a copy without guests in the same calendar, of one occurrence or of the whole
-    /// series (`ThisAndFollowing` is rejected). `replaces` also deletes the original without
-    /// emailing anyone, which declines someone else's invitation.
+    /// Creates a copy without guests in the same calendar for a single occurrence or an entire
+    /// series (`ThisAndFollowing` is rejected). When `replaces` is true, also deletes the original
+    /// without sending notifications, which declines an external invitation.
     pub fn copy_without_guests(
         &self,
         event_id: String,

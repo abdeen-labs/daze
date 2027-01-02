@@ -3,7 +3,7 @@
     import Foundation
 
     nonisolated extension SampleEngine {
-        /// The events whose changes were emailed to others, so tests can check them.
+        /// Event IDs whose changes triggered attendee email notifications, recorded for tests.
         var emailed: [String] { read { $0.emailed } }
 
         func saveNotice(draft: EventDraft, extras: EventExtras, scope: EditScope) throws
@@ -51,8 +51,8 @@
     }
 
     nonisolated extension SampleEngine.State {
-        /// Google calendars are the only sample calendars with guests. A guest's own edits reach
-        /// nobody.
+        /// Google calendars are the only sample calendars with guests. A guest's edits stay local
+        /// and do not notify other attendees.
         fileprivate func notice(_ event: SampleEvent, isDeletion: Bool) -> NoticeView? {
             guard !event.attendees.allSatisfy(\.isSelf) else { return nil }
             let isOwn = event.attendees.contains { $0.isSelf && $0.isOrganizer }

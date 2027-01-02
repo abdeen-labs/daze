@@ -47,7 +47,7 @@ struct CardActions<Style: ButtonStyle>: View {
     let font: Font
     let style: Style
     let edit: () -> Void
-    /// Nil when the card has nobody to leave out.
+    /// Nil when the event has no guests to omit.
     var copyWithoutGuests: (() -> Void)?
     let delete: () -> Void
 

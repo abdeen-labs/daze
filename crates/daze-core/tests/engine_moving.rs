@@ -320,7 +320,7 @@ fn icloud_always_tells_others_and_a_copy_tells_nobody() {
         is_optional: false,
     };
     assert_eq!(notice, Some(always));
-    // Alerts on iCloud events stay in Daze.
+    // Alerts on iCloud events are local to Daze and do not trigger provider notifications.
     let mut draft = bench
         .engine
         .draft_for_editing(&shown.event_id, &shown.key)

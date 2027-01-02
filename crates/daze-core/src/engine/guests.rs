@@ -1,11 +1,12 @@
-//! Who a change to an event reaches, and copies of an event without its guests.
+//! Guest notification checks and copying events without guests.
 //!
-//! Nothing emails anyone unless the caller sets `notify_guests`. The app first asks for a
-//! [`Notice`], and when there is one, asks the user.
+//! No notification emails are sent unless the caller sets `notify_guests`. Callers first query
+//! for a [`Notice`] and prompt the user when one is returned.
 //!
-//! On Google, a guest's edits stay on the guest's own copy unless the organizer lets guests
-//! modify the event, so they reach nobody. An update from the organizer can overwrite them. A
-//! copy made with [`Engine::copy_without_guests`] has no such tie.
+//! On Google Calendar, an attendee's edits apply only to their local copy unless the organizer
+//! enables `guestsCanModify`, so no notifications are sent to other attendees. Subsequent updates
+//! from the organizer can overwrite those local edits. Copies created with
+//! [`Engine::copy_without_guests`] are independent events with no link to the original.
 
 use super::events::{draft_of, is_unchanged, with_series_alerts};
 use super::{ChangeSet, Core, Engine, EventDraft, EventExtras, lock};
@@ -16,19 +17,20 @@ use crate::provider::{Located, WriteContext};
 use crate::recur::EditScope;
 use crate::store::{Departure, WholeEvent};
 
-/// Who hears of a change.
+/// Recipient group notified by an event change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Audience {
     Guests,
-    /// The event is someone else's invitation.
+    /// The event is an invitation organized by someone else.
     Organizer,
 }
 
-/// A change that can reach other people.
+/// Notification metadata for an event change that may notify other attendees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Notice {
     pub audience: Audience,
-    /// Whether `notify_guests` decides. iCloud always tells them.
+    /// Whether `notify_guests` controls sending notifications; `false` for providers like iCloud
+    /// that always notify automatically.
     pub is_optional: bool,
 }
 
@@ -39,8 +41,8 @@ enum Change {
 }
 
 impl Engine {
-    /// Who saving the draft can reach. `None` when nobody hears of it, such as when only
-    /// alerts change.
+    /// Returns who would be notified when saving `draft`, or `None` if no notifications are sent
+    /// (for example, when only alerts change).
     pub fn save_notice(
         &self,
         draft: &EventDraft,
@@ -69,7 +71,8 @@ impl Engine {
         Ok(core.notice(&located, &calendar, scope, change).or(invited))
     }
 
-    /// Who moving or resizing the occurrence can reach.
+    /// Returns who would be notified when moving or resizing the occurrence, or `None` if no
+    /// notifications are sent.
     pub fn shift_notice(
         &self,
         event_id: &EventId,
@@ -79,7 +82,8 @@ impl Engine {
         self.notice_of(event_id, key, scope, Change::Edit)
     }
 
-    /// Who deleting the event can reach.
+    /// Returns who would be notified when deleting the event, or `None` if no notifications are
+    /// sent.
     pub fn delete_notice(
         &self,
         event_id: &EventId,
@@ -101,9 +105,9 @@ impl Engine {
         Ok(self.core.notice(&located, &calendar, scope, change))
     }
 
-    /// Creates a copy of the event, or of its whole series, without guests in the same
-    /// calendar. With `replaces`, also deletes the original without emailing anyone, which
-    /// declines someone else's invitation. Returns the copy and the key of its occurrence.
+    /// Creates a copy of the event or entire series without guests in the same calendar.
+    /// When `replaces` is true, also deletes the original without sending notifications (which
+    /// declines an external invitation). Returns the new event ID and its occurrence key.
     pub fn copy_without_guests(
         &self,
         event_id: &EventId,
@@ -144,7 +148,8 @@ impl Engine {
         });
         let zone = zone_name(context.device_zone);
         let mut arrival = prepare(&whole, from, &calendar, zone, context.now, false)?;
-        // Snoozed alerts stay with an original that stays, and with the rest of its series.
+        // Keep snoozed alerts on the original event when it remains or other occurrences stay in
+        // the series.
         if !replaces || (only_this && !located.event.is_override()) {
             arrival.renamed.clear();
         }
@@ -161,7 +166,7 @@ impl Engine {
     }
 }
 
-/// The occurrence as an event of its own.
+/// Builds a standalone event from a single occurrence.
 fn occurrence_alone(located: &Located) -> WholeEvent {
     let mut event = with_series_alerts(&located.event, located.series.as_ref());
     event.time = located.time.clone();
@@ -173,8 +178,8 @@ fn occurrence_alone(located: &Located) -> WholeEvent {
     }
 }
 
-/// Whether the draft changes only what others never see: alerts, and on Google also the color
-/// and whether the time shows as busy.
+/// Returns whether `draft` modifies only private fields not shared with other attendees: alerts,
+/// and on Google Calendar also color and availability.
 fn is_private(
     draft: &EventDraft,
     extras: &EventExtras,
@@ -245,7 +250,7 @@ impl Core {
                 let tells = self
                     .icloud
                     .tells_others(located, scope, &zone, (self.clock)());
-                // Assume that they hear of it when that can't be ruled out.
+                // Assume notifications will be sent when that cannot be ruled out.
                 tells.unwrap_or(true).then_some(Notice {
                     audience: whom,
                     is_optional: false,

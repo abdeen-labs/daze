@@ -1,4 +1,4 @@
-//! Who hears of a change, and copies of events without their guests.
+//! Tests for guest notification checks and guest-free event copies.
 
 use daze_core::engine::{Audience, EventDraft, EventExtras, Guest, Notice};
 use daze_core::model::*;
@@ -30,7 +30,7 @@ const ORGANIZER: Option<Notice> = Some(Notice {
     is_optional: true,
 });
 
-/// Adds another person, who is the organizer unless it `is_mine`.
+/// Adds a second attendee, setting them as the organizer unless `is_mine` is true.
 fn meeting(event: Value, is_mine: bool) -> Value {
     let organizer = if is_mine { ME } else { "ada@example.com" };
     let more = json!({
@@ -76,7 +76,7 @@ impl Signed {
         self.engine.draft_for_editing(&id, &key).unwrap()
     }
 
-    /// Whether each event at Google that isn't canceled has guests, by title and ID.
+    /// Returns `(title, id, has_guests)` for each non-canceled Google event.
     fn live(&self) -> Vec<(String, String, bool)> {
         let events = self.fake.events(ME).into_iter();
         let live = events.filter(|one| one["status"] != "cancelled");
@@ -183,7 +183,7 @@ fn a_copy_of_an_invitation_has_everything_but_the_guests() {
     for write in signed.writes() {
         assert!(
             !write.path.contains("sync"),
-            "the invitation is untouched: {write:?}"
+            "original invitation should not be modified: {write:?}"
         );
         assert_eq!(write.query["sendUpdates"], "none");
     }
@@ -213,7 +213,11 @@ fn a_copy_replaces_the_invitation_once_google_has_it_and_without_an_email() {
     let signed = with_event(meeting(event("sync", "Sync", TUESDAY), false));
     signed.fake.set_offline(true);
     signed.copy(TUESDAY, ALL, true);
-    assert_eq!(signed.january().len(), 1, "never shown twice");
+    assert_eq!(
+        signed.january().len(),
+        1,
+        "replaced event should not appear twice"
+    );
     assert!(!signed.find(TUESDAY).has_guests);
     signed.fake.set_offline(false);
     later(&signed.bench, 60);
@@ -303,8 +307,11 @@ fn changing_the_rest_of_an_invitation_invites_nobody_again() {
         .into_iter()
         .find(|one| one.0 == "Mine")
         .unwrap();
-    assert!(!made.2, "the new series is the user's, and has no guests");
-    // The user's own guests stay invited.
+    assert!(
+        !made.2,
+        "split series owned by the user should have no guests"
+    );
+    // Guests on events organized by the user remain invited.
     let signed = with_event(meeting(weekly("weekly", "Weekly"), true));
     signed.edit(MONDAYS[2], REST, |draft| draft.title = "Mine".to_string());
     signed.sync();

@@ -63,8 +63,8 @@ pub(crate) enum Company {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrival {
     pub whole: WholeEvent,
-    /// What this arrival replaces: an event, the rest of a series, or one occurrence. `None`
-    /// when the original stays.
+    /// Source event, series suffix, or single occurrence replaced by this arrival, or `None` when
+    /// the original is kept.
     pub from: Option<Departure>,
     /// Mapping from source event IDs to destination event IDs so snoozed alerts can follow.
     pub renamed: Vec<(EventId, EventId)>,
@@ -147,8 +147,8 @@ fn keeps_type(event: &Event, to: &Calendar) -> bool {
 }
 
 /// Adapts `whole` for insertion into `to`. `zone` is the device time zone, used when the
-/// destination requires explicit time zones. `invites` is whether the user's own guests come
-/// along; someone else's never do.
+/// destination requires explicit time zones. `invites` controls whether guests on events organized
+/// by the user are preserved; attendees from external invitations are never copied.
 pub(crate) fn prepare(
     whole: &WholeEvent,
     from: Option<Departure>,
